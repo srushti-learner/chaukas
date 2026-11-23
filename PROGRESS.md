@@ -2,6 +2,16 @@
 
 Newest first. One entry per working session: what changed, what was measured, what is still unproven.
 
+## 2026-11-23 — Install through a company package feed
+- First run on the Mac: `npm install` failed because the machine's company feed would not serve vitest 5.1.1
+  (published five days earlier). Kept the company feed and changed the project instead:
+  - every package in the lockfile is now a version published before 16 Oct 2026 (`npm install --before=2026-10-16`),
+    e.g. @google/genai 2.30.0, tsx 4.23.15, ws 8.22.0, vitest 5.0.5;
+  - removed Express (plain `node:http` now serves the three routes);
+  - `start.command` installs only what the app needs to run (`--omit=dev`), so test tools are not needed to start it.
+- Typecheck and all 65 tests pass on these versions (plus two new checks: `/audit/...` and 404).
+- Unproven: whether the company feed serves all of these versions. Not yet confirmed on the Mac.
+
 ## 2026-11-23 — Moved to Node.js + TypeScript
 - Rewrote the backend from Python to TypeScript, same design: Express + `ws` gateway, `@google/genai` for Live and the
   second listen, built-in `node:sqlite`, vitest. Run with `npm install` then `npm start` (or double-click `start.command`).

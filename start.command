@@ -11,9 +11,10 @@ if ! command -v node >/dev/null 2>&1; then
   read -r -p "Press Return to close." _; exit 1
 fi
 
-if [ ! -d node_modules ] || [ package.json -nt node_modules/.package-lock.json ]; then
-  echo "Installing dependencies (first run or after an update)..."
-  if ! npm install --no-audit --no-fund; then
+if [ ! -d node_modules ] || [ package.json -nt node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+  echo "Installing what the app needs to run (first run or after an update)..."
+  # --omit=dev skips the test and typecheck tools; run a plain `npm install` when you want `npm test`.
+  if ! npm install --omit=dev --no-audit --no-fund; then
     echo; echo "npm install failed. Read the message above."; read -r -p "Press Return to close." _; exit 1
   fi
 fi

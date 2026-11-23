@@ -1,5 +1,6 @@
 /**
- * Gateway: browser <-> Chaukas <-> Gemini Live. Express for the HTTP routes, `ws` for the audio WebSocket.
+ * Gateway: browser <-> Chaukas <-> Gemini Live. Plain node:http for the three HTTP routes, `ws` for the audio
+ * WebSocket. (No web framework: fewer packages to install, and nothing here needs one.)
  *
  * WebSocket /ws?user=raju
  *   browser -> server: binary = PCM16 mono 16 kHz audio; text JSON = {"type":"playback_done"} or
@@ -8,10 +9,10 @@
  * GET /stats             rolling p50 / p95 / p99 per stage
  * GET /audit/:turnId     the audit trace of one turn
  */
+import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import express from "express";
 import { WebSocket, WebSocketServer } from "ws";
 import { type Config, configFromEnv } from "./config.js";
 import * as dbm from "./db.js";
@@ -72,18 +73,40 @@ export function createApp(opts: AppOptions = {}): App {
   const chaukas = new Chaukas(cfg, conn, index, sl, stats);
   const bridgeFactory = opts.bridgeFactory ?? defaultBridgeFactory;
 
-  const app = express();
-  app.get("/", (_req, res) => res.sendFile(path.join(CLIENT_DIR, "index.html")));
-  app.get("/stats", (_req, res) => res.json({
-    stages: stats.report(),
-    config: {
-      live_model: cfg.liveModel, second_listen: cfg.secondListenEnabled && sl !== null,
-      speculative: chaukas.speculativeOk(), vad_silence_ms: cfg.vadSilenceMs,
-    },
-  }));
-  app.get("/audit/:turnId", (req, res) => res.json(chaukas.audit.forTurn(req.params.turnId)));
-
-  const server = http.createServer(app);
+  const json = (res: http.ServerResponse, body: unknown) => {
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.end(JSON.stringify(body));
+  };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405, { allow: "GET" }).end();
+      return;
+    }
+    if (url.pathname === "/") {
+      readFile(path.join(CLIENT_DIR, "index.html")).then(
+        (html) => res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html),
+        () => res.writeHead(500, { "content-type": "text/plain" }).end("client/index.html is missing"),
+      );
+      return;
+    }
+    if (url.pathname === "/stats") {
+      json(res, {
+        stages: stats.report(),
+        config: {
+          live_model: cfg.liveModel, second_listen: cfg.secondListenEnabled && sl !== null,
+          speculative: chaukas.speculativeOk(), vad_silence_ms: cfg.vadSilenceMs,
+        },
+      });
+      return;
+    }
+    const audit = url.pathname.match(/^\/audit\/([^/]+)$/);
+    if (audit) {
+      json(res, chaukas.audit.forTurn(decodeURIComponent(audit[1])));
+      return;
+    }
+    res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
+  });
   const wss = new WebSocketServer({ server, path: "/ws" });
 
   wss.on("connection", (ws, req) => {

@@ -7,7 +7,7 @@ First proof: plant maintenance (technicians report breakdowns, request parts, ch
 
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
-Stack: **Node.js + TypeScript** (Express, `ws`, `@google/genai`, built-in `node:sqlite`), plain HTML/JS client.
+Stack: **Node.js + TypeScript** (`node:http` + `ws`, `@google/genai`, built-in `node:sqlite`), plain HTML/JS client.
 
 ## Quick start
 Needs **Node.js 22.13 or newer** (`node -v`). Install from https://nodejs.org or `brew install node`.
@@ -22,7 +22,11 @@ Without a key the page loads, and pressing Start explains what is missing.
 On a Mac you can also double-click `start.command` in Finder: it installs on first run, starts the server and opens
 the browser.
 
-Other commands:
+If your machine installs packages through a company feed: the lockfile pins every package to a version published
+before 16 Oct 2026, because feeds often hold back brand-new releases. When you update packages, keep that in mind
+(`npm install --before=YYYY-MM-DD` picks only versions older than a date).
+
+Other commands (need the full `npm install`, which also brings the test tools):
 ```bash
 npm test             # 65 tests, a few seconds, no network needed
 npm run bench        # latency of our own stages (no model or network time)
@@ -40,7 +44,7 @@ Never use real plant or patient data on a free-tier key.
 | `src/risk.ts`, `readback.ts`, `confirm.ts` | tier policy, read-back text and fingerprint, reply classifier |
 | `src/executor.ts`, `audit.ts`, `db.ts`, `seed.ts` | idempotent writes, audit trace, SQLite mock CMMS, synthetic plant data |
 | `src/liveBridge.ts` | Gemini Live session: tool declarations, VAD settings, audio in and out |
-| `src/server.ts`, `src/main.ts`, `client/index.html` | Express + WebSocket gateway, entry point, browser client with a live latency readout |
+| `src/server.ts`, `src/main.ts`, `client/index.html` | HTTP + WebSocket gateway, entry point, browser client with a live latency readout |
 | `test/`, `scripts/bench.ts` | tests (vitest) and the local benchmark |
 
 ## Status

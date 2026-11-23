@@ -125,6 +125,8 @@ test("WebSocket round trip and stats", async () => {
   const stats = await (await fetch(`http://${host}/stats`)).json() as { stages: Record<string, { p50: number }> };
   expect(stats.stages.client_speech_end_to_first_audio.p50).toBe(812);
   expect((await fetch(`http://${host}/`)).status).toBe(200);
+  expect(await (await fetch(`http://${host}/audit/no-such-turn`)).json()).toEqual([]);
+  expect((await fetch(`http://${host}/nope`)).status).toBe(404);
 });
 
 test("a bridge setup error (like no API key) reaches the browser, not a silent disconnect", async () => {
