@@ -8,7 +8,10 @@ First proof: plant maintenance (technicians report breakdowns, request parts, ch
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
 ## Quick start
+Needs Python 3.11 or newer (tests pass on 3.11 and 3.13; 3.10 cannot install FastAPI 0.165).
 ```bash
+bash scripts/setup.sh                     # venv + install + tests in one step
+# or by hand:
 pip install -r requirements.txt
 python -m pytest -q                       # 57 tests, about 1.5 s, no network needed
 python scripts/bench_local.py             # latency of our own stages

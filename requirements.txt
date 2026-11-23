@@ -1,4 +1,4 @@
-# Versions below are the ones the tests were run with (Python 3.13). Newer should work; re-run the tests if you bump.
+# Needs Python 3.11+. Tests pass on Python 3.11 and 3.13 with these minimums. Newer should work; re-run the tests if you bump.
 fastapi>=0.165
 uvicorn[standard]>=0.54
 websockets>=13
