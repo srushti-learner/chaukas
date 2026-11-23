@@ -8,6 +8,8 @@ First proof: plant maintenance (technicians report breakdowns, request parts, ch
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
 ## Quick start
+**On a Mac, easiest:** double-click `start.command` in Finder. It sets up on first run, starts the server and opens http://localhost:8080. Put your key in `secrets.env` (git-ignored) as `GEMINI_API_KEY=...`.
+
 Needs Python 3.11 or newer (tests pass on 3.11 and 3.13; 3.10 cannot install FastAPI 0.165).
 ```bash
 bash scripts/setup.sh                     # venv + install + tests in one step

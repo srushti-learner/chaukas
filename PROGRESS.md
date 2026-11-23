@@ -2,6 +2,9 @@
 
 Newest first. One entry per working session: what changed, what was measured, what is still unproven.
 
+## 2026-11-23 — Run as a local web app
+- Added `start.command`: double-click on the Mac to set up (first run), start the server and open http://localhost:8080. Reads the key from `secrets.env` (git-ignored). Tested on Linux with Python 3.11; not yet run on the Mac.
+
 ## 2026-11-23 — Interface check
 - Ran the server and the browser client headless: the page loads (Start/Stop, mic toggles, latency readout, conversation, trace).
 - Fixed: with no API key, pressing Start silently showed "disconnected". The server now sends a clear error to the page. Test added (58 passing).
