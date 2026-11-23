@@ -69,7 +69,7 @@ async function start() {
   ws = new WebSocket(`${proto}://${location.host}/ws?user=raju`);
   ws.binaryType = "arraybuffer";
   ws.onmessage = onServer;
-  ws.onclose = () => { $("status").textContent = "disconnected"; stop(); };
+  ws.onclose = () => { if ($("status").textContent !== "error") $("status").textContent = "disconnected"; stop(); };
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
 
   playCtx = new AudioContext({ sampleRate: OUT_RATE });

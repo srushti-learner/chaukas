@@ -2,6 +2,11 @@
 
 Newest first. One entry per working session: what changed, what was measured, what is still unproven.
 
+## 2026-11-23 — Interface check
+- Ran the server and the browser client headless: the page loads (Start/Stop, mic toggles, latency readout, conversation, trace).
+- Fixed: with no API key, pressing Start silently showed "disconnected". The server now sends a clear error to the page. Test added (58 passing).
+- Still not run with a real Gemini key or a real microphone.
+
 ## 2026-11-23 — Repo and setup
 - Private GitHub repo `srushti-learner/chaukas` created; local copy at `~/Documents/chaukas` on Srushti's Mac.
 - Added `scripts/setup.sh` (venv, install, tests). Minimum Python is 3.11: FastAPI 0.165 does not install on 3.10. 57 tests pass on 3.11 and 3.13.

@@ -13,7 +13,7 @@ Needs Python 3.11 or newer (tests pass on 3.11 and 3.13; 3.10 cannot install Fas
 bash scripts/setup.sh                     # venv + install + tests in one step
 # or by hand:
 pip install -r requirements.txt
-python -m pytest -q                       # 57 tests, about 1.5 s, no network needed
+python -m pytest -q                       # 58 tests, about 1.5 s, no network needed
 python scripts/bench_local.py             # latency of our own stages
 export GEMINI_API_KEY=...                 # free key is fine for Day 1, synthetic audio only
 uvicorn chaukas.server:create_app --factory --port 8080

@@ -99,3 +99,23 @@ def test_websocket_roundtrip_and_stats():
         stats = client.get("/stats").json()
         assert stats["stages"]["client_speech_end_to_first_audio"]["p50"] == 812.0
         assert client.get("/").status_code == 200
+
+
+def test_ws_reports_bridge_setup_error_to_browser(monkeypatch):
+    """No API key (or any setup failure) must reach the browser as an error, not a silent disconnect."""
+    from fastapi.testclient import TestClient
+    from chaukas.config import Config
+    from chaukas.server import create_app
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
+
+    def broken_factory(*a, **k):
+        raise ValueError("No API key was provided.")
+
+    app = create_app(Config(db_path=":memory:"), bridge_factory=broken_factory, second_listener=None)
+    with TestClient(app) as c:
+        with c.websocket_connect("/ws") as ws:
+            m = ws.receive_json()
+    assert m["type"] == "error"
+    assert "GEMINI_API_KEY" in m["message"]

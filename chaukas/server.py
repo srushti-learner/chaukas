@@ -28,8 +28,12 @@ log = logging.getLogger("chaukas")
 CLIENT_DIR = Path(__file__).resolve().parent.parent / "client"
 
 
+def _has_credentials() -> bool:
+    return bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or os.getenv("GOOGLE_GENAI_USE_VERTEXAI"))
+
+
 def _default_second_listener(cfg):
-    if not (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or os.getenv("GOOGLE_GENAI_USE_VERTEXAI")):
+    if not _has_credentials():
         log.warning("No Gemini credentials found: the second listen is DISABLED (not mocked).")
         return None
     from .second_listen import GeminiSecondListener
@@ -80,7 +84,17 @@ def create_app(cfg: Config | None = None, bridge_factory=None, second_listener="
             else:
                 await websocket.send_text(json.dumps(payload, default=str))
 
-        bridge = bridge_factory(cfg, chaukas, session, to_client)
+        try:
+            bridge = bridge_factory(cfg, chaukas, session, to_client)
+        except Exception as e:  # e.g. no API key: tell the browser why, then close
+            log.exception("bridge setup failed")
+            msg = f"{type(e).__name__}: {e}"
+            if not _has_credentials():
+                msg = ("No Gemini API key on the server. Stop the server, run "
+                       "`export GEMINI_API_KEY=...` (key from aistudio.google.com), then start it again.")
+            await to_client("event", {"type": "error", "message": msg})
+            await websocket.close()
+            return
 
         async def run_bridge():
             try:
