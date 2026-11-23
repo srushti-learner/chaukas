@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaukas</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f1f3f4; color: #0f1016; }
+  header { background: #1f3a7a; color: #fff; padding: 12px 16px; font-weight: 600; }
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  button { font-size: 18px; padding: 14px 22px; border: 0; border-radius: 28px; background: #1f3a7a; color: #fff; }
+  button:disabled { background: #9aa3b8; }
+  .card { background: #fff; border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; box-shadow: 0 1px 3px #0002; }
+  .big { font-size: 28px; font-weight: 700; color: #8a2346; }
+  .muted { color: #616161; font-size: 13px; }
+  .ev { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
+  label { font-size: 14px; }
+</style>
+</head>
+<body>
+<header>Chaukas &middot; voice trust layer (prototype)</header>
+<main>
+  <div class="row">
+    <button id="start">Start</button>
+    <button id="stop" disabled>Stop</button>
+    <span id="status" class="muted">idle</span>
+  </div>
+  <div class="row muted">
+    Mic processing (A/B test these):
+    <label><input type="checkbox" id="aec" checked> echo cancel</label>
+    <label><input type="checkbox" id="ns" checked> noise suppression</label>
+    <label><input type="checkbox" id="agc" checked> auto gain</label>
+  </div>
+  <div class="card">
+    <div class="muted">Speech end &rarr; first audio from Chaukas (what the worker feels)</div>
+    <div class="big" id="lat">-</div>
+    <div class="muted" id="latstats"></div>
+  </div>
+  <div class="card"><div class="muted">Conversation</div><div id="chat"></div></div>
+  <div class="card"><div class="muted">Trace (per turn, milliseconds)</div><div class="ev" id="trace"></div></div>
+</main>
+<script>
+const TARGET_RATE = 16000, OUT_RATE = 24000;
+let ws, micCtx, playCtx, stream, node, nextTime = 0, lastVoice = 0, turnDone = false;
+const sources = new Set(); const lats = [];
+const $ = id => document.getElementById(id);
+const log = (m) => { $("trace").textContent = m + "\n" + $("trace").textContent.slice(0, 6000); };
+const say = (who, t) => { const d = document.createElement("div"); d.textContent = who + ": " + t; $("chat").prepend(d); };
+
+function downsample(f32, inRate) {
+  if (inRate === TARGET_RATE) return f32;
+  const ratio = inRate / TARGET_RATE, n = Math.floor(f32.length / ratio), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const pos = i * ratio, i0 = Math.floor(pos), i1 = Math.min(i0 + 1, f32.length - 1), fr = pos - i0;
+    out[i] = f32[i0] * (1 - fr) + f32[i1] * fr;
+  }
+  return out;
+}
+function toInt16(f32) {
+  const out = new Int16Array(f32.length);
+  for (let i = 0; i < f32.length; i++) { const s = Math.max(-1, Math.min(1, f32[i])); out[i] = s < 0 ? s * 32768 : s * 32767; }
+  return out;
+}
+
+async function start() {
+  $("start").disabled = true; $("status").textContent = "connecting...";
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws?user=raju`);
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = onServer;
+  ws.onclose = () => { $("status").textContent = "disconnected"; stop(); };
+  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+
+  playCtx = new AudioContext({ sampleRate: OUT_RATE });
+  micCtx = new AudioContext({ sampleRate: TARGET_RATE });
+  stream = await navigator.mediaDevices.getUserMedia({ audio: {
+    channelCount: 1, echoCancellation: $("aec").checked, noiseSuppression: $("ns").checked, autoGainControl: $("agc").checked } });
+  const src = micCtx.createMediaStreamSource(stream);
+  const code = `class P extends AudioWorkletProcessor { process(inputs){ const c = inputs[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } }
+                registerProcessor("pcm-tap", P);`;
+  await micCtx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));
+  node = new AudioWorkletNode(micCtx, "pcm-tap");
+  let buf = [];
+  let buffered = 0;
+  node.port.onmessage = (e) => {
+    const f = downsample(e.data, micCtx.sampleRate);
+    let sum = 0; for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
+    if (Math.sqrt(sum / f.length) > 0.02) lastVoice = performance.now();   // client-side "last voiced frame"
+    buf.push(f); buffered += f.length;
+    if (buffered >= 320) {                                                 // send ~20 ms frames
+      const all = new Float32Array(buffered); let o = 0; for (const b of buf) { all.set(b, o); o += b.length; }
+      buf = []; buffered = 0;
+      if (ws.readyState === 1) ws.send(toInt16(all).buffer);
+    }
+  };
+  src.connect(node);
+  $("stop").disabled = false; $("status").textContent = "listening";
+}
+
+function stop() {
+  try { stream && stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  try { micCtx && micCtx.close(); playCtx && playCtx.close(); ws && ws.close(); } catch (e) {}
+  $("start").disabled = false; $("stop").disabled = true;
+}
+
+function playPcm(ab) {
+  const i16 = new Int16Array(ab), f32 = new Float32Array(i16.length);
+  for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
+  const b = playCtx.createBuffer(1, f32.length, OUT_RATE); b.copyToChannel(f32, 0);
+  const s = playCtx.createBufferSource(); s.buffer = b; s.connect(playCtx.destination);
+  const now = playCtx.currentTime; nextTime = Math.max(now + 0.01, nextTime);
+  s.start(nextTime); nextTime += b.duration;
+  sources.add(s); s.onended = () => { sources.delete(s); checkDrain(); };
+  if (lastVoice) {                                                          // first audio since the worker spoke
+    const ms = performance.now() - lastVoice; lastVoice = 0; lats.push(ms);
+    $("lat").textContent = Math.round(ms) + " ms";
+    const s2 = [...lats].sort((a, b) => a - b);
+    $("latstats").textContent = `n=${s2.length}  median ${Math.round(s2[Math.floor((s2.length - 1) / 2)])} ms  max ${Math.round(s2[s2.length - 1])} ms`;
+    if (ws.readyState === 1) ws.send(JSON.stringify({ type: "client_latency", ms }));
+  }
+}
+function stopPlayback() { for (const s of sources) { try { s.stop(); } catch (e) {} } sources.clear(); nextTime = 0; }
+function checkDrain() {   // the read-back counts as played only when the audio has really finished
+  if (turnDone && sources.size === 0) { turnDone = false; if (ws.readyState === 1) ws.send(JSON.stringify({ type: "playback_done" })); }
+}
+
+function onServer(e) {
+  if (e.data instanceof ArrayBuffer) { playPcm(e.data); return; }
+  const m = JSON.parse(e.data);
+  if (m.type === "interrupted") { stopPlayback(); turnDone = false; log("interrupted"); }
+  else if (m.type === "turn_complete") { turnDone = true; checkDrain(); }
+  else if (m.type === "user_text") say("worker", m.text);
+  else if (m.type === "assistant_text") say("chaukas", m.text);
+  else if (m.type === "trace") log(`${m.call} -> ${m.status}  ${m.trace ? JSON.stringify(m.trace.stages_ms) + " total " + m.trace.total_ms + "  " + JSON.stringify(m.trace.notes) : ""}`);
+  else if (m.type === "latency") log(`${m.name}: ${m.ms} ms`);
+  else if (m.type === "ready") $("status").textContent = "ready: " + m.model;
+  else if (m.type === "error") { $("status").textContent = "error"; log("ERROR " + m.message); }
+  else log(JSON.stringify(m));
+}
+$("start").onclick = () => start().catch(err => { $("status").textContent = "failed: " + err; $("start").disabled = false; });
+$("stop").onclick = stop;
+</script>
+</body>
+</html>
