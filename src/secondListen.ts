@@ -1,0 +1,182 @@
+/**
+ * Second listen: a separate Gemini call hears the saved audio clip again.
+ *
+ * It sees only the candidate lists (real machines and parts) and never Live's answer, so it is an independent
+ * reading of the same audio. Both calls are Gemini, so blind spots can be shared; the read-back is the final
+ * safeguard. Whether the second listen reduces wrong actions enough to justify its delay is something we
+ * MEASURE (wrong actions with and without it), not assume.
+ *
+ * Two implementations: GeminiSecondListener (real) and MockSecondListener (tests, benchmarks, offline work).
+ */
+import { GoogleGenAI, Type } from "@google/genai";
+import type { Action } from "./actions.js";
+import type { Config } from "./config.js";
+import { now } from "./timing.js";
+
+export interface SecondListenResult {
+  machineId: string | null;
+  parts: [string, number | null][];
+  confidence: number | null;
+  latencyMs: number;
+  raw: string;
+  error: string | null;
+}
+
+export interface Hint {
+  machineId?: string | null;
+  parts?: [string, number][];
+}
+
+export type Options = [string, string][];
+
+export interface SecondListener {
+  listen(pcm16k: Buffer, machines: Options, parts: Options, hint: Hint): Promise<SecondListenResult>;
+}
+
+export function result(init: Partial<SecondListenResult> = {}): SecondListenResult {
+  return { machineId: null, parts: [], confidence: null, latencyMs: 0, raw: "", error: null, ...init };
+}
+
+const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
+
+/** A second listen that is already running. `done` lets the trace say whether it finished before the tool call. */
+export interface ListenTask {
+  promise: Promise<SecondListenResult>;
+  done: boolean;
+}
+
+export function track(p: Promise<SecondListenResult>): ListenTask {
+  const t: ListenTask = { promise: Promise.resolve(result()), done: false };
+  t.promise = p.then(
+    (r) => ((t.done = true), r),
+    (e) => ((t.done = true), result({ error: errText(e) })), // never an unhandled rejection in the audio path
+  );
+  return t;
+}
+
+export function pcmToWav(pcm: Buffer, rate = 16000): Buffer {
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0);
+  h.writeUInt32LE(36 + pcm.length, 4);
+  h.write("WAVE", 8);
+  h.write("fmt ", 12);
+  h.writeUInt32LE(16, 16); // PCM header size
+  h.writeUInt16LE(1, 20); // PCM
+  h.writeUInt16LE(1, 22); // mono
+  h.writeUInt32LE(rate, 24);
+  h.writeUInt32LE(rate * 2, 28); // byte rate
+  h.writeUInt16LE(2, 32); // block align
+  h.writeUInt16LE(16, 34); // bits per sample
+  h.write("data", 36);
+  h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+}
+
+/** true = agrees, false = disagrees, null = could not verify (error or timeout). */
+export function compare(action: Action, r: SecondListenResult | null): boolean | null {
+  if (r === null || r.error) return null;
+  if (action.machineId && r.machineId !== action.machineId) return false;
+  const want = new Map(action.parts.map((p) => [p.partId, p.qty]));
+  const got = new Map(r.parts);
+  if (want.size !== got.size || [...want.keys()].some((k) => !got.has(k))) return false;
+  for (const [pid, q] of want) {
+    const g = got.get(pid);
+    if (g !== null && g !== undefined && g !== q) return false;
+  }
+  return true;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Returns whatever `fn(hint)` says; by default it agrees with the first pass. `delayS` simulates model time. */
+export class MockSecondListener implements SecondListener {
+  calls = 0;
+
+  constructor(public opts: { delayS?: number; fn?: (hint: Hint) => SecondListenResult } = {}) {}
+
+  async listen(_pcm: Buffer, _m: Options, _p: Options, hint: Hint): Promise<SecondListenResult> {
+    this.calls += 1;
+    const t = now();
+    if (this.opts.delayS) await sleep(this.opts.delayS * 1000);
+    const r = this.opts.fn
+      ? this.opts.fn(hint)
+      : result({ machineId: hint.machineId ?? null, parts: [...(hint.parts ?? [])], confidence: 0.99 });
+    r.latencyMs = now() - t;
+    return r;
+  }
+}
+
+const PROMPT = (machines: Options, parts: Options) => `You are checking a short audio clip from a plant technician speaking Hinglish, Hindi, Marathi or English.
+Decide which machine and which parts (with quantities) the technician is talking about.
+Choose ONLY from the candidate lists below. If you cannot tell, use null. Do not guess.
+
+MACHINES:
+${machines.map(([i, n]) => `${i}: ${n}`).join("\n")}
+
+PARTS:
+${parts.map(([i, n]) => `${i}: ${n}`).join("\n")}
+
+Return JSON: {"machine_id": string|null, "parts": [{"part_id": string, "quantity": integer|null}], "confidence": number between 0 and 1}`;
+
+const SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    machine_id: { type: Type.STRING, nullable: true },
+    parts: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: { part_id: { type: Type.STRING, nullable: true }, quantity: { type: Type.INTEGER, nullable: true } },
+      },
+    },
+    confidence: { type: Type.NUMBER, nullable: true },
+  },
+};
+
+export class GeminiSecondListener implements SecondListener {
+  private client: GoogleGenAI;
+
+  constructor(private cfg: Config, client?: GoogleGenAI) {
+    // Reads GEMINI_API_KEY / GOOGLE_API_KEY from the environment.
+    this.client = client ?? new GoogleGenAI({});
+  }
+
+  async listen(pcm16k: Buffer, machines: Options, parts: Options): Promise<SecondListenResult> {
+    const t = now();
+    try {
+      const contents = [{
+        role: "user",
+        parts: [
+          { inlineData: { data: pcmToWav(pcm16k).toString("base64"), mimeType: "audio/wav" } },
+          { text: PROMPT(machines, parts) },
+        ],
+      }];
+      const base = { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0 };
+      const budget = this.cfg.secondListenThinkingBudget;
+      let resp;
+      try {
+        resp = await this.client.models.generateContent({
+          model: this.cfg.secondListenModel,
+          contents,
+          config: budget === null ? base : { ...base, thinkingConfig: { thinkingBudget: budget } },
+        });
+      } catch (e) {
+        if (budget === null) throw e;
+        // some models reject a thinking budget: retry once with the model default
+        resp = await this.client.models.generateContent({ model: this.cfg.secondListenModel, contents, config: base });
+      }
+      const raw = resp.text ?? "";
+      const out = JSON.parse(raw) as { machine_id?: string | null; parts?: { part_id?: string | null; quantity?: number | null }[]; confidence?: number | null };
+      return result({
+        machineId: out.machine_id ?? null,
+        parts: (out.parts ?? []).filter((p) => p.part_id).map((p): [string, number | null] => [p.part_id as string, p.quantity ?? null]),
+        confidence: out.confidence ?? null,
+        latencyMs: now() - t,
+        raw,
+      });
+    } catch (e) {
+      // network, quota, parse: report, never throw into the audio path
+      return result({ latencyMs: now() - t, error: errText(e) });
+    }
+  }
+}

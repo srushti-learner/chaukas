@@ -7,33 +7,41 @@ First proof: plant maintenance (technicians report breakdowns, request parts, ch
 
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
-## Quick start
-**On a Mac, easiest:** double-click `start.command` in Finder. It sets up on first run, starts the server and opens http://localhost:8080. Put your key in `secrets.env` (git-ignored) as `GEMINI_API_KEY=...`.
+Stack: **Node.js + TypeScript** (Express, `ws`, `@google/genai`, built-in `node:sqlite`), plain HTML/JS client.
 
-Needs Python 3.11 or newer (tests pass on 3.11 and 3.13; 3.10 cannot install FastAPI 0.165).
+## Quick start
+Needs **Node.js 22.13 or newer** (`node -v`). Install from https://nodejs.org or `brew install node`.
+
 ```bash
-bash scripts/setup.sh                     # venv + install + tests in one step
-# or by hand:
-pip install -r requirements.txt
-python -m pytest -q                       # 58 tests, about 1.5 s, no network needed
-python scripts/bench_local.py             # latency of our own stages
-export GEMINI_API_KEY=...                 # free key is fine for Day 1, synthetic audio only
-uvicorn chaukas.server:create_app --factory --port 8080
-# open http://localhost:8080 (localhost is allowed to use the mic; a phone needs https)
+npm install
+npm start            # http://localhost:8080
+```
+Put your Gemini key in `secrets.env` (git-ignored) as `GEMINI_API_KEY=...`. Get a free key at aistudio.google.com.
+Without a key the page loads, and pressing Start explains what is missing.
+
+On a Mac you can also double-click `start.command` in Finder: it installs on first run, starts the server and opens
+the browser.
+
+Other commands:
+```bash
+npm test             # 65 tests, a few seconds, no network needed
+npm run bench        # latency of our own stages (no model or network time)
+npm run typecheck    # TypeScript check
+npm run dev          # restart the server when a file changes
 ```
 Never use real plant or patient data on a free-tier key.
 
 ## Layout
 | Path | What it is |
 |------|------------|
-| `chaukas/pipeline.py` | the trust layer: propose, resolve, second listen, risk, read-back, confirm, execute |
-| `chaukas/resolve.py`, `normalize.py` | match spoken names to real records (aliases, fuzzy, phonetic, Hindi number words) |
-| `chaukas/second_listen.py` | independent Gemini Flash listen on the saved clip (plus a mock for tests) |
-| `chaukas/risk.py`, `readback.py`, `confirm.py` | tier policy, read-back text and fingerprint, reply classifier |
-| `chaukas/executor.py`, `audit.py`, `db.py`, `seed.py` | idempotent writes, audit trace, SQLite mock CMMS, synthetic plant data |
-| `chaukas/live_bridge.py` | Gemini Live session: tool declarations, VAD settings, audio in and out |
-| `chaukas/server.py`, `client/index.html` | FastAPI WebSocket gateway and a small browser client with a live latency readout |
-| `tests/`, `scripts/bench_local.py` | tests and the local benchmark |
+| `src/pipeline.ts` | the trust layer: propose, resolve, second listen, risk, read-back, confirm, execute |
+| `src/resolve.ts`, `normalize.ts`, `fuzz.ts` | match spoken names to real records (aliases, fuzzy, phonetic, Hindi number words) |
+| `src/secondListen.ts` | independent Gemini Flash listen on the saved clip (plus a mock for tests) |
+| `src/risk.ts`, `readback.ts`, `confirm.ts` | tier policy, read-back text and fingerprint, reply classifier |
+| `src/executor.ts`, `audit.ts`, `db.ts`, `seed.ts` | idempotent writes, audit trace, SQLite mock CMMS, synthetic plant data |
+| `src/liveBridge.ts` | Gemini Live session: tool declarations, VAD settings, audio in and out |
+| `src/server.ts`, `src/main.ts`, `client/index.html` | Express + WebSocket gateway, entry point, browser client with a live latency readout |
+| `test/`, `scripts/bench.ts` | tests (vitest) and the local benchmark |
 
 ## Status
 | Part | State |
@@ -42,12 +50,12 @@ Never use real plant or patient data on a free-tier key.
 | Interruption invalidates a pending action; early "haan" ignored; data change forces re-read | built and tested |
 | Speculative second listen (parallel with Live) | built and tested with a mock; real cost and gain unmeasured |
 | Gemini second listen (`GeminiSecondListener`) | written, **not run** against the real API |
-| Live bridge (`live_bridge.py`) | written from the docs, **not run** against the real API |
-| Browser client | syntax-checked, **not run** in a browser |
+| Live bridge (`src/liveBridge.ts`) | written from the SDK types and docs, tested against a fake session, **not run** against the real API |
+| Browser client | loads and shows server errors in a headless browser; **not run** with a real microphone |
 | Back-office approvals agent (ADK, Gemini Enterprise) | not started |
 | Dialect memory (learn aliases from confirmed corrections, engineer approval) | index supports adding aliases; the learn-and-approve flow is not built |
 | Voice undo, plant-system-down queue | not started (stretch goals) |
 
 ## Configuration
-Environment variables, defaults in `chaukas/config.py` (see `.env.example`). Model names change often across Google's
-docs: confirm `LIVE_MODEL` and `SECOND_LISTEN_MODEL` on Day 1.
+Environment variables (or lines in `secrets.env`), defaults in `src/config.ts` (see `.env.example`). Model names change
+often across Google's docs: confirm `LIVE_MODEL` and `SECOND_LISTEN_MODEL` on Day 1.

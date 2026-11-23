@@ -2,6 +2,18 @@
 
 Newest first. One entry per working session: what changed, what was measured, what is still unproven.
 
+## 2026-11-23 — Moved to Node.js + TypeScript
+- Rewrote the backend from Python to TypeScript, same design: Express + `ws` gateway, `@google/genai` for Live and the
+  second listen, built-in `node:sqlite`, vitest. Run with `npm install` then `npm start` (or double-click `start.command`).
+  The key is read from `secrets.env`. Needs Node 22.13+.
+- Tests: all 58 Python tests ported, plus 7 new (fuzzy matcher, Live bridge start-up and close handling): 65 passing.
+- Parity: the TypeScript matcher gives the same status, candidates and scores (to 6 decimals) as the Python one on 76
+  spoken queries, including 99 fuzzy, ambiguous or unknown cases.
+- Benchmark (`npm run bench`, our code only): propose median 0.23 to 0.32 ms, p99 about 1 ms.
+- Checked: `npm start` serves the page; with no key, or a key that cannot connect, the page shows one clear error.
+- Unproven: still no run against the real Gemini Live API or with a real microphone (the build workspace cannot reach
+  Google's API). Not yet run on the Mac.
+
 ## 2026-11-23 — Run as a local web app
 - Added `start.command`: double-click on the Mac to set up (first run), start the server and open http://localhost:8080. Reads the key from `secrets.env` (git-ignored). Tested on Linux with Python 3.11; not yet run on the Mac.
 

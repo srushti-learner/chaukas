@@ -9,7 +9,7 @@ reports it to `GET /stats` as `client_speech_end_to_first_audio`.
 |---|-------|------------------|---------------|--------|
 | 1 | Speech ends -> Live decides the turn is over | Live VAD: `VAD_SILENCE_MS`, `VAD_END_SENSITIVITY` | part of `since_last_audio_to_tool_call` | **Biggest knob we control.** A third-party SDK's docs say Live's default end-of-speech wait is about 1.5 to 2 s and use 400 ms; we did not verify that. Measure. |
 | 2 | Live understands, emits the tool call | model time | `since_last_audio_to_tool_call` (stage 1 + 2 together) | measure Day 1 |
-| 3 | Chaukas local stages (match, risk, read-back build, audit) | our code, all in memory | `/stats` stages | **measured**: about 0.15 ms median, under 1 ms at the 99th percentile (see below) |
+| 3 | Chaukas local stages (match, risk, read-back build, audit) | our code, all in memory | `/stats` stages | **measured**: about 0.2 to 0.3 ms median, about 1 ms at the 99th percentile (see below) |
 | 4 | Second listen | Flash model time, prompt size, thinking budget | `second_listen_model_ms` and `second_listen_wait` | measure Day 1. Started early, so we only wait for what is left. |
 | 5 | Tool response -> first read-back audio | Live generation time | `tool_response_to_first_audio` | measure Day 1 |
 | 6 | Network: browser <-> gateway <-> Google | region, mobile network | client number minus the rest | measure Day 1 |
@@ -23,19 +23,21 @@ Reads (stock, open work orders) skip the second listen and the read-back, so the
 - The speaker's utterance end is detected on the gateway, and the second listen **starts then**, in parallel with Live.
   The tool call only waits for the remaining time (tested: a 400 ms second listen started 300 ms before the call adds
   under 250 ms, which a test asserts).
-- Matching uses an in-memory index (about 0.008 ms per lookup). The database is touched only for live stock, duplicate
+- Matching uses an in-memory index (about 0.013 ms per lookup; the fuzzy score uses a bit-parallel LCS on a query compiled once). The database is touched only for live stock, duplicate
   checks, the audit row and the final write.
 - Fewer clarification turns: spelling variants of number words ("chauda" for "chaudah") resolve without asking.
   A clarification costs a whole extra round trip, which is more than any local stage.
-- The audio path never blocks on a slow backend: the input queue is bounded and drops chunks instead of building delay.
+- The audio path never blocks on a slow backend: audio that arrives before Live connects is queued up to a limit, then dropped instead of building delay.
 - A second listen that times out does not block the worker: the read-back still happens and the audit marks it `timeout`.
 
 ## Local benchmark (our own code only)
-`python scripts/bench_local.py` on the build container (Python 3.13, x86_64, 2 vCPU), 225 write requests:
+`npm run bench` on the build container (Node 22, x86_64, 2 vCPU), 225 write requests:
 
-- propose (all local stages): median 0.12 to 0.15 ms, 99th percentile about 0.35 ms
-- confirm -> executed: median 0.06 to 0.10 ms in memory; on a file database the 99th percentile was about 1.8 ms
-  and the worst single write about 10 ms (disk sync). Fine for now, but note it.
+- propose (all local stages): median 0.23 to 0.32 ms, 99th percentile about 1 to 1.2 ms, worst about 5.7 ms
+- confirm -> executed: median about 0.2 ms; on a file database the 99th percentile was about 0.9 ms
+  and the worst single write about 10.7 ms (disk sync). Fine for now, but note it.
+
+The earlier Python version measured about half of these medians. Both are far below one model round trip.
 
 This excludes every model and network stage. It says our code is not the bottleneck. It says nothing about the total.
 
@@ -60,10 +62,10 @@ measuring what it buys in wrong actions avoided.
 6. Pick defaults from the table of results and write them down.
 
 ## Known gaps (be honest about these)
-- `live_bridge.py` has **not** run against the real Live API yet. The first real run will show what differs (message
+- `src/liveBridge.ts` has **not** run against the real Live API yet. The first real run will show what differs (message
   shapes, model name, when the tool call arrives relative to the end of speech).
-- The browser client was syntax-checked but not run in a browser. Echo cancellation and gapless playback are untested.
+- The browser client loads and reports errors in a headless browser, but has not run with a real microphone. Echo cancellation and gapless playback are untested.
 - The gateway VAD threshold (`GW_VAD_THRESHOLD`) is a guess. Plant noise will need a different value, or a different method.
-- Whether Live emits `voice_activity` signals is unknown. The bridge forwards them to the client trace so we can see.
+- Whether Live emits `voiceActivity` signals is unknown. The bridge forwards them to the client trace so we can see.
 - Function calls are sequential in Live: the model waits for our tool response. That is what we want for writes, but it
   means the read-back cannot start before the second listen has finished.

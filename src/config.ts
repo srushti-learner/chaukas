@@ -1,0 +1,110 @@
+/**
+ * All tunable settings in one place. Everything can be overridden with environment variables.
+ *
+ * Latency-relevant knobs are marked LATENCY. Model names change often across Google's docs:
+ * confirm LIVE_MODEL and SECOND_LISTEN_MODEL on Day 1 (see docs/LATENCY.md).
+ */
+
+export type Sensitivity = "HIGH" | "LOW";
+
+export interface Config {
+  // --- models (confirm on Day 1)
+  liveModel: string;
+  secondListenModel: string;
+  voice: string; // empty = model default
+
+  // --- LATENCY: end-of-speech detection on the Live session. These aggressive values are a starting
+  // point to tune against cut-off complaints from slow speakers.
+  vadStartSensitivity: Sensitivity;
+  vadEndSensitivity: Sensitivity;
+  vadSilenceMs: number;
+  vadPrefixMs: number;
+
+  // --- LATENCY: second listen
+  secondListenEnabled: boolean;
+  // Start the second listen when OUR light VAD sees the utterance end, in parallel with Live,
+  // instead of waiting for Live's tool call. Costs one extra Flash call on read-only requests.
+  speculativeSecondListen: boolean;
+  secondListenTimeoutS: number;
+  // "full" sends every machine/part as candidates (independent check); "shortlist" sends the top-N
+  // fuzzy matches (smaller prompt, weaker independence). Use shortlist if lists grow.
+  secondListenCandidates: "full" | "shortlist";
+  shortlistSize: number;
+  // Thinking budget for the second listen call; 0 = off (faster). null = model default.
+  secondListenThinkingBudget: number | null;
+
+  // --- gateway-side utterance detection (for the speculative second listen)
+  gwVadFrameMs: number;
+  gwVadThreshold: number; // RMS on float samples in [-1, 1]; tune with real noise
+  gwVadEndSilenceMs: number;
+  gwVadMinSpeechMs: number;
+
+  // --- policy
+  maxVoiceQty: number; // larger quantities are treated as safety-critical (need approval)
+  confirmWord: string;
+  maxUnclearReplies: number;
+
+  // --- storage
+  dbPath: string;
+}
+
+export function defaultConfig(overrides: Partial<Config> = {}): Config {
+  return {
+    liveModel: "gemini-3.8-live",
+    secondListenModel: "gemini-flash-latest",
+    voice: "",
+    vadStartSensitivity: "HIGH",
+    vadEndSensitivity: "HIGH",
+    vadSilenceMs: 400,
+    vadPrefixMs: 20,
+    secondListenEnabled: true,
+    speculativeSecondListen: true,
+    secondListenTimeoutS: 2.5,
+    secondListenCandidates: "full",
+    shortlistSize: 8,
+    secondListenThinkingBudget: 0,
+    gwVadFrameMs: 20,
+    gwVadThreshold: 0.015,
+    gwVadEndSilenceMs: 300,
+    gwVadMinSpeechMs: 200,
+    maxVoiceQty: 20,
+    confirmWord: "haan",
+    maxUnclearReplies: 2,
+    dbPath: "chaukas.db",
+    ...overrides,
+  };
+}
+
+const env = (name: string): string | undefined => {
+  const v = process.env[name];
+  return v === undefined || v === "" ? undefined : v;
+};
+const bool = (v: string) => ["1", "true", "yes", "on"].includes(v.trim().toLowerCase());
+
+export function configFromEnv(): Config {
+  const d = defaultConfig();
+  const s = (name: string, cur: string) => env(name) ?? cur;
+  const n = (name: string, cur: number) => (env(name) !== undefined ? Number(env(name)) : cur);
+  const b = (name: string, cur: boolean) => (env(name) !== undefined ? bool(env(name)!) : cur);
+
+  d.liveModel = s("LIVE_MODEL", d.liveModel);
+  d.secondListenModel = s("SECOND_LISTEN_MODEL", d.secondListenModel);
+  d.voice = s("LIVE_VOICE", d.voice);
+  d.vadStartSensitivity = s("VAD_START_SENSITIVITY", d.vadStartSensitivity).toUpperCase() as Sensitivity;
+  d.vadEndSensitivity = s("VAD_END_SENSITIVITY", d.vadEndSensitivity).toUpperCase() as Sensitivity;
+  d.vadSilenceMs = n("VAD_SILENCE_MS", d.vadSilenceMs);
+  d.vadPrefixMs = n("VAD_PREFIX_MS", d.vadPrefixMs);
+  d.secondListenEnabled = b("SECOND_LISTEN", d.secondListenEnabled);
+  d.speculativeSecondListen = b("SPECULATIVE_SECOND_LISTEN", d.speculativeSecondListen);
+  d.secondListenTimeoutS = n("SECOND_LISTEN_TIMEOUT_S", d.secondListenTimeoutS);
+  d.secondListenCandidates = s("SECOND_LISTEN_CANDIDATES", d.secondListenCandidates) as Config["secondListenCandidates"];
+  d.shortlistSize = n("SHORTLIST_SIZE", d.shortlistSize);
+  const tb = env("SECOND_LISTEN_THINKING_BUDGET");
+  if (tb !== undefined) d.secondListenThinkingBudget = tb.toLowerCase() === "none" ? null : Number(tb);
+  d.gwVadThreshold = n("GW_VAD_THRESHOLD", d.gwVadThreshold);
+  d.gwVadEndSilenceMs = n("GW_VAD_END_SILENCE_MS", d.gwVadEndSilenceMs);
+  d.maxVoiceQty = n("MAX_VOICE_QTY", d.maxVoiceQty);
+  d.confirmWord = s("CONFIRM_WORD", d.confirmWord);
+  d.dbPath = s("CHAUKAS_DB", d.dbPath);
+  return d;
+}

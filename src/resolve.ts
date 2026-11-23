@@ -1,0 +1,135 @@
+/**
+ * Resolve IDs: match what was said to real machine and part records.
+ *
+ * Order of attempts (all in memory, no database call on the hot path):
+ *   1. exact match on a normalised alias            -> resolved, or ambiguous if several records share it
+ *   2. fuzzy match on text and on a phonetic key    -> resolved only if clearly ahead, else ambiguous or unknown
+ * Numbers are treated as must-match tokens: "press 4" never silently becomes "press 14".
+ * A confident wrong match is still possible (noise can turn "press 4" into a clean "press 14"); the second
+ * listen and the read-back exist for exactly that case.
+ */
+import type { DatabaseSync } from "node:sqlite";
+import { extract } from "./fuzz.js";
+import { normalize, numbers, phoneticKey } from "./normalize.js";
+
+export const NUM_MISMATCH_PENALTY = 0.6;
+export const RESOLVE_MIN = 0.88; // best score needed to resolve without asking
+export const RESOLVE_MARGIN = 0.12; // lead over the runner-up needed to resolve without asking
+export const AMBIGUOUS_MIN = 0.6; // below this the name is treated as unknown
+
+export type Kind = "machine" | "part";
+
+export interface Candidate {
+  kind: Kind;
+  id: string;
+  label: string;
+  score: number;
+  alias: string;
+}
+
+export interface Resolution {
+  status: "resolved" | "ambiguous" | "unknown";
+  query: string;
+  candidates: Candidate[];
+}
+
+export const top = (r: Resolution): Candidate | undefined => r.candidates[0];
+
+class Bucket {
+  labels = new Map<string, string>();
+  norms: string[] = [];
+  phons: string[] = [];
+  nums: string[] = [];
+  ids: string[] = [];
+  exact = new Map<string, Set<string>>();
+}
+
+export class AliasIndex {
+  private b: Record<Kind, Bucket> = { machine: new Bucket(), part: new Bucket() };
+
+  // ---- building
+  setLabel(kind: Kind, id: string, label: string): void {
+    this.b[kind].labels.set(id, label);
+  }
+
+  addAlias(kind: Kind, id: string, alias: string): void {
+    const b = this.b[kind];
+    const n = normalize(alias);
+    if (!n) return;
+    if (b.exact.get(n)?.has(id)) return;
+    if (!b.exact.has(n)) b.exact.set(n, new Set());
+    b.exact.get(n)!.add(id);
+    b.norms.push(n);
+    b.phons.push(phoneticKey(alias));
+    b.nums.push(numbers(n));
+    b.ids.push(id);
+  }
+
+  static fromDb(conn: DatabaseSync): AliasIndex {
+    const idx = new AliasIndex();
+    for (const r of conn.prepare("SELECT id,name FROM machines").all() as { id: string; name: string }[]) {
+      idx.setLabel("machine", r.id, r.name);
+    }
+    for (const r of conn.prepare("SELECT id,name FROM parts").all() as { id: string; name: string }[]) {
+      idx.setLabel("part", r.id, r.name);
+    }
+    const rows = conn.prepare("SELECT kind,record_id,alias FROM aliases WHERE status='approved'").all() as {
+      kind: Kind; record_id: string; alias: string;
+    }[];
+    for (const r of rows) idx.addAlias(r.kind, r.record_id, r.alias);
+    return idx;
+  }
+
+  // ---- lookup helpers
+  label(kind: Kind, id: string): string {
+    return this.b[kind].labels.get(id) ?? id;
+  }
+
+  options(kind: Kind): [string, string][] {
+    return [...this.b[kind].labels.entries()].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+  }
+
+  private scored(kind: Kind, q: string): Candidate[] {
+    const b = this.b[kind];
+    if (!b.norms.length) return [];
+    const qn = numbers(q);
+    const pq = phoneticKey(q);
+    const best = new Map<string, Candidate>();
+    const consider = (i: number, score: number) => {
+      if (b.nums[i] !== qn) score *= NUM_MISMATCH_PENALTY;
+      const id = b.ids[i];
+      const cur = best.get(id);
+      if (cur === undefined || score > cur.score) {
+        best.set(id, { kind, id, label: b.labels.get(id) ?? id, score, alias: b.norms[i] });
+      }
+    };
+    for (const m of extract(q, b.norms, 12)) consider(m.index, m.score / 100);
+    for (const m of extract(pq, b.phons, 12)) consider(m.index, (0.95 * m.score) / 100);
+    return [...best.values()].sort((x, y) => y.score - x.score);
+  }
+
+  resolve(kind: Kind, text: string): Resolution {
+    const q = normalize(text ?? "");
+    if (!q) return { status: "unknown", query: q, candidates: [] };
+    const b = this.b[kind];
+    const ids = b.exact.get(q);
+    if (ids && ids.size) {
+      const cands = [...ids].sort().map((id): Candidate => ({ kind, id, label: b.labels.get(id) ?? id, score: 1, alias: q }));
+      return { status: cands.length === 1 ? "resolved" : "ambiguous", query: q, candidates: cands };
+    }
+    const scored = this.scored(kind, q);
+    if (!scored.length) return { status: "unknown", query: q, candidates: [] };
+    const first = scored[0];
+    const second = scored.length > 1 ? scored[1].score : 0;
+    if (first.score >= RESOLVE_MIN && first.score - second >= RESOLVE_MARGIN) {
+      return { status: "resolved", query: q, candidates: scored.slice(0, 3) };
+    }
+    if (first.score >= AMBIGUOUS_MIN) return { status: "ambiguous", query: q, candidates: scored.slice(0, 3) };
+    return { status: "unknown", query: q, candidates: scored.slice(0, 3) };
+  }
+
+  shortlist(kind: Kind, text: string, n = 8): [string, string][] {
+    const q = normalize(text ?? "");
+    return this.scored(kind, q).slice(0, n).map((c): [string, string] => [c.id, c.label]);
+  }
+}

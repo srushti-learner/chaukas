@@ -1,0 +1,93 @@
+import { describe, expect, test } from "vitest";
+import { Pattern, extract, lcsLengthDP, ratio } from "../src/fuzz.js";
+import { normalize, phoneticKey } from "../src/normalize.js";
+import { AliasIndex, top } from "../src/resolve.js";
+import { freshDb } from "./helpers.js";
+
+const index = () => AliasIndex.fromDb(freshDb());
+
+describe("fuzzy ratio", () => {
+  test("matches the rapidfuzz definition on known values", () => {
+    expect(ratio("this is a test", "this is a test!")).toBeCloseTo(96.5517, 3);
+    expect(ratio("", "")).toBe(100);
+    expect(ratio("abc", "")).toBe(0);
+    expect(ratio("chauda", "chaudah")).toBeCloseTo(92.3077, 3);
+  });
+
+  test("bit-parallel LCS equals the plain DP on random strings", () => {
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    const word = (n: number) => Array.from({ length: n }, () => "abcde 0123"[Math.floor(rnd() * 10)]).join("");
+    for (let i = 0; i < 2000; i++) {
+      const a = word(1 + Math.floor(rnd() * 34)); // includes queries over 30 chars (DP fallback)
+      const b = word(Math.floor(rnd() * 40));
+      expect(new Pattern(a).lcs(b)).toBe(lcsLengthDP(a, b));
+    }
+  });
+
+  test("extract orders by score, ties by position", () => {
+    const r = extract("press 4", ["press 14", "press 4", "lathe 3", "press 4"], 3);
+    expect(r.map((m) => m.index)).toEqual([1, 3, 0]);
+  });
+});
+
+test("number words become digits", () => {
+  expect(normalize("chhe do shunya paanch")).toBe("6205");
+  expect(normalize("six two zero five")).toBe("6205");
+  expect(normalize("press chaudah")).toBe("press 14");
+  expect(normalize("Bearing-6205!")).toBe("bearing 6205");
+});
+
+test("spelling variants of long number words", () => {
+  expect(normalize("press chauda")).toBe("press 14");
+  expect(normalize("press chaudaa")).toBe("press 14");
+  expect(normalize("solaah")).toBe("16");
+  // ordinary words must not be rewritten
+  expect(normalize("compressor conveyor bearing")).toBe("compressor conveyor bearing");
+});
+
+test("phonetic key ignores vowel spelling", () => {
+  expect(phoneticKey("chaudhary")).toBe(phoneticKey("chaudary"));
+});
+
+test("exact and near-duplicates never swap", () => {
+  const ix = index();
+  expect(top(ix.resolve("machine", "press 14"))?.id).toBe("MCH-014");
+  expect(top(ix.resolve("machine", "press 4"))?.id).toBe("MCH-004");
+  expect(top(ix.resolve("part", "bearing 6205"))?.id).toBe("BRG-6205");
+  expect(top(ix.resolve("part", "bearing 6305"))?.id).toBe("BRG-6305");
+});
+
+test("a missing number variant is not silently resolved", () => {
+  const ix = index();
+  expect(ix.resolve("machine", "press 41").status).not.toBe("resolved"); // not a machine
+  expect(ix.resolve("part", "bearing 6405").status).not.toBe("resolved");
+});
+
+test("Hindi number words resolve", () => {
+  const ix = index();
+  expect(top(ix.resolve("part", "chhe do shunya paanch bearing"))?.id).toBe("BRG-6205");
+  expect(top(ix.resolve("machine", "press chauda"))?.id).toBe("MCH-014");
+});
+
+test("a shared alias is ambiguous", () => {
+  const ix = index();
+  ix.addAlias("machine", "MCH-021", "belt wala");
+  ix.addAlias("machine", "MCH-022", "belt wala");
+  const r = ix.resolve("machine", "belt wala");
+  expect(r.status).toBe("ambiguous");
+  expect(new Set(r.candidates.map((c) => c.id))).toEqual(new Set(["MCH-021", "MCH-022"]));
+});
+
+test("a learned alias is used after approval", () => {
+  const ix = index();
+  expect(ix.resolve("machine", "bada press").status).toBe("unknown");
+  ix.addAlias("machine", "MCH-014", "bada press");
+  const r = ix.resolve("machine", "bada press");
+  expect(r.status).toBe("resolved");
+  expect(top(r)?.id).toBe("MCH-014");
+});
+
+test("empty text is unknown", () => {
+  expect(index().resolve("machine", "").status).toBe("unknown");
+});

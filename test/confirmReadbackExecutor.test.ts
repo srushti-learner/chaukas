@@ -1,0 +1,65 @@
+import { expect, test } from "vitest";
+import { type Action, newAction } from "../src/actions.js";
+import { classifyReply } from "../src/confirm.js";
+import { count } from "../src/db.js";
+import { Executor } from "../src/executor.js";
+import { fingerprint, readbackText } from "../src/readback.js";
+import { Tier, tierFor } from "../src/risk.js";
+import { freshDb } from "./helpers.js";
+
+test.each([
+  ["haan", "confirm"], ["Haan ji", "confirm"], ["yes", "confirm"], ["ok theek hai", "confirm"],
+  ["haan kar do", "confirm"], ["bilkul sahi hai", "confirm"],
+  ["nahi", "reject"], ["no cancel", "reject"], ["galat hai", "reject"], ["ruko", "reject"],
+  ["nahi press 4 hai", "correct"], ["haan but press 4", "correct"], ["press 4", "correct"],
+  ["haan nahi", "unclear"], ["hmm", "unclear"], ["", "unclear"], ["haan machine", "unclear"],
+])("classifyReply(%j) is %s", (text, expected) => {
+  expect(classifyReply(text)).toBe(expected);
+});
+
+const act = (qty = 2): Action => newAction("report_breakdown", {
+  machineId: "MCH-014", machineLabel: "Hydraulic Press 14", issue: "hydraulic leak",
+  parts: [{ partId: "BRG-6205", partLabel: "Bearing 6205", qty }],
+});
+
+test("the read-back text comes from the structured action", () => {
+  expect(readbackText(act())).toBe("Hydraulic Press 14, hydraulic leak. Bearing 6205, quantity 2. Haan?");
+});
+
+test("the fingerprint binds the action and the data version", () => {
+  const base = fingerprint(act(2), "1");
+  expect(fingerprint(act(2), "1")).toBe(base);
+  expect(fingerprint(act(3), "1")).not.toBe(base);
+  expect(fingerprint(act(2), "2")).not.toBe(base);
+});
+
+test("risk policy", () => {
+  expect(tierFor("check_stock")).toBe(Tier.READ);
+  expect(tierFor("report_breakdown")).toBe(Tier.WRITE);
+  expect(tierFor("request_lockout")).toBe(Tier.CRITICAL);
+  expect(tierFor("something_unknown")).toBe(Tier.CRITICAL);
+  expect(tierFor("request_part", { maxQty: 20, quantities: [21] })).toBe(Tier.CRITICAL);
+  expect(tierFor("request_part", { maxQty: 20, quantities: [20] })).toBe(Tier.WRITE);
+});
+
+test("the executor is idempotent", () => {
+  const conn = freshDb();
+  const ex = new Executor(conn);
+  const r1 = ex.execute(act(), { idemKey: "k1", user: "raju", tier: Tier.WRITE });
+  const r2 = ex.execute(act(), { idemKey: "k1", user: "raju", tier: Tier.WRITE });
+  expect(r1.created).toBe(true);
+  expect(r2.created).toBe(false);
+  expect(r1.id).toBe(r2.id);
+  expect(count(conn, "work_orders")).toBe(1);
+  expect(count(conn, "part_requests")).toBe(1);
+});
+
+test("safety-critical goes to approvals, not work orders", () => {
+  const conn = freshDb();
+  const ex = new Executor(conn);
+  const r = ex.execute(newAction("request_lockout", { machineId: "MCH-014", machineLabel: "Hydraulic Press 14" }),
+    { idemKey: "k2", user: "raju", tier: Tier.CRITICAL });
+  expect(r.kind).toBe("approval");
+  expect(count(conn, "approvals")).toBe(1);
+  expect(count(conn, "work_orders")).toBe(0);
+});

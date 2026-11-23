@@ -1,8 +1,13 @@
-"""SQLite storage. In the prototype SQLite IS the plant system (a mock CMMS) behind a thin interface,
-so a real CMMS connector can replace it later without touching the pipeline."""
-import sqlite3
+/**
+ * SQLite storage (Node's built-in node:sqlite, no native build step). In the prototype SQLite IS the plant
+ * system (a mock CMMS) behind a thin interface, so a real CMMS connector can replace it later without
+ * touching the pipeline.
+ */
+import { DatabaseSync } from "node:sqlite";
 
-SCHEMA = """
+export type Db = DatabaseSync;
+
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS machines(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, line TEXT, type TEXT);
 CREATE TABLE IF NOT EXISTS parts(
@@ -33,26 +38,29 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS ix_aliases_kind ON aliases(kind, status);
 CREATE INDEX IF NOT EXISTS ix_wo_machine ON work_orders(machine_id, status);
 CREATE INDEX IF NOT EXISTS ix_pr_part ON part_requests(part_id, machine_id, status);
-"""
+`;
 
+export function connect(path = ":memory:"): Db {
+  const conn = new DatabaseSync(path);
+  // LATENCY: WAL + relaxed fsync keep local writes in the sub-millisecond range for a prototype.
+  conn.exec("PRAGMA journal_mode=WAL");
+  conn.exec("PRAGMA synchronous=NORMAL");
+  conn.exec(SCHEMA);
+  conn.exec("INSERT OR IGNORE INTO meta(key,value) VALUES('data_version','1')");
+  return conn;
+}
 
-def connect(path: str = ":memory:") -> sqlite3.Connection:
-    conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    # LATENCY: WAL + relaxed fsync keep local writes in the sub-millisecond range for a prototype.
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.executescript(SCHEMA)
-    conn.execute("INSERT OR IGNORE INTO meta(key,value) VALUES('data_version','1')")
-    return conn
+export function count(conn: Db, table: string): number {
+  return Number((conn.prepare(`SELECT COUNT(*) c FROM ${table}`).get() as { c: number }).c);
+}
 
+export function dataVersion(conn: Db): string {
+  const row = conn.prepare("SELECT value FROM meta WHERE key='data_version'").get() as { value: string } | undefined;
+  return row ? row.value : "1";
+}
 
-def data_version(conn: sqlite3.Connection) -> str:
-    row = conn.execute("SELECT value FROM meta WHERE key='data_version'").fetchone()
-    return row["value"] if row else "1"
-
-
-def bump_data_version(conn: sqlite3.Connection) -> str:
-    v = str(int(data_version(conn)) + 1)
-    conn.execute("UPDATE meta SET value=? WHERE key='data_version'", (v,))
-    return v
+export function bumpDataVersion(conn: Db): string {
+  const v = String(Number(dataVersion(conn)) + 1);
+  conn.prepare("UPDATE meta SET value=? WHERE key='data_version'").run(v);
+  return v;
+}

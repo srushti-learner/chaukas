@@ -1,0 +1,30 @@
+{
+  "name": "chaukas",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Voice trust layer between Gemini Live and enterprise systems. Gemini proposes, Chaukas decides.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning --import tsx src/main.ts",
+    "dev": "node --disable-warning=ExperimentalWarning --watch --import tsx src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/bench.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^3.6.1",
+    "express": "^5.3.0",
+    "tsx": "^4.23.15",
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.5",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  }
+}
