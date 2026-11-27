@@ -5,6 +5,8 @@ A voice trust layer between Gemini Live and enterprise systems. Gemini Live unde
 Gemini listen, applies a risk tier, reads the exact action back, and executes only after the worker's confirm.
 First proof: plant maintenance (technicians report breakdowns, request parts, check stock by voice).
 
+Who is building what, and by when: **[PLAN.md](PLAN.md)**. Two streams, one contract.
+
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
 Stack: **Node.js + TypeScript** (`node:http` + `ws`, `@google/genai`, built-in `node:sqlite`), plain HTML/JS client.
