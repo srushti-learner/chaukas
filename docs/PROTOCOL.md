@@ -160,7 +160,18 @@ ignoring it.
 
 ---
 
-## 5. Driving the pipeline directly (the eval harness)
+## 5. Credentials
+
+Nothing in this document needs a key. The fake worker, the decision-mode harness and every admin route run
+without one.
+
+When real Gemini calls are needed, the server takes either an AI Studio key (`GEMINI_API_KEY` in
+`secrets.env`) or Vertex AI on Google Cloud (`gcloud auth application-default login`, then `USE_VERTEX=true`
+and `GOOGLE_CLOUD_PROJECT`). `GET /stats` reports which route is in use. See `src/genai.ts`.
+
+---
+
+## 6. Driving the pipeline directly (the eval harness)
 
 The harness does not use the WebSocket. It calls the same two functions the gateway calls:
 

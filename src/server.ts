@@ -18,6 +18,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { handleAdmin } from "./admin/routes.js";
 import { type Config, configFromEnv } from "./config.js";
 import * as dbm from "./db.js";
+import { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials } from "./genai.js";
 import { type Bridge, LiveBridge, type ToClient } from "./liveBridge.js";
 import { Chaukas, Session } from "./pipeline.js";
 import { AliasIndex } from "./resolve.js";
@@ -27,12 +28,7 @@ import { LatencyStats } from "./timing.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
 
-export const NO_KEY_MESSAGE = "No Gemini API key on the server. Put GEMINI_API_KEY=your-key in secrets.env "
-  + "(key from aistudio.google.com), then restart the server.";
-
-export function hasCredentials(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENAI_USE_VERTEXAI);
-}
+export { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials } from "./genai.js";
 
 export type BridgeFactory = (cfg: Config, chaukas: Chaukas, session: Session, toClient: ToClient) => Bridge;
 
@@ -53,7 +49,7 @@ export interface App {
 const log = (...a: unknown[]) => console.log("[chaukas]", ...a);
 
 function defaultSecondListener(cfg: Config): SecondListener | null {
-  if (!hasCredentials()) {
+  if (!hasCredentials(cfg)) {
     log("No Gemini credentials found: the second listen is DISABLED (not mocked).");
     return null;
   }
@@ -61,7 +57,7 @@ function defaultSecondListener(cfg: Config): SecondListener | null {
 }
 
 const defaultBridgeFactory: BridgeFactory = (cfg, chaukas, session, toClient) => {
-  if (!hasCredentials()) throw new Error(NO_KEY_MESSAGE);
+  if (!hasCredentials(cfg)) throw new Error(NO_CREDENTIALS_MESSAGE);
   return new LiveBridge(cfg, chaukas, session, toClient);
 };
 
@@ -98,7 +94,7 @@ export function createApp(opts: AppOptions = {}): App {
       json(res, {
         stages: stats.report(),
         config: {
-          live_model: cfg.liveModel, second_listen: cfg.secondListenEnabled && sl !== null,
+          live_model: cfg.liveModel, auth: describeRoute(cfg), second_listen: cfg.secondListenEnabled && sl !== null,
           speculative: chaukas.speculativeOk(), vad_silence_ms: cfg.vadSilenceMs,
         },
       });
@@ -126,7 +122,7 @@ export function createApp(opts: AppOptions = {}): App {
       bridge = bridgeFactory(cfg, chaukas, session, toClient);
     } catch (e) {
       // e.g. no API key: tell the browser why, then close
-      const msg = hasCredentials() ? (e instanceof Error ? `${e.name}: ${e.message}` : String(e)) : NO_KEY_MESSAGE;
+      const msg = hasCredentials(cfg) ? (e instanceof Error ? `${e.name}: ${e.message}` : String(e)) : NO_CREDENTIALS_MESSAGE;
       log("bridge setup failed:", msg);
       toClient("event", { type: "error", message: msg });
       ws.close();

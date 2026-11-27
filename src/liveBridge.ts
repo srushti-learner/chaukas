@@ -14,9 +14,10 @@
  *   - Per-turn timings are pushed to the client as events and aggregated in /stats.
  */
 import {
-  EndSensitivity, GoogleGenAI, type LiveConnectConfig, type LiveServerMessage, Modality, StartSensitivity,
+  EndSensitivity, type GoogleGenAI, type LiveConnectConfig, type LiveServerMessage, Modality, StartSensitivity,
 } from "@google/genai";
 import type { Config } from "./config.js";
+import { makeClient } from "./genai.js";
 import { Cancelled, type Chaukas, type Out, type Session, newId } from "./pipeline.js";
 import { TurnTrace, now } from "./timing.js";
 import { UtteranceBuffer } from "./vad.js";
@@ -90,7 +91,7 @@ export class LiveBridge implements Bridge {
     private toClient: ToClient,
     client?: GoogleGenAI | null,
   ) {
-    this.client = client === undefined ? new GoogleGenAI({}) : client; // reads GEMINI_API_KEY / GOOGLE_API_KEY
+    this.client = client === undefined ? makeClient(cfg) : client; // AI Studio key or Vertex sign-in
     this.vad = new UtteranceBuffer(cfg);
   }
 

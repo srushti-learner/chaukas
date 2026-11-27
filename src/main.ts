@@ -14,11 +14,13 @@ for (const file of ["secrets.env", ".env"]) {
   if (existsSync(file)) process.loadEnvFile(file);
 }
 
-const { createApp, hasCredentials, NO_KEY_MESSAGE } = await import("./server.js");
+const { createApp, hasCredentials, describeRoute, NO_CREDENTIALS_MESSAGE } = await import("./server.js");
+const { configFromEnv } = await import("./config.js");
+const cfg = configFromEnv();
 
 const port = Number(process.env.PORT || 8080);
 const host = process.env.HOST || "127.0.0.1";
-const app = createApp();
+const app = createApp({ cfg });
 
 app.server.on("error", (e: NodeJS.ErrnoException) => {
   if (e.code === "EADDRINUSE") console.error(`Port ${port} is already in use. Stop the other server, or run with PORT=8081 npm start.`);
@@ -28,7 +30,8 @@ app.server.on("error", (e: NodeJS.ErrnoException) => {
 
 app.server.listen(port, host, () => {
   console.log(`\nChaukas is running at http://localhost:${port}  (Ctrl+C to stop)`);
-  if (!hasCredentials()) console.log(`\nNote: ${NO_KEY_MESSAGE}\nThe page works; pressing Start shows this message.`);
+  if (hasCredentials(cfg)) console.log(`Using ${describeRoute(cfg)}`);
+  else console.log(`\nNote: ${NO_CREDENTIALS_MESSAGE}\nThe page works; pressing Start shows this message.`);
   console.log("");
 });
 

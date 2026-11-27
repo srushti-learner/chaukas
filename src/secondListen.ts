@@ -8,8 +8,9 @@
  *
  * Two implementations: GeminiSecondListener (real) and MockSecondListener (tests, benchmarks, offline work).
  */
-import { GoogleGenAI, Type } from "@google/genai";
+import { type GoogleGenAI, Type } from "@google/genai";
 import type { Config } from "./config.js";
+import { makeClient } from "./genai.js";
 import { now } from "./timing.js";
 
 export interface SecondListenResult {
@@ -160,8 +161,8 @@ export class GeminiSecondListener implements SecondListener {
   private client: GoogleGenAI;
 
   constructor(private cfg: Config, client?: GoogleGenAI) {
-    // Reads GEMINI_API_KEY / GOOGLE_API_KEY from the environment.
-    this.client = client ?? new GoogleGenAI({});
+    // AI Studio key from the environment, or Vertex AI with a sign-in. See src/genai.ts.
+    this.client = client ?? makeClient(cfg);
   }
 
   async listen(pcm16k: Buffer, machines: Options, parts: Options): Promise<SecondListenResult> {

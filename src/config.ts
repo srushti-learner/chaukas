@@ -13,6 +13,15 @@ export interface Config {
   secondListenModel: string;
   voice: string; // empty = model default
 
+  // --- how to reach Google. See src/genai.ts.
+  // false: an AI Studio API key from the environment. true: Vertex AI on Google Cloud, signed in with
+  // Application Default Credentials, billed to the Cloud project (so a Cloud credit pays for it, and the
+  // same project also covers Chirp 3 and Cloud Run). Vertex is also the route when an organisation's
+  // policy disallows API keys.
+  useVertex: boolean;
+  vertexProject: string; // empty = let the library read GOOGLE_CLOUD_PROJECT
+  vertexLocation: string; // empty = the library's default
+
   // --- LATENCY: end-of-speech detection on the Live session. These aggressive values are a starting
   // point to tune against cut-off complaints from slow speakers.
   vadStartSensitivity: Sensitivity;
@@ -61,6 +70,9 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     liveModel: "gemini-3.8-live",
     secondListenModel: "gemini-flash-latest",
     voice: "",
+    useVertex: false,
+    vertexProject: "",
+    vertexLocation: "",
     vadStartSensitivity: "HIGH",
     vadEndSensitivity: "HIGH",
     vadSilenceMs: 400,
@@ -101,6 +113,10 @@ export function configFromEnv(): Config {
   d.liveModel = s("LIVE_MODEL", d.liveModel);
   d.secondListenModel = s("SECOND_LISTEN_MODEL", d.secondListenModel);
   d.voice = s("LIVE_VOICE", d.voice);
+  // GOOGLE_GENAI_USE_VERTEXAI is the library's own variable; USE_VERTEX is the short form for secrets.env.
+  d.useVertex = b("USE_VERTEX", b("GOOGLE_GENAI_USE_VERTEXAI", d.useVertex));
+  d.vertexProject = s("GOOGLE_CLOUD_PROJECT", d.vertexProject);
+  d.vertexLocation = s("GOOGLE_CLOUD_LOCATION", d.vertexLocation);
   d.vadStartSensitivity = s("VAD_START_SENSITIVITY", d.vadStartSensitivity).toUpperCase() as Sensitivity;
   d.vadEndSensitivity = s("VAD_END_SENSITIVITY", d.vadEndSensitivity).toUpperCase() as Sensitivity;
   d.vadSilenceMs = n("VAD_SILENCE_MS", d.vadSilenceMs);

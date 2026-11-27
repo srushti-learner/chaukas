@@ -146,6 +146,7 @@ test("a bridge setup error (like no API key) reaches the browser, not a silent d
     const m = JSON.parse(String((await next()).data));
     expect(m.type).toBe("error");
     expect(m.message).toContain("GEMINI_API_KEY");
+    expect(m.message).toContain("USE_VERTEX"); // the Cloud route is offered too, for orgs that block API keys
   } finally {
     for (const [k, v] of [["GEMINI_API_KEY", saved.a], ["GOOGLE_API_KEY", saved.b], ["GOOGLE_GENAI_USE_VERTEXAI", saved.c]] as const) {
       if (v !== undefined) process.env[k] = v;

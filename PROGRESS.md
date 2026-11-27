@@ -2,6 +2,20 @@
 
 Newest first. One entry per working session: what changed, what was measured, what is still unproven.
 
+## 2026-11-27 — Vertex AI route
+Chaukas can now reach Gemini two ways, decided in one place (`src/genai.ts`):
+- **AI Studio key** as before: `GEMINI_API_KEY` in `secrets.env`.
+- **Vertex AI on Google Cloud**, with no key at all: `gcloud auth application-default login`, then
+  `USE_VERTEX=true` and `GOOGLE_CLOUD_PROJECT` in `secrets.env`. The library fetches a short-lived token per
+  call. Usage bills to the Cloud project, so a Cloud credit pays for it and the same project also covers
+  Chirp 3 and Cloud Run. This is also the only route when an organisation's policy disallows API keys, and
+  it is how Cloud Run will authenticate, where the service account supplies tokens and no key is stored.
+- `/stats` and the startup line now say which route is in use, never the key itself.
+- The no-credentials message offers both routes.
+- Tests: 99 passing (6 new). Checked: the server starts on the Vertex route and reports it.
+- Unproven: no call has been made over Vertex yet. Model names can differ between the two routes, so
+  `LIVE_MODEL` and `SECOND_LISTEN_MODEL` stay settable from the environment.
+
 ## 2026-11-27 — Handoffs to stream B
 Built the three things stream A owes stream B before they can start (PLAN.md handoffs 1 to 3):
 - **`docs/PROTOCOL.md`.** The whole contract: the gateway WebSocket both ways, the order-card shape, every
