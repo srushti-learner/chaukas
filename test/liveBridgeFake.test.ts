@@ -46,7 +46,7 @@ test("tool-call round trip and read-back gating", async () => {
   expect(fr.id).toBe("c1");
   expect(fr.name).toBe("report_breakdown");
   expect(fr.response.status).toBe("readback");
-  expect(fr.response.say).toContain("Hydraulic Press 14");
+  expect(fr.response.say).toContain("Hydraulic Press one four");
   expect(s.pending).not.toBeNull();
   // the browser reports "playback done" BEFORE any read-back audio arrived: must not count
   b.onPlaybackDone();

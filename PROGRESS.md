@@ -2,6 +2,29 @@
 
 Newest first. One entry per working session: what changed, what was measured, what is still unproven.
 
+## 2026-11-27 — Trust layer step 1
+Built the first step of the blueprint section "Making the trust layer stronger":
+- **Real IDs only (#5).** The second listen's response schema lists the candidate machine and part IDs as an enum,
+  plus "none". Any other ID the model returns is dropped and logged, never used.
+- **Slot vote (#1), `src/vote.ts`.** Live is the first voter; the second listen votes per slot (machine, each part,
+  each quantity). Same value: agree. A voter that heard nothing: unverified (before, a missing machine counted as a
+  disagreement). Two values: ask which one, naming both ("Hydraulic Press one four or Hydraulic Press four?").
+  Three values, or an extra part: ask to repeat. A 2-to-1 split is still a question; Chaukas never picks the majority.
+- **Read-backs (#7).** Numbers are spoken digit by digit ("Press one four"). One order line per read-back: a
+  breakdown with two parts is confirmed line by line, each after its own read-back has played. Lockouts, quantities
+  above `maxVoiceQty`, and any write the second listen could not confirm need active confirmation: the worker says
+  the machine number (or quantity, or name) instead of "haan"; a different number is a correction. The browser shows
+  the pending order as a large card while it is read out.
+- **Second-listen fixes.** It now hears all speech since the last finished request (a pause mid-sentence no longer
+  cuts the clip); a correction's speech is kept for the corrected request. No speculative second listen while a
+  read-back waits for its answer, or on clips under 1 second.
+- **Bug fixed.** After a "details changed" re-read, the bridge never marked the read-back as played, so every later
+  "haan" was ignored. Test added.
+- Tests: 88 passing (23 new). Benchmark: propose median 0.16 ms, p99 under 2.2 ms (our code only).
+- New settings: `MIN_SPECULATIVE_MS` (1000), `MAX_CLIP_S` (15), `ACTIVE_CONFIRM_WHEN_UNVERIFIED` (on).
+- Unproven: everything above is tested with mocks only. Whether Live speaks "one four" exactly as written, and
+  whether workers find active confirmation acceptable, needs the first real run.
+
 ## 2026-11-23 — Install through a company package feed
 - First run on the Mac: `npm install` failed because the machine's company feed would not serve vitest 5.1.1
   (published five days earlier). Kept the company feed and changed the project instead:

@@ -16,6 +16,14 @@
   .muted { color: #616161; font-size: 13px; }
   .ev { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
   label { font-size: 14px; }
+  #order { border: 3px solid #1f3a7a; display: none; }
+  #order.critical { border-color: #8a2346; }
+  #order h2 { margin: 0 0 6px; font-size: 20px; }
+  #order .line { display: flex; gap: 12px; font-size: 26px; padding: 6px 0; opacity: 0.45; }
+  #order .line.now { opacity: 1; font-weight: 700; }
+  #order .line .k { min-width: 110px; font-size: 16px; font-weight: 400; color: #616161; padding-top: 7px; }
+  #order .ask { font-size: 20px; margin-top: 8px; color: #1f3a7a; font-weight: 600; }
+  #order .note { font-size: 13px; color: #616161; margin-top: 4px; }
 </style>
 </head>
 <body>
@@ -32,6 +40,7 @@
     <label><input type="checkbox" id="ns" checked> noise suppression</label>
     <label><input type="checkbox" id="agc" checked> auto gain</label>
   </div>
+  <div class="card" id="order" aria-live="polite"></div>
   <div class="card">
     <div class="muted">Speech end &rarr; first audio from Chaukas (what the worker feels)</div>
     <div class="big" id="lat">-</div>
@@ -125,10 +134,35 @@ function checkDrain() {   // the read-back counts as played only when the audio 
   if (turnDone && sources.size === 0) { turnDone = false; if (ws.readyState === 1) ws.send(JSON.stringify({ type: "playback_done" })); }
 }
 
+// The pending order in large text, shown while Chaukas reads it out: a worker who misses a word in the noise
+// can still see it. The line being read back now is bold; the others are faded.
+function showOrder(c) {
+  const el = $("order");
+  if (!c) { el.style.display = "none"; el.textContent = ""; return; }
+  el.textContent = "";
+  el.className = "card" + (c.tier === "safety_critical" ? " critical" : "");
+  const h = document.createElement("h2");
+  h.textContent = c.title + (c.steps > 1 ? `  (line ${c.step + 1} of ${c.steps})` : "");
+  el.append(h);
+  for (const l of c.lines) {
+    const d = document.createElement("div"); d.className = "line" + (l.step === c.step ? " now" : "");
+    const k = document.createElement("span"); k.className = "k"; k.textContent = l.label;
+    const v = document.createElement("span"); v.textContent = l.value;
+    d.append(k, v); el.append(d);
+  }
+  const ask = document.createElement("div"); ask.className = "ask"; ask.textContent = c.confirm; el.append(ask);
+  const notes = [];
+  if (c.tier === "safety_critical") notes.push("Goes to the engineer for approval after you confirm.");
+  if (c.check === "unverified") notes.push("Second check could not confirm this, so please say it back.");
+  if (notes.length) { const n = document.createElement("div"); n.className = "note"; n.textContent = notes.join(" "); el.append(n); }
+  el.style.display = "block";
+}
+
 function onServer(e) {
   if (e.data instanceof ArrayBuffer) { playPcm(e.data); return; }
   const m = JSON.parse(e.data);
-  if (m.type === "interrupted") { stopPlayback(); turnDone = false; log("interrupted"); }
+  if (m.type === "order") showOrder(m.card);
+  else if (m.type === "interrupted") { stopPlayback(); turnDone = false; log("interrupted"); }
   else if (m.type === "turn_complete") { turnDone = true; checkDrain(); }
   else if (m.type === "user_text") say("worker", m.text);
   else if (m.type === "assistant_text") say("chaukas", m.text);

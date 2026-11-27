@@ -23,7 +23,7 @@ const act = (qty = 2): Action => newAction("report_breakdown", {
 });
 
 test("the read-back text comes from the structured action", () => {
-  expect(readbackText(act())).toBe("Hydraulic Press 14, hydraulic leak. Bearing 6205, quantity 2. Haan?");
+  expect(readbackText(act())).toBe("Hydraulic Press one four, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
 });
 
 test("the fingerprint binds the action and the data version", () => {

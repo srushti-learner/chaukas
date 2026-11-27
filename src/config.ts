@@ -32,6 +32,11 @@ export interface Config {
   shortlistSize: number;
   // Thinking budget for the second listen call; 0 = off (faster). null = model default.
   secondListenThinkingBudget: number | null;
+  // LATENCY/COST: do not start a speculative second listen on speech shorter than this (a "haan", an "ok").
+  // The second listen still runs at the tool call if the request needs it.
+  minSpeculativeMs: number;
+  // The second listen hears all speech since the last finished request, up to this many seconds.
+  maxClipS: number;
 
   // --- gateway-side utterance detection (for the speculative second listen)
   gwVadFrameMs: number;
@@ -43,6 +48,9 @@ export interface Config {
   maxVoiceQty: number; // larger quantities are treated as safety-critical (need approval)
   confirmWord: string;
   maxUnclearReplies: number;
+  // When no second opinion confirmed a write (timeout, error, a voter heard nothing), the worker must say the
+  // machine number (or quantity) back instead of "haan". Lockouts and large quantities always need this.
+  activeConfirmWhenUnverified: boolean;
 
   // --- storage
   dbPath: string;
@@ -63,6 +71,8 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     secondListenCandidates: "full",
     shortlistSize: 8,
     secondListenThinkingBudget: 0,
+    minSpeculativeMs: 1000,
+    maxClipS: 15,
     gwVadFrameMs: 20,
     gwVadThreshold: 0.015,
     gwVadEndSilenceMs: 300,
@@ -70,6 +80,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     maxVoiceQty: 20,
     confirmWord: "haan",
     maxUnclearReplies: 2,
+    activeConfirmWhenUnverified: true,
     dbPath: "chaukas.db",
     ...overrides,
   };
@@ -101,6 +112,9 @@ export function configFromEnv(): Config {
   d.shortlistSize = n("SHORTLIST_SIZE", d.shortlistSize);
   const tb = env("SECOND_LISTEN_THINKING_BUDGET");
   if (tb !== undefined) d.secondListenThinkingBudget = tb.toLowerCase() === "none" ? null : Number(tb);
+  d.minSpeculativeMs = n("MIN_SPECULATIVE_MS", d.minSpeculativeMs);
+  d.maxClipS = n("MAX_CLIP_S", d.maxClipS);
+  d.activeConfirmWhenUnverified = b("ACTIVE_CONFIRM_WHEN_UNVERIFIED", d.activeConfirmWhenUnverified);
   d.gwVadThreshold = n("GW_VAD_THRESHOLD", d.gwVadThreshold);
   d.gwVadEndSilenceMs = n("GW_VAD_END_SILENCE_MS", d.gwVadEndSilenceMs);
   d.maxVoiceQty = n("MAX_VOICE_QTY", d.maxVoiceQty);

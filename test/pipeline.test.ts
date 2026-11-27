@@ -11,7 +11,7 @@ test("a write needs the full read-back before the confirm counts", async () => {
   const { c, s } = make();
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out.status).toBe("readback");
-  expect(out.say).toBe("Hydraulic Press 14, hydraulic leak. Bearing 6205, quantity 2. Haan?");
+  expect(out.say).toBe("Hydraulic Press one four, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
   // an early "haan", before the read-back finished playing, does nothing
   const early = await c.handleReply(s, "haan");
   expect(early.status).toBe("ignored_early");
@@ -32,8 +32,8 @@ test("a second-listen disagreement asks and writes nothing", async () => {
   const { c, s } = make(wrong);
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out.status).toBe("clarify");
-  expect(out.say).toContain("Hydraulic Press 14");
-  expect(out.say).toContain("Hydraulic Press 4");
+  expect(out.say).toBe("Hydraulic Press one four or Hydraulic Press four?");
+  expect(out.candidates).toEqual(["MCH-014", "MCH-004"]);
   expect(s.pending).toBeNull();
   expect(count(conn, "work_orders")).toBe(0);
 });
@@ -106,8 +106,11 @@ test("a lockout becomes an approval request", async () => {
   const out = await c.propose(s, "request_lockout", { machine: "press 14" });
   expect(out.status).toBe("readback");
   expect(out.tier).toBe("safety_critical");
+  expect(out.say).toContain("say the machine number");
   c.onPlaybackDone(s);
-  expect((await c.handleReply(s, "haan")).status).toBe("approval_requested");
+  expect((await c.handleReply(s, "haan")).status).toBe("unclear"); // "haan" alone is not enough for a lockout
+  expect(count(conn, "approvals")).toBe(0);
+  expect((await c.handleReply(s, "press fourteen")).status).toBe("approval_requested");
   expect(count(conn, "approvals")).toBe(1);
   expect(count(conn, "work_orders")).toBe(0);
 });

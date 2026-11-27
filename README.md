@@ -40,8 +40,9 @@ Never use real plant or patient data on a free-tier key.
 |------|------------|
 | `src/pipeline.ts` | the trust layer: propose, resolve, second listen, risk, read-back, confirm, execute |
 | `src/resolve.ts`, `normalize.ts`, `fuzz.ts` | match spoken names to real records (aliases, fuzzy, phonetic, Hindi number words) |
-| `src/secondListen.ts` | independent Gemini Flash listen on the saved clip (plus a mock for tests) |
-| `src/risk.ts`, `readback.ts`, `confirm.ts` | tier policy, read-back text and fingerprint, reply classifier |
+| `src/secondListen.ts` | independent Gemini Flash listen on the saved clip, answers limited to real IDs (plus a mock for tests) |
+| `src/vote.ts` | the slot vote: agree, unverified, split (ask which) or repeat, per machine, part and quantity |
+| `src/risk.ts`, `readback.ts`, `confirm.ts` | tier policy, read-back steps (digits spoken one by one), challenges, fingerprint, reply classifier |
 | `src/executor.ts`, `audit.ts`, `db.ts`, `seed.ts` | idempotent writes, audit trace, SQLite mock CMMS, synthetic plant data |
 | `src/liveBridge.ts` | Gemini Live session: tool declarations, VAD settings, audio in and out |
 | `src/server.ts`, `src/main.ts`, `client/index.html` | HTTP + WebSocket gateway, entry point, browser client with a live latency readout |
@@ -52,7 +53,9 @@ Never use real plant or patient data on a free-tier key.
 |------|-------|
 | Matching, risk, read-back, confirm binding, executor, audit, VAD, timing | built and tested |
 | Interruption invalidates a pending action; early "haan" ignored; data change forces re-read | built and tested |
-| Speculative second listen (parallel with Live) | built and tested with a mock; real cost and gain unmeasured |
+| Trust layer step 1: real IDs only, slot vote, digit-by-digit read-backs, one order line per step, active confirmation, order card | built and tested with mocks |
+| Speculative second listen (parallel with Live), on all speech since the last request | built and tested with a mock; real cost and gain unmeasured |
+| Third voter (Chirp 3), behind a switch | not started (trust layer step 2) |
 | Gemini second listen (`GeminiSecondListener`) | written, **not run** against the real API |
 | Live bridge (`src/liveBridge.ts`) | written from the SDK types and docs, tested against a fake session, **not run** against the real API |
 | Browser client | loads and shows server errors in a headless browser; **not run** with a real microphone |

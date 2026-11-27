@@ -9,18 +9,21 @@
  * Two implementations: GeminiSecondListener (real) and MockSecondListener (tests, benchmarks, offline work).
  */
 import { GoogleGenAI, Type } from "@google/genai";
-import type { Action } from "./actions.js";
 import type { Config } from "./config.js";
 import { now } from "./timing.js";
 
 export interface SecondListenResult {
-  machineId: string | null;
+  machineId: string | null; // null = did not hear a machine (an abstention, not a disagreement)
   parts: [string, number | null][];
   confidence: number | null;
   latencyMs: number;
   raw: string;
   error: string | null;
+  dropped?: string[]; // IDs the model returned that are not real records (should not happen with the enum)
 }
+
+/** The value the model gives when it cannot tell. Never a real record ID. */
+export const NONE = "none";
 
 export interface Hint {
   machineId?: string | null;
@@ -72,20 +75,6 @@ export function pcmToWav(pcm: Buffer, rate = 16000): Buffer {
   return Buffer.concat([h, pcm]);
 }
 
-/** true = agrees, false = disagrees, null = could not verify (error or timeout). */
-export function compare(action: Action, r: SecondListenResult | null): boolean | null {
-  if (r === null || r.error) return null;
-  if (action.machineId && r.machineId !== action.machineId) return false;
-  const want = new Map(action.parts.map((p) => [p.partId, p.qty]));
-  const got = new Map(r.parts);
-  if (want.size !== got.size || [...want.keys()].some((k) => !got.has(k))) return false;
-  for (const [pid, q] of want) {
-    const g = got.get(pid);
-    if (g !== null && g !== undefined && g !== q) return false;
-  }
-  return true;
-}
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Returns whatever `fn(hint)` says; by default it agrees with the first pass. `delayS` simulates model time. */
@@ -108,7 +97,7 @@ export class MockSecondListener implements SecondListener {
 
 const PROMPT = (machines: Options, parts: Options) => `You are checking a short audio clip from a plant technician speaking Hinglish, Hindi, Marathi or English.
 Decide which machine and which parts (with quantities) the technician is talking about.
-Choose ONLY from the candidate lists below. If you cannot tell, use null. Do not guess.
+Answer ONLY with IDs from the lists below. If you cannot tell, answer "${NONE}". Do not guess.
 
 MACHINES:
 ${machines.map(([i, n]) => `${i}: ${n}`).join("\n")}
@@ -116,22 +105,56 @@ ${machines.map(([i, n]) => `${i}: ${n}`).join("\n")}
 PARTS:
 ${parts.map(([i, n]) => `${i}: ${n}`).join("\n")}
 
-Return JSON: {"machine_id": string|null, "parts": [{"part_id": string, "quantity": integer|null}], "confidence": number between 0 and 1}`;
+Return JSON: {"machine_id": an ID or "${NONE}", "parts": [{"part_id": an ID or "${NONE}", "quantity": integer or null}], "confidence": number between 0 and 1}`;
 
-const SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    machine_id: { type: Type.STRING, nullable: true },
-    parts: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: { part_id: { type: Type.STRING, nullable: true }, quantity: { type: Type.INTEGER, nullable: true } },
+/**
+ * The response schema lists the real IDs as an enum, so the model cannot answer with a record that does not
+ * exist (technique #5 in the blueprint). "none" is the only other allowed value.
+ */
+export function responseSchema(machines: Options, parts: Options) {
+  return {
+    type: Type.OBJECT,
+    properties: {
+      machine_id: { type: Type.STRING, enum: [...machines.map(([i]) => i), NONE] },
+      parts: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            part_id: { type: Type.STRING, enum: [...parts.map(([i]) => i), NONE] },
+            quantity: { type: Type.INTEGER, nullable: true },
+          },
+          required: ["part_id"],
+        },
       },
+      confidence: { type: Type.NUMBER, nullable: true },
     },
-    confidence: { type: Type.NUMBER, nullable: true },
-  },
-};
+    required: ["machine_id", "parts"],
+  };
+}
+
+type RawAnswer = { machine_id?: string | null; parts?: { part_id?: string | null; quantity?: number | null }[]; confidence?: number | null };
+
+/** Keep only real IDs. Anything else (including "none") becomes an abstention, never a value. */
+export function parseAnswer(raw: string, machines: Options, parts: Options): Omit<SecondListenResult, "latencyMs" | "error"> {
+  const out = JSON.parse(raw) as RawAnswer;
+  const mOk = new Set(machines.map(([i]) => i));
+  const pOk = new Set(parts.map(([i]) => i));
+  const dropped: string[] = [];
+  const keep = (id: string | null | undefined, ok: Set<string>): string | null => {
+    if (!id || id === NONE) return null;
+    if (ok.has(id)) return id;
+    dropped.push(id);
+    return null;
+  };
+  const machineId = keep(out.machine_id, mOk);
+  const ps: [string, number | null][] = [];
+  for (const p of out.parts ?? []) {
+    const id = keep(p.part_id, pOk);
+    if (id) ps.push([id, typeof p.quantity === "number" ? p.quantity : null]);
+  }
+  return { machineId, parts: ps, confidence: out.confidence ?? null, raw, ...(dropped.length ? { dropped } : {}) };
+}
 
 export class GeminiSecondListener implements SecondListener {
   private client: GoogleGenAI;
@@ -151,7 +174,7 @@ export class GeminiSecondListener implements SecondListener {
           { text: PROMPT(machines, parts) },
         ],
       }];
-      const base = { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0 };
+      const base = { responseMimeType: "application/json", responseSchema: responseSchema(machines, parts), temperature: 0 };
       const budget = this.cfg.secondListenThinkingBudget;
       let resp;
       try {
@@ -165,15 +188,7 @@ export class GeminiSecondListener implements SecondListener {
         // some models reject a thinking budget: retry once with the model default
         resp = await this.client.models.generateContent({ model: this.cfg.secondListenModel, contents, config: base });
       }
-      const raw = resp.text ?? "";
-      const out = JSON.parse(raw) as { machine_id?: string | null; parts?: { part_id?: string | null; quantity?: number | null }[]; confidence?: number | null };
-      return result({
-        machineId: out.machine_id ?? null,
-        parts: (out.parts ?? []).filter((p) => p.part_id).map((p): [string, number | null] => [p.part_id as string, p.quantity ?? null]),
-        confidence: out.confidence ?? null,
-        latencyMs: now() - t,
-        raw,
-      });
+      return result({ ...parseAnswer(resp.text ?? "", machines, parts), latencyMs: now() - t });
     } catch (e) {
       // network, quota, parse: report, never throw into the audio path
       return result({ latencyMs: now() - t, error: errText(e) });

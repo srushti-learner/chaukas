@@ -27,8 +27,9 @@ Rules:
 1. For every request, call the matching tool. Pass the machine and part names EXACTLY as the worker said them. Never invent or guess IDs, and never fix a name yourself.
 2. You never confirm or perform an action yourself. After a tool returns, say its \`say\` text word for word and nothing else. If \`say\` is empty, stay silent.
 3. If the tool result has an \`instruction\`, follow it.
-4. When the worker answers a read-back (yes, no, or a correction), call user_reply with their words.
-5. Keep every spoken reply short.`;
+4. When the worker answers a read-back (yes, no, a number, a name, or a correction), call user_reply with their words.
+5. Say numbers exactly as the \`say\` text spells them, digit by digit.
+6. Keep every spoken reply short.`;
 
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required });
 const S = { type: "string" };
@@ -63,6 +64,9 @@ export interface Bridge {
 
 const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 const MAX_QUEUED_CHUNKS = 400; // audio that arrives before Live is connected; beyond this we drop, never build delay
+const BYTES_PER_MS = 32; // 16 kHz, 16-bit mono
+/** Tool results whose `say` is a read-back: its audio must finish playing before a confirm counts. */
+const READBACK_STATUSES = new Set(["readback", "readback_again"]);
 
 export class LiveBridge implements Bridge {
   live: LiveLike | null = null;
@@ -152,8 +156,13 @@ export class LiveBridge implements Bridge {
     this.session.lastAudioIn = t;
     const utt = this.vad.feed(chunk);
     if (utt) {
-      const task = this.chaukas.speculativeOk() ? this.chaukas.startSecondListen(utt) : null;
-      this.session.utterance = { pcm: utt, task };
+      // The clip is all speech since the last finished request, so a pause mid-sentence does not cut it.
+      const clip = this.session.addUtterance(utt, this.cfg.maxClipS);
+      // Speculate only on what can be a request: not while a read-back waits for its answer ("haan", a number),
+      // and not on a clip too short to hold one. Either way the second listen still runs at the tool call if needed.
+      if (this.chaukas.speculativeOk() && !this.session.pending && clip.pcm.length >= this.cfg.minSpeculativeMs * BYTES_PER_MS) {
+        clip.task = this.chaukas.startSecondListen(clip.pcm);
+      }
     }
     if (!this.live) {
       if (this.queued.length < MAX_QUEUED_CHUNKS) this.queued.push(chunk);
@@ -194,6 +203,7 @@ export class LiveBridge implements Bridge {
         this.chaukas.invalidate(this.session, "interrupted_during_readback");
         this.awaitingReadbackAudio = this.readbackAudioStarted = false;
         this.toClient("event", { type: "interrupted" });
+        this.sendCard();
       }
       if (sc.turnComplete) {
         this.userText = "";
@@ -211,6 +221,7 @@ export class LiveBridge implements Bridge {
         }
       }
       this.chaukas.invalidate(this.session, "tool_call_cancelled");
+      this.sendCard();
     }
     const vs = msg.voiceActivityDetectionSignal ?? msg.voiceActivity;
     if (vs) this.toClient("event", { type: "live_vad", raw: JSON.stringify(vs) }); // Day 1: does Live report speech start/end?
@@ -261,13 +272,19 @@ export class LiveBridge implements Bridge {
     if (signal.aborted || !this.live) return;
     const response: Record<string, unknown> = {};
     for (const k of ["status", "say", "instruction"]) if (k in out) response[k] = out[k];
-    if (out.status === "readback") {
+    if (READBACK_STATUSES.has(out.status)) {
       this.awaitingReadbackAudio = true;
       this.readbackAudioStarted = false;
     }
     this.tToolResponse = now();
     this.live.sendToolResponse({ functionResponses: [{ id, name, response }] });
     this.toClient("event", { type: "trace", call: name, status: out.status, say: out.say, trace: out.trace });
+    this.sendCard();
+  }
+
+  /** The order card follows the pending action: shown while it waits for a confirm, cleared when it ends. */
+  private sendCard(): void {
+    this.toClient("event", { type: "order", card: this.chaukas.card(this.session) });
   }
 
   // ------------------------------------------------------------------ from the browser

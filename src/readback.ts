@@ -28,20 +28,83 @@ export function fingerprint(action: Action, dataVersion: string): string {
 
 const capitalize = (w: string) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w);
 
-export function readbackText(action: Action, confirmWord = "haan"): string {
-  const ask = `${capitalize(confirmWord)}?`;
-  const parts = action.parts.map((p) => `${p.partLabel}, quantity ${p.qty}`).join("; ");
+const DIGIT_NAMES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+
+/**
+ * Numbers are read digit by digit, as pilots and controllers do: "Press 14" -> "Press one four". This removes the
+ * 14/40 and 15/50 confusion, the most common dangerous mishearing. The order card shows the digits on screen.
+ */
+export function spokenDigits(s: string): string {
+  return s.replace(/\d+/g, (m) => [...m].map((d) => DIGIT_NAMES[Number(d)]).join(" "));
+}
+
+const hasDigits = (s: string) => /\d/.test(s);
+
+/**
+ * Active confirmation: instead of "haan", the worker says back the item most likely to be misheard, and
+ * Chaukas checks it matches. `step` is the read-back step that asks for it.
+ */
+export interface Challenge {
+  kind: "machine" | "part" | "quantity";
+  expect: string; // record ID, or the quantity as digits
+  prompt: string; // "machine number", "machine name", "part number", "part name", "quantity"
+  step: number;
+}
+
+export function challengeFor(action: Action, maxQty: number): Challenge | null {
+  if (action.name !== "request_lockout") {
+    let big = -1;
+    action.parts.forEach((p, i) => {
+      if (p.qty > maxQty && (big < 0 || p.qty > action.parts[big].qty)) big = i;
+    });
+    if (big >= 0) return { kind: "quantity", expect: String(action.parts[big].qty), prompt: "quantity", step: big };
+  }
+  if (action.machineId) {
+    return { kind: "machine", expect: action.machineId, prompt: hasDigits(action.machineLabel) ? "machine number" : "machine name", step: 0 };
+  }
+  const p = action.parts[0];
+  if (p) return { kind: "part", expect: p.partId, prompt: hasDigits(p.partLabel) ? "part number" : "part name", step: 0 };
+  return null;
+}
+
+/** One read-back step: what is said, and whether it ends with a challenge instead of "haan?". */
+export interface Step {
+  text: string;
+  challenge: Challenge | null;
+}
+
+const partLine = (p: Action["parts"][number]) => `${spokenDigits(p.partLabel)}, quantity ${spokenDigits(String(p.qty))}`;
+
+/**
+ * The read-back, one order line per step: step 0 is the machine, the problem and the first part; every further
+ * part line is its own step. Short read-backs are listened to; long ones are where people stop listening.
+ */
+export function readbackSteps(action: Action, opts: { confirmWord?: string; challenge?: Challenge | null } = {}): Step[] {
+  const confirmWord = opts.confirmWord ?? "haan";
+  const ch = opts.challenge ?? null;
+  const m = spokenDigits(action.machineLabel);
+  const lines: string[] = [];
   if (action.name === "report_breakdown") {
-    let s = `${action.machineLabel}, ${action.issue.trim()}.`;
-    if (parts) s += ` ${parts}.`;
-    return `${s} ${ask}`;
+    let s = `${m}, ${action.issue.trim()}.`;
+    if (action.parts[0]) s += ` ${partLine(action.parts[0])}.`;
+    lines.push(s);
+    for (const p of action.parts.slice(1)) lines.push(`Also ${partLine(p)}.`);
+  } else if (action.name === "request_part") {
+    const where = action.machineId ? `, for ${m}` : "";
+    action.parts.forEach((p, i) => lines.push(i === 0 ? `${partLine(p)}${where}.` : `Also ${partLine(p)}.`));
+  } else if (action.name === "request_lockout") {
+    lines.push(`Lockout request for ${m}. It goes to the engineer for approval.`);
+  } else {
+    lines.push(`${action.name} ${m} ${action.parts.map(partLine).join("; ")}.`.replaceAll("  ", " "));
   }
-  if (action.name === "request_part") {
-    const where = action.machineId ? `, for ${action.machineLabel}` : "";
-    return `${parts}${where}. ${ask}`;
-  }
-  if (action.name === "request_lockout") {
-    return `Lockout request for ${action.machineLabel}. It goes to the engineer for approval. ${ask}`;
-  }
-  return `${action.name} ${action.machineLabel} ${parts}. ${ask}`.replaceAll("  ", " ");
+  return lines.map((text, i) => {
+    const challenge = ch && ch.step === i ? ch : null;
+    const ask = challenge ? `To confirm, say the ${challenge.prompt}.` : `${capitalize(confirmWord)}?`;
+    return { text: `${text} ${ask}`, challenge };
+  });
+}
+
+/** The first read-back step with a plain "haan?" (kept for callers that need one line). */
+export function readbackText(action: Action, confirmWord = "haan"): string {
+  return readbackSteps(action, { confirmWord })[0].text;
 }

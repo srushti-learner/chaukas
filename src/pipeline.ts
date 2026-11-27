@@ -17,11 +17,13 @@ import type { Config } from "./config.js";
 import { classifyReply } from "./confirm.js";
 import { type Db, dataVersion } from "./db.js";
 import { Executor } from "./executor.js";
-import { fingerprint, readbackText, sha256Hex } from "./readback.js";
+import { normalize, numbers } from "./normalize.js";
+import { type Challenge, type Step, challengeFor, fingerprint, readbackSteps, sha256Hex, spokenDigits } from "./readback.js";
 import { type AliasIndex, type Kind, type Resolution, top } from "./resolve.js";
 import { Tier, tierFor } from "./risk.js";
-import { type Hint, type ListenTask, type SecondListenResult, type SecondListener, compare, track } from "./secondListen.js";
+import { type Hint, type ListenTask, type SecondListenResult, type SecondListener, track } from "./secondListen.js";
 import { LatencyStats, TurnTrace } from "./timing.js";
+import { type Decision, type SlotOutcome, vote } from "./vote.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
@@ -33,10 +35,14 @@ export class Cancelled extends Error {
   }
 }
 
-/** The most recent finished utterance and (optionally) the second listen already running on it. */
+/**
+ * The audio the second listen will hear: every utterance since the last finished request, joined. A pause
+ * mid-sentence splits one request into two utterances on the gateway, so the second listen must hear both.
+ */
 export interface Clip {
   pcm: Buffer;
   task: ListenTask | null;
+  lastSeq?: number; // the newest utterance inside this clip
 }
 
 export interface Pending {
@@ -44,8 +50,13 @@ export interface Pending {
   fingerprint: string;
   tier: Tier;
   turnId: string;
-  readback: string;
+  readback: string; // the text of the current step
+  steps: Step[];
+  step: number;
+  check: Decision; // what the vote said: agree, or unverified
 }
+
+const BYTES_PER_MS = 32; // 16 kHz, 16-bit mono
 
 export class Session {
   id = newId();
@@ -56,10 +67,50 @@ export class Session {
   unknownStreak = 0;
   utterance: Clip | null = null;
   lastAudioIn = 0;
+  private utterances: { seq: number; pcm: Buffer }[] = [];
+  private seq = 0;
 
   constructor(init: Partial<Pick<Session, "user" | "utterance">> = {}) {
     Object.assign(this, init);
   }
+
+  /** A finished utterance from the gateway. Returns the clip of all speech since the last finished request. */
+  addUtterance(pcm: Buffer, maxClipS = 15): Clip {
+    this.utterances.push({ seq: ++this.seq, pcm });
+    let total = this.utterances.reduce((n, u) => n + u.pcm.length, 0);
+    while (total > maxClipS * 1000 * BYTES_PER_MS && this.utterances.length > 1) total -= this.utterances.shift()!.pcm.length;
+    return this.rebuild();
+  }
+
+  /** A request finished with this clip: its speech must not leak into the next request's second listen. */
+  consumeSpeech(clip: Clip | null): void {
+    if (!clip) return;
+    if (clip.lastSeq === undefined) { // a clip set directly (tests): just drop it
+      if (this.utterance === clip) this.utterance = null;
+      return;
+    }
+    const before = this.utterances.length;
+    this.utterances = this.utterances.filter((u) => u.seq > clip.lastSeq!);
+    if (this.utterance === clip || this.utterances.length !== before) {
+      if (this.utterances.length) this.rebuild();
+      else this.utterance = null;
+    }
+  }
+
+  private rebuild(): Clip {
+    this.utterance = { pcm: Buffer.concat(this.utterances.map((u) => u.pcm)), task: null, lastSeq: this.seq };
+    return this.utterance;
+  }
+}
+
+export interface OrderCard {
+  title: string;
+  tier: Tier;
+  step: number;
+  steps: number;
+  lines: { label: string; value: string; step: number }[];
+  confirm: string;
+  check: Decision;
 }
 
 export interface Out {
@@ -69,6 +120,14 @@ export interface Out {
 }
 
 const say = (status: string, text: string, extra: Record<string, unknown> = {}): Out => ({ status, say: text, ...extra });
+
+/** Sent to Live with a read-back that ends in a challenge, so a spoken number is taken as the answer. */
+export const CHALLENGE_INSTRUCTION = "The worker will answer by saying a number or a name. Call user_reply with their exact words. "
+  + "Do not treat it as a new request.";
+
+const TITLES: Record<string, string> = {
+  report_breakdown: "Breakdown report", request_part: "Part request", request_lockout: "Lockout request",
+};
 
 type Args = Record<string, unknown>;
 const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
@@ -236,12 +295,16 @@ export class Chaukas {
   // ------------------------------------------------------------------ propose
   async propose(session: Session, name: string, args: Args | null, trace?: TurnTrace, signal?: AbortSignal): Promise<Out> {
     const tr = trace ?? new TurnTrace(newId(), name);
+    const clip = session.utterance; // the speech this request was made of
     let out: Out;
     try {
       out = await this.proposeInner(session, name, args ?? {}, tr, signal);
     } finally {
       this.stats.recordTrace(tr);
     }
+    // Finished (not cancelled): this speech belongs to this request. A cancelled call keeps it, because Live will
+    // call again for the same, longer turn.
+    session.consumeSpeech(clip);
     out.trace = tr.summary();
     return out;
   }
@@ -286,40 +349,65 @@ export class Chaukas {
     }
 
     // ---- second listen (usually already running, started when the utterance ended)
-    let verdict = "skipped";
+    let state = "disabled";
     let second: SecondListenResult | null = null;
     if (this.cfg.secondListenEnabled && this.sl) {
       const hint: Hint = { machineId: action.machineId, parts: action.parts.map((p): [string, number] => [p.partId, p.qty]) };
-      const [res, state] = await trace.stageAsync("second_listen_wait", () => this.secondListenResult(session, a, hint, trace, signal));
-      second = res;
-      if (state === "ok" || state === "error") {
-        const agree = compare(action, second);
-        verdict = agree === true ? "agrees" : agree === false ? "disagrees" : "unverified";
-      } else {
-        verdict = ({ timeout: "timeout", no_audio: "no_audio", disabled: "skipped" } as Record<string, string>)[state] ?? state;
-      }
-      if (verdict === "disagrees") {
-        this.audit.log(trace.turnId, "second_listen_disagrees", { first: canonical(action), second });
-        const opts = action.machineId ? [action.machineLabel] : [];
-        if (second?.machineId && second.machineId !== action.machineId) opts.push(this.index.label("machine", second.machineId));
-        if (opts.length >= 2) return say("clarify", opts.join(" or ") + "?", { reason: "second_listen_disagrees" });
-        return say("clarify", "I am not sure I heard that right. Please say it again.", { reason: "second_listen_disagrees" });
-      }
+      [second, state] = await trace.stageAsync("second_listen_wait", () => this.secondListenResult(session, a, hint, trace, signal));
     }
     if (signal?.aborted) throw new Cancelled();
 
-    // ---- risk tier is already known; build the read-back from the structured action
-    const [fp, text] = trace.stage("readback_build", () =>
-      [fingerprint(action, dataVersion(this.conn)), readbackText(action, this.cfg.confirmWord)] as const);
-    session.pending = { action, fingerprint: fp, tier, turnId: trace.turnId, readback: text }; // set last, synchronously
+    // ---- the slot vote: Live is the first voter; every other hearing votes per slot (machine, part, quantity)
+    const v = trace.stage("vote", () => vote(action, [state === "ok" ? second : null]));
+    const verdict = state !== "ok" && state !== "error"
+      ? (({ timeout: "timeout", no_audio: "no_audio", disabled: "skipped" } as Record<string, string>)[state] ?? state)
+      : v.decision === "agree" ? "agrees" : v.decision === "unverified" ? "unverified" : "disagrees";
+    if (v.decision === "split" || v.decision === "repeat") {
+      this.audit.log(trace.turnId, "vote_" + v.decision, { first: canonical(action), second, slot: v.deciding });
+      const q = v.decision === "split" && v.deciding ? this.splitQuestion(action, v.deciding) : null;
+      if (q) return say("clarify", q.text, { reason: "vote_split", slot: v.deciding!.slot, candidates: q.ids, second_listen: verdict });
+      return say("clarify", "I am not sure I heard that right. Please say it again.", { reason: "vote_" + v.decision, second_listen: verdict });
+    }
+
+    // ---- how strong the worker's confirm must be: a missing second opinion makes the human check stronger
+    const unverified = v.decision !== "agree";
+    const active = tier === Tier.CRITICAL || (unverified && this.cfg.activeConfirmWhenUnverified);
+    const challenge = active ? challengeFor(action, this.cfg.maxVoiceQty) : null;
+
+    // ---- build the read-back from the structured action, one order line per step
+    const [fp, steps] = trace.stage("readback_build", () =>
+      [fingerprint(action, dataVersion(this.conn)), readbackSteps(action, { confirmWord: this.cfg.confirmWord, challenge })] as const);
+    const text = steps[0].text;
+    const check: Decision = unverified ? "unverified" : "agree";
+    session.pending = { action, fingerprint: fp, tier, turnId: trace.turnId, readback: text, steps, step: 0, check }; // set last, synchronously
     session.readbackPlayed = false;
     session.unclearCount = 0;
     trace.stage("audit", () => this.audit.log(trace.turnId, "readback", {
-      action: canonical(action), tier, second_listen: verdict, fingerprint: fp, text, user: session.user,
-      second_listen_raw: second ? second.raw : null,
+      action: canonical(action), tier, second_listen: verdict, vote: v.decision, challenge, steps: steps.length,
+      fingerprint: fp, text, user: session.user, second_listen_raw: second ? second.raw : null,
     }));
     trace.mark("readback_ready");
-    return say("readback", text, { tier, second_listen: verdict });
+    return say("readback", text, {
+      tier, second_listen: verdict, vote: v.decision, steps: steps.length,
+      ...(steps[0].challenge ? { instruction: CHALLENGE_INSTRUCTION } : {}),
+    });
+  }
+
+  /** "Hydraulic Press one four or Hydraulic Press four?" for a 1-to-1 split on one slot. */
+  private splitQuestion(action: Action, s: SlotOutcome): { text: string; ids: string[] } | null {
+    const [a, b] = s.options;
+    if (!a || !b) return null;
+    if (s.slot === "machine") {
+      return { text: `${spokenDigits(this.index.label("machine", a))} or ${spokenDigits(this.index.label("machine", b))}?`, ids: [a, b] };
+    }
+    if (s.slot.startsWith("part:")) {
+      return { text: `${spokenDigits(this.index.label("part", a))} or ${spokenDigits(this.index.label("part", b))}?`, ids: [a, b] };
+    }
+    if (s.slot.startsWith("qty:")) {
+      const line = action.parts[Number(s.slot.slice(4))];
+      return { text: `${spokenDigits(line.partLabel)}: quantity ${spokenDigits(a)} or ${spokenDigits(b)}?`, ids: [a, b] };
+    }
+    return null;
   }
 
   private answerRead(action: Action): string {
@@ -340,8 +428,12 @@ export class Chaukas {
   // ------------------------------------------------------------------ worker's reply to the read-back
   async handleReply(session: Session, text: string): Promise<Out> {
     const trace = new TurnTrace(newId(), "user_reply");
+    const clip = session.utterance;
     try {
-      return this.handleReplyInner(session, text, trace);
+      const out = this.handleReplyInner(session, text, trace);
+      // A correction's words are the next request: keep that speech for the proposal Live is about to make.
+      if (out.status !== "correction") session.consumeSpeech(clip);
+      return out;
     } finally {
       this.stats.recordTrace(trace);
     }
@@ -351,19 +443,35 @@ export class Chaukas {
     const p = session.pending;
     if (!p) return say("nothing_pending", "");
     const kind = classifyReply(text);
-    this.audit.log(p.turnId, "reply", { text, class: kind, readback_played: session.readbackPlayed });
+    const step = p.steps[p.step];
+    const ch = step.challenge;
+    const answer = ch ? this.checkChallenge(ch, text) : null;
+    this.audit.log(p.turnId, "reply", { text, class: kind, challenge: answer, step: p.step, readback_played: session.readbackPlayed });
 
-    if (kind === "confirm") {
+    // With a challenge, the worker's words must match the expected number or name; "haan" alone is not enough.
+    const confirmed = ch ? answer === "match" : kind === "confirm";
+    if (confirmed) {
       if (!session.readbackPlayed) {
-        // an early or filler "haan" does not count: the full read-back must finish playing first
+        // an early or filler answer does not count: the full read-back must finish playing first
         return say("ignored_early", "");
       }
       const current = fingerprint(p.action, dataVersion(this.conn));
       if (current !== p.fingerprint) {
         p.fingerprint = current;
+        p.step = 0;
+        p.readback = p.steps[0].text;
         session.readbackPlayed = false;
         this.audit.log(p.turnId, "data_changed_reread", {});
-        return say("readback_again", "Details changed. " + p.readback);
+        return say("readback_again", "Details changed. " + p.readback, p.steps[0].challenge ? { instruction: CHALLENGE_INSTRUCTION } : {});
+      }
+      if (p.step < p.steps.length - 1) { // next order line: it needs its own full read-back and confirm
+        p.step += 1;
+        p.readback = p.steps[p.step].text;
+        session.readbackPlayed = false;
+        session.unclearCount = 0;
+        this.audit.log(p.turnId, "step_confirmed", { step: p.step - 1 });
+        return say("readback", p.readback, { step: p.step, steps: p.steps.length,
+          ...(p.steps[p.step].challenge ? { instruction: CHALLENGE_INSTRUCTION } : {}) });
       }
       const idem = sha256Hex(`${session.id}:${p.fingerprint}`).slice(0, 20);
       const out = trace.stage("execute", () => this.executor.execute(p.action, { idemKey: idem, user: session.user, tier: p.tier }));
@@ -372,12 +480,13 @@ export class Chaukas {
       return say(out.kind === "approval" ? "approval_requested" : "executed", out.say, { result: out });
     }
 
-    if (kind === "reject") {
+    if (kind === "reject" && answer !== "mismatch") {
       this.dropPending(session, "rejected", p.turnId);
       return say("cancelled", "Okay, cancelled.");
     }
 
-    if (kind === "correct") {
+    // A different number than the one read back, or new details: it is a correction, never a confirm.
+    if (answer === "mismatch" || kind === "correct") {
       this.dropPending(session, "corrected", p.turnId);
       return say("correction", "", {
         instruction: "The worker corrected the details. Call the proposal tool again using the corrected details they "
@@ -390,7 +499,45 @@ export class Chaukas {
       this.dropPending(session, "unclear_limit", p.turnId);
       return say("cancelled", "I did not understand, so I cancelled it. Tell me again when ready.");
     }
+    if (ch) return say("unclear", `Please say the ${ch.prompt} to confirm, or no to cancel.`, { instruction: CHALLENGE_INSTRUCTION });
     return say("unclear", `Please say ${this.cfg.confirmWord} to confirm, or no to cancel.`);
+  }
+
+  /**
+   * Does the worker's answer match the challenge? Numbers are compared as digits ("one four", "fourteen",
+   * "chaudah" and "14" are all 14); a name without digits is matched through the resolver.
+   */
+  checkChallenge(ch: Challenge, text: string): "match" | "mismatch" | "none" {
+    const said = numbers(normalize(text ?? "")).split(",").filter(Boolean);
+    if (ch.kind === "quantity") {
+      if (!said.length) return "none";
+      return said.includes(ch.expect) ? "match" : "mismatch";
+    }
+    const kind: Kind = ch.kind;
+    const want = numbers(normalize(this.index.label(kind, ch.expect))).split(",").filter(Boolean);
+    if (want.length) {
+      if (!said.length) return "none";
+      return want.every((d) => said.includes(d)) ? "match" : "mismatch";
+    }
+    const r = this.index.resolve(kind, text ?? "");
+    if (r.status !== "resolved") return "none";
+    return top(r)!.id === ch.expect ? "match" : "mismatch";
+  }
+
+  /** What the browser shows while the read-back plays: the order in large text, the current line marked. */
+  card(session: Session): OrderCard | null {
+    const p = session.pending;
+    if (!p) return null;
+    const a = p.action;
+    const lines: OrderCard["lines"] = [];
+    if (a.machineId) lines.push({ label: "Machine", value: a.machineLabel, step: 0 });
+    if (a.issue) lines.push({ label: "Problem", value: a.issue, step: 0 });
+    a.parts.forEach((x, i) => lines.push({ label: "Part", value: `${x.partLabel} × ${x.qty}`, step: i }));
+    const ch = p.steps[p.step].challenge;
+    return {
+      title: TITLES[a.name] ?? a.name, tier: p.tier, step: p.step, steps: p.steps.length, lines,
+      confirm: ch ? `Say the ${ch.prompt} to confirm` : `Say "${this.cfg.confirmWord}" to confirm`, check: p.check,
+    };
   }
 
   // ------------------------------------------------------------------ events from the audio path
