@@ -92,16 +92,16 @@ each day.
 
 - [x] **Trust layer step 1.** Real IDs only, slot vote, digit-by-digit read-backs,
       active confirmation, order card. *Done 27 Nov, 88 tests passing.*
-- [ ] **`docs/PROTOCOL.md` and the fake worker.** Write down the `/ws` message
+- [x] **`docs/PROTOCOL.md` and the fake worker.** Write down the `/ws` message
       shapes, the tool-result statuses, the Admin API endpoints, and the database
       tables B2 will read. Add `scripts/fakeWorker.ts`, which replays a recorded
       session through the pipeline with mock listeners.
       *Done when:* the partner can run one command and watch a full session
       complete without a Gemini key.
-- [ ] **Mount `/api/v1`.** One line in `src/server.ts` pointing at
+- [x] **Mount `/api/v1`.** One line in `src/server.ts` pointing at
       `src/admin/routes.ts`, plus an empty `src/admin/routes.ts` that returns 200 on
       a health path. *Done when:* `GET /api/v1/health` answers.
-- [ ] **Alias index reload.** `AliasIndex` re-reads from the database when
+- [x] **Alias index reload.** `AliasIndex` re-reads from the database when
       `data_version` changes, so an approved alias goes live without a restart.
       *Done when:* a test adds an alias, bumps the version, and the resolver matches
       it on the next request.
@@ -109,7 +109,7 @@ each day.
       to end against the real Live API.
       *Done when:* speak, hear the read-back, say the machine number, a work order
       exists in the database.
-- [ ] **Vertex AI switch.** Sign-in instead of a key, with project and region
+- [x] **Vertex AI switch.** Sign-in instead of a key, with project and region
       settings, so one Google Cloud project and its credit cover Gemini, Chirp 3 and
       Cloud Run. *Done when:* the same session works with no key in `secrets.env`.
 
@@ -321,7 +321,11 @@ WebSocket client.
 
 # Right now
 
-- **A:** Gemini key into `secrets.env`, first real run. Then `docs/PROTOCOL.md`,
-  the `/api/v1` mount, and the alias reload, so B is never blocked.
-- **B:** write the script of 100 requests and start recording. It needs no code, no
-  key, and no decisions from anyone else, and everything else is scored against it.
+- **A:** the Gemini key into `secrets.env`, then the first real run. Everything else
+  on A's 28 Nov list is done and pushed, so this is the only thing left before the
+  third voter. Either route works: an AI Studio key, or `USE_VERTEX=true` with a
+  Google Cloud project.
+- **B:** nothing is blocking you. Run `npm run fake-worker` to see every message
+  shape, read `docs/PROTOCOL.md`, then write the script of 100 requests and start
+  recording. The recordings need no code, no key, and no decisions from anyone
+  else, and everything else is scored against them.
