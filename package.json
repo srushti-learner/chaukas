@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning --import tsx src/main.ts",
+    "check": "node --disable-warning=ExperimentalWarning --disable-warning=MetadataLookupWarning --import tsx scripts/preflight.ts",
     "dev": "node --disable-warning=ExperimentalWarning --watch --import tsx src/main.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

@@ -32,6 +32,7 @@ app.server.listen(port, host, () => {
   console.log(`\nChaukas is running at http://localhost:${port}  (Ctrl+C to stop)`);
   if (hasCredentials(cfg)) console.log(`Using ${describeRoute(cfg)}`);
   else console.log(`\nNote: ${NO_CREDENTIALS_MESSAGE}\nThe page works; pressing Start shows this message.`);
+  console.log("Trouble reaching Gemini? Run `npm run check` for a one-screen diagnosis.");
   console.log("");
 });
 
