@@ -234,7 +234,7 @@ to the right answer. It never reaches inside `src/`.
       back. *Done when:* the table exists with real numbers and C minus A is the
       honest cost of verification.
 
-## 2 to 4 Dec: cost and the report
+## 2 to 3 Dec: cost and the report
 
 - [ ] **Cost meter.** Read actual token counts from the API responses and compute
       cost per verified write and per read, replacing the blueprint's estimates.
@@ -255,7 +255,12 @@ The database already has what this needs: `approvals` with a `status` column
 defaulting to `pending`, `aliases` with `approved | pending` and a `source` of
 `seed | drafted | learned`, and `audit` written on every turn.
 
-## 29 to 30 Nov: approvals (independent, after handoff 2)
+**B1 comes first.** One person cannot run both streams before 6 Dec, and the
+evidence is what the submission is judged on. B2 takes the three days after the
+measurements are in, and the parts that are polish rather than proof wait until
+after the prototype.
+
+## 3 to 5 Dec: approvals and closing the loop (needs handoffs 2 and 7)
 
 - [ ] **List pending approvals.** `GET /api/v1/approvals?status=pending`, showing
       kind, payload, who asked, when.
@@ -264,29 +269,21 @@ defaulting to `pending`, `aliases` with `approved | pending` and a `source` of
       and can be decided.
 - [ ] **The engineer page.** A plain page in `admin-web/` listing pending items with
       two buttons. Plain HTML is fine; the demo is about the loop, not the styling.
-
-## 30 Nov to 1 Dec: the audit view (independent)
-
-- [ ] **`GET /api/v1/audit`** with filters by turn, user and date.
-- [ ] **A page showing one turn end to end:** what the worker said, what each
-      listener heard, what the vote decided, what was read back, what was written.
-      *Done when:* you can take any work order and show how it was created.
-      This is the screen that makes the demo convincing.
-
-## 2 to 3 Dec: dialect memory (needs handoffs 3 and 6)
-
-- [ ] **`GET /api/v1/aliases?status=pending`** and an approve/reject endpoint.
-- [ ] **The approval screen:** the candidate alias, which record it would point at,
-      and how many times it has been heard.
-- [ ] *Done when:* a worker corrects Chaukas, the engineer approves the alias, and
-      the next session understands the new phrasing **without a restart.** That last
-      part is handoff 3.
-
-## 3 to 4 Dec: close the loop (needs handoff 7)
-
 - [ ] **The worker hears the outcome.** Approve a lockout on the screen, start a
       voice session, and Chaukas says it was approved.
       *Done when:* the full round trip works end to end. This is the demo.
+
+## After the prototype, 7 to 13 Dec: polish for demo day
+
+- [ ] **The audit view.** `GET /api/v1/audit` with filters, plus a page showing one
+      turn end to end: what the worker said, what each listener heard, what the vote
+      decided, what was read back, what was written.
+      *Done when:* you can take any work order and show how it was created.
+- [ ] **Dialect memory.** `GET /api/v1/aliases?status=pending`, an approve and
+      reject endpoint, and a screen showing the candidate alias and which record it
+      would point at. Needs handoffs 3 and 6.
+      *Done when:* a worker corrects Chaukas, the engineer approves the alias, and
+      the next session understands the new phrasing **without a restart.**
 
 **Note on the blueprint.** It describes the approvals agent as a Python ADK agent on
 Agent Engine, registered with Gemini Enterprise. Whether hackathon teams can use
