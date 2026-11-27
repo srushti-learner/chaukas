@@ -89,6 +89,17 @@ SECOND_LISTEN_MODEL=<a flash name from step 2>
 
 Run `npm run check` again. Nothing else in the code needs changing.
 
+**Known to work on Vertex AI, checked 27 Nov 2026** (region `global`):
+
+```
+LIVE_MODEL=gemini-live-2.5-flash-native-audio
+SECOND_LISTEN_MODEL=gemini-3.6-flash
+```
+
+The other live-capable names a project usually sees are `gemini-3.5-transcribe-live` and
+`gemini-3.5-live-translate-preview`. Neither is right here: they transcribe or translate and do not call
+tools, and Chaukas needs tool calling. `gemini-live-2.5-flash-native-audio` is the general-purpose one.
+
 ---
 
 ## Region

@@ -8,7 +8,8 @@
  *   1. Which route, and are the credentials where they should be
  *   2. Which models this project can actually see (names differ between AI Studio and Vertex AI)
  *   3. One text call, with the second-listen model
- *   4. One Live session, opened and closed, with the live model
+ *   4. One audio call with the same model, which is what the second listen actually does
+ *   5. One Live session, opened and closed, with the live model
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -16,6 +17,7 @@ import path from "node:path";
 import { Modality } from "@google/genai";
 import { configFromEnv } from "../src/config.js";
 import { NO_CREDENTIALS_MESSAGE, describeRoute, makeClient, route } from "../src/genai.js";
+import { pcmToWav } from "../src/secondListen.js";
 
 for (const file of ["secrets.env", ".env"]) if (existsSync(file)) process.loadEnvFile(file);
 
@@ -117,8 +119,32 @@ try {
   if (listed.length) note(`Then set SECOND_LISTEN_MODEL=<name> in secrets.env.`);
 }
 
-// ---------------------------------------------------------------- 4. a Live session
-console.log(`\n4. One Live session with "${cfg.liveModel}" (the voice model)`);
+// ---------------------------------------------------------------- 4. an audio call
+console.log(`\n4. One audio call with "${cfg.secondListenModel}" (what the second listen really does)`);
+try {
+  const pcm = Buffer.alloc(16000 * 2 * 0.4 * 2); // 0.4 s of 16 kHz PCM16; content does not matter here
+  for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.trunc(3000 * Math.sin((2 * Math.PI * 220 * i) / 16000)), i * 2);
+  const res = await client.models.generateContent({
+    model: cfg.secondListenModel,
+    contents: [{
+      role: "user",
+      parts: [
+        { inlineData: { data: pcmToWav(pcm).toString("base64"), mimeType: "audio/wav" } },
+        { text: "Reply with the single word: ready" },
+      ],
+    }],
+    config: { temperature: 0, maxOutputTokens: 8 },
+  });
+  pass(`audio accepted, answered: ${JSON.stringify((res.text ?? "").trim().slice(0, 40))}`);
+} catch (e) {
+  fail(text(e).split("\n")[0].slice(0, 300));
+  const h = hint(e);
+  if (h) note(h);
+  note("The second listen needs a model that accepts audio. Try another flash name from step 2.");
+}
+
+// ---------------------------------------------------------------- 5. a Live session
+console.log(`\n5. One Live session with "${cfg.liveModel}" (the voice model)`);
 const liveResult = await new Promise<string>((resolve) => {
   const timer = setTimeout(() => resolve("TIMEOUT: no answer in 25 seconds"), 25_000);
   const done = (s: string) => {
