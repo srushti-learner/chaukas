@@ -7,3 +7,4 @@ secrets.env
 *.db-wal
 *.db-shm
 .DS_Store
+secrets.env*
