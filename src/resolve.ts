@@ -8,7 +8,7 @@
  * A confident wrong match is still possible (noise can turn "press 4" into a clean "press 14"); the second
  * listen and the read-back exist for exactly that case.
  */
-import type { DatabaseSync } from "node:sqlite";
+import { type Db, dataVersion } from "./db.js";
 import { extract } from "./fuzz.js";
 import { normalize, numbers, phoneticKey } from "./normalize.js";
 
@@ -46,6 +46,8 @@ class Bucket {
 
 export class AliasIndex {
   private b: Record<Kind, Bucket> = { machine: new Bucket(), part: new Bucket() };
+  /** The master-data version this index was built from. "" when it was built by hand (tests). */
+  version = "";
 
   // ---- building
   setLabel(kind: Kind, id: string, label: string): void {
@@ -65,19 +67,39 @@ export class AliasIndex {
     b.ids.push(id);
   }
 
-  static fromDb(conn: DatabaseSync): AliasIndex {
-    const idx = new AliasIndex();
+  /**
+   * Load every record and approved alias from the database, replacing whatever is held now.
+   *
+   * Called at startup and again whenever the master data changes, so an alias an engineer has just approved
+   * is live for every worker WITHOUT a server restart. Before this existed the index was read once at start,
+   * and an approved alias updated the database, reported success, and was then ignored by the running server.
+   */
+  load(conn: Db): void {
+    this.b = { machine: new Bucket(), part: new Bucket() };
     for (const r of conn.prepare("SELECT id,name FROM machines").all() as { id: string; name: string }[]) {
-      idx.setLabel("machine", r.id, r.name);
+      this.setLabel("machine", r.id, r.name);
     }
     for (const r of conn.prepare("SELECT id,name FROM parts").all() as { id: string; name: string }[]) {
-      idx.setLabel("part", r.id, r.name);
+      this.setLabel("part", r.id, r.name);
     }
     const rows = conn.prepare("SELECT kind,record_id,alias FROM aliases WHERE status='approved'").all() as {
       kind: Kind; record_id: string; alias: string;
     }[];
-    for (const r of rows) idx.addAlias(r.kind, r.record_id, r.alias);
+    for (const r of rows) this.addAlias(r.kind, r.record_id, r.alias);
+    this.version = dataVersion(conn);
+  }
+
+  static fromDb(conn: Db): AliasIndex {
+    const idx = new AliasIndex();
+    idx.load(conn);
     return idx;
+  }
+
+  /** Reload if the master data changed since this index was built. Returns true if it reloaded. */
+  refreshIfStale(conn: Db): boolean {
+    if (this.version !== "" && dataVersion(conn) === this.version) return false;
+    this.load(conn);
+    return true;
   }
 
   // ---- lookup helpers

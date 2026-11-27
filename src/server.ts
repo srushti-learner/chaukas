@@ -8,12 +8,14 @@
  *   server -> browser: binary = PCM16 mono 24 kHz audio; text JSON events (trace, interrupted, turn_complete, ...)
  * GET /stats             rolling p50 / p95 / p99 per stage
  * GET /audit/:turnId     the audit trace of one turn
+ * /api/v1/*              the Admin API, owned by src/admin/routes.ts (see PLAN.md and docs/PROTOCOL.md)
  */
 import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
+import { handleAdmin } from "./admin/routes.js";
 import { type Config, configFromEnv } from "./config.js";
 import * as dbm from "./db.js";
 import { type Bridge, LiveBridge, type ToClient } from "./liveBridge.js";
@@ -79,6 +81,8 @@ export function createApp(opts: AppOptions = {}): App {
   };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
+    // The Admin API owns everything under /api/v1, including its own HTTP methods (it needs POST).
+    if (handleAdmin(req, res, url, { conn })) return;
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405, { allow: "GET" }).end();
       return;

@@ -312,6 +312,11 @@ export class Chaukas {
   private async proposeInner(session: Session, name: string, a: Args, trace: TurnTrace, signal?: AbortSignal): Promise<Out> {
     if (session.pending) this.dropPending(session, "superseded", trace.turnId); // a new request replaces the pending one
 
+    // An engineer may have approved a new alias since the last request: pick it up without a restart.
+    if (this.index.refreshIfStale(this.conn)) {
+      this.audit.log(trace.turnId, "alias_index_reloaded", { version: this.index.version });
+    }
+
     const [action, problem] = trace.stage("resolve", () => this.resolveAction(name, a));
     if (problem || !action) {
       this.audit.log(trace.turnId, "problem", { name, args: a, problem });

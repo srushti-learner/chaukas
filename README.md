@@ -48,6 +48,8 @@ Never use real plant or patient data on a free-tier key.
 | `src/executor.ts`, `audit.ts`, `db.ts`, `seed.ts` | idempotent writes, audit trace, SQLite mock CMMS, synthetic plant data |
 | `src/liveBridge.ts` | Gemini Live session: tool declarations, VAD settings, audio in and out |
 | `src/server.ts`, `src/main.ts`, `client/index.html` | HTTP + WebSocket gateway, entry point, browser client with a live latency readout |
+| `src/admin/routes.ts` | the Admin API under `/api/v1` (the engineer's side; owned by the second stream) |
+| `docs/PROTOCOL.md` | the contract every client builds against; `npm run fake-worker` replays it live |
 | `test/`, `scripts/bench.ts` | tests (vitest) and the local benchmark |
 
 ## Status
@@ -58,6 +60,7 @@ Never use real plant or patient data on a free-tier key.
 | Trust layer step 1: real IDs only, slot vote, digit-by-digit read-backs, one order line per step, active confirmation, order card | built and tested with mocks |
 | Speculative second listen (parallel with Live), on all speech since the last request | built and tested with a mock; real cost and gain unmeasured |
 | Third voter (Chirp 3), behind a switch | not started (trust layer step 2) |
+| Contract for other streams: `docs/PROTOCOL.md`, `npm run fake-worker`, `/api/v1` mounted, alias index reloads on a data-version change | built and tested |
 | Gemini second listen (`GeminiSecondListener`) | written, **not run** against the real API |
 | Live bridge (`src/liveBridge.ts`) | written from the SDK types and docs, tested against a fake session, **not run** against the real API |
 | Browser client | loads and shows server errors in a headless browser; **not run** with a real microphone |

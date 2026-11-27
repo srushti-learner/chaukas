@@ -12,7 +12,8 @@
     "dev": "node --disable-warning=ExperimentalWarning --watch --import tsx src/main.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/bench.ts"
+    "bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/bench.ts",
+    "fake-worker": "node --disable-warning=ExperimentalWarning --import tsx scripts/fakeWorker.ts"
   },
   "dependencies": {
     "@google/genai": "^2.30.0",

@@ -2,6 +2,24 @@
 
 Newest first. One entry per working session: what changed, what was measured, what is still unproven.
 
+## 2026-11-27 — Handoffs to stream B
+Built the three things stream A owes stream B before they can start (PLAN.md handoffs 1 to 3):
+- **`docs/PROTOCOL.md`.** The whole contract: the gateway WebSocket both ways, the order-card shape, every
+  tool-result status, the Admin API, the tables a client reads, and how the eval harness drives the pipeline
+  directly. Nothing outside `src/` reaches inside it.
+- **`npm run fake-worker`.** Replays four complete sessions through the real pipeline with no key and no
+  microphone: listeners agreeing, a 1-to-1 split, an unverified write with a correction, and a lockout. It
+  prints what Live would receive and what the browser would receive at every step.
+- **`/api/v1` mounted.** `src/admin/routes.ts` exists with a health route, `json()` and `readJson()` helpers,
+  and the planned routes listed. It owns its own HTTP methods, so the Admin API can POST while the rest of
+  the server stays GET-only. Stream A does not edit that file again.
+- **The alias index reloads.** `AliasIndex.load()` and `refreshIfStale()`; the pipeline checks once per
+  request. Before this, an engineer could approve an alias, the row would be right, the screen would report
+  success, and the running server would ignore it until a restart. The reload costs one small SELECT per
+  request.
+- Tests: 93 passing (5 new), including that a running session picks up a newly approved alias.
+- Unproven: still nothing against the real Gemini Live API.
+
 ## 2026-11-27 — Trust layer step 1
 Built the first step of the blueprint section "Making the trust layer stronger":
 - **Real IDs only (#5).** The second listen's response schema lists the candidate machine and part IDs as an enum,
