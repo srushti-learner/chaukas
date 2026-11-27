@@ -1,21 +1,18 @@
 /**
- * npm run check — can this machine actually reach Gemini, and with which model names?
+ * npm run check — can this machine reach Gemini, with which model, in which region?
  *
- * Run this before the first real session. It does four things in order and never throws: it reports what
- * worked, what did not, and the one command that fixes it. Four small checks here save a lot of guessing at
- * a half-open WebSocket.
+ * Run it before the first real session. Nothing here throws: it reports what worked, what did not, and the
+ * exact lines to put in secrets.env.
  *
- *   1. Which route, and are the credentials where they should be
- *   2. Which models this project can actually see (names differ between AI Studio and Vertex AI)
- *   3. One text call, with the second-listen model
- *   4. One audio call with the same model, which is what the second listen actually does
- *   5. One Live session, opened and closed, with the live model
+ * The awkward part it exists to solve: a model can be listed as visible to the project and still answer 404,
+ * because publisher models are served per region and the list is not per region. So when a call fails, this
+ * sweeps a few regions and the model names the project actually reports, and tells you which pair works.
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { Modality } from "@google/genai";
-import { configFromEnv } from "../src/config.js";
+import { type Config, configFromEnv } from "../src/config.js";
 import { NO_CREDENTIALS_MESSAGE, describeRoute, makeClient, route } from "../src/genai.js";
 import { pcmToWav } from "../src/secondListen.js";
 
@@ -27,39 +24,81 @@ const pass = (s: string) => console.log(`  ✓ ${s}`);
 const fail = (s: string) => console.log(`  ✗ ${s}`);
 const note = (s: string) => console.log(`    ${s}`);
 const text = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const short = (e: unknown) => text(e).replace(/\s+/g, " ").slice(0, 160);
 
-/** Turn a raw Google error into the one thing to do about it. */
 function hint(e: unknown): string | null {
   const m = text(e).toLowerCase();
   if (m.includes("could not load the default credentials") || m.includes("application default credentials")) {
     return "Run:  gcloud auth application-default login";
   }
-  if (m.includes("service_disabled") || m.includes("has not been used in project") || m.includes("is disabled")) {
-    return `Run:  gcloud services enable aiplatform.googleapis.com --project=${cfg.vertexProject || "<your project>"}`;
+  if (m.includes("service_disabled") || m.includes("has not been used in project")) {
+    return `Run:  gcloud services enable aiplatform.googleapis.com --project=${cfg.vertexProject || "<project>"}`;
   }
-  if (m.includes("permission") || m.includes("403")) {
-    return "The sign-in works but this account lacks a role on the project. It needs Vertex AI User.";
-  }
-  if (m.includes("not found") || m.includes("404")) {
-    return "That model name does not exist on this route. Use a name from step 2 and set it in secrets.env.";
-  }
+  if (m.includes("permission") || m.includes("403")) return "The sign-in works but this account lacks the Vertex AI User role on the project.";
   if (m.includes("quota") || m.includes("429")) return "Quota. Wait a moment, or ask for more in the Cloud console.";
   if (m.includes("billing")) return "Billing is not enabled on this project.";
   return null;
+}
+
+const at = (location: string): Config => ({ ...cfg, vertexLocation: location });
+
+const PROMPT = "Reply with the single word: ready";
+const tone = () => {
+  const pcm = Buffer.alloc(Math.floor(16000 * 0.4) * 2);
+  for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.trunc(3000 * Math.sin((2 * Math.PI * 220 * i) / 16000)), i * 2);
+  return pcm;
+};
+
+/** Returns null on success, else a short error. */
+async function tryText(location: string, model: string, withAudio = false): Promise<string | null> {
+  try {
+    const parts: Record<string, unknown>[] = [];
+    if (withAudio) parts.push({ inlineData: { data: pcmToWav(tone()).toString("base64"), mimeType: "audio/wav" } });
+    parts.push({ text: PROMPT });
+    await makeClient(at(location)).models.generateContent({
+      model, contents: [{ role: "user", parts }], config: { temperature: 0, maxOutputTokens: 8 },
+    });
+    return null;
+  } catch (e) {
+    return short(e);
+  }
+}
+
+async function tryLive(location: string, model: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve("no answer in 15 s"), 15_000);
+    const done = (s: string | null) => {
+      clearTimeout(timer);
+      resolve(s);
+    };
+    makeClient(at(location)).live.connect({
+      model,
+      config: { responseModalities: [Modality.AUDIO] },
+      callbacks: {
+        onmessage: () => {},
+        onerror: (e: { message?: string }) => done(short(e?.message ?? e)),
+        onclose: (e: { code?: number; reason?: string }) => done(`code ${e?.code}: ${short(e?.reason || "closed")}`),
+      },
+    }).then((s) => {
+      done(null);
+      try {
+        s.close();
+      } catch { /* already closing */ }
+    }, (e) => done(short(e)));
+  });
 }
 
 console.log(`\n${BAR}\nChaukas preflight\n${BAR}`);
 
 // ---------------------------------------------------------------- 1. credentials
 console.log("\n1. Credentials");
-const r = route(cfg);
-if (r === "none") {
+if (route(cfg) === "none") {
   fail("No credentials configured.");
   note(NO_CREDENTIALS_MESSAGE);
   process.exit(1);
 }
 pass(describeRoute(cfg));
-if (r === "vertex") {
+if (cfg.useVertex) {
   const adc = process.env.GOOGLE_APPLICATION_CREDENTIALS
     || path.join(homedir(), ".config", "gcloud", "application_default_credentials.json");
   if (existsSync(adc)) pass(`Sign-in found at ${adc}`);
@@ -67,21 +106,15 @@ if (r === "vertex") {
     fail(`No sign-in file at ${adc}`);
     note("Run:  gcloud auth application-default login");
   }
-  if (!cfg.vertexProject) {
-    note("GOOGLE_CLOUD_PROJECT is not set in secrets.env; the library will try to work it out itself.");
-  }
 }
 
-const client = makeClient(cfg);
-
-// ---------------------------------------------------------------- 2. model names
-console.log("\n2. Models this project can see");
-console.log("   (names differ between AI Studio and Vertex AI, so this is worth reading)");
+// ---------------------------------------------------------------- 2. what the project reports
+console.log("\n2. Models the project reports");
 let listed: string[] = [];
 for (const config of [{ queryBase: true }, {}]) {
   try {
     const out: string[] = [];
-    for await (const m of await client.models.list({ config })) {
+    for await (const m of await makeClient(cfg).models.list({ config })) {
       const n = (m.name ?? "").replace(/^(publishers\/google\/)?models\//, "");
       if (n) out.push(n);
     }
@@ -89,97 +122,99 @@ for (const config of [{ queryBase: true }, {}]) {
       listed = out;
       break;
     }
-  } catch (e) {
-    if (config === (undefined as never)) note(text(e));
+  } catch { /* try the other shape */ }
+}
+// Transcribe-only and translate-only Live models cannot call tools, so they cannot drive Chaukas.
+const liveNames = listed.filter((n) => /live|realtime|native-audio/.test(n) && !/transcribe|translate/.test(n));
+const flashNames = listed.filter((n) => /flash/.test(n) && !/live|realtime|image|tts|lite/.test(n));
+if (listed.length) {
+  pass(`${listed.length} visible. Being listed does NOT mean a region serves it.`);
+  note(`live, tool-capable: ${liveNames.join(", ") || "none"}`);
+  note(`flash:              ${flashNames.slice(0, 8).join(", ") || "none"}`);
+} else {
+  fail("Could not list models. The calls below are the real test anyway.");
+}
+
+const REGIONS = [...new Set([cfg.vertexLocation || "global", "us-central1", "asia-south1", "europe-west4"])];
+const flashTries = [...new Set([cfg.secondListenModel, ...flashNames])].slice(0, 4);
+const liveTries = [...new Set([cfg.liveModel, ...liveNames])].slice(0, 3);
+
+// ---------------------------------------------------------------- 3. the second-listen model
+console.log(`\n3. A text call: "${cfg.secondListenModel}" in ${cfg.vertexLocation || "global"}`);
+let good: { region: string; model: string } | null = null;
+const first = await tryText(cfg.vertexLocation || "global", cfg.secondListenModel);
+if (first === null) {
+  pass("answered");
+  good = { region: cfg.vertexLocation || "global", model: cfg.secondListenModel };
+} else {
+  fail(first);
+  const h = hint(first);
+  if (h) note(h);
+  console.log("\n   Sweeping regions and the names this project reports:");
+  outer: for (const region of REGIONS) {
+    for (const model of flashTries) {
+      const err = await tryText(region, model);
+      if (err === null) {
+        pass(`${model} works in ${region}`);
+        good = { region, model };
+        break outer;
+      }
+      note(`✗ ${model} in ${region}`);
+    }
+  }
+  if (!good) fail("No combination answered. The errors above say why.");
+}
+
+// ---------------------------------------------------------------- 4. audio
+if (good) {
+  console.log(`\n4. The same call with audio (what the second listen really does)`);
+  const err = await tryText(good.region, good.model, true);
+  if (err === null) pass("audio accepted");
+  else {
+    fail(err);
+    note("That model answers text but not audio. Try another flash name from step 2.");
   }
 }
-if (listed.length) {
-  const live = listed.filter((n) => /live|realtime|native-audio/.test(n)).sort();
-  const flash = listed.filter((n) => /flash/.test(n) && !/live|realtime/.test(n)).sort();
-  pass(`${listed.length} models visible`);
-  note(`live-capable:  ${live.length ? live.slice(0, 12).join(", ") : "none found by name"}`);
-  note(`flash:         ${flash.length ? flash.slice(0, 12).join(", ") : "none found by name"}`);
-} else {
-  fail("Could not list models. Not fatal: the calls below are the real test.");
-}
 
-// ---------------------------------------------------------------- 3. a text call
-console.log(`\n3. One text call with "${cfg.secondListenModel}" (the second listen)`);
-try {
-  const res = await client.models.generateContent({
-    model: cfg.secondListenModel,
-    contents: [{ role: "user", parts: [{ text: "Reply with the single word: ready" }] }],
-    config: { temperature: 0, maxOutputTokens: 8 },
-  });
-  pass(`answered: ${JSON.stringify((res.text ?? "").trim().slice(0, 40))}`);
-} catch (e) {
-  fail(text(e).split("\n")[0].slice(0, 300));
-  const h = hint(e);
-  if (h) note(h);
-  if (listed.length) note(`Then set SECOND_LISTEN_MODEL=<name> in secrets.env.`);
-}
-
-// ---------------------------------------------------------------- 4. an audio call
-console.log(`\n4. One audio call with "${cfg.secondListenModel}" (what the second listen really does)`);
-try {
-  const pcm = Buffer.alloc(16000 * 2 * 0.4 * 2); // 0.4 s of 16 kHz PCM16; content does not matter here
-  for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.trunc(3000 * Math.sin((2 * Math.PI * 220 * i) / 16000)), i * 2);
-  const res = await client.models.generateContent({
-    model: cfg.secondListenModel,
-    contents: [{
-      role: "user",
-      parts: [
-        { inlineData: { data: pcmToWav(pcm).toString("base64"), mimeType: "audio/wav" } },
-        { text: "Reply with the single word: ready" },
-      ],
-    }],
-    config: { temperature: 0, maxOutputTokens: 8 },
-  });
-  pass(`audio accepted, answered: ${JSON.stringify((res.text ?? "").trim().slice(0, 40))}`);
-} catch (e) {
-  fail(text(e).split("\n")[0].slice(0, 300));
-  const h = hint(e);
-  if (h) note(h);
-  note("The second listen needs a model that accepts audio. Try another flash name from step 2.");
-}
-
-// ---------------------------------------------------------------- 5. a Live session
-console.log(`\n5. One Live session with "${cfg.liveModel}" (the voice model)`);
-const liveResult = await new Promise<string>((resolve) => {
-  const timer = setTimeout(() => resolve("TIMEOUT: no answer in 25 seconds"), 25_000);
-  const done = (s: string) => {
-    clearTimeout(timer);
-    resolve(s);
-  };
-  client.live
-    .connect({
-      model: cfg.liveModel,
-      config: { responseModalities: [Modality.AUDIO] },
-      callbacks: {
-        onmessage: () => {},
-        onerror: (e: { message?: string }) => done(`ERROR: ${e?.message ?? e}`),
-        onclose: (e: { code?: number; reason?: string }) => done(`CLOSED (code ${e?.code}): ${e?.reason || "no reason given"}`),
-      },
-    })
-    .then((s) => {
-      done("OK");
-      try {
-        s.close();
-      } catch {
-        /* already closing */
-      }
-    }, (e) => done(`ERROR: ${text(e)}`));
-});
-if (liveResult === "OK") {
+// ---------------------------------------------------------------- 5. the Live model
+console.log(`\n5. A Live session: "${cfg.liveModel}" in ${cfg.vertexLocation || "global"}`);
+let goodLive: { region: string; model: string } | null = null;
+const firstLive = await tryLive(cfg.vertexLocation || "global", cfg.liveModel);
+if (firstLive === null) {
   pass("the session opened, so voice will work");
+  goodLive = { region: cfg.vertexLocation || "global", model: cfg.liveModel };
 } else {
-  fail(liveResult.slice(0, 300));
-  const h = hint(liveResult);
-  if (h) note(h);
-  if (listed.length) note("Then set LIVE_MODEL=<a live-capable name from step 2> in secrets.env.");
+  fail(firstLive);
+  console.log("\n   Sweeping regions and the live names this project reports:");
+  outer2: for (const region of REGIONS) {
+    for (const model of liveTries) {
+      const err = await tryLive(region, model);
+      if (err === null) {
+        pass(`${model} opens in ${region}`);
+        goodLive = { region, model };
+        break outer2;
+      }
+      note(`✗ ${model} in ${region}`);
+    }
+  }
+  if (!goodLive) fail("No live model opened anywhere. Paste this output and we will work out why.");
 }
 
+// ---------------------------------------------------------------- what to write down
 console.log(`\n${BAR}`);
-console.log(liveResult === "OK"
-  ? "Ready. Start the app and press Start in the browser.\n"
-  : "Fix the lines marked ✗ above, then run `npm run check` again.\n");
+if (good && goodLive && good.region === goodLive.region
+  && good.model === cfg.secondListenModel && goodLive.model === cfg.liveModel
+  && good.region === (cfg.vertexLocation || "global")) {
+  console.log("Ready. Start the app and press Start in the browser.\n");
+} else if (good && goodLive) {
+  console.log("Put these in secrets.env, then run `npm run check` again:\n");
+  if (good.region !== goodLive.region) {
+    console.log(`  (the two models work in different regions: text in ${good.region}, voice in ${goodLive.region}.`);
+    console.log(`   Use the voice one, since Live is the harder constraint.)`);
+  }
+  console.log(`  GOOGLE_CLOUD_LOCATION=${goodLive.region}`);
+  console.log(`  LIVE_MODEL=${goodLive.model}`);
+  console.log(`  SECOND_LISTEN_MODEL=${good.model}\n`);
+} else {
+  console.log("Paste this whole output into the chat and we will take it from there.\n");
+}
