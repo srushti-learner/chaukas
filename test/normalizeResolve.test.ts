@@ -38,6 +38,20 @@ test("number words become digits", () => {
   expect(normalize("Bearing-6205!")).toBe("bearing 6205");
 });
 
+test.each([
+  ["প্রেস চৌদ্দ", "বেয়ারিং ছয় দুই শূন্য পাঁচ", "৬২০৫", "প্রেস চার"],
+  ["பிரஸ் பதினான்கு", "பேரிங் ஆறு இரண்டு பூஜ்ஜியம் ஐந்து", "௬௨௦௫", "பிரஸ் நான்கு"],
+  ["ప్రెస్ పద్నాలుగు", "బేరింగ్ ఆరు రెండు సున్నా ఐదు", "౬౨౦౫", "ప్రెస్ నాలుగు"],
+])("native equipment names and spoken digits preserve distinct IDs: %s", (machine, part, numerals, otherMachine) => {
+  expect(normalize(machine)).toBe("press 14");
+  expect(normalize(part)).toBe("bearing 6205");
+  expect(normalize(numerals)).toBe("6205");
+  const ix = index();
+  expect(top(ix.resolve("machine", machine))?.id).toBe("MCH-014");
+  expect(top(ix.resolve("machine", otherMachine))?.id).toBe("MCH-004");
+  expect(top(ix.resolve("part", part))?.id).toBe("BRG-6205");
+});
+
 test("spelling variants of long number words", () => {
   expect(normalize("press chauda")).toBe("press 14");
   expect(normalize("press chaudaa")).toBe("press 14");

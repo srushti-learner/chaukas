@@ -4,25 +4,19 @@ import { existsSync, mkdirSync } from "node:fs";
 import { connect } from "../src/db.js";
 import { defaultConfig, configFromEnv, type Config } from "../src/config.js";
 import { createApp, type App } from "../src/server.js";
-import { PlantAuth } from "../src/plantAuth.js";
 import type { KnowledgeProvider } from "../src/knowledge.js";
-import { demoEngineer, demoReader } from "./ragFixtures.js";
+import { demoEngineer } from "./ragFixtures.js";
 
 export function createRagBrowserDemo(origin: string, knowledgeProvider?: KnowledgeProvider, liveConfig?: Config): App {
   const url = new URL(origin);
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.origin !== origin) {
     throw new Error("The synthetic demo must use an exact http://127.0.0.1 origin.");
   }
-  const auth = new PlantAuth("synthetic-local-demo", origin, [demoEngineer, demoReader], async (credential) => {
-    const identity = credential === "local-synthetic-engineer" ? demoEngineer
-      : credential === "local-synthetic-reader" ? demoReader : undefined;
-    if (!identity) throw new Error("Choose a synthetic demo account.");
-    return { subject: identity.subject, expiresAt: Date.now() + 3_600_000 };
-  });
-  const cfg = liveConfig ?? defaultConfig({ dbPath: ":memory:", ragEnabled: true, ragTransferApproved: false, secondListenEnabled: false });
+  const cfg = { ...(liveConfig ?? defaultConfig({ dbPath: ":memory:", ragEnabled: true, ragTransferApproved: false, secondListenEnabled: false })),
+    plantTenant: demoEngineer.tenant, plantSite: demoEngineer.site };
   const conn = connect(cfg.dbPath);
   const app = createApp({
-    cfg, conn, plantAuth: auth, knowledgeProvider, secondListener: null, localDemo: true, localDemoLive: !!liveConfig,
+    cfg, conn, knowledgeProvider, secondListener: null, localDemo: true, localDemoLive: !!liveConfig,
   });
   return {
     ...app,
@@ -36,7 +30,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (live) {
     for (const file of ["secrets.env", ".env"]) if (existsSync(file)) process.loadEnvFile(file);
     mkdirSync(".cache", { recursive: true });
-    liveConfig = { ...configFromEnv(), dbPath: ".cache/rag-live-demo.db", ragEnabled: true, secondListenEnabled: false };
+    liveConfig = { ...configFromEnv(), environment: "development", dbPath: ".cache/rag-live-demo.db", ragEnabled: true, secondListenEnabled: false };
   } else globalThis.fetch = async () => { throw new Error("The synthetic local browser demo forbids network calls."); };
   const port = Number(process.env.DEMO_PORT || (live ? 8083 : 8081));
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("DEMO_PORT must be between 1 and 65535.");
@@ -48,10 +42,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(1);
   });
   app.server.listen(port, "127.0.0.1", () => {
-    console.log(`Synthetic ${live ? "Gemini Live" : "offline"} engineer/reader RAG demo: ${origin}`);
-    console.log("Choose a synthetic engineer, select demo-data/plant-knowledge/, and click Upload and index.");
+    console.log(`Synthetic ${live ? "Gemini Live" : "offline"} local RAG fixture: ${origin}`);
+    console.log("Select demo-data/plant-knowledge/ under Plant documents and click Upload and index.");
     console.log(live ? "Ask sends typed questions to Gemini Live; Start enables your microphone. Selected excerpts are shared with Gemini."
-      : "Real BGE-M3; no voice, Google login or cloud calls.");
+      : "Real BGE-M3; no voice or cloud calls.");
     console.log(live ? "Demo documents/indexes persist in .cache/rag-live-demo.db. Gemini usage is billed to your configured account/project."
       : "Database is disposable. Ctrl+C stops the server and discards uploads.");
   });

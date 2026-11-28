@@ -13,6 +13,9 @@ test.each([
   ["आज कोणता वार आहे?", "mr", "शनिवार"],
   ["आज कौन सा दिन है?", "hi", "शनिवार"],
   ["What day is it today?", "en", "Saturday"],
+  ["আজ কী বার?", "bn", "শনিবার"],
+  ["இன்று என்ன கிழமை?", "ta", "சனி"],
+  ["ఈ రోజు ఏ వారం?", "te", "శనివారం"],
 ] as const)("current weekday is clock-backed in the worker's language: %s", async (question, language, weekday) => {
   const unexpected = async (): Promise<never> => { throw new Error("Clock answers must not use Gemini or weather"); };
   const route = answerer(index(), unexpected, unexpected, () => Date.parse("2026-11-28T09:00:00Z"));
@@ -22,6 +25,29 @@ test.each([
     expect(result.say).toContain(weekday);
     expect(result.needsBrowserLocation).toBeUndefined();
   }
+});
+
+test.each([
+  ["bn", "পাতা আলো ব্যবহার করে খাদ্য তৈরি করে।", "এখানে", "আগামীকাল বৃষ্টি হবে?", "মেশিন মেরামত কীভাবে করব?"],
+  ["ta", "இலைகள் ஒளியைப் பயன்படுத்தி உணவை உருவாக்குகின்றன.", "இங்கே", "நாளை மழை பெய்யுமா?", "இயந்திரத்தை பழுதுபார்ப்பது எப்படி?"],
+  ["te", "ఆకులు కాంతిని ఉపయోగించి ఆహారాన్ని తయారు చేస్తాయి.", "ఇక్కడ", "రేపు వర్షం పడుతుందా?", "యంత్రం మరమ్మతు ఎలా చేయాలి?"],
+] as const)("%s general replies validate their script and preserve weather/safety boundaries", async (language, nativeAnswer, here, forecast, unsafe) => {
+  const provider = (text: string) => generalProvider({ models: {
+    generateContent: async () => ({ text: JSON.stringify({ kind: "answer", answer: text }) }),
+  } } as never, "test-model");
+  expect(await provider(nativeAnswer)("Explain photosynthesis", language, signal())).toMatchObject({ kind: "answer", answer: nativeAnswer });
+  await expect(provider("Wrong-language reply")("Explain photosynthesis", language, signal())).rejects.toThrow("language");
+  const route = answerer(index(), provider(nativeAnswer), async () => { throw new Error("Unsupported requests must not call weather"); });
+  expect(await route("get_weather", { question: "Temperature here?", location: here }, language, signal())).toMatchObject({ needsBrowserLocation: true });
+  expect((await route("get_weather", { question: forecast, location: "Pune" }, language, signal())).status).toBe("blocked");
+  expect((await route("ask_general_question", { question: unsafe }, language, signal())).status).toBe("blocked");
+});
+
+test("Telugu today's temperature is not mistaken for a weekday request", async () => {
+  const route = answerer(index(), answer);
+  expect(await route("get_weather", { question: "ఈరోజు ఉష్ణోగ్రత ఎంత?" }, "te", signal())).toMatchObject({
+    needsBrowserLocation: true, answerSource: { workflow: "weather" },
+  });
 });
 
 test("clock uses the requested timezone across midnight and refuses invalid zones", async () => {

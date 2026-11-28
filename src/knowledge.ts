@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
-import type { Db } from "./db.js";
+import { bumpDataVersion, type Db } from "./db.js";
 import { Audit } from "./audit.js";
 import type { AliasIndex } from "./resolve.js";
 import { normalize } from "./normalize.js";
@@ -190,15 +190,29 @@ export class Knowledge {
     if (identity.role !== "engineer") throw new KnowledgeError("forbidden", "Document administration requires an engineer.", 403);
   }
 
-  registerAsset(identity: PlantIdentity, asset: string, model: string): void {
+  registerAsset(identity: PlantIdentity, asset: string, model: string, definition?: { displayName: string; line: string }): void {
     this.engineer(identity);
-    if (!identity.assets.includes(asset) || !this.index.options("machine").some(([id]) => id === asset)) {
+    asset = text(asset, "asset");
+    if (!identity.assets.includes(asset)) {
       throw new KnowledgeError("forbidden", "Asset is not in the engineer's assigned scope.", 403);
     }
+    const known = !!this.conn.prepare("SELECT id FROM machines WHERE id=?").get(asset);
+    const record = definition ? { name: text(definition.displayName, "displayName"), line: text(definition.line, "line") } : undefined;
+    if (!known && !record) throw new KnowledgeError("invalid_request", "New assets require displayName and line from an authorised asset CSV.");
+    model = text(model, "model");
     const existing = this.conn.prepare("SELECT model FROM knowledge_assets WHERE tenant=? AND site=? AND asset=?")
       .get(identity.tenant, identity.site, asset) as { model: string } | undefined;
     if (existing && existing.model !== model) throw new KnowledgeError("conflict", "Asset model cannot change while documents may refer to it.", 409);
-    this.conn.prepare("INSERT OR IGNORE INTO knowledge_assets VALUES(?,?,?,?)").run(identity.tenant, identity.site, asset, text(model, "model"));
+    this.conn.exec("BEGIN");
+    try {
+      if (!known && record) {
+        this.conn.prepare("INSERT INTO machines(id,name,line) VALUES(?,?,?)").run(asset, record.name, record.line);
+        bumpDataVersion(this.conn);
+      }
+      this.conn.prepare("INSERT OR IGNORE INTO knowledge_assets VALUES(?,?,?,?)").run(identity.tenant, identity.site, asset, model);
+      this.conn.exec("COMMIT");
+    } catch (error) { this.conn.exec("ROLLBACK"); throw error; }
+    this.index.refreshIfStale(this.conn);
     this.audit.log(randomUUID(), "knowledge_asset_registered", { asset, model, subject: identity.subject, tenant: identity.tenant });
   }
 
@@ -346,7 +360,7 @@ export class Knowledge {
       ({ request_id, status: "no_evidence", reason, say, evidence: [], escalate: reason === "unsupported_safety" });
     let result: KnowledgeResult;
     try {
-      if (!identity) throw new KnowledgeError("unauthenticated", "Sign in before asking about plant documents.", 401);
+      if (!identity) throw new KnowledgeError("missing_context", "A local plant context is required for document questions.", 403);
       if (!query.trim() || query.length > 2000 || !machine.trim() || machine.length > 500) throw new KnowledgeError("invalid_request", "Provide a machine and a question.");
       this.index.refreshIfStale(this.conn);
       const scoped = this.index.options("machine").filter(([id]) => identity.assets.includes(id));

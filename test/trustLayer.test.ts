@@ -6,9 +6,10 @@
  * plus the second-listen fixes: all speech since the last request, no speculation on replies or short clips.
  */
 import type { LiveServerMessage } from "@google/genai";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { type Action, newAction } from "../src/actions.js";
 import { defaultConfig } from "../src/config.js";
+import * as genai from "../src/genai.js";
 import { bumpDataVersion, count } from "../src/db.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
 import { CHALLENGE_INSTRUCTION } from "../src/pipeline.js";
@@ -31,6 +32,18 @@ class Recorder extends MockSecondListener {
 }
 
 // ------------------------------------------------------------------ #5 real IDs only
+test.each(["global", "asia-south1"])("Vertex second listen uses its own %s endpoint without moving Live", location => {
+  const cfg = defaultConfig({ useVertex: true, vertexProject: "fixture-project", vertexLocation: "us-central1", secondListenLocation: location });
+  const client = vi.spyOn(genai, "makeClient");
+  try {
+    new GeminiSecondListener(cfg);
+    expect(client).toHaveBeenCalledWith(expect.objectContaining({ vertexLocation: location, vertexProject: "fixture-project" }));
+    expect(cfg.vertexLocation).toBe("us-central1");
+  } finally {
+    client.mockRestore();
+  }
+});
+
 test("the second listen's schema allows only real IDs, and anything else is dropped", async () => {
   const calls: { config: { responseSchema: { properties: Record<string, { enum?: string[]; items?: { properties: Record<string, { enum?: string[] }> } }> } } }[] = [];
   const fake = { models: { generateContent: async (req: (typeof calls)[number]) => {

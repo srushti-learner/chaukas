@@ -1,30 +1,31 @@
 import type http from "node:http";
 import { json, readJson } from "./admin/routes.js";
 import { KnowledgeError, type Knowledge } from "./knowledge.js";
-import type { PlantAuth } from "./plantAuth.js";
+import type { LocalPlant } from "./localPlant.js";
 
 function bodyObject(body: unknown): Record<string, unknown> {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new KnowledgeError("invalid_request", "Expected a JSON object.");
   return body as Record<string, unknown>;
 }
 
-export async function handleKnowledge(req: http.IncomingMessage, res: http.ServerResponse, url: URL, auth: PlantAuth, knowledge: Knowledge): Promise<void> {
+export async function handleKnowledge(req: http.IncomingMessage, res: http.ServerResponse, url: URL, plant: LocalPlant, knowledge: Knowledge): Promise<void> {
   try {
-    if (req.method !== "GET") auth.checkOrigin(req);
-    if (url.pathname === "/auth/login" && req.method === "POST") {
-      const body = bodyObject(await readJson(req));
-      res.setHeader("set-cookie", await auth.login(body.credential));
-      json(res, { ok: true });
-      return;
-    }
-    const identity = auth.identity(req);
+    const identity = plant.identity();
     const route = url.pathname.slice("/api/v1/knowledge".length);
-    if (route === "/me" && req.method === "GET") {
-      json(res, { user: identity.user, tenant: identity.tenant, site: identity.site, role: identity.role });
+    if (route === "/context" && req.method === "GET") {
+      json(res, plant.context());
     } else if (route === "/assets" && req.method === "POST") {
       const body = bodyObject(await readJson(req));
       if (typeof body.asset !== "string" || typeof body.model !== "string") throw new KnowledgeError("invalid_request", "Supply asset and model.");
-      knowledge.registerAsset(identity, body.asset, body.model);
+      let definition: { displayName: string; line: string } | undefined;
+      if (body.displayName !== undefined || body.line !== undefined) {
+        if (typeof body.displayName !== "string" || typeof body.line !== "string") {
+          throw new KnowledgeError("invalid_request", "Supply displayName and line together.");
+        }
+        definition = { displayName: body.displayName, line: body.line };
+      }
+      const asset = body.asset.trim();
+      knowledge.registerAsset({ ...identity, assets: [...identity.assets, asset] }, asset, body.model, definition);
       json(res, { ok: true }, 201);
     } else if (route === "/documents" && req.method === "POST") {
       const body = bodyObject(await readJson(req));

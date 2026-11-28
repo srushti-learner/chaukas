@@ -6,6 +6,20 @@ import { setup, silence, sleep } from "./helpers.js";
 
 const BREAKDOWN = { machine: "press 14", issue: "hydraulic leak", parts: [{ part: "bearing 6205", quantity: 2 }] };
 
+test("an empty machine registry asks for onboarding, not repeated speech or a second listen", async () => {
+  const { conn, make } = setup();
+  conn.exec("DELETE FROM aliases WHERE kind='machine'; DELETE FROM machines");
+  bumpDataVersion(conn);
+  const sl = new MockSecondListener();
+  const { c, s } = make(sl);
+  const out = await c.propose(s, "report_breakdown", { machine: "प्रेस चौदह", issue: "बंद हो गई है" });
+  expect(out).toMatchObject({ status: "blocked", reason: "machine_data_missing" });
+  expect(out.say).toContain("asset records");
+  expect(sl.calls).toBe(0);
+  expect(s.pending).toBeNull();
+  expect(count(conn, "work_orders")).toBe(0);
+});
+
 test("a write needs the full read-back before the confirm counts", async () => {
   const { conn, make } = setup();
   const { c, s } = make();
@@ -35,6 +49,35 @@ test("a second-listen disagreement asks and writes nothing", async () => {
   expect(out.say).toBe("Hydraulic Press one four or Hydraulic Press four?");
   expect(out.candidates).toEqual(["MCH-014", "MCH-004"]);
   expect(s.pending).toBeNull();
+  expect(count(conn, "work_orders")).toBe(0);
+});
+
+test("a machine vote split retains the fault and accepts an explicit new machine reply, never a majority guess", async () => {
+  const { conn, make } = setup();
+  const listener = new MockSecondListener({ fn: () => result({ machineId: "MCH-004", parts: [["BRG-6205", 2]], confidence: .9 }) });
+  const { c, s } = make(listener, { cmmsProvider: "maintainx" });
+  expect(await c.propose(s, "report_breakdown", BREAKDOWN)).toMatchObject({ status: "clarify", reason: "vote_split" });
+  expect(s.clarification).toMatchObject({ field: "machine", args: { issue: "hydraulic leak" } });
+  expect((await c.handleReply(s, "haan")).status).not.toBe("executed");
+  listener.opts.fn = hint => result({ machineId: hint.machineId, parts: hint.parts, confidence: .95 });
+  s.addUtterance(silence());
+  expect((await c.handleClarification(s, "press 14")).status).toBe("readback");
+  expect(s.pending?.action.issue).toBe("hydraulic leak");
+  expect(s.readbackPlayed).toBe(false);
+  expect(count(conn, "work_orders")).toBe(0);
+});
+test("a second-listen service error is visible and cannot count as agreement", async () => {
+  const { conn, make } = setup();
+  const error = "Publisher model not found";
+  const { c, s } = make(new MockSecondListener({ fn: () => result({ error }) }));
+  const out = await c.propose(s, "report_breakdown", BREAKDOWN);
+  expect(out).toMatchObject({ status: "readback", second_listen: "error", vote: "unverified" });
+  expect(out.say).toContain("say the machine number");
+  expect(c.audit.forTurn(s.pending!.turnId)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: "readback", payload: expect.objectContaining({ second_listen: "error", vote: "unverified" }) }),
+  ]));
+  c.onPlaybackDone(s);
+  expect((await c.handleReply(s, "haan")).status).toBe("unclear");
   expect(count(conn, "work_orders")).toBe(0);
 });
 

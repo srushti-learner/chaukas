@@ -77,7 +77,8 @@ Then start the app as usual (double-click `start.command`, or `npm start`).
 ## If a model name is wrong
 
 The most likely failure, and it is not a real problem. **Model names are not spelled the same on AI Studio
-and Vertex AI.** The defaults in `src/config.ts` are AI Studio names.
+and Vertex AI, and a valid model may not be available in the selected region.**
+The second listener now defaults to `gemini-3.5-flash` at its separate `global` endpoint.
 
 Step 2 of `npm run check` prints the names this project can see, split into live-capable and flash. Pick from
 that list and put them in `secrets.env`:
@@ -85,6 +86,7 @@ that list and put them in `secrets.env`:
 ```
 LIVE_MODEL=<a live-capable name from step 2>
 SECOND_LISTEN_MODEL=<a flash name from step 2>
+SECOND_LISTEN_LOCATION=global
 ```
 
 Run `npm run check` again. Nothing else in the code needs changing.
@@ -103,6 +105,14 @@ tools, and Chaukas needs tool calling. `gemini-live-2.5-flash-native-audio` is t
 ---
 
 ## Region
+
+The second listener uses `SECOND_LISTEN_LOCATION`, independently of Live's
+`GOOGLE_CLOUD_LOCATION`. On 28 Nov, the old `gemini-flash-latest` alias returned
+404 through Vertex in `us-central1`; `gemini-3.5-flash` in `global` correctly
+identified `MCH-014` from synthesized Hindi speech. This proves a real API call,
+not human-microphone or factory-noise accuracy. If an explicit old
+`SECOND_LISTEN_MODEL` remains in `secrets.env`, update it; environment overrides
+still take precedence.
 
 `global` is the safest starting point: not every region serves the Live models. Once a session works, try
 `asia-south1` (Mumbai) and compare the latency, since that is where this would be deployed. If Mumbai does

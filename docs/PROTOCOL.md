@@ -23,7 +23,7 @@ the real pipeline. Read its output alongside this file.
 `ws://<host>/ws?user=<worker id>`
 
 One socket per worker. Language is inferred per worker turn through the Live
-tool's `reply_language` metadata (`en`, `hi`, `mr`, or `und` to retain the last
+tool's `reply_language` metadata (`en`, `hi`, `mr`, `bn`, `ta`, `te`, or `und` to retain the last
 language). English is the initial default. Language changes do not reconnect
 or confirm an action. Binary frames are audio; text frames are JSON.
 
@@ -32,6 +32,11 @@ or confirm an action. Binary frames are audio; text frames are JSON.
 The browser connects to `/ws?user=raju&time_zone=Asia%2FKolkata` using its
 automatically detected timezone, not GPS. The server validates the timezone;
 missing values use UTC, while invalid values produce an explicit error and close.
+
+Optional `voice` selects a supported Gemini Live prebuilt voice (empty means model default);
+`voice_style` is `conversational` or `steady`. Invalid settings produce an error and close.
+`audition=1` opens a sample-only connection: ordinary text, microphone binary frames and plant tools
+are refused. Samples have their own language setting; normal conversation language remains automatic.
 
 | Frame | Meaning |
 |-------|---------|
@@ -42,6 +47,8 @@ missing values use UTC, while invalid values produce an explicit error and close
 | `{"type":"weather_location","location":null}` | Clear the connection's fix and cancel in-flight coordinate-based weather lookup/translation |
 | `{"type":"playback_done"}` | The audio queue drained. **Required.** A confirm is ignored until the read-back has actually finished playing |
 | `{"type":"client_latency","ms":812}` | Measured end of speech to first audio back. Optional, feeds `/stats` |
+| `{"type":"voice_sample","language":"hi"}` | Request reviewed sample text in an audition-only connection. No microphone or plant action |
+| `{"type":"prepare_voice_change"}` | Request permission to replace the connection. Rejected during dispatch; otherwise clears pending action/clarification and closes the old connection. Never replay its confirmation |
 
 `playback_done` is not optional politeness. Chaukas ignores a "haan" that arrives before the read-back
 finished, because a worker cannot have agreed to something they have not heard.
@@ -55,7 +62,7 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"order","card":{...}\|null}` | The pending order, or `null` when nothing is pending. See below |
 | `{"type":"user_text","text":"..."}` | Transcript of the worker, as it arrives |
 | `{"type":"assistant_text","text":"..."}` | Transcript of what Chaukas is saying |
-| `{"type":"localized_reply","language":"hi","text":"...","original":"..."}` | Validated translated tool reply and its original text for the local client; original source citations stay unchanged |
+| `{"type":"localized_reply","language":"hi","text":"...","original":"..."}` | Validated translated tool reply and original text. Optional `source:"template"` identifies a reviewed typed local reply; original citations stay unchanged |
 | `{"type":"language","language":"mr","mode":"auto"}` | Inferred reply language for this turn, not a user-selected setting |
 | `{"type":"answer_source","workflow":"general","status":"answer","text":"..."}` | General/current answer provenance, separate from plant-document evidence; clears stale PDF citations. Weather also includes provider, location, `temperature_c`, `as_of`, `retrieved_at` and `source_url`. Clock replies use `workflow:"clock"`, `time_zone`, `as_of` and `retrieved_at` |
 | `{"type":"weather_location","status":"enabled"}` | Location-control acknowledgement: `enabled`, `cleared`, `expired` or `error` (with `message`). Never echoes coordinates |
@@ -65,8 +72,11 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"turn_complete"}` | The model turn ended. When the queue drains, send `playback_done` |
 | `{"type":"trace",...}` | Per-turn timings and the decision, for debugging |
 | `{"type":"latency","name":"...","ms":12.3}` | A single measurement |
+| `{"type":"submission_state","in_flight":true}` | Disable voice replacement/new actions until the final submission result. Pause may stop microphone capture while retaining this receipt connection |
+| `{"type":"voice_change_ready"}` | Pending confirmation is cleared; open a fresh connection with the selected voice |
+| `{"type":"voice_change_rejected","message":"..."}` | Submission is in flight; keep its connection and wait for the recorded result |
 | `{"type":"error","message":"..."}` | Something failed. Show it; do not fail silently. `connection_closed:true` means the Live session ended: stop stale audio/socket state and reconnect for the next question |
-| `{"type":"auth_required","message":"..."}` | Missing/expired plant session; stop audio and require sign-in before reconnecting |
+| `{"type":"access_denied","message":"..."}` | Nonlocal/cross-origin connection rejected; stop audio and use the Chaukas localhost page |
 
 ### The order card
 
@@ -111,11 +121,36 @@ without one is suppressed and produces an `answer_source` error with
 not forwarded as playback completion; `turn_complete` follows the actual
 authorised audio turn, so a readback cannot complete on an early tool marker.
 
+Number pronunciation is presentation-only. Ordinary Hindi equipment references use whole numbers
+(`कंप्रेसर बारह`); all write confirmation readbacks add explicit multi-digit breakdowns
+(`कंप्रेसर बारह—अंक एक, दो`). Ordinary quantities use whole-number speech, with the same
+digit cue in write readbacks. Verified operational metadata supplies protected pronunciation overrides
+for translation; arbitrary fault/document text is not reinterpreted as equipment or quantity.
+Canonical action IDs, order-card values, fingerprints and listener/confirmation checks are unchanged.
+The `localized_reply` event contains the final authorised speech text, which can differ from canonical
+audit/readback text. Leading-zero identities and alphanumeric part/model codes keep digit-only rendering.
+Shared language helpers use reviewed words for 0-20; larger whole numbers remain numeric for native audio.
+This does not expand recognised input number vocabulary or weaken active confirmation.
+
 Every Live tool schema requires `reply_language`, inferred from the worker's
 actual turn. The gateway validates this metadata independently of plant
 identities and action authority. The `converse` tool returns only a canned
-greeting/capabilities message, never plant facts or writes; while an action
+concise greeting, never plant facts or writes; while an action
 awaits confirmation its `say` is empty. Confirmation remains `user_reply`.
+
+`clarify_request({text, reply_language})` fills only an explicit session-local missing-field context.
+In MaintainX mode a bare number can select a uniquely matching scoped identity in that context,
+never a part quantity inferred from a machine number. Unknowns and machine vote splits preserve
+the original fault, offer scoped choices and stop repeated failed recovery. No local approval/write fallback.
+`user_reply` treats readback/status questions as questions, not corrections: it repeats the same action
+and resets playback completion. An interrupted action cannot be confirmed by stale yes; only an explicit
+repeat question can restore its readback, still requiring completed playback. New intent, cancellation
+and connection replacement discard that replay state.
+
+Common Hindi operational replies use typed templates; dynamic/non-Hindi content retains guarded
+translation. Template timing is `reply_template`, not `reply_translation`. Second-listen traces include
+elapsed time before the tool, readiness, model duration when available and the remaining wait.
+These stages overlap and must not be added to estimate total latency.
 
 `ask_general_question({question, reply_language})` returns labelled, stable
 general knowledge, never a fallback for missing plant evidence.
@@ -237,14 +272,33 @@ decision is asserted.
 
 ---
 
-## 7. Optional plant-document knowledge prototype
+## 7. Plant-document knowledge and local access
 
-This extension is implemented behind **`RAG_ENABLED=false` by default**. With it
-off, the earlier interfaces and demo identity behaviour remain unchanged.
-With it on, sign-in is required for gateway/knowledge access; the server verifies
-a Google ID token and maps its subject to the configured plant/role/assets.
-`?user=` no longer establishes identity. See [RAG.md](RAG.md) for setup rationale,
-local model comparison, actual admin endpoints and remaining sign-in/deployment limitations.
+Normal startup defaults to **`CHAUKAS_ENV=preproduction`**, with `RAG_ENABLED=true`,
+no sign-in and persistent `chaukas-mvp.db` storage. Sample data is not seeded.
+Requests require a loopback peer and Host. Cross-site browser reads and mismatched
+Origin headers are rejected. HTTP mutations require the page's exact localhost
+Origin; browser WebSockets must also match it. Node WebSocket clients may omit
+Origin, but still require a loopback peer/Host. HTTP rejection is 403 with
+`code: "local_access_denied"`; WebSocket rejection is `access_denied`.
+`GET /config` exposes `mode: "local"`, `plant: {tenant,site,groups,assets}`,
+`documentsEnabled`, `voiceEnabled`, `geminiAnswers` and `weatherLocationEnabled`.
+There are no login endpoints, account cookies or session-expiry gates.
+Backend Gemini credentials remain required for voice, not for document uploads.
+Disabling RAG and synthetic test servers requires explicit development mode.
+`GET /api/v1/knowledge/context` returns `tenant,site,groups,assets`.
+The server supplies a local-operator identity; `?user=` does not establish identity.
+`PLANT_TENANT` and `PLANT_SITE` bind the database to one plant; changed/foreign
+metadata fails startup rather than exposing another plant.
+`POST /api/v1/knowledge/assets` registers an `asset` with
+`model`. A new machine also requires `displayName` and `line`; existing canonical
+machine records are not renamed. New records update the shared resolver index.
+The endpoint does not create parts, stock or specifications.
+The trusted local operator can review/approve documents, with existing
+scope/checksum/revision requirements. Physical-action readbacks, spoken confirmations
+and safety-critical approval queues are unchanged. This is not a multi-user
+deployment; do not expose it through a proxy/tunnel.
+See [RAG.md](RAG.md) for setup and remaining deployment limitations.
 
 Retrieval is local-only: CPU BGE-M3 embeddings, persistent SQLite
 vectors and local exact-quote selection, without Google RAG or generation calls

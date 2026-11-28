@@ -2,7 +2,7 @@
  * Idempotent executor. The same confirmed action can be submitted twice (retry, cancelled and resent
  * function call) and still creates exactly one record: every write carries a unique idempotency key.
  *
- * In the prototype this writes to SQLite (the mock CMMS). A real connector implements the same methods.
+ * The local/default executor writes to SQLite. MaintainX implements the asynchronous operational boundary below.
  */
 import { type Action, canonical } from "./actions.js";
 import type { Db } from "./db.js";
@@ -11,9 +11,19 @@ import { Tier } from "./risk.js";
 export interface ExecResult {
   ok: boolean;
   created: boolean;
-  kind: "approval" | "work_order" | "part_request" | "unsupported";
+  kind: "approval" | "work_order" | "part_request" | "unsupported" | "error" | "unknown";
   id: number | number[] | null;
   say: string;
+  externalId?: string;
+  externalStatus?: string;
+}
+
+export interface OperationalExecutor {
+  stock(partId: string): number | Promise<number>;
+  openWorkOrders(machineId: string): { id: number; issue: string | null; status?: string }[] | Promise<{ id: number; issue: string | null; status?: string }[]>;
+  openDuplicatePartRequest(partId: string, machineId: string | null): number | null | Promise<number | null>;
+  execute(action: Action, opts: { idemKey: string; user: string; tier: Tier }): ExecResult | Promise<ExecResult>;
+  unsupported?(action: Action, tier: Tier): string | null;
 }
 
 const nowS = () => Date.now() / 1000;

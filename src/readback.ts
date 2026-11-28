@@ -7,6 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { type Action, canonical } from "./actions.js";
+import { asciiDigits, DIGIT_NAMES, TEEN_NAMES, NATIVE_TERMS, hasLanguageScript, type Language } from "./language.js";
 
 /** JSON with object keys sorted, so the same action always hashes the same. */
 export function stableStringify(v: unknown): string {
@@ -28,14 +29,37 @@ export function fingerprint(action: Action, dataVersion: string): string {
 
 const capitalize = (w: string) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : w);
 
-const DIGIT_NAMES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
-
 /**
- * Numbers are read digit by digit, as pilots and controllers do: "Press 14" -> "Press one four". This removes the
- * 14/40 and 15/50 confusion, the most common dangerous mishearing. The order card shows the digits on screen.
+ * Digit-only rendering for codes and canonical readbacks. Safety speech adds this breakdown after the
+ * natural number; the order card retains the original digits.
  */
-export function spokenDigits(s: string): string {
-  return s.replace(/\d+/g, (m) => [...m].map((d) => DIGIT_NAMES[Number(d)]).join(" "));
+export function spokenDigits(s: string, language: Language = "en"): string {
+  return asciiDigits(s).replace(/\d+/g, (m) => [...m].map((d) => DIGIT_NAMES[language][Number(d)]).join(" "));
+}
+
+const DIGIT_CUE: Record<Language, string> = {
+  en: "digits", hi: "अंक", mr: "अंक", bn: "অঙ্ক", ta: "இலக்கங்கள்", te: "అంకెలు",
+};
+const EQUIPMENT_TERMS = new Set(["compressor", "press", "pump", "lathe", "mill", "motor", "conveyor", "tank", "machine", "line"]);
+
+/** Larger whole numbers stay numeric for native audio; codes never lose their leading zeros. */
+export function spokenQuantity(value: string, language: Language = "en", safety = false): string {
+  const text = asciiDigits(value);
+  if (!/^(?:0|[1-9]\d*)$/.test(text)) return spokenDigits(value, language);
+  const n = text.length <= 2 ? Number(text) : 21;
+  const whole = n < 10 ? DIGIT_NAMES[language][n] : n <= 20 ? TEEN_NAMES[language][n - 10] : text;
+  return safety && text.length > 1
+    ? `${whole}—${DIGIT_CUE[language]} ${[...text].map(d => DIGIT_NAMES[language][Number(d)]).join(", ")}`
+    : whole;
+}
+
+export function spokenEquipment(label: string, language: Language = "en", safety = false): string {
+  const match = asciiDigits(label).match(/^(.+\p{L})\s+((?:0|[1-9]\d*))$/u);
+  if (!match) return spokenDigits(label, language);
+  const [, base, number] = match;
+  const term = language === "en" || !EQUIPMENT_TERMS.has(base.toLowerCase()) ? undefined : Object.entries(NATIVE_TERMS)
+    .find(([native, canonical]) => canonical === base.toLowerCase() && hasLanguageScript(native, language));
+  return `${term?.[0] ?? base} ${spokenQuantity(number, language, safety)}`;
 }
 
 const hasDigits = (s: string) => /\d/.test(s);
@@ -73,29 +97,31 @@ export interface Step {
   challenge: Challenge | null;
 }
 
-const partLine = (p: Action["parts"][number]) => `${spokenDigits(p.partLabel)}, quantity ${spokenDigits(String(p.qty))}`;
+const partLine = (p: Action["parts"][number], natural = false) =>
+  `${spokenDigits(p.partLabel)}, quantity ${natural ? spokenQuantity(String(p.qty), "en", true) : spokenDigits(String(p.qty))}`;
 
 /**
  * The read-back, one order line per step: step 0 is the machine, the problem and the first part; every further
  * part line is its own step. Short read-backs are listened to; long ones are where people stop listening.
  */
-export function readbackSteps(action: Action, opts: { confirmWord?: string; challenge?: Challenge | null } = {}): Step[] {
+export function readbackSteps(action: Action, opts: { confirmWord?: string; challenge?: Challenge | null; natural?: boolean } = {}): Step[] {
   const confirmWord = opts.confirmWord ?? "haan";
   const ch = opts.challenge ?? null;
-  const m = spokenDigits(action.machineLabel);
+  const m = opts.natural ? spokenEquipment(action.machineLabel, "en", true) : spokenDigits(action.machineLabel);
+  const line = (p: Action["parts"][number]) => partLine(p, opts.natural);
   const lines: string[] = [];
   if (action.name === "report_breakdown") {
     let s = `${m}, ${action.issue.trim()}.`;
-    if (action.parts[0]) s += ` ${partLine(action.parts[0])}.`;
+    if (action.parts[0]) s += ` ${line(action.parts[0])}.`;
     lines.push(s);
-    for (const p of action.parts.slice(1)) lines.push(`Also ${partLine(p)}.`);
+    for (const p of action.parts.slice(1)) lines.push(`Also ${line(p)}.`);
   } else if (action.name === "request_part") {
     const where = action.machineId ? `, for ${m}` : "";
-    action.parts.forEach((p, i) => lines.push(i === 0 ? `${partLine(p)}${where}.` : `Also ${partLine(p)}.`));
+    action.parts.forEach((p, i) => lines.push(i === 0 ? `${line(p)}${where}.` : `Also ${line(p)}.`));
   } else if (action.name === "request_lockout") {
     lines.push(`Lockout request for ${m}. It goes to the engineer for approval.`);
   } else {
-    lines.push(`${action.name} ${m} ${action.parts.map(partLine).join("; ")}.`.replaceAll("  ", " "));
+    lines.push(`${action.name} ${m} ${action.parts.map(line).join("; ")}.`.replaceAll("  ", " "));
   }
   return lines.map((text, i) => {
     const challenge = ch && ch.step === i ? ch : null;

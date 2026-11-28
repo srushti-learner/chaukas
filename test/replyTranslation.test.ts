@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
 import { protectReply } from "../src/replyTranslation.js";
 import { parseLanguage, unsafeKnowledgeText } from "../src/language.js";
+import { operationalSpeechLabels, renderOperationalReply } from "../src/operationalReply.js";
+import { newAction } from "../src/actions.js";
 
 test("translation keeps tags, units, source titles and native spoken readback digits", () => {
   const reply = protectReply("Press one four: MOTOR-14 used 280 kWh over 50 hours. Source: Training dossier.", "mr",
@@ -38,4 +40,66 @@ test("native safety requests and unsupported language selection fail closed", ()
   expect(unsafeKnowledgeText("प्रेस चौदा के ऊर्जा रिकॉर्ड क्या हैं?")).toBe(false);
   expect(parseLanguage("mr")).toBe("mr");
   expect(() => parseLanguage("de")).toThrow("Supported languages");
+});
+
+test("local Hindi clarification repeats the retained fault, while dynamic prose retains translation fallback", () => {
+  expect(renderOperationalReply({ kind: "clarification", field: "machine", choices: [], heardIssue: "तेल लीक हो रहा है" }, "hi"))
+    .toContain("तेल लीक हो रहा है");
+  expect(renderOperationalReply({ kind: "clarification", field: "machine", choices: [], heardIssue: "Error code 2" }, "hi")).toBeNull();
+  expect(renderOperationalReply({ kind: "stock", label: "Bearing 6205", quantity: 0 }, "mr")).toBeNull();
+});
+
+test("Hindi order states preserve numeric IDs and unknown states do not become successful local translations", () => {
+  expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", orders: [{ id: 123, issue: null, status: "OPEN" }] }, "hi"))
+    .toContain("आदेश एक दो तीन: खुला है");
+  expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", orders: [{ id: 123, issue: null, status: "NEW_VENDOR_STATE" }] }, "hi")).toBeNull();
+  expect(renderOperationalReply({ kind: "outcome", machine: "Compressor 12", partCount: 0,
+    result: { ok: false, kind: "unknown", created: false, id: null, say: "Uncertain submission." } }, "hi")).toContain("अनिश्चित");
+});
+
+test("Hindi reads use natural machine/count speech, but action readback retains every code and explicit quantity digit", () => {
+  const action = newAction("report_breakdown", { machineId: "MX-A-12", machineLabel: "Compressor 12",
+    issue: "आवाज आ रही है", parts: [{ partId: "BRG-012B", partLabel: "BRG-012B", qty: 12 }] });
+  const read = renderOperationalReply({ kind: "orders", machine: action.machineLabel, orders: [] }, "hi");
+  expect(read).toContain("कंप्रेसर बारह");
+  expect(read).not.toContain("अंक");
+  expect(renderOperationalReply({ kind: "stock", label: "BRG-012B", quantity: 12 }, "hi"))
+    .toBe("BRG-शून्य एक दोB: अभी स्टॉक में बारह हैं।");
+  const readback = renderOperationalReply({ kind: "readback", action, step: 0,
+    challenge: { kind: "machine", expect: action.machineId!, prompt: "machine number", step: 0 }, confirmWord: "haan" }, "hi");
+  expect(readback).toContain("कंप्रेसर बारह—अंक एक, दो");
+  expect(readback).toContain("BRG-शून्य एक दोB, मात्रा बारह—अंक एक, दो");
+  expect(action.machineLabel).toBe("Compressor 12");
+  expect(action.parts[0]).toMatchObject({ partId: "BRG-012B", qty: 12 });
+});
+
+test("protected dynamic translation gets verified whole-number/digit labels without allowing invented numeric claims", () => {
+  const action = newAction("report_breakdown", { machineLabel: "Compressor 12", issue: "Error code 2 is displayed",
+    parts: [{ partId: "BRG-012B", partLabel: "BRG-012B", qty: 12 }] });
+  const operation = { kind: "readback", action, step: 0, challenge: null, confirmWord: "haan" } as const;
+  const speech = operationalSpeechLabels(operation, "mr");
+  const reply = protectReply("Compressor one two, Error code 2 is displayed. BRG-012B, quantity one two. Haan?", "mr",
+    [action.issue], speech);
+  const output = reply.restore(`नोंद: ${reply.masked}`);
+  expect(output).toContain("कंप्रेसर बारा—अंक एक, दोन");
+  expect(output).toContain("Error code 2 is displayed");
+  expect(output).toContain("BRG-शून्य एक दोनB");
+  expect(() => reply.restore(`नोंद: ${reply.masked} तेरा`)).toThrow("spoken number");
+});
+
+test.each([
+  ["bn", "নথি", "এক চার", "চৌদ্দ", "মেশিন মেরামত কীভাবে করব?"],
+  ["ta", "பதிவு", "ஒன்று நான்கு", "பதினான்கு", "இயந்திரத்தை பழுதுபார்ப்பது எப்படி?"],
+  ["te", "పత్రం", "ఒకటి నాలుగు", "పద్నాలుగు", "యంత్రం మరమ్మతు ఎలా చేయాలి?"],
+] as const)("translation in %s retains IDs/numbers and rejects wrong scripts or invented values", (language, prefix, digits, extra, unsafe) => {
+  const reply = protectReply("Press one four: MOTOR-14 used 280 kWh. Source: Plant record.", language, ["Press one four", "Plant record"]);
+  const translated = reply.restore(`${prefix} ${reply.masked}`);
+  expect(translated).toContain(`Press ${digits}`);
+  expect(translated).toContain("MOTOR-14 used 280 kWh");
+  expect(translated).toContain("Plant record");
+  expect(() => reply.restore(`नोंद ${reply.masked}`)).toThrow("script");
+  expect(() => reply.restore(`${prefix} ${reply.masked} ${extra}`)).toThrow("spoken number");
+  expect(() => reply.restore(`${prefix} ${reply.masked} ९`)).toThrow("numeric");
+  expect(parseLanguage(language)).toBe(language);
+  expect(unsafeKnowledgeText(unsafe)).toBe(true);
 });

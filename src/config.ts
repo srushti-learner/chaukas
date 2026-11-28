@@ -6,15 +6,35 @@
  */
 
 export type Sensitivity = "HIGH" | "LOW";
+export const LIVE_VOICES = ["Zephyr", "Kore", "Orus", "Autonoe", "Umbriel", "Erinome", "Laomedeia", "Schedar",
+  "Achird", "Sadachbia", "Puck", "Fenrir", "Aoede", "Enceladus", "Algieba", "Algenib", "Achernar",
+  "Gacrux", "Zubenelgenubi", "Sadaltager", "Charon", "Leda", "Callirrhoe", "Iapetus", "Despina",
+  "Rasalgethi", "Alnilam", "Pulcherrima", "Vindemiatrix", "Sulafat"] as const;
+export const VOICE_CHOICES = [
+  { name: "Aoede", label: "Aoede - breezy" }, { name: "Charon", label: "Charon - informative" },
+  { name: "Sulafat", label: "Sulafat - warm" },
+];
+export function validateVoice(voice: string): string {
+  if (voice === "" || LIVE_VOICES.some(name => name === voice)) return voice;
+  throw new Error("Select a supported Gemini Live prebuilt voice.");
+}
+export function validateVoiceStyle(style: string): "conversational" | "steady" {
+  if (style === "conversational" || style === "steady") return style;
+  throw new Error("Voice style must be conversational or steady.");
+}
 
 export interface Config {
+  environment: "development" | "preproduction" | "production";
   // --- models (confirm on Day 1)
   liveModel: string;
   secondListenModel: string;
+  secondListenLocation: string;
   replyTranslationModel: string;
   generalAnswerModel: string;
   replyTranslationLocation: string;
   voice: string; // empty = model default
+  voiceStyle: "conversational" | "steady";
+  voiceAudition?: boolean; // read-only, session-scoped browser audition; not an environment setting
 
   // --- how to reach Google. See src/genai.ts.
   // false: an AI Studio API key from the environment. true: Vertex AI on Google Cloud, signed in with
@@ -66,6 +86,12 @@ export interface Config {
 
   // --- storage
   dbPath: string;
+  cmmsProvider: "local" | "maintainx";
+  maintainxOrganizationId: number;
+  maintainxLocationId: number;
+  maintainxWritesEnabled: boolean;
+  plantTenant: string;
+  plantSite: string;
   ragEnabled: boolean;
   ragLocalModel: string;
   ragLocalModelDirectory: string;
@@ -74,12 +100,15 @@ export interface Config {
 
 export function defaultConfig(overrides: Partial<Config> = {}): Config {
   return {
+    environment: "development",
     liveModel: "gemini-3.8-live",
-    secondListenModel: "gemini-flash-latest",
+    secondListenModel: "gemini-3.5-flash",
+    secondListenLocation: "global",
     replyTranslationModel: "gemini-3.5-flash",
     generalAnswerModel: "gemini-3.5-flash",
     replyTranslationLocation: "global",
     voice: "",
+    voiceStyle: "conversational",
     useVertex: false,
     vertexProject: "",
     vertexLocation: "",
@@ -89,7 +118,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     vadPrefixMs: 20,
     secondListenEnabled: true,
     speculativeSecondListen: true,
-    secondListenTimeoutS: 2.5,
+    secondListenTimeoutS: 5,
     secondListenCandidates: "full",
     shortlistSize: 8,
     secondListenThinkingBudget: 0,
@@ -104,6 +133,12 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     maxUnclearReplies: 2,
     activeConfirmWhenUnverified: true,
     dbPath: "chaukas.db",
+    cmmsProvider: "local",
+    maintainxOrganizationId: 0,
+    maintainxLocationId: 0,
+    maintainxWritesEnabled: false,
+    plantTenant: "local-plant",
+    plantSite: "local-site",
     ragEnabled: false,
     ragLocalModel: "bge-m3",
     ragLocalModelDirectory: ".cache/embeddings",
@@ -124,12 +159,19 @@ export function configFromEnv(): Config {
   const n = (name: string, cur: number) => (env(name) !== undefined ? Number(env(name)) : cur);
   const b = (name: string, cur: boolean) => (env(name) !== undefined ? bool(env(name)!) : cur);
 
+  const environment = s("CHAUKAS_ENV", "preproduction");
+  if (environment !== "development" && environment !== "preproduction" && environment !== "production") {
+    throw new Error("CHAUKAS_ENV must be development, preproduction or production.");
+  }
+  d.environment = environment;
   d.liveModel = s("LIVE_MODEL", d.liveModel);
   d.secondListenModel = s("SECOND_LISTEN_MODEL", d.secondListenModel);
+  d.secondListenLocation = s("SECOND_LISTEN_LOCATION", d.secondListenLocation);
   d.replyTranslationModel = s("REPLY_TRANSLATION_MODEL", d.replyTranslationModel);
   d.generalAnswerModel = s("GENERAL_ANSWER_MODEL", d.generalAnswerModel);
   d.replyTranslationLocation = s("REPLY_TRANSLATION_LOCATION", d.replyTranslationLocation);
-  d.voice = s("LIVE_VOICE", d.voice);
+  d.voice = validateVoice(s("LIVE_VOICE", d.voice));
+  d.voiceStyle = validateVoiceStyle(s("LIVE_VOICE_STYLE", d.voiceStyle));
   // GOOGLE_GENAI_USE_VERTEXAI is the library's own variable; USE_VERTEX is the short form for secrets.env.
   d.useVertex = b("USE_VERTEX", b("GOOGLE_GENAI_USE_VERTEXAI", d.useVertex));
   d.vertexProject = s("GOOGLE_CLOUD_PROJECT", d.vertexProject);
@@ -152,8 +194,20 @@ export function configFromEnv(): Config {
   d.gwVadEndSilenceMs = n("GW_VAD_END_SILENCE_MS", d.gwVadEndSilenceMs);
   d.maxVoiceQty = n("MAX_VOICE_QTY", d.maxVoiceQty);
   d.confirmWord = s("CONFIRM_WORD", d.confirmWord);
-  d.dbPath = s("CHAUKAS_DB", d.dbPath);
-  d.ragEnabled = b("RAG_ENABLED", d.ragEnabled);
+  const provider = s("CMMS_PROVIDER", d.cmmsProvider);
+  if (provider !== "local" && provider !== "maintainx") throw new Error("CMMS_PROVIDER must be local or maintainx.");
+  d.cmmsProvider = provider;
+  d.maintainxOrganizationId = n("MAINTAINX_ORGANIZATION_ID", 0);
+  d.maintainxLocationId = n("MAINTAINX_LOCATION_ID", 0);
+  d.maintainxWritesEnabled = b("MAINTAINX_WRITES_ENABLED", false);
+  if (provider === "maintainx" && [d.maintainxOrganizationId, d.maintainxLocationId].some((x) => !Number.isSafeInteger(x) || x <= 0)) {
+    throw new Error("MaintainX requires positive MAINTAINX_ORGANIZATION_ID and MAINTAINX_LOCATION_ID.");
+  }
+  d.dbPath = s("CHAUKAS_DB", provider === "maintainx" ? "chaukas-maintainx.db"
+    : d.environment === "development" ? d.dbPath : "chaukas-mvp.db");
+  d.plantTenant = s("PLANT_TENANT", d.plantTenant);
+  d.plantSite = s("PLANT_SITE", d.plantSite);
+  d.ragEnabled = b("RAG_ENABLED", d.environment !== "development");
   if (d.ragEnabled && env("RAG_PROVIDER") && env("RAG_PROVIDER") !== "local") {
     throw new Error("Google/cloud RAG has been removed. Remove RAG_PROVIDER; Chaukas supports local RAG only.");
   }

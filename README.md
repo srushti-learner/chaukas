@@ -3,26 +3,43 @@
 A voice trust layer between Gemini Live and enterprise systems. Gemini Live understands the worker and only
 **proposes** an action. Chaukas decides: it matches names to real records, checks the audio again with a second
 Gemini listen, applies a risk tier, reads the exact action back, and executes only after the worker's confirm.
-First proof: plant maintenance (technicians report breakdowns, request parts, check stock by voice).
+Initial use case: plant maintenance (technicians report breakdowns, request parts, check stock by voice).
 
 Who is building what, and by when: **[PLAN.md](PLAN.md)**. Two streams, one contract.
 
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
-Optional document-grounded plant knowledge: **[RAG prototype and setup](docs/RAG.md)**.
-`npm run rag-demo` exercises synthetic PDFs with simulated local retrieval, no cloud
-setup or uploads. For real local CPU embeddings, run `npm run embedding-setup -- bge-m3`,
-then `npm run rag-demo -- --local`. BGE-M3 was selected from four measured local models;
+Document-grounded plant knowledge: **[Plant knowledge and local setup](docs/RAG.md)**.
+Optional MaintainX integration: **[Setup, scope and acceptance](docs/MAINTAINX.md)**.
+The adapter supports scoped asset onboarding, live inventory/open-order reads and confirmed basic breakdown
+submissions. Local SQLite remains the default; remote writes are opt-in. A synthesized Hindi confirmation
+created a verified real MaintainX demo ticket; human-microphone/noisy-floor acceptance remains outstanding.
+CMMS PDF synchronisation and engineer approvals are not integrated.
+BGE-M3 was selected from four measured local models;
 indexing, search and quote selection run in Chaukas with no Google RAG calls.
 The optional Google/cloud retrieval adapter has been removed.
-RAG remains disabled by default; the signed-in UI still needs its existing account setup.
+The normal launch path is the local MVP: no user accounts or sign-in,
+persistent plant storage, and no automatic sample-data seeding. Only this computer
+can access it; remote hosting is not supported.
 Source excerpts stay out of Gemini Live unless document transfer is explicitly approved.
-For browser testing, `npm run rag-browser-demo` provides offline synthetic
-onboarding on port 8081. With sharing approved and Gemini configured,
-`npm run rag-live-demo` provides **Ask Gemini** and microphone input on port 8083,
-with a persistent local demo index. These synthetic accounts are not production sign-in.
-English, Hindi and Marathi reply languages are detected automatically per turn,
+The voice interface is hands-free: enable the microphone once, then
+continuous audio and Gemini activity detection handle successive spoken questions
+without Send or machine-entry forms. A voice orb shows hearing/thinking/playback
+states. Browser microphone/audio consent remains required; Pause and
+hiding the page stop capture. Keyboard input and transcripts are collapsed
+alternatives, not the primary workflow.
+English, Hindi, Marathi, Bengali, Tamil and Telugu reply languages are detected automatically per turn,
 including switches within one conversation; there is no language dropdown.
+Reviewed common Hindi operational replies use typed local templates with freshly fetched CMMS data,
+avoiding a translation-model round trip. Dynamic fault/document prose and other-language operations
+retain the protected translation fallback. Greetings are concise in all six languages.
+Ordinary Hindi says **कंप्रेसर बारह**; write confirmation readbacks say
+**कंप्रेसर बारह—अंक एक, दो**. Quantities follow the same ordinary/safety distinction.
+Part codes, leading zeros and displayed IDs stay unchanged.
+In **Advanced**, pause voice to compare **Aoede**, **Charon** and **Sulafat** with **Listen sample**.
+Its language selector applies only to the sample; it never captures a microphone or submits a request.
+Changing voice opens a fresh connection and discards pending confirmation. Selection is blocked during
+a CMMS submission; pausing then stops capture but keeps the receipt connection without replaying the write.
 Questions route automatically to approved plant evidence, labelled Gemini
 general knowledge/logical reasoning, or live current date/time and outdoor temperature.
 Weekday/date/time use the server clock with the automatically supplied browser
@@ -32,9 +49,9 @@ automatically requests one browser-permissioned GPS/Wi-Fi fix; there is no setup
 button. Native permission is still required; fixes expire in five minutes.
 Chaukas does not persist coordinates or send them to Gemini.
 Stock and work-order requests keep their existing structured tools and action gates.
-Hindi/Marathi replies to English documents add a guarded Gemini text-translation call;
+Non-English replies to English documents add a guarded Gemini text-translation call;
 citations and source evidence stay in their original language. See the
-[multilingual flow and limits](docs/RAG.md#english-documents-hindi-or-marathi-conversations).
+[multilingual flow and limits](docs/RAG.md#english-documents-multilingual-indian-language-conversations).
 
 Stack: **Node.js + TypeScript** (`node:http` + `ws`, `@google/genai`, built-in `node:sqlite`), plain HTML/JS client.
 
@@ -43,10 +60,27 @@ Needs **Node.js 22.13 or newer** (`node -v`). Install from https://nodejs.org or
 
 ```bash
 npm install
+npm run embedding-setup -- bge-m3
 npm start            # http://localhost:8080
 ```
-Put your Gemini key in `secrets.env` (git-ignored) as `GEMINI_API_KEY=...`. Get a free key at aistudio.google.com.
-Without a key the page loads, and pressing Start explains what is missing.
+Configure `secrets.env` (git-ignored) using `.env.example`: set `PLANT_TENANT` and
+`PLANT_SITE` to match your document manifests. Configure Gemini through Vertex AI or an API key,
+and explicitly approve excerpt transfer before enabling grounded Gemini replies.
+Only backend Gemini service credentials are needed; employee OAuth setup is removed.
+
+`CHAUKAS_ENV=preproduction` is the default. It uses `chaukas-mvp.db`, distinct from
+the old sample databases. Use **Upload documents** in the header or the visible
+**Plant documents** section below the voice interface. Import authorised PDF/manifest
+pairs and an asset CSV, review them, then approve/index. The local operator can manage
+documents without an account. New machine records require their real display names and line.
+Existing machine records are not renamed by
+this flow. No sample accounts, stock, specifications or manuals are inserted.
+Use a fresh database for each environment; do not point the MVP at a fixture store.
+The database binds to one plant/site and rejects conflicting metadata. All requests
+must use a loopback address; browser writes and WebSockets must originate from the
+same localhost page. Do not tunnel/proxy this account-free server. Remote
+`CHAUKAS_ENV=production` startup is refused. Plant-data onboarding, backups,
+deployment access controls and factory-device validation remain release prerequisites.
 
 On a Mac you can also double-click `start.command` in Finder: it installs on first run, starts the server and opens
 the browser.
@@ -64,6 +98,15 @@ npm run dev          # restart the server when a file changes
 ```
 Never use real plant or patient data on a free-tier key.
 
+### Developer-only fixtures
+
+Historical `rag-demo`, `rag-data-demo`, `rag-browser-demo` and `rag-live-demo`
+commands remain isolated regression tools, not the MVP entry point. Their sample
+PDFs/plant contexts are intentionally labelled synthetic; no account-selection buttons
+are exposed in the application.
+`CHAUKAS_ENV=development npm run dev` retains the seeded development store.
+Do not reuse those databases, identities or document approvals for a plant pilot.
+
 ## Layout
 | Path | What it is |
 |------|------------|
@@ -71,9 +114,10 @@ Never use real plant or patient data on a free-tier key.
 | `src/resolve.ts`, `normalize.ts`, `fuzz.ts` | match spoken names to real records (aliases, fuzzy, phonetic, Hindi number words) |
 | `src/secondListen.ts` | independent Gemini Flash listen on the saved clip, answers limited to real IDs (plus a mock for tests) |
 | `src/vote.ts` | the slot vote: agree, unverified, split (ask which) or repeat, per machine, part and quantity |
-| `src/risk.ts`, `readback.ts`, `confirm.ts` | tier policy, read-back steps (digits spoken one by one), challenges, fingerprint, reply classifier |
+| `src/risk.ts`, `readback.ts`, `confirm.ts` | tier policy, natural-number speech with safety digit breakdowns, challenges, fingerprint, reply classifier |
 | `src/executor.ts`, `audit.ts`, `db.ts`, `seed.ts` | idempotent writes, audit trace, SQLite mock CMMS, synthetic plant data |
 | `src/liveBridge.ts` | Gemini Live session: tool declarations, VAD settings, audio in and out |
+| `src/operationalReply.ts` | typed local operational-language templates, with guarded dynamic translation fallback |
 | `src/server.ts`, `src/main.ts`, `client/index.html` | HTTP + WebSocket gateway, entry point, browser client with a live latency readout |
 | `src/genai.ts` | which route reaches Google: an AI Studio key, or Vertex AI signed in with ADC |
 | `src/admin/routes.ts` | the Admin API under `/api/v1` (the engineer's side; owned by the second stream) |
@@ -85,19 +129,46 @@ Never use real plant or patient data on a free-tier key.
 |------|-------|
 | Matching, risk, read-back, confirm binding, executor, audit, VAD, timing | built and tested |
 | Interruption invalidates a pending action; early "haan" ignored; data change forces re-read | built and tested |
-| Trust layer step 1: real IDs only, slot vote, digit-by-digit read-backs, one order line per step, active confirmation, order card | built and tested with mocks |
+| Trust layer step 1: real IDs only, slot vote, safety digit breakdowns, one order line per step, active confirmation, order card | built and tested with mocks |
 | Speculative second listen (parallel with Live), on all speech since the last request | built and tested with a mock; real cost and gain unmeasured |
 | Third voter (Chirp 3), behind a switch | not started (trust layer step 2) |
 | Vertex AI route (no key; ADC, Cloud billing) | actual Gemini Live access verified using ADC and the configured project |
 | Contract for other streams: `docs/PROTOCOL.md`, `npm run fake-worker`, `/api/v1` mounted, alias index reloads on a data-version change | built and tested |
-| Gemini second listen (`GeminiSecondListener`) | written, **not run** against the real API |
+| Gemini second listen (`GeminiSecondListener`) | actual Hindi synthesized audio resolved Press 14 through Vertex Flash; human-microphone/noisy-plant acceptance remains open |
 | Live bridge (`src/liveBridge.ts`) | real Gemini Live tool calls, synthetic plant-document answers, transcripts and generated PCM audio verified |
 | Browser client | basic normal-browser microphone question and spoken Gemini reply confirmed by the user; noisy-plant performance unverified |
+| MaintainX clarification and native-voice comparison | bounded session-local missing-field/vote-split recovery; three native voices generated actual Hindi samples; synthetic recovery/cancellation verified without new tickets |
 | Back-office approvals agent (ADK, Gemini Enterprise) | not started |
-| Plant-document RAG, page citations, approval/equipment/revision/access checks | opt-in local BGE-M3 CPU/SQLite prototype; selected synthetic excerpts grounded actual Gemini Live answers; Google RAG removed; real worker sign-in still pending |
+| Plant-document RAG, page citations, approval/equipment/revision/access checks | local BGE-M3 CPU/SQLite implementation; selected synthetic excerpts grounded actual Gemini Live answers; account-free localhost access; Google RAG removed |
 | Dialect memory (learn aliases from confirmed corrections, engineer approval) | index supports adding aliases; the learn-and-approve flow is not built |
 | Voice undo, plant-system-down queue | not started (stretch goals) |
 
 ## Configuration
+The second listener defaults to `gemini-3.5-flash`, with a separate
+`SECOND_LISTEN_LOCATION=global` Vertex endpoint. The Live model keeps its own
+`GOOGLE_CLOUD_LOCATION`; do not move Live to fix a second-listener region error.
+`/stats` exposes the effective second-listen model, location and timeout.
+Listener service errors appear in the per-turn trace and audit as errors, never agreement.
+The bounded remaining-wait timeout is now 5 seconds: a real synthesized Hindi
+voice run exceeded the previous 2.5-second limit. This trades a longer worst-case
+wait for a usable verification window; timeouts still require stronger human
+confirmation, never fake agreement. Actual plant latency/accuracy remain unmeasured.
+An empty machine registry explicitly requests asset onboarding rather than asking
+the worker to repeat a name that cannot resolve.
+
+For an isolated second-listen voice check without plant documents or MVP writes:
+
+```bash
+CHAUKAS_ENV=development CHAUKAS_DB=:memory: RAG_ENABLED=false SECOND_LISTEN=true PORT=8084 npm start
+```
+
+Open `http://localhost:8084`, enable voice and say
+"प्रेस चौदह बंद हो गई है। इसकी खराबी की रिपोर्ट दर्ज करो।"
+Verify the readback names Press 14 and the turn's `/audit/:turnId` records
+`second_listen: "agrees"`, `vote: "agree"` and `MCH-014` in `second_listen_raw`.
+An `unverified`, timeout or error is not a verification pass. The database contains
+synthetic assets and is discarded on Ctrl+C; real Gemini usage is billed normally.
+Do not use `rag-live-demo` for this check: that fixture disables the second listener.
+
 Environment variables (or lines in `secrets.env`), defaults in `src/config.ts` (see `.env.example`). Model names change
 often across Google's docs: confirm `LIVE_MODEL` and `SECOND_LISTEN_MODEL` on Day 1.

@@ -2,8 +2,9 @@
 
 **27 Nov 2026 target design, not a production implementation specification.**
 An opt-in prototype now implements a subset, with real local BGE-M3 CPU embeddings,
-SQLite vectors and synthetic PDF verification. Google sign-in and
-Gemini voice remain mock-verified only; the cloud RAG adapter has been removed.
+SQLite vectors and synthetic PDF verification. Gemini Live has been verified
+with synthetic excerpts. The current local MVP has no employee sign-in and
+refuses remote hosting; the cloud RAG adapter has been removed.
 See [RAG.md](RAG.md) for actual interfaces,
 setup and remaining limitations. The 48-page PDF remains the earlier design-only
 snapshot and has not been regenerated during implementation. The proposed
@@ -113,7 +114,7 @@ returns exact quotes or abstains/escalates; it does not call a cloud LLM.
 See [measured comparison and setup](RAG.md#local-model-comparison).
 
 RAG requires no Google-managed corpus, ADC or embedding/search API on this path.
-Google worker sign-in and Gemini voice are separate dependencies. With transfer
+Backend Gemini service credentials are separate from local retrieval. With transfer
 unapproved, citations/quotes go only to the local browser; Gemini Live gets a
 neutral panel notification, not source passages. Cloud hosting is optional and
 would still place storage on the cloud provider's infrastructure. No deployment

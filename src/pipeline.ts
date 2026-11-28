@@ -5,7 +5,7 @@
  * Flow for a read:   propose -> resolve IDs -> answer straight from the data. No second listen, no read-back.
  *
  * LATENCY notes (see docs/LATENCY.md):
- *   - Everything on the hot path is in memory except the final write.
+ *   - Local/default resolution is in memory; MaintainX reads and final writes include bounded network calls.
  *   - The second listen can be STARTED early (when the gateway's light VAD sees the utterance end) so it runs in
  *     parallel with Live; propose() only waits for whatever time is left.
  *   - The function response to Live is returned the moment the read-back text exists.
@@ -17,15 +17,17 @@ import type { Config } from "./config.js";
 import { classifyReply } from "./confirm.js";
 import type { Language } from "./language.js";
 import { type Db, dataVersion } from "./db.js";
-import { Executor } from "./executor.js";
+import { Executor, type OperationalExecutor } from "./executor.js";
+import { CmmsError } from "./maintainx.js";
 import { normalize, numbers } from "./normalize.js";
 import { type Challenge, type Step, challengeFor, fingerprint, readbackSteps, sha256Hex, spokenDigits } from "./readback.js";
 import { type AliasIndex, type Kind, type Resolution, top } from "./resolve.js";
 import { Tier, tierFor } from "./risk.js";
 import { type Hint, type ListenTask, type SecondListenResult, type SecondListener, track } from "./secondListen.js";
-import { LatencyStats, TurnTrace } from "./timing.js";
+import { LatencyStats, TurnTrace, now } from "./timing.js";
 import { type Decision, type SlotOutcome, vote } from "./vote.js";
 import type { Knowledge, PlantIdentity } from "./knowledge.js";
+import type { MissingField, OperationalReply } from "./operationalReply.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
@@ -57,6 +59,23 @@ export interface Pending {
   step: number;
   check: Decision; // what the vote said: agree, or unverified
 }
+interface Clarification {
+  name: string;
+  args: Args;
+  field: MissingField;
+  attempts: number;
+  blocked: boolean;
+}
+
+export function isReadbackQuestion(text: string): boolean {
+  return /\b(?:what (?:did|have) you (?:hear|heard|understand)|repeat (?:it|that|the readback)|read (?:it|that) back|(?:request|report) status|what is pending)\b/i.test(text)
+    || /^\s*(?:status|स्थिति|स्टेटस)\s*[?।.!]*\s*$/iu.test(text)
+    || /क्या.*(?:सुना|समझा)|(?:दोबारा|फिर से).*(?:बोल|बताइ|सुन|पढ़)|(?:अनुरोध|रिपोर्ट).*(?:स्थिति|स्टेटस)|काय.*ऐक|পুনরায়.*বল|மீண்டும்.*சொல்|మళ్లీ.*చెప్పు/u.test(text);
+}
+const meaningfulIssue = (text: string) => /\p{L}/u.test(normalize(text));
+const CLARIFICATION_INSTRUCTION = "A request is waiting for a missing field. For a short name, number or fault-description reply, "
+  + "call clarify_request with the worker's exact words. Preserve the original action and fault. Never reinterpret an asset number as a part quantity. "
+  + "Wait for new worker speech; do not repeat unchanged tool calls. Explicit cancellation cancels it; a clearly new intent uses its matching tool.";
 
 const BYTES_PER_MS = 32; // 16 kHz, 16-bit mono
 
@@ -66,14 +85,18 @@ export class Session {
   language: Language = "en";
   timeZone = "UTC";
   pending: Pending | null = null;
+  replayable: Pending | null = null;
   readbackPlayed = false;
   unclearCount = 0;
   unknownStreak = 0;
+  clarification: Clarification | null = null;
   utterance: Clip | null = null;
   lastAudioIn = 0;
   identity?: PlantIdentity;
   authorise?: () => PlantIdentity;
   requestGeneration = 0;
+  executing = false;
+  onSubmission?: (inFlight: boolean) => void;
   private utterances: { seq: number; pcm: Buffer }[] = [];
   private seq = 0;
 
@@ -123,10 +146,13 @@ export interface OrderCard {
 export interface Out {
   status: string;
   say: string;
+  operation?: OperationalReply;
   [k: string]: unknown;
 }
 
 const say = (status: string, text: string, extra: Record<string, unknown> = {}): Out => ({ status, say: text, ...extra });
+const operational = (status: string, text: string, operation: OperationalReply, extra: Record<string, unknown> = {}): Out =>
+  ({ ...say(status, text, extra), operation });
 
 /** Sent to Live with a read-back that ends in a challenge, so a spoken number is taken as the answer. */
 export const CHALLENGE_INSTRUCTION = "The worker will answer by saying a number or a name. Call user_reply with their exact words. "
@@ -169,7 +195,7 @@ function race<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | t
 
 export class Chaukas {
   readonly audit: Audit;
-  readonly executor: Executor;
+  readonly executor: OperationalExecutor;
 
   constructor(
     readonly cfg: Config,
@@ -178,9 +204,10 @@ export class Chaukas {
     public sl: SecondListener | null,
     readonly stats: LatencyStats = new LatencyStats(),
     readonly knowledge?: Knowledge,
+    executor?: OperationalExecutor,
   ) {
     this.audit = new Audit(conn);
-    this.executor = new Executor(conn);
+    this.executor = executor ?? new Executor(conn);
   }
 
   // ------------------------------------------------------------------ second listen
@@ -234,10 +261,12 @@ export class Chaukas {
       trace.notes.second_listen_started = "speculative";
     }
     trace.notes.second_listen_ready_at_call = task.done;
+    if (task.startedAt !== undefined) trace.notes.second_listen_elapsed_at_tool_ms = Math.round((now() - task.startedAt) * 10) / 10;
     const r = await race(task.promise, this.cfg.secondListenTimeoutS * 1000, signal);
     if (r === ABORTED) throw new Cancelled();
     if (r === TIMEOUT) return [null, "timeout"];
     trace.notes.second_listen_model_ms = Math.round(r.latencyMs * 10) / 10;
+    if (r.error) trace.notes.second_listen_error = r.error;
     return [r, r.error ? "error" : "ok"];
   }
 
@@ -248,7 +277,12 @@ export class Chaukas {
 
     const needMachine = (required: boolean): Out | null => {
       const text = str(a.machine);
-      if (!text) return required ? say("clarify", "Which machine?") : null;
+      if (!ix.options("machine").length) {
+        return say("blocked", "No machines are registered in this plant yet. Import the plant's asset records before reporting a breakdown or requesting a machine action.", {
+          reason: "machine_data_missing",
+        });
+      }
+      if (!text) return required ? say("clarify", "Which machine?", { field: "machine" }) : null;
       const r = ix.resolve("machine", text);
       const prob = this.entityProblem("machine", r, text);
       if (prob) return prob;
@@ -263,7 +297,9 @@ export class Chaukas {
       const p = needMachine(true);
       if (p) return [null, p];
       action.issue = str(a.issue).trim();
-      if (name === "report_breakdown" && !action.issue) return [null, say("clarify", "What is the problem with it?")];
+      if (name === "report_breakdown" && !meaningfulIssue(action.issue)) {
+        return [null, say("clarify", "What is the problem with it? Describe the fault, not only a number.", { field: "issue" })];
+      }
       lines = Array.isArray(a.parts) ? (a.parts as Args[]) : [];
     } else if (name === "request_part") {
       if (a.machine) {
@@ -279,13 +315,13 @@ export class Chaukas {
 
     for (const ln of lines) {
       const text = str(ln?.part);
-      if (!text) return [null, say("clarify", "Which part?")];
+      if (!text) return [null, say("clarify", "Which part?", { field: "part" })];
       const r = ix.resolve("part", text);
       const prob = this.entityProblem("part", r, text);
       if (prob) return [null, prob];
       const t = top(r)!;
       const qty = toInt(ln.quantity);
-      if (qty === null || qty < 1) return [null, say("clarify", `How many ${t.label}?`)];
+      if (qty === null || qty < 1) return [null, say("clarify", `How many ${t.label}?`, { field: "quantity" })];
       action.parts.push({ partId: t.id, partLabel: t.label, qty });
     }
     return [action, null];
@@ -295,9 +331,64 @@ export class Chaukas {
     if (r.status === "resolved") return null;
     if (r.status === "ambiguous") {
       const c = r.candidates.slice(0, 3);
-      return say("clarify", c.map((x) => x.label).join(" or ") + "?", { candidates: c.map((x) => x.id) });
+      return operational("clarify", c.map((x) => x.label).join(" or ") + "?",
+        { kind: "clarification", field: kind, choices: c.map(x => x.label) }, { candidates: c.map((x) => x.id), field: kind });
     }
     return say("unknown", `I did not catch the ${kind} name. Please say it again.`, { unknown_kind: kind, text });
+  }
+
+  private machineFamily(text: string): boolean {
+    if (this.index.resolve("part", text).status === "resolved") return false;
+    const query = normalize(text);
+    return !!query && (this.index.resolve("machine", text).status === "resolved"
+      || this.index.options("machine").some(([, label]) => normalize(label).replace(/\s*\d+\s*/g, " ").trim() === query));
+  }
+
+  private awaitField(session: Session, name: string, args: Args, field: MissingField,
+    previous: Clarification | null, mismatch = false): Out {
+    const attempts = (previous?.attempts ?? 0) + 1;
+    const exhausted = attempts > this.cfg.maxUnclearReplies;
+    session.clarification = { name, args: structuredClone(args), field, attempts, blocked: exhausted };
+    const choices = field === "machine" || field === "part" ? this.index.options(field).slice(0, 3).map(([, label]) => label) : [];
+    if (previous?.blocked) return say("blocked", "", { reason: "clarification_limit",
+      instruction: "Stop repeating this failed request. Wait for the worker to supply a complete registered name, cancel, or start an explicitly new request." });
+    const text = exhausted ? "I could not match the details. No request was submitted. Use a complete registered name for a new request."
+      : field === "issue" ? "Describe the fault, not only a number."
+      : field === "quantity" ? "How many parts are needed?"
+      : `${mismatch ? "That is a machine, not a spare part. " : ""}${choices.length ? choices.join(" or ") + "?" : `Say the full registered ${field} name.`}`;
+    return operational(exhausted ? "blocked" : "clarify", text,
+      { kind: "clarification", field, choices, exhausted, mismatch },
+      { reason: exhausted ? "clarification_limit" : mismatch ? "entity_kind_mismatch" : "missing_field",
+        field, instruction: CLARIFICATION_INSTRUCTION });
+  }
+
+  async handleClarification(session: Session, text: string, trace = new TurnTrace(newId(), "clarify_request"),
+    signal?: AbortSignal): Promise<Out> {
+    if (session.pending || session.executing) return this.handleReply(session, text);
+    const context = session.clarification;
+    if (!context) return operational("nothing_pending", "There is no request awaiting details.", { kind: "nothing_pending" });
+    if (classifyReply(text) === "reject") {
+      session.clarification = null;
+      session.requestGeneration++;
+      session.consumeSpeech(session.utterance);
+      this.audit.log(trace.turnId, "clarification_cancelled", { name: context.name });
+      return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
+    }
+    if (isReadbackQuestion(text)) {
+      return operational("clarify", `No request has been submitted. ${context.args.issue ? `The reported fault is: ${str(context.args.issue)}. ` : ""}I still need the ${context.field}.`,
+        { kind: "clarification", field: context.field, choices: [], heardIssue: str(context.args.issue) },
+        { instruction: CLARIFICATION_INSTRUCTION });
+    }
+    const args = { ...context.args };
+    if (context.field === "machine" || context.field === "part") {
+      const query = normalize(text);
+      const matches = /^\d+$/.test(query) ? this.index.options(context.field).filter(([, label]) => numbers(normalize(label)) === query) : [];
+      // A bare number is valid only inside an explicit missing-field context and when unique in the scoped registry.
+      args[context.field] = matches.length === 1 ? matches[0][1] : text;
+    } else if (context.field === "issue") args.issue = text;
+    else args.quantity = toInt(normalize(text));
+    this.audit.log(trace.turnId, "clarification_filled", { name: context.name, field: context.field, text });
+    return this.propose(session, context.name, args, trace, signal);
   }
 
   // ------------------------------------------------------------------ propose
@@ -307,17 +398,31 @@ export class Chaukas {
     let out: Out;
     try {
       out = await this.proposeInner(session, name, args ?? {}, tr, signal);
+    } catch (error) {
+      if (!(error instanceof CmmsError)) throw error;
+      this.audit.log(tr.turnId, "cmms_error", { code: error.code, http_status: error.httpStatus });
+      out = operational("error", `${error.message} I cannot confirm the CMMS result.`,
+        { kind: "cmms_error", code: error.code, httpStatus: error.httpStatus }, { reason: error.code });
     } finally {
       this.stats.recordTrace(tr);
     }
     // Finished (not cancelled): this speech belongs to this request. A cancelled call keeps it, because Live will
     // call again for the same, longer turn.
-    session.consumeSpeech(clip);
+    if (!session.clarification || session.clarification.blocked) session.consumeSpeech(clip);
     out.trace = tr.summary();
     return out;
   }
 
   private async proposeInner(session: Session, name: string, a: Args, trace: TurnTrace, signal?: AbortSignal): Promise<Out> {
+    if (session.executing) return operational("in_progress", "A confirmed CMMS submission is still in progress. Wait for its result.", { kind: "in_progress" });
+    const previous = session.clarification;
+    const wrongPart = name === "request_part" && this.machineFamily(str(a.part));
+    if (previous?.field === "machine" && wrongPart) {
+      this.audit.log(trace.turnId, "clarification_mismatch", { name, args: a, expected_action: previous.name });
+      return this.awaitField(session, previous.name, previous.args, "machine", previous, true);
+    }
+    if (previous?.name === name && previous.field === "machine" && meaningfulIssue(str(previous.args.issue))
+      && !meaningfulIssue(str(a.issue))) a = { ...a, issue: previous.args.issue };
     const generation = this.beginRequest(session, trace);
     if (name === "ask_plant_knowledge") {
       if (!this.knowledge) return say("blocked", "Plant document retrieval is not enabled.");
@@ -338,7 +443,15 @@ export class Chaukas {
     const [action, problem] = trace.stage("resolve", () => this.resolveAction(name, a));
     if (problem || !action) {
       this.audit.log(trace.turnId, "problem", { name, args: a, problem });
+      if (this.cfg.cmmsProvider === "maintainx" && (problem?.status === "unknown" || problem?.status === "clarify")) {
+        const field = problem.unknown_kind ?? problem.field;
+        if (field === "machine" || field === "part" || field === "issue" || field === "quantity") {
+          return this.awaitField(session, name, a, field, previous?.name === name ? previous : null,
+            field === "part" && wrongPart);
+        }
+      }
       if (problem?.status === "unknown") {
+        if (this.cfg.cmmsProvider === "maintainx") return problem;
         session.unknownStreak += 1;
         if (session.unknownStreak >= 2) { // second miss in a row: hand it to a human, write no record
           trace.stage("execute", () => this.conn.prepare(
@@ -356,14 +469,23 @@ export class Chaukas {
     // ---- READ tier: answer straight from live data. No second listen, no read-back.
     const tier = tierFor(name, { maxQty: this.cfg.maxVoiceQty, quantities: action.parts.map((p) => p.qty) });
     if (tier === Tier.READ) {
-      const text = trace.stage("answer", () => this.answerRead(action));
-      this.audit.log(trace.turnId, "read", { name, action: canonical(action), say: text });
-      return say("answer", text);
+      const out = await trace.stageAsync("answer", () => this.answerRead(action));
+      if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
+      this.audit.log(trace.turnId, "read", { name, action: canonical(action), say: out.say });
+      return out;
+    }
+
+    const unsupported = this.executor.unsupported?.(action, tier);
+    if (unsupported) {
+      this.audit.log(trace.turnId, "cmms_blocked", { action: canonical(action), tier });
+      return operational("blocked", unsupported, { kind: "unsupported",
+        reason: tier === Tier.CRITICAL ? "approval" : name !== "report_breakdown" || action.parts.length ? "parts" : "writes_disabled" });
     }
 
     // ---- duplicate part request check (live data)
     for (const p of action.parts) {
-      const dup = this.executor.openDuplicatePartRequest(p.partId, action.machineId);
+      const dup = await this.executor.openDuplicatePartRequest(p.partId, action.machineId);
+      if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
       if (dup) {
         this.audit.log(trace.turnId, "duplicate", { part: p.partId, request: dup });
         const where = action.machineId ? ` for ${action.machineLabel}` : "";
@@ -378,16 +500,28 @@ export class Chaukas {
       const hint: Hint = { machineId: action.machineId, parts: action.parts.map((p): [string, number] => [p.partId, p.qty]) };
       [second, state] = await trace.stageAsync("second_listen_wait", () => this.secondListenResult(session, a, hint, trace, signal));
     }
-    if (signal?.aborted) throw new Cancelled();
+    if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
 
     // ---- the slot vote: Live is the first voter; every other hearing votes per slot (machine, part, quantity)
     const v = trace.stage("vote", () => vote(action, [state === "ok" ? second : null]));
-    const verdict = state !== "ok" && state !== "error"
+    const verdict = state !== "ok"
       ? (({ timeout: "timeout", no_audio: "no_audio", disabled: "skipped" } as Record<string, string>)[state] ?? state)
       : v.decision === "agree" ? "agrees" : v.decision === "unverified" ? "unverified" : "disagrees";
     if (v.decision === "split" || v.decision === "repeat") {
       this.audit.log(trace.turnId, "vote_" + v.decision, { first: canonical(action), second, slot: v.deciding });
       const q = v.decision === "split" && v.deciding ? this.splitQuestion(action, v.deciding) : null;
+      if (this.cfg.cmmsProvider === "maintainx" && v.deciding?.slot === "machine") {
+        const recovery = this.awaitField(session, name, a, "machine", previous);
+        recovery.reason = "vote_" + v.decision;
+        recovery.second_listen = verdict;
+        if (recovery.operation?.kind === "clarification") recovery.operation.safety = true;
+        if (q && recovery.operation?.kind === "clarification" && !recovery.operation.exhausted) {
+          recovery.say = q.text;
+          recovery.operation.choices = q.ids.map(id => this.index.label("machine", id));
+          recovery.candidates = q.ids;
+        }
+        return recovery;
+      }
       if (q) return say("clarify", q.text, { reason: "vote_split", slot: v.deciding!.slot, candidates: q.ids, second_listen: verdict });
       return say("clarify", "I am not sure I heard that right. Please say it again.", { reason: "vote_" + v.decision, second_listen: verdict });
     }
@@ -410,7 +544,7 @@ export class Chaukas {
       fingerprint: fp, text, user: session.user, second_listen_raw: second ? second.raw : null,
     }));
     trace.mark("readback_ready");
-    return say("readback", text, {
+    return operational("readback", text, { kind: "readback", action, step: 0, challenge: steps[0].challenge, confirmWord: this.cfg.confirmWord }, {
       tier, second_listen: verdict, vote: v.decision, steps: steps.length,
       ...(steps[0].challenge ? { instruction: CHALLENGE_INSTRUCTION } : {}),
     });
@@ -433,19 +567,21 @@ export class Chaukas {
     return null;
   }
 
-  private answerRead(action: Action): string {
+  private async answerRead(action: Action): Promise<Out> {
     if (action.name === "check_stock") {
       const p = action.parts[0];
-      const n = this.executor.stock(p.partId);
-      return n ? `${p.partLabel}: ${n} in stock.` : `${p.partLabel}: none in stock.`;
+      const n = await this.executor.stock(p.partId);
+      return operational("answer", n ? `${p.partLabel}: ${n} in stock.` : `${p.partLabel}: none in stock.`,
+        { kind: "stock", label: p.partLabel, quantity: n });
     }
     if (action.name === "list_work_orders") {
-      const rows = this.executor.openWorkOrders(action.machineId!);
-      if (!rows.length) return `${action.machineLabel} has no open work orders.`;
+      const rows = await this.executor.openWorkOrders(action.machineId!);
       const items = rows.slice(0, 3).map((r) => r.issue || "no description").join("; ");
-      return `${action.machineLabel} has ${rows.length} open work order${rows.length !== 1 ? "s" : ""}: ${items}.`;
+      const text = rows.length ? `${action.machineLabel} has ${rows.length} open work order${rows.length !== 1 ? "s" : ""}: ${items}.`
+        : `${action.machineLabel} has no open work orders.`;
+      return operational("answer", text, { kind: "orders", machine: action.machineLabel, orders: rows });
     }
-    return "";
+    return say("error", "I cannot read that action.");
   }
 
   // ------------------------------------------------------------------ worker's reply to the read-back
@@ -453,18 +589,40 @@ export class Chaukas {
     const trace = new TurnTrace(newId(), "user_reply");
     const clip = session.utterance;
     try {
-      const out = this.handleReplyInner(session, text, trace);
+      const out = await this.handleReplyInner(session, text, trace);
+      out.trace = trace.summary();
       // A correction's words are the next request: keep that speech for the proposal Live is about to make.
-      if (out.status !== "correction") session.consumeSpeech(clip);
+      if (out.status !== "correction" && (!session.clarification || session.clarification.blocked)) session.consumeSpeech(clip);
       return out;
     } finally {
       this.stats.recordTrace(trace);
     }
   }
 
-  private handleReplyInner(session: Session, text: string, trace: TurnTrace): Out {
+  private async handleReplyInner(session: Session, text: string, trace: TurnTrace): Promise<Out> {
+    if (session.executing) return operational("in_progress", "The confirmed submission is still in progress. Do not repeat it.", { kind: "in_progress" });
+    if (!session.pending && session.replayable && isReadbackQuestion(text)) {
+      session.pending = { ...session.replayable };
+      session.replayable = null;
+    }
+    if (!session.pending && session.replayable && classifyReply(text) === "reject") {
+      session.replayable = null;
+      return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
+    }
     const p = session.pending;
-    if (!p) return say("nothing_pending", "");
+    if (!p) return session.clarification ? this.handleClarification(session, text, trace)
+      : operational("nothing_pending", "", { kind: "nothing_pending" });
+    if (isReadbackQuestion(text)) {
+      const current = fingerprint(p.action, dataVersion(this.conn));
+      const changed = current !== p.fingerprint;
+      if (changed) { p.fingerprint = current; p.step = 0; }
+      p.readback = p.steps[p.step].text;
+      session.readbackPlayed = false;
+      this.audit.log(p.turnId, "readback_replayed", { step: p.step, data_changed: changed });
+      return operational("readback_again", (changed ? "Details changed. " : "") + p.readback,
+        { kind: "readback", action: p.action, step: p.step, challenge: p.steps[p.step].challenge, confirmWord: this.cfg.confirmWord, changed },
+        { instruction: p.steps[p.step].challenge ? CHALLENGE_INSTRUCTION : "This repeats the pending request, not a new action. Wait for the full readback to play, then call user_reply with the worker's actual answer." });
+    }
     const kind = classifyReply(text);
     const step = p.steps[p.step];
     const ch = step.challenge;
@@ -485,7 +643,9 @@ export class Chaukas {
         p.readback = p.steps[0].text;
         session.readbackPlayed = false;
         this.audit.log(p.turnId, "data_changed_reread", {});
-        return say("readback_again", "Details changed. " + p.readback, p.steps[0].challenge ? { instruction: CHALLENGE_INSTRUCTION } : {});
+        return operational("readback_again", "Details changed. " + p.readback,
+          { kind: "readback", action: p.action, step: 0, challenge: p.steps[0].challenge, confirmWord: this.cfg.confirmWord, changed: true },
+          p.steps[0].challenge ? { instruction: CHALLENGE_INSTRUCTION } : {});
       }
       if (p.step < p.steps.length - 1) { // next order line: it needs its own full read-back and confirm
         p.step += 1;
@@ -493,19 +653,36 @@ export class Chaukas {
         session.readbackPlayed = false;
         session.unclearCount = 0;
         this.audit.log(p.turnId, "step_confirmed", { step: p.step - 1 });
-        return say("readback", p.readback, { step: p.step, steps: p.steps.length,
+        return operational("readback", p.readback,
+          { kind: "readback", action: p.action, step: p.step, challenge: p.steps[p.step].challenge, confirmWord: this.cfg.confirmWord },
+          { step: p.step, steps: p.steps.length,
           ...(p.steps[p.step].challenge ? { instruction: CHALLENGE_INSTRUCTION } : {}) });
       }
       const idem = sha256Hex(`${session.id}:${p.fingerprint}`).slice(0, 20);
-      const out = trace.stage("execute", () => this.executor.execute(p.action, { idemKey: idem, user: session.user, tier: p.tier }));
       session.pending = null;
-      this.audit.log(p.turnId, "executed", { result: out, idem_key: idem });
-      return say(out.kind === "approval" ? "approval_requested" : "executed", out.say, { result: out });
+      session.executing = true;
+      session.onSubmission?.(true);
+      let out;
+      try {
+        out = await trace.stageAsync("execute", async () => this.executor.execute(p.action, { idemKey: idem, user: session.user, tier: p.tier }));
+      } catch (error) {
+        if (!(error instanceof CmmsError)) throw error;
+        this.audit.log(p.turnId, "cmms_error", { code: error.code, http_status: error.httpStatus, idem_key: idem });
+        return operational("error", `${error.message} No successful submission was confirmed.`,
+          { kind: "cmms_error", code: error.code, httpStatus: error.httpStatus }, { reason: error.code });
+      } finally {
+        session.executing = false;
+        session.onSubmission?.(false);
+      }
+      this.audit.log(p.turnId, out.ok ? "executed" : "cmms_" + out.kind, { result: out, idem_key: idem });
+      return operational(out.kind === "approval" ? "approval_requested" : out.ok ? "executed"
+        : out.kind === "unknown" ? "submission_unknown" : out.kind === "unsupported" ? "blocked" : "error", out.say,
+        { kind: "outcome", result: out, machine: p.action.machineLabel, partCount: p.action.parts.length }, { result: out });
     }
 
     if (kind === "reject" && answer !== "mismatch") {
       this.dropPending(session, "rejected", p.turnId);
-      return say("cancelled", "Okay, cancelled.");
+      return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
 
     // A different number than the one read back, or new details: it is a correction, never a confirm.
@@ -520,10 +697,10 @@ export class Chaukas {
     session.unclearCount += 1;
     if (session.unclearCount > this.cfg.maxUnclearReplies) {
       this.dropPending(session, "unclear_limit", p.turnId);
-      return say("cancelled", "I did not understand, so I cancelled it. Tell me again when ready.");
+      return operational("cancelled", "I did not understand, so I cancelled it. Tell me again when ready.", { kind: "cancelled" });
     }
-    if (ch) return say("unclear", `Please say the ${ch.prompt} to confirm, or no to cancel.`, { instruction: CHALLENGE_INSTRUCTION });
-    return say("unclear", `Please say ${this.cfg.confirmWord} to confirm, or no to cancel.`);
+    return operational("unclear", ch ? `Please say the ${ch.prompt} to confirm, or no to cancel.` : `Please say ${this.cfg.confirmWord} to confirm, or no to cancel.`,
+      { kind: "confirmation", challenge: ch, confirmWord: this.cfg.confirmWord }, ch ? { instruction: CHALLENGE_INSTRUCTION } : {});
   }
 
   /**
@@ -568,7 +745,17 @@ export class Chaukas {
   beginRequest(session: Session, trace: TurnTrace): number {
     const generation = ++session.requestGeneration;
     if (session.pending) this.dropPending(session, "superseded", trace.turnId);
+    session.clarification = null;
+    session.replayable = null;
     return generation;
+  }
+
+  resetSession(session: Session, reason: string): void {
+    session.requestGeneration++;
+    if (session.pending) this.dropPending(session, reason, session.pending.turnId);
+    session.clarification = null;
+    session.replayable = null;
+    session.consumeSpeech(session.utterance);
   }
 
   /** Client reports the read-back finished playing. Only now can a confirm count. */
@@ -582,7 +769,10 @@ export class Chaukas {
   /** Worker interrupted before the read-back finished (or a function call was cancelled). */
   invalidate(session: Session, reason: string): void {
     session.requestGeneration++;
-    if (session.pending && !session.readbackPlayed) this.dropPending(session, reason, session.pending.turnId);
+    if (session.pending && !session.readbackPlayed) {
+      session.replayable = session.pending;
+      this.dropPending(session, reason, session.pending.turnId);
+    }
   }
 
   private dropPending(session: Session, reason: string, turnId: string): void {

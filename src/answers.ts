@@ -1,5 +1,5 @@
 import { ThinkingLevel, type GoogleGenAI } from "@google/genai";
-import { LANGUAGE_NAMES, unsafeKnowledgeText, type Language } from "./language.js";
+import { LANGUAGE_NAMES, LANGUAGE_LOCALES, hasLanguageScript, unsafeKnowledgeText, type Language } from "./language.js";
 import { normalize } from "./normalize.js";
 import type { AliasIndex } from "./resolve.js";
 
@@ -17,7 +17,7 @@ export function needsBrowserWeatherLocation(location: unknown): boolean {
   if (location === undefined) return true;
   if (typeof location !== "string") return false;
   const place = location.trim();
-  return !place || /^(?:here|near me|my (?:current )?location|current location|yaha|yahan|ithe|यहाँ|यहां|मेरा स्थान|मेरी लोकेशन|इथे|इथं|माझ्या ठिकाणी)$/iu.test(place);
+  return !place || /^(?:here|near me|my (?:current )?location|current location|yaha|yahan|ithe|यहाँ|यहां|मेरा स्थान|मेरी लोकेशन|इथे|इथं|माझ्या ठिकाणी|এখানে|আমার অবস্থান|বর্তমান অবস্থান|இங்கே|எனது இருப்பிடம்|என் இருப்பிடம்|ఇక్కడ|నా స్థానం|ప్రస్తుత స్థానం)$/iu.test(place);
 }
 export function validateWeatherLocation(value: unknown, now = Date.now()): WeatherLocation {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Supply a valid browser weather location.");
@@ -104,7 +104,7 @@ Safe conceptual definitions without site-specific values or operational steps ar
     if (typeof body.answer !== "string" || body.answer.length > 1600) throw new Error("General answer returned invalid text.");
     if (kind === "answer") {
       text(body.answer, 1600);
-      if (language !== "en" && !/[\u0900-\u097f]/u.test(body.answer)) throw new Error("General answer did not use the requested language.");
+      if (!hasLanguageScript(body.answer, language)) throw new Error("General answer did not use the requested language.");
       if (unsafeKnowledgeText(body.answer)) return { kind: "safety", answer: "" };
     }
     return { kind, answer: body.answer };
@@ -112,28 +112,31 @@ Safe conceptual definitions without site-specific values or operational steps ar
 }
 
 function definitionQuestion(question: string): boolean {
-  return /\b(?:what is|what are|define|definition|meaning|explain)\b/i.test(question) || /क्या है|म्हणजे काय/u.test(question);
+  return /\b(?:what is|what are|define|definition|meaning|explain)\b/i.test(question)
+    || /क्या है|म्हणजे काय|(?:কী|কি)(?:\s|[?।]|$)|ব্যাখ্যা|என்றால் என்ன|விளக்க|வரையறு|అంటే ఏమిటి|వివరించ/u.test(question);
 }
 function plantIdentity(question: string, index: AliasIndex): boolean {
   const normalized = normalize(question);
   if (/\b(?:press|pump|motor|machine|bearing|lathe|mill|compressor|conveyor)\s+\d+\b/u.test(normalized)
     || /\b(?:mch|brg)\b/i.test(question)
     || /\b(?:our|my|this|your)\s+(?:plant|factory|site|machine|equipment)\b/i.test(question)
-    || /(?:हमारे|हमारी|मेरे|मेरी|इस|आमच्या|माझ्या|या)\s*(?:प्लांट|कारखान|मशीन)/u.test(question)) return true;
+    || /(?:हमारे|हमारी|मेरे|मेरी|इस|आमच्या|माझ्या|या)\s*(?:प्लांट|कारखान|मशीन)/u.test(question)
+    || /(?:আমাদের|আমার|এই)\s*(?:কারখানা|মেশিন|যন্ত্র)|(?:எங்கள்|என்|இந்த)\s*(?:தொழிற்சாலை|இயந்திர)|(?:మా|నా|ఈ)\s*(?:కర్మాగారం|యంత్రం|మెషిన్)/u.test(question)) return true;
   return (["machine", "part"] as const).some(kind => index.options(kind).some(([id, label]) =>
     normalized.includes(normalize(id)) || (` ${normalized} `).includes(` ${normalize(label)} `)));
 }
 function plantQuestion(question: string, index: AliasIndex): boolean {
-  return plantIdentity(question, index) || ((/\b(?:bom|work orders?|stock|inventory)\b/i.test(question) || /स्टॉक|भंडार|साठा/u.test(question))
+  return plantIdentity(question, index) || ((/\b(?:bom|work orders?|stock|inventory)\b/i.test(question) || /स्टॉक|भंडार|साठा|স্টক|মজুত|இருப்புச்சரக்கு|స్టాక్|నిల్వ/u.test(question))
     && (!definitionQuestion(question) || /\b(?:our|my|open|remaining|available|current)\b/i.test(question)));
 }
 function timeSensitive(question: string): boolean {
   return /\b(?:today|latest|news|aaj|abhi|right now)\b/i.test(question)
-    || /\bcurrent\s+(?:temperature|weather|price|time|results)\b/i.test(question) || /आज|सध्या/u.test(question);
+    || /\bcurrent\s+(?:temperature|weather|price|time|results)\b/i.test(question)
+    || /आज|सध्या|আজ|এখন|সর্বশেষ|இன்று|இப்போது|சமீபத்திய|ఈరోజు|ఈ రోజు|ఇప్పుడు|ప్రస్తుతం|తాజా/u.test(question);
 }
 function liveQuestion(question: string): boolean {
   return timeSensitive(question) || (!definitionQuestion(question)
-    && (/\b(?:weather|forecast|mausam|tapman|taapman)\b/i.test(question) || /मौसम|हवामान|तापमान/u.test(question)));
+    && (/\b(?:weather|forecast|mausam|tapman|taapman)\b/i.test(question) || /मौसम|हवामान|तापमान|আবহাওয়া|তাপমাত্রা|வானிலை|வெப்பநிலை|వాతావరణం|ఉష్ణోగ్రత/u.test(question)));
 }
 
 export function validateTimeZone(value: unknown): string {
@@ -144,21 +147,24 @@ export function validateTimeZone(value: unknown): string {
 }
 function clockQuestion(question: string): boolean {
   return /\b(?:what time is it|what(?:'s| is) the (?:time|date)|which day is it)(?:\s+(?:now|today|here))?[?.! ]*$/i.test(question)
-    || ((/\b(?:today|aaj|now|current|abhi|aata)\b/i.test(question) || /आज|आत्ता|अभी|सध्या/u.test(question))
-      && (/\b(?:day|weekday|date|time|vaar|var|din|tarikh|taarikh|vel|vajle|baje)\b/i.test(question) || /दिन|वार|तारीख|वेळ|समय|वाजले|बजे/u.test(question)));
+    || ((/\b(?:today|aaj|now|current|abhi|aata)\b/i.test(question) || /आज|आत्ता|अभी|सध्या|আজ|এখন|இன்று|இப்போது|ఈరోజు|ఈ రోజు|ఇప్పుడు|ప్రస్తుతం/u.test(question))
+      && (/\b(?:day|weekday|date|time|vaar|var|din|tarikh|taarikh|vel|vajle|baje)\b/i.test(question)
+        || /दिन|वार|तारीख|वेळ|समय|वाजले|बजे|দিন|বার|তারিখ|সময়|நாள்|கிழமை|தேதி|நேரம்|மணி|ఏ\s*రోజు|వారం|తేదీ|సమయం|గంట/u.test(question)));
 }
 function clockAnswer(question: string, language: Language, timeZone: string, clock: () => number): RoutedAnswer {
   const zone = validateTimeZone(timeZone);
   const instant = new Date(clock());
   if (!Number.isFinite(instant.getTime())) throw new Error("The server clock returned an invalid time.");
-  const locale = { en: "en-GB", hi: "hi-IN", mr: "mr-IN" }[language];
+  const locale = LANGUAGE_LOCALES[language];
   const weekday = new Intl.DateTimeFormat(locale, { timeZone: zone, weekday: "long" }).format(instant);
   const date = new Intl.DateTimeFormat(locale, { timeZone: zone, day: "numeric", month: "long", year: "numeric" }).format(instant);
   const time = new Intl.DateTimeFormat(locale, { timeZone: zone, hour: "numeric", minute: "2-digit", hour12: true }).format(instant);
-  const wantsTime = /\b(?:time|vel|vajle|baje)\b/i.test(question) || /वेळ|समय|वाजले|बजे/u.test(question);
+  const wantsTime = /\b(?:time|vel|vajle|baje)\b/i.test(question) || /वेळ|समय|वाजले|बजे|সময়|நேரம்|மணி|సమయం|గంట/u.test(question);
   const says = wantsTime
-    ? { en: `The current time is ${time} (${zone}).`, hi: `अभी समय ${time} है (${zone})।`, mr: `सध्याची वेळ ${time} आहे (${zone}).` }
-    : { en: `Today is ${weekday}, ${date} (${zone}).`, hi: `आज ${weekday} है। तारीख ${date} (${zone})।`, mr: `आज ${weekday} आहे. तारीख ${date} (${zone}).` };
+    ? { en: `The current time is ${time} (${zone}).`, hi: `अभी समय ${time} है (${zone})।`, mr: `सध्याची वेळ ${time} आहे (${zone}).`,
+      bn: `এখন সময় ${time} (${zone})।`, ta: `தற்போதைய நேரம் ${time} (${zone}).`, te: `ప్రస్తుత సమయం ${time} (${zone}).` }
+    : { en: `Today is ${weekday}, ${date} (${zone}).`, hi: `आज ${weekday} है। तारीख ${date} (${zone})।`, mr: `आज ${weekday} आहे. तारीख ${date} (${zone}).`,
+      bn: `আজ ${weekday}, ${date} (${zone})।`, ta: `இன்று ${weekday}, ${date} (${zone}).`, te: `ఈ రోజు ${weekday}, ${date} (${zone}).` };
   return { ...result("clock", "answer", says[language], { provider: "Chaukas server clock; session time zone",
     time_zone: zone, as_of: instant.toISOString(), retrieved_at: instant.toISOString() }), localized: true };
 }
@@ -177,7 +183,7 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
     if (clockQuestion(question)) return clockAnswer(question, language, timeZone, clock);
     if (name === "get_current_datetime") return result("clock", "clarify", "The clock tool answers the current weekday, date or time, not news, holidays or plant schedules. What would you like to check?");
     if (name === "get_weather") {
-      if (/tomorrow|yesterday|forecast|rain|maximum|minimum|humidity|wind|snow|sunrise|sunset|उद्या|बारिश|पाऊस|कमाल|किमान|अधिकतम|न्यूनतम|आर्द्रता|आर्द्रते|वारा|वाऱ|कल|काल/iu.test(question)) {
+      if (/tomorrow|yesterday|forecast|rain|maximum|minimum|humidity|wind|snow|sunrise|sunset|उद्या|बारिश|पाऊस|कमाल|किमान|अधिकतम|न्यूनतम|आर्द्रता|आर्द्रते|वारा|वाऱ|कल|काल|আগামীকাল|গতকাল|পূর্বাভাস|বৃষ্টি|সর্বোচ্চ|সর্বনিম্ন|আর্দ্রতা|বাতাস|நாளை|நேற்று|முன்னறிவிப்பு|மழை|அதிகபட்ச|குறைந்தபட்ச|ஈரப்பதம்|காற்று|రేపు|నిన్న|వర్షం|గరిష్ఠ|కనిష్ఠ|తేమ|గాలి/iu.test(question)) {
         return result("weather", "blocked", "The live weather tool currently supports current outdoor temperature only, not forecasts, historical weather or other weather measurements.");
       }
       if (needsBrowserWeatherLocation(args.location)) {
@@ -209,7 +215,8 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
     if (plantIdentity(generated.answer, index) || timeSensitive(generated.answer) || unsafeKnowledgeText(generated.answer)) {
       return result("general", "blocked", "The generated answer crossed the general-knowledge boundary. I will not provide unverified plant or current information.");
     }
-    const labels: Record<Language, string> = { en: "General knowledge: ", hi: "सामान्य जानकारी: ", mr: "सामान्य माहिती: " };
+    const labels: Record<Language, string> = { en: "General knowledge: ", hi: "सामान्य जानकारी: ", mr: "सामान्य माहिती: ",
+      bn: "সাধারণ জ্ঞান: ", ta: "பொது அறிவு: ", te: "సాధారణ జ్ఞానం: " };
     return { ...result("general", "answer", labels[language] + text(generated.answer, 1600), { provider: "Gemini general knowledge; not verified plant information" }), localized: true };
   };
 }
