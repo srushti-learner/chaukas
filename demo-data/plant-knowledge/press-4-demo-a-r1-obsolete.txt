@@ -1,0 +1,5 @@
+SYNTHETIC ONLY: obsolete MCH-004 / DEMO-A / rev 1.
+
+The obsolete DEMO-A inventory label was on the grey document folder.
+
+This revision expired on 1 January 2026. Do not use it.

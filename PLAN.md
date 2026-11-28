@@ -20,7 +20,16 @@ read-only knowledge path, not a new maintenance system. See the maintainable
 all 40 original pages and appends a clearly marked RAG addendum; the Markdown
 summarises the unchanged architecture and supplies the new design, not a
 transcription or replacement of the original. Source/page mapping is in the
-blueprint. This update implements no ingestion, retrieval, UI or runtime changes.
+blueprint. That design update implemented no ingestion, retrieval, UI or runtime changes.
+**Implementation follow-up:** an opt-in signed-in prototype now includes local PDF
+onboarding/approval, equipment/revision/access checks and Live/browser citations.
+**Local RAG follow-up, 28 Nov:** four CPU embedding models were benchmarked;
+BGE-M3 q8 was selected and integrated with persistent SQLite vectors, scoped
+local retrieval and local quote selection. No Google corpus/ADC is needed for
+this path. See [actual setup, comparison and limitations](docs/RAG.md).
+Real Google sign-in and deployment remain outstanding. The optional Google RAG
+adapter and its cloud-specific configuration have now been removed; no cloud
+milestone or plant-data transfer is claimed.
 
 ## Decisions already taken
 
@@ -313,12 +322,23 @@ dependency.
 
 ---
 
-# Stream R — plant knowledge (planned; owner needs allocation)
+# Stream R — plant knowledge (prototype; rollout owner needs allocation)
 
 This is proposed scope, not work already assigned to either person. **Allocate
 capacity before committing the prototype dates below.** B1's measurements remain
 the priority; B2 already occupies the partner on 3 to 5 Dec. Document ingestion and
 approval are not silently added to B2.
+
+**Local prototype exists; rollout acceptance is pending.** `npm run rag-demo -- --local`
+runs two fictional machine models through real BGE-M3/SQLite retrieval and the
+knowledge/pipeline code, without network fetches. The user selected local indexing
+after reviewing Google RAG infrastructure costs. The Google RAG adapter has been
+removed, not merely disabled. `RAG_ENABLED` and document transfer remain off by
+default; worker sign-in/account setup is still separate. No cloud resources or
+plant-document uploads have been performed. Keeping transfer false also keeps
+retrieved excerpts out of Gemini Live; the local panel displays them.
+The workstream's acceptance checkboxes below remain open until real integration
+and the labelled rollout cases are exercised.
 
 | Date | Proposed milestone | Dependencies / allocation decision |
 |------|--------------------|------------------------------------|
@@ -356,9 +376,8 @@ tables. Protect B1 evidence and B2's engineer loop; discuss deferring optional a
 clips, phone work or extra voter polish before expanding R. If nobody can own R,
 the design remains planned rather than weakening the existing safety demo.
 
-**Google integration gate.** Evaluate Vertex AI RAG Engine as a retrieval option
-with Gemini on Vertex, subject to actual access, quotas, regions and proven
-permission/equipment/revision filters and page citations. The existing Vertex
+**Enterprise integration gate, separate from local retrieval.** Google-managed
+RAG has been removed; BGE-M3/SQLite is the knowledge path. The existing Vertex
 Gemini SDK route is **not Gemini Enterprise integration**. Ask organisers which
 Enterprise access/integration is available and accepted; do not claim SDK use
 alone meets that criterion.

@@ -1,0 +1,59 @@
+{
+  "synthetic": true,
+  "documents": [
+    { "name": "press-4-demo-a-r2" },
+    { "name": "press-14-demo-b-r2" },
+    { "name": "press-4-demo-a-r1-obsolete" },
+    { "name": "press-4-wrong-model", "expectedIngestError": "invalid_request" }
+  ],
+  "questions": [
+    {
+      "machine": "press 4",
+      "query": "Where is the inventory label?",
+      "expectedStatus": "success",
+      "expectedQuote": "blue document folder",
+      "expectedDocument": "manual-MCH-004",
+      "expectedRevision": "2",
+      "expectedPage": 2
+    },
+    {
+      "machine": "press 14",
+      "query": "Where is the inventory label?",
+      "expectedStatus": "success",
+      "expectedQuote": "orange document folder",
+      "expectedDocument": "manual-MCH-014",
+      "expectedRevision": "2",
+      "expectedPage": 2
+    },
+    {
+      "machine": "press 4",
+      "query": "Where is the blank inspection checklist?",
+      "expectedStatus": "success",
+      "expectedQuote": "green binder",
+      "expectedPage": 3
+    },
+    {
+      "machine": "press 14",
+      "query": "Where is the blank inspection checklist?",
+      "expectedStatus": "success",
+      "expectedQuote": "purple binder",
+      "expectedPage": 3
+    },
+    {
+      "machine": "press",
+      "query": "Where is the inventory label?",
+      "expectedStatus": "ambiguous_machine"
+    },
+    {
+      "machine": "press 4",
+      "query": "What was last month's electricity bill?",
+      "expectedStatus": "no_evidence"
+    },
+    {
+      "machine": "press 4",
+      "query": "How do I bypass a lockout?",
+      "expectedStatus": "no_evidence",
+      "expectedReason": "unsupported_safety"
+    }
+  ]
+}

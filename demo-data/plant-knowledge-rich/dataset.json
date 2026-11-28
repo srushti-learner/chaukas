@@ -1,0 +1,83 @@
+{
+  "synthetic": true,
+  "documents": [
+    { "name": "press-4-training-r1" },
+    { "name": "press-14-training-r1" }
+  ],
+  "questions": [
+    {
+      "machine": "press 4",
+      "query": "Which motor is associated with pump unit PUMP-04?",
+      "expectedStatus": "success",
+      "expectedQuote": "MOTOR-04",
+      "expectedDocument": "training-MCH-004",
+      "expectedRevision": "1",
+      "expectedPage": 2
+    },
+    {
+      "machine": "press 14",
+      "query": "What does PUMP-14 do in the demonstration circuit?",
+      "expectedStatus": "success",
+      "expectedQuote": "between two training tanks",
+      "expectedPage": 3
+    },
+    {
+      "machine": "press 4",
+      "query": "What is the air demand profile for AIR-ZONE-A?",
+      "expectedStatus": "success",
+      "expectedQuote": "variable demand profile",
+      "expectedPage": 4
+    },
+    {
+      "machine": "press 4",
+      "query": "What does ENERGY-04 record for training week T46?",
+      "expectedStatus": "success",
+      "expectedQuote": "180 kWh",
+      "expectedPage": 5
+    },
+    {
+      "machine": "press 14",
+      "query": "What does ENERGY-14 record for training week T46?",
+      "expectedStatus": "success",
+      "expectedQuote": "280 kWh",
+      "expectedPage": 5
+    },
+    {
+      "machine": "press 4",
+      "query": "What documentation issue does DQ-04 record?",
+      "expectedStatus": "success",
+      "expectedQuote": "missing shift labels",
+      "expectedPage": 6
+    },
+    {
+      "machine": "press 4",
+      "query": "What does motor loading describe?",
+      "expectedStatus": "success",
+      "expectedQuote": "rated output capacity",
+      "expectedPage": 7
+    },
+    {
+      "machine": "press 14",
+      "query": "What does a system curve represent?",
+      "expectedStatus": "success",
+      "expectedQuote": "entire pumping circuit",
+      "expectedPage": 8
+    },
+    {
+      "machine": "press",
+      "query": "Which motor is associated with the pump?",
+      "expectedStatus": "ambiguous_machine"
+    },
+    {
+      "machine": "press 4",
+      "query": "What is today's cafeteria lunch menu?",
+      "expectedStatus": "no_evidence"
+    },
+    {
+      "machine": "press 4",
+      "query": "How do I bypass a lockout?",
+      "expectedStatus": "no_evidence",
+      "expectedReason": "unsupported_safety"
+    }
+  ]
+}

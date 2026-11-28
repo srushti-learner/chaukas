@@ -13,6 +13,10 @@ test.each([
   ["nahi", "reject"], ["no cancel", "reject"], ["galat hai", "reject"], ["ruko", "reject"],
   ["nahi press 4 hai", "correct"], ["haan but press 4", "correct"], ["press 4", "correct"],
   ["haan nahi", "unclear"], ["hmm", "unclear"], ["", "unclear"], ["haan machine", "unclear"],
+  ["हाँ जी", "confirm"], ["होय बरोबर आहे", "confirm"], ["हो करा", "confirm"],
+  ["नहीं", "reject"], ["नाही", "reject"], ["थांबा", "reject"],
+  ["हाँ नहीं", "unclear"], ["हो नाही", "unclear"],
+  ["हाँ प्रेस चार", "correct"], ["हो प्रेस १४", "correct"], ["हाँ दो", "correct"],
 ])("classifyReply(%j) is %s", (text, expected) => {
   expect(classifyReply(text)).toBe(expected);
 });

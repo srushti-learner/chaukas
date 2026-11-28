@@ -24,15 +24,68 @@
   #order .line .k { min-width: 110px; font-size: 16px; font-weight: 400; color: #616161; padding-top: 7px; }
   #order .ask { font-size: 20px; margin-top: 8px; color: #1f3a7a; font-weight: 600; }
   #order .note { font-size: 13px; color: #616161; margin-top: 4px; }
+  #knowledge textarea { box-sizing: border-box; max-width: 100%; }
+  #document-content { white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
 <header>Chaukas &middot; voice trust layer (prototype)</header>
 <main>
   <div class="row">
-    <button id="start">Start</button>
+    <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
+    <button id="start" disabled>Start</button>
     <button id="stop" disabled>Stop</button>
     <span id="status" class="muted">idle</span>
+  </div>
+  <div class="card" id="signin" hidden>
+    <strong id="signin-heading">Plant sign-in</strong>
+    <p class="muted" id="signin-context">Sign-in verifies your plant assignment. It does not enable Google document indexing.</p>
+    <div id="google-signin"></div>
+    <div id="identity" class="muted"></div>
+  </div>
+  <div class="card" id="knowledge" hidden aria-live="polite">
+    <strong>Questions and answer sources (prototype)</strong>
+    <p class="muted">Plant facts use approved documents; general knowledge and live weather are labelled separately. Not permission to perform maintenance.</p>
+    <div class="row"><input id="knowledge-machine" placeholder="Machine if relevant, e.g. press 4">
+      <input id="knowledge-query" placeholder="Plant, general knowledge or weather question">
+      <button id="knowledge-ask">Ask</button></div>
+    <div id="knowledge-answer"></div><div id="knowledge-sources"></div>
+    <div id="gemini-answer" hidden aria-live="polite"></div>
+    <details id="knowledge-admin" hidden><summary>Engineer: plant documents</summary>
+      <fieldset>
+        <legend>Add plant knowledge</legend>
+        <label>Choose document folder <input type="file" id="document-folder" webkitdirectory multiple></label>
+        <p class="muted">Upload and index approves valid documents for your assigned plant. Metadata is read from the folder; wrong-model and expired files are excluded automatically.</p>
+        <button id="folder-upload" disabled>Upload and index</button>
+        <div id="folder-action-status" role="status"></div>
+        <div id="folder-status" role="status"></div><ul id="folder-preview"></ul>
+        <details><summary>Import details</summary><div id="folder-details"></div></details>
+      </fieldset>
+      <details id="knowledge-advanced"><summary>Advanced document controls</summary>
+      <p>Register an existing asset ID and its model before uploading. Manifest permissions cannot exceed your assignment.</p>
+      <input id="asset-id" placeholder="MCH-004"><input id="asset-model" placeholder="DEMO-A">
+      <button id="asset-register">Register asset/model</button>
+      <p><textarea id="document-manifest" rows="8" cols="60" placeholder="Document manifest JSON"></textarea></p>
+      <p><label>1. Manifest JSON (.manifest.json) <input type="file" id="document-manifest-file" accept=".json,application/json"></label></p>
+      <p><label>2. PDF document (.pdf) <input type="file" id="document-pdf" accept=".pdf,application/pdf"></label>
+        <button id="document-upload">Upload PDF for review</button></p>
+      <p class="muted">BGE-M3 indexes approved excerpts on this backend, without Google RAG calls. Sharing selected excerpts for Gemini voice requires separate server permission.</p>
+      <ul id="folder-management"></ul>
+      <input id="document-id" placeholder="Document record ID"><button id="document-review">Review extracted text</button>
+      <pre id="document-content"></pre>
+      <input id="document-checksum" placeholder="Reviewed checksum"><input id="document-reason" placeholder="Decision reason">
+      <button id="document-approve">Approve and index</button><button id="document-reindex">Re-index reviewed revision</button><button id="document-revoke">Revoke</button>
+      <div id="document-status"></div>
+      </details>
+    </details>
+  </div>
+  <div class="row muted">
+    <fieldset id="weather-location-controls" hidden>
+      <legend>Automatic location for weather</legend>
+      <p class="muted">Weather questions without a city request browser location automatically. Your browser may ask permission. Approximate coordinates go to Chaukas and Open-Meteo, not Gemini or storage. One reading, no tracking; refreshed when needed after five minutes.</p>
+      <button id="clear-weather-location" disabled>Stop sharing location</button>
+      <div id="weather-location-status" role="status">Location is requested only when weather needs it. You can also name a city.</div>
+    </fieldset>
   </div>
   <div class="row muted">
     Mic processing (A/B test these):
@@ -52,10 +105,323 @@
 <script>
 const TARGET_RATE = 16000, OUT_RATE = 24000;
 let ws, micCtx, playCtx, stream, node, nextTime = 0, lastVoice = 0, turnDone = false;
+let localDemo = false;
+let liveDemo = false, useGeminiAnswers = false, liveReady = false, connecting;
+let plantAuthRequired = false, plantAuthenticated = false;
+let weatherLocationEnabled = false, weatherLocation, weatherLocationTimer, weatherLocationRequest = 0;
+let automaticWeatherLocation = true, pendingWeatherLocationId;
 const sources = new Set(); const lats = [];
+let folderPlan;
 const $ = id => document.getElementById(id);
 const log = (m) => { $("trace").textContent = m + "\n" + $("trace").textContent.slice(0, 6000); };
 const say = (who, t) => { const d = document.createElement("div"); d.textContent = who + ": " + t; $("chat").prepend(d); };
+function updateWeatherLocationControls() {
+  $("weather-location-controls").hidden = !weatherLocationEnabled;
+}
+function clearWeatherLocation(message = automaticWeatherLocation
+  ? "Location is requested only when weather needs it. You can also name a city."
+  : "Automatic location is disabled for this page. Enter a city instead.", notify = true) {
+  const pending = pendingWeatherLocationId;
+  pendingWeatherLocationId = undefined;
+  weatherLocationRequest++;
+  weatherLocation = undefined;
+  clearTimeout(weatherLocationTimer);
+  weatherLocationTimer = undefined;
+  if (notify && liveReady && ws?.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "weather_location", location: null, ...(pending ? { request_id: pending } : {}) }));
+  }
+  $("clear-weather-location").disabled = true;
+  $("weather-location-status").textContent = message;
+  updateWeatherLocationControls();
+}
+function sendWeatherLocation(requestId) {
+  if (!weatherLocation || !liveReady || ws?.readyState !== WebSocket.OPEN) return false;
+  if (Date.now() - weatherLocation.observedAt > 5 * 60000) {
+    clearWeatherLocation("Location expired; it will be refreshed automatically for weather.", false);
+    return false;
+  }
+  ws.send(JSON.stringify({ type: "weather_location", location: weatherLocation, request_id: requestId }));
+  return true;
+}
+async function requestWeatherLocation(requestId) {
+  if (typeof requestId !== "string" || !/^[a-z0-9-]{1,128}$/i.test(requestId)) { log("ERROR Invalid weather location request."); return; }
+  if (!liveReady || ws?.readyState !== WebSocket.OPEN) return;
+  const socket = ws;
+  if (automaticWeatherLocation && sendWeatherLocation(requestId)) return;
+  clearWeatherLocation(undefined, false);
+  pendingWeatherLocationId = requestId;
+  const request = weatherLocationRequest;
+  try {
+    if (!automaticWeatherLocation) throw new Error("Automatic location is disabled for this page. Enter a city instead.");
+    if (!weatherLocationEnabled || (plantAuthRequired && !plantAuthenticated)) throw new Error("Sign in to the live demo before sharing weather location.");
+    if (!navigator.geolocation) throw new Error("This browser cannot provide location. Use a normal browser on HTTPS or localhost, or enter a city.");
+    if (plantAuthRequired) await api("/api/v1/knowledge/me");
+    if (request !== weatherLocationRequest) return;
+    $("weather-location-status").textContent = "Waiting for browser location permission...";
+    $("clear-weather-location").disabled = false;
+    const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject,
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+    if (request !== weatherLocationRequest || socket !== ws) return;
+    const { latitude, longitude, accuracy } = position.coords;
+    if (![latitude, longitude, accuracy, position.timestamp].every(value => typeof value === "number" && Number.isFinite(value))
+      || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0 || accuracy > 10000
+      || Date.now() - position.timestamp > 5 * 60000 || position.timestamp - Date.now() > 60000) {
+      throw new Error("Location is stale, invalid or too imprecise. Try again or enter a city.");
+    }
+    weatherLocation = { latitude: Math.round(latitude * 1000) / 1000, longitude: Math.round(longitude * 1000) / 1000,
+      accuracy, observedAt: Math.min(position.timestamp, Date.now()) };
+    weatherLocationTimer = setTimeout(() => clearWeatherLocation("Location expired; it will be refreshed automatically for weather."),
+      Math.max(0, 5 * 60000 - (Date.now() - weatherLocation.observedAt)));
+    $("weather-location-status").textContent = "Location enabled for this conversation's weather (approximate). No continuous tracking.";
+    sendWeatherLocation(requestId);
+  } catch (error) {
+    if (request !== weatherLocationRequest) return;
+    const messages = { 1: "Location permission denied. Enter a city instead.", 2: "Your device could not find a location. Try again or enter a city.",
+      3: "Location request timed out. Try again or enter a city." };
+    if (error.code === 1) automaticWeatherLocation = false;
+    const message = messages[error.code] || error.message || "Location could not be obtained. Enter a city instead.";
+    clearWeatherLocation(message, false);
+    if (socket === ws && liveReady && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "weather_location", location: null, request_id: requestId }));
+  } finally { if (pendingWeatherLocationId === requestId) pendingWeatherLocationId = undefined; }
+}
+async function api(url, body) {
+  const response = await fetch(url, body === undefined ? {} : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+  });
+  const value = await response.json();
+  if (response.status === 401) requirePlantSignIn();
+  if (!response.ok) throw new Error(value.message || value.error || value.code || "Request failed");
+  return value;
+}
+function showKnowledge(m) {
+  $("knowledge").hidden = false;
+  $("knowledge-answer").textContent = `${m.status}: ${m.answer || m.say || m.message || ""}`;
+  if (useGeminiAnswers) { $("gemini-answer").hidden = false; $("gemini-answer").textContent = "Gemini: "; }
+  $("knowledge-sources").textContent = "";
+  for (const c of m.evidence || []) {
+    const d = document.createElement("div");
+    const link = document.createElement("a");
+    link.textContent = `${c.title} - revision ${c.revision}, page ${c.page_start}; source: ${c.source}`;
+    if (typeof c.source_ref === "string" && /^\/api\/v1\/knowledge\/pdfs\/[a-z0-9-]+#page=\d+$/i.test(c.source_ref)) {
+      link.href = c.source_ref; link.target = "_blank"; link.rel = "noopener";
+    }
+    const quote = document.createElement("p"); quote.textContent = c.quote;
+    d.append(link, quote); $("knowledge-sources").append(d);
+  }
+}
+function showAnswerSource(m) {
+  $("knowledge").hidden = false;
+  const label = m.workflow === "clock" ? "Current date/time - Chaukas clock"
+    : m.workflow === "weather" ? "Live outdoor weather"
+    : m.workflow === "general" ? "General knowledge - not verified plant information" : "Answer source not verified";
+  $("knowledge-answer").textContent = `${label} (${m.status}): ${m.text || ""}`;
+  $("knowledge-sources").textContent = "";
+  if (m.provider) {
+    const source = document.createElement("p");
+    source.textContent = m.provider + (m.as_of ? `; data time: ${m.as_of}` : "");
+    $("knowledge-sources").append(source);
+  }
+  if (m.source_url === "https://open-meteo.com/") {
+    const link = document.createElement("a");
+    link.href = m.source_url; link.target = "_blank"; link.rel = "noopener";
+    link.textContent = "Open-Meteo source";
+    $("knowledge-sources").append(link);
+  }
+  $("gemini-answer").hidden = false; $("gemini-answer").textContent = "Gemini: ";
+}
+function parseFolderAssets(content) {
+  const lines = content.trim().split(/\r?\n/);
+  if (lines.shift() !== "tenant_id,site_id,asset_id,display_name,manufacturer,model,line") {
+    throw new Error("assets.csv must use the seven-column format supplied with the synthetic dataset.");
+  }
+  const assets = [];
+  const seen = new Set();
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const cells = line.split(",");
+    if (line.includes('"') || cells.length !== 7 || cells.some(c => !c.trim())) {
+      throw new Error("assets.csv needs seven nonempty, unquoted cells per row. Register other CSV formats manually.");
+    }
+    const [tenant, site, asset, , , model] = cells.map(c => c.trim());
+    const key = JSON.stringify([tenant, site, asset]);
+    if (seen.has(key)) throw new Error(`Duplicate asset in assets.csv: ${asset}`);
+    seen.add(key);
+    assets.push({ tenant, site, asset, model });
+  }
+  return assets;
+}
+async function planDocumentFolder(files) {
+  const byPath = new Map();
+  for (const file of files) {
+    const name = file.webkitRelativePath || file.name;
+    const key = name.toLowerCase();
+    if (byPath.has(key)) throw new Error(`Duplicate folder path: ${name}`);
+    byPath.set(key, file);
+  }
+  const entries = [], ignored = [], assets = [];
+  for (const [key, file] of byPath) {
+    if (/(^|\/)assets\.csv$/.test(key)) {
+      if (file.size > 100000) throw new Error("assets.csv exceeds this prototype's 100 KB limit.");
+      assets.push(...parseFolderAssets(await file.text()));
+    } else if (/\.pdf$/.test(key)) {
+      const entry = { name: file.webkitRelativePath || file.name, pdf: file, status: "ready" };
+      const manifest = byPath.get(key.replace(/\.pdf$/, ".manifest.json"));
+      try {
+        if (!manifest) throw new Error("Missing matching .manifest.json.");
+        if (manifest.size > 100000) throw new Error("Manifest exceeds this prototype's 100 KB limit.");
+        if (file.size > 600000) throw new Error("PDF exceeds this prototype's 600 KB limit.");
+        entry.manifest = JSON.parse(await manifest.text());
+        const m = entry.manifest;
+        if (!m || typeof m !== "object" || Array.isArray(m) || !Array.isArray(m.assets)
+          || !m.assets.length || !m.assets.every(a => typeof a === "string") || typeof m.model !== "string") {
+          throw new Error("Manifest needs assets and model; full validation happens on the server.");
+        }
+      } catch (error) { entry.status = "error"; entry.error = error.message; }
+      entries.push(entry);
+    } else if (/\.manifest\.json$/.test(key)) {
+      if (!byPath.has(key.replace(/\.manifest\.json$/, ".pdf"))) {
+        entries.push({ name: file.webkitRelativePath || file.name, status: "error", error: "Manifest has no matching PDF." });
+      }
+    } else ignored.push(file.webkitRelativePath || file.name);
+  }
+  if (!entries.length) throw new Error("The folder contains no PDFs or document manifests.");
+  const mappings = new Map();
+  for (const asset of assets) {
+    const key = JSON.stringify([asset.tenant, asset.site, asset.asset]);
+    if (mappings.has(key)) throw new Error(`Duplicate folder asset mapping: ${asset.asset}`);
+    mappings.set(key, asset.model);
+  }
+  for (const entry of entries.filter(e => e.status === "ready")) {
+    for (const asset of entry.manifest.assets) {
+      const model = mappings.get(JSON.stringify([entry.manifest.tenant, entry.manifest.site, asset]));
+      if (model !== undefined && model !== entry.manifest.model) {
+        entry.status = "error";
+        entry.error = `Model mismatch for ${asset}: assets.csv has ${model}, manifest has ${entry.manifest.model}.`;
+      }
+    }
+    if (entry.status === "ready" && ((typeof entry.manifest.expiresAt === "number" && entry.manifest.expiresAt <= Date.now())
+      || (typeof entry.manifest.effectiveAt === "number" && entry.manifest.effectiveAt > Date.now()))) {
+      entry.status = "skipped";
+      entry.error = "This revision is expired or not yet effective.";
+    }
+  }
+  return { entries, assets, ignored };
+}
+function renderFolderPlan() {
+  $("folder-preview").textContent = "";
+  $("folder-management").textContent = "";
+  for (const entry of folderPlan.entries) {
+    const row = document.createElement("li");
+    const label = entry.status === "ready" ? (entry.document ? "Indexed" : "Ready to index")
+      : ({ awaiting_approval: "Uploaded", uploading: "Uploading...", indexing: "Indexing...", skipped: "Excluded", error: "Could not index", failed: "Indexing failed" })[entry.status] || entry.status;
+    row.textContent = `${entry.name.split("/").at(-1)}: ${label}${entry.error ? " - " + entry.error : ""}`;
+    if (entry.document) {
+      const management = document.createElement("li");
+      management.textContent = entry.name + " ";
+      const button = document.createElement("button");
+      button.textContent = "Select for review";
+      button.onclick = () => {
+        $("document-id").value = entry.document.document_id;
+        $("document-checksum").value = entry.document.checksum;
+        $("document-manifest").value = JSON.stringify(entry.manifest, null, 2);
+        $("document-content").textContent = "";
+        $("document-reason").value = "";
+        $("knowledge-advanced").open = true;
+        $("document-status").textContent = `Selected ${entry.name}. Review its extracted text before approving.`;
+      };
+      management.append(button);
+      $("folder-management").append(management);
+    }
+    $("folder-preview").append(row);
+  }
+  const ready = folderPlan.entries.filter(needsFolderIndexing).length;
+  const errors = folderPlan.entries.filter(e => e.status === "error").length;
+  const indexed = folderPlan.entries.filter(e => e.status === "ready" && e.document).length;
+  const skipped = folderPlan.entries.filter(e => e.status === "skipped").length;
+  $("folder-status").textContent = `${indexed} indexed; ${ready} waiting; ${errors} need attention; ${skipped} excluded.`;
+  $("folder-details").textContent = "Asset mappings: "
+    + (folderPlan.assets.map(a => `${a.asset}/${a.model} (${a.tenant}/${a.site})`).join(", ") || "none; register asset/model mappings under Advanced")
+    + `. Ignored files: ${folderPlan.ignored.join(", ") || "none"}.`;
+  $("folder-upload").disabled = ready === 0;
+}
+function needsFolderIndexing(entry) {
+  return (entry.status === "ready" && !entry.document) || entry.status === "awaiting_approval"
+    || entry.status === "failed" || (entry.status === "error" && !!entry.document);
+}
+function requirePlantSignIn() {
+  plantAuthRequired = true;
+  plantAuthenticated = false;
+  stop();
+  $("signin").hidden = false;
+  $("identity").textContent = localDemo ? "Your demo session ended. Choose a synthetic account above to continue."
+    : "Your plant session ended. Sign in again above to continue.";
+  $("status").textContent = "Sign-in required";
+  $("knowledge").hidden = true;
+  $("start").disabled = $("knowledge-ask").disabled = true;
+}
+async function loadPlantIdentity() {
+  if (ws) stop(); else clearWeatherLocation();
+  const identity = await api("/api/v1/knowledge/me");
+  plantAuthenticated = true;
+  $("identity").textContent = `${identity.user} - ${identity.tenant}/${identity.site}`;
+  $("knowledge").hidden = false;
+  $("knowledge-admin").hidden = identity.role !== "engineer";
+  $("start").disabled = localDemo && !liveDemo;
+  $("knowledge-ask").disabled = false;
+  $("status").textContent = localDemo && !liveDemo ? "Document demo only; voice disabled" : "Ready for your conversation";
+  $("knowledge-admin").open = identity.role === "engineer";
+  updateWeatherLocationControls();
+}
+async function initSignIn() {
+  const config = await api("/auth/config");
+  weatherLocationEnabled = config.weatherLocationEnabled === true;
+  updateWeatherLocationControls();
+  if (!config.enabled) { $("start").disabled = false; return; }
+  plantAuthRequired = true;
+  localDemo = config.localDemo === true;
+  liveDemo = config.liveDemo === true;
+  useGeminiAnswers = config.geminiAnswers === true;
+  $("knowledge-ask").textContent = useGeminiAnswers ? "Ask Gemini" : "Ask";
+  $("signin").hidden = false;
+  $("start").disabled = true;
+  try { await loadPlantIdentity(); } catch { $("identity").textContent = "Sign in to access your plant."; }
+  if (localDemo) {
+    $("signin-heading").textContent = liveDemo ? "Synthetic plant + Gemini Live demo" : "Synthetic local RAG demo";
+    $("signin-context").textContent = liveDemo
+      ? "Synthetic worker accounts. Local BGE-M3 indexing; selected excerpts and questions/audio are sent to Gemini. Demo indexes persist on this backend. Use synthetic documents only."
+      : "Disposable database. No Google sign-in, voice or cloud calls. Uploads are deleted when this server stops. Use synthetic documents only.";
+    $("status").textContent = plantAuthenticated
+      ? (liveDemo ? "Ask for a Gemini answer, or Start for microphone input" : "Document demo only; voice disabled")
+      : "Choose a synthetic account above to begin";
+    $("asset-id").value = "MCH-004";
+    $("asset-model").value = "DEMO-A";
+    $("knowledge-machine").value = "press 4";
+    $("knowledge-query").value = "Where is the inventory label?";
+    for (const role of ["engineer", "reader"]) {
+      const button = document.createElement("button");
+      button.textContent = `Use synthetic ${role}`;
+      button.onclick = async () => {
+        stop();
+        try { await api("/auth/login", { credential: `local-synthetic-${role}` }); await loadPlantIdentity(); }
+        catch (e) { $("identity").textContent = e.message; }
+      };
+      $("google-signin").append(button);
+    }
+    return;
+  }
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.onload = () => {
+    google.accounts.id.initialize({ client_id: config.clientId, callback: async ({ credential }) => {
+      stop();
+      try { await api("/auth/login", { credential }); await loadPlantIdentity(); }
+      catch (e) { $("identity").textContent = e.message; }
+    } });
+    google.accounts.id.renderButton($("google-signin"), { type: "standard", theme: "outline" });
+  };
+  script.onerror = () => { $("identity").textContent = "Google sign-in could not load. Plant access remains blocked."; };
+  document.head.append(script);
+}
 
 function downsample(f32, inRate) {
   if (inRate === TARGET_RATE) return f32;
@@ -72,16 +438,55 @@ function toInt16(f32) {
   return out;
 }
 
-async function start() {
-  $("start").disabled = true; $("status").textContent = "connecting...";
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/ws?user=raju`);
-  ws.binaryType = "arraybuffer";
-  ws.onmessage = onServer;
-  ws.onclose = () => { if ($("status").textContent !== "error") $("status").textContent = "disconnected"; stop(); };
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-
+async function connectLive() {
+  if (plantAuthRequired && !plantAuthenticated) {
+    requirePlantSignIn();
+    throw new Error("Sign in above before starting a conversation.");
+  }
+  if (liveReady && ws?.readyState === WebSocket.OPEN) { await playCtx.resume(); return; }
+  if (connecting) return connecting;
   playCtx = new AudioContext({ sampleRate: OUT_RATE });
+  nextTime = 0;
+  $("status").textContent = "connecting to Gemini...";
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const params = new URLSearchParams({ user: "raju", time_zone: timeZone });
+  const socket = new WebSocket(`${proto}://${location.host}/ws?${params}`);
+  ws = socket;
+  liveReady = false;
+  $("conversation-language-status").textContent = "Language follows your conversation automatically";
+  let socketReady = false;
+  socket.binaryType = "arraybuffer";
+  const connection = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { reject(new Error("Gemini did not become ready within 20 seconds.")); socket.close(); }, 20000);
+    socket.onmessage = e => {
+      if (ws !== socket) return;
+      onServer(e);
+      if (e.data instanceof ArrayBuffer) return;
+      const message = JSON.parse(e.data);
+      if (message.type === "ready") { socketReady = true; clearTimeout(timer); resolve(); }
+      else if ((message.type === "error" || message.type === "auth_required") && !socketReady) { clearTimeout(timer); reject(new Error(message.message)); socket.close(); }
+    };
+    socket.onerror = () => { clearTimeout(timer); reject(new Error("Could not connect to the Chaukas voice server.")); };
+    socket.onclose = () => {
+      clearTimeout(timer);
+      if (!socketReady) reject(new Error("Gemini connection closed before it became ready."));
+      if (ws !== socket) return;
+      liveReady = false;
+      if ($("status").textContent !== "error") $("status").textContent = "disconnected";
+      stop();
+    };
+  });
+  connecting = connection;
+  try { await connection; await playCtx.resume(); }
+  finally { if (connecting === connection) connecting = undefined; }
+  $("stop").disabled = false;
+}
+
+async function start() {
+  $("start").disabled = true;
+  await connectLive();
+  if (stream) return;
   micCtx = new AudioContext({ sampleRate: TARGET_RATE });
   stream = await navigator.mediaDevices.getUserMedia({ audio: {
     channelCount: 1, echoCancellation: $("aec").checked, noiseSuppression: $("ns").checked, autoGainControl: $("agc").checked } });
@@ -108,9 +513,21 @@ async function start() {
 }
 
 function stop() {
-  try { stream && stream.getTracks().forEach(t => t.stop()); } catch (e) {}
-  try { micCtx && micCtx.close(); playCtx && playCtx.close(); ws && ws.close(); } catch (e) {}
-  $("start").disabled = false; $("stop").disabled = true;
+  clearWeatherLocation(undefined, false);
+  turnDone = false;
+  stopPlayback();
+  if (node) node.port.onmessage = null;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  const socket = ws;
+  ws = undefined;
+  if (socket) socket.close();
+  for (const context of [micCtx, playCtx]) {
+    if (context && context.state !== "closed") context.close().catch(e => log("ERROR closing audio: " + e.message));
+  }
+  stream = micCtx = playCtx = node = connecting = undefined;
+  liveReady = false;
+  if ($("status").textContent !== "error") $("status").textContent = "stopped";
+  $("start").disabled = (localDemo && !liveDemo) || (plantAuthRequired && !plantAuthenticated); $("stop").disabled = true;
 }
 
 function playPcm(ab) {
@@ -162,18 +579,156 @@ function onServer(e) {
   if (e.data instanceof ArrayBuffer) { playPcm(e.data); return; }
   const m = JSON.parse(e.data);
   if (m.type === "order") showOrder(m.card);
+  else if (m.type === "auth_required") requirePlantSignIn();
+  else if (m.type === "language") {
+    $("conversation-language-status").textContent = "Reply language: " + ({ en: "English", hi: "Hindi", mr: "Marathi" }[m.language] || m.language) + " (automatic)";
+  }
+  else if (m.type === "knowledge") showKnowledge(m);
+  else if (m.type === "answer_source") showAnswerSource(m);
+  else if (m.type === "weather_location_request") requestWeatherLocation(m.request_id);
+  else if (m.type === "weather_location_cancel" && m.request_id === pendingWeatherLocationId) clearWeatherLocation("Location request cancelled.", false);
+  else if (m.type === "weather_location") {
+    if (m.status === "enabled" && weatherLocation) $("weather-location-status").textContent = "Location enabled for weather in this conversation.";
+    else if (m.status === "error" || m.status === "expired") clearWeatherLocation(m.message || "Location expired; it will be refreshed automatically for weather.", false);
+  }
   else if (m.type === "interrupted") { stopPlayback(); turnDone = false; log("interrupted"); }
   else if (m.type === "turn_complete") { turnDone = true; checkDrain(); }
   else if (m.type === "user_text") say("worker", m.text);
-  else if (m.type === "assistant_text") say("chaukas", m.text);
+  else if (m.type === "assistant_text") {
+    say("chaukas", m.text);
+    if (useGeminiAnswers) { $("gemini-answer").hidden = false; $("gemini-answer").textContent += m.text; }
+  }
   else if (m.type === "trace") log(`${m.call} -> ${m.status}  ${m.trace ? JSON.stringify(m.trace.stages_ms) + " total " + m.trace.total_ms + "  " + JSON.stringify(m.trace.notes) : ""}`);
   else if (m.type === "latency") log(`${m.name}: ${m.ms} ms`);
-  else if (m.type === "ready") $("status").textContent = "ready: " + m.model;
-  else if (m.type === "error") { $("status").textContent = "error"; log("ERROR " + m.message); }
+  else if (m.type === "ready") { liveReady = true; $("status").textContent = "ready: " + m.model; }
+  else if (m.type === "error") {
+    log("ERROR " + m.message);
+    if (m.connection_closed) { stop(); $("status").textContent = "Voice connection ended. Press Start to reconnect, or submit another typed question."; }
+    else $("status").textContent = "error";
+  }
   else log(JSON.stringify(m));
 }
-$("start").onclick = () => start().catch(err => { $("status").textContent = "failed: " + err; $("start").disabled = false; });
+$("start").onclick = () => start().catch(err => {
+  stop();
+  $("status").textContent = plantAuthRequired && !plantAuthenticated ? "Sign-in required" : "failed: " + err;
+});
 $("stop").onclick = stop;
+$("clear-weather-location").onclick = () => {
+  automaticWeatherLocation = false;
+  clearWeatherLocation("Automatic location is disabled for this page. Enter a city instead.");
+};
+$("knowledge-ask").onclick = async () => {
+  try {
+    const machine = $("knowledge-machine").value.trim(), query = $("knowledge-query").value.trim();
+    if (useGeminiAnswers) {
+      if (!query || machine.length > 500 || query.length > 2000) throw new Error("Supply a question (at most 2000 characters) and an optional machine.");
+      $("knowledge-answer").textContent = "Asking Gemini using the appropriate answer source...";
+      $("knowledge-sources").textContent = "";
+      $("gemini-answer").hidden = false; $("gemini-answer").textContent = "Gemini: ";
+      await connectLive();
+      ws.send(JSON.stringify({ type: "text_input", text: `Question: ${query}` + (machine ? `\nMachine context, only if relevant to the question: ${machine}` : "") }));
+    } else showKnowledge(await api("/api/v1/knowledge/query", { machine, query }));
+  }
+  catch (e) { $("knowledge-answer").textContent = `Error: ${e.message}`; }
+};
+const adminAction = (fn, target = "document-status") => async () => {
+  try {
+    const result = await fn();
+    $(target).textContent = target === "folder-action-status" && typeof result.status === "string" ? result.status : JSON.stringify(result);
+  } catch (e) { $(target).textContent = `Error: ${e.message}`; }
+};
+$("asset-register").onclick = adminAction(() => api("/api/v1/knowledge/assets", { asset: $("asset-id").value, model: $("asset-model").value }));
+$("document-manifest-file").onchange = adminAction(async () => {
+  const file = $("document-manifest-file").files[0];
+  if (!file) throw new Error("Choose a manifest JSON file.");
+  $("document-manifest").value = JSON.stringify(JSON.parse(await file.text()), null, 2);
+  return { status: "Manifest loaded; choose its matching PDF." };
+});
+async function uploadDocument(file, manifest) {
+  if (!file || !/\.pdf$/i.test(file.name) || file.size > 600000) throw new Error("Use the PDF document chooser to select a text PDF of at most 600 KB.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = ""; for (const b of bytes) binary += String.fromCharCode(b);
+  return api("/api/v1/knowledge/documents", { manifest, pdfBase64: btoa(binary) });
+}
+$("document-upload").onclick = adminAction(async () => {
+  const result = await uploadDocument($("document-pdf").files[0], JSON.parse($("document-manifest").value));
+  $("document-id").value = result.document_id; $("document-checksum").value = result.checksum;
+  return result;
+});
+$("document-folder").onchange = adminAction(async () => {
+  folderPlan = undefined;
+  $("folder-upload").disabled = true;
+  $("folder-preview").textContent = "";
+  $("folder-status").textContent = "Checking PDF/manifest pairs...";
+  try {
+    folderPlan = await planDocumentFolder(Array.from($("document-folder").files));
+    renderFolderPlan();
+    return { status: "Ready. Click Upload and index to approve and publish the valid documents." };
+  } catch (error) {
+    $("folder-status").textContent = `Error: ${error.message}`;
+    throw error;
+  }
+}, "folder-action-status");
+$("folder-upload").onclick = adminAction(async () => {
+  if (!folderPlan) throw new Error("Choose a document folder first.");
+  $("folder-upload").disabled = true;
+  $("document-folder").disabled = true;
+  try {
+    const identity = await api("/api/v1/knowledge/me");
+    if (identity.role !== "engineer") throw new Error("Folder ingestion requires an engineer.");
+    for (const asset of folderPlan.assets) {
+      if (asset.tenant !== identity.tenant || asset.site !== identity.site) {
+        throw new Error(`assets.csv scope is not your assigned plant: ${asset.asset}. No documents uploaded.`);
+      }
+    }
+    for (const asset of folderPlan.assets) await api("/api/v1/knowledge/assets", { asset: asset.asset, model: asset.model });
+    for (const entry of folderPlan.entries.filter(needsFolderIndexing)) {
+      entry.status = entry.document ? "indexing" : "uploading";
+      renderFolderPlan();
+      $("folder-upload").disabled = true;
+      try {
+        if (!entry.document) entry.document = await uploadDocument(entry.pdf, entry.manifest);
+        const reviewed = await api(`/api/v1/knowledge/documents/${encodeURIComponent(entry.document.document_id)}`);
+        if (reviewed.checksum !== entry.document.checksum) throw new Error("Document checksum changed; indexing stopped.");
+        if (reviewed.status !== "ready") {
+          entry.status = "indexing";
+          renderFolderPlan();
+          $("folder-upload").disabled = true;
+          const indexed = await api(`/api/v1/knowledge/documents/${encodeURIComponent(entry.document.document_id)}/decision`, {
+            checksum: reviewed.checksum, decision: reviewed.status === "failed" ? "reindex" : "approved",
+            reason: "Engineer explicitly approved publication with Upload and index.",
+          });
+          if (indexed.status !== "ready") throw new Error(indexed.error || "Indexing did not finish.");
+        }
+        entry.document.status = "ready";
+        entry.status = "ready";
+        entry.error = undefined;
+      } catch (error) { entry.status = "error"; entry.error = error.message; }
+    }
+    const indexed = folderPlan.entries.filter(e => e.document && e.status === "ready").length;
+    const errors = folderPlan.entries.filter(e => e.status === "error").length;
+    return { indexed, errors, status: `Finished: ${indexed} indexed; ${errors} failed. ${indexed ? "You can now ask plant questions." : "Check the file messages; no documents were indexed."}` };
+  } finally {
+    $("document-folder").disabled = false;
+    renderFolderPlan();
+  }
+}, "folder-action-status");
+$("document-review").onclick = adminAction(async () => {
+  const result = await api(`/api/v1/knowledge/documents/${encodeURIComponent($("document-id").value)}`);
+  $("document-content").textContent = result.chunks.map(c => `PAGE ${c.page}\n${c.text}`).join("\n\n");
+  return { status: result.status, checksum: result.checksum };
+});
+for (const [button, decision] of [["document-approve", "approved"], ["document-reindex", "reindex"], ["document-revoke", "revoked"]]) {
+  $(button).onclick = adminAction(async () => {
+    const result = await api(`/api/v1/knowledge/documents/${encodeURIComponent($("document-id").value)}/decision`, {
+      checksum: $("document-checksum").value, decision, reason: $("document-reason").value
+    });
+    const entry = folderPlan?.entries.find(e => e.document?.document_id === result.document_id);
+    if (entry) { entry.status = result.status; entry.error = result.error; renderFolderPlan(); }
+    return result;
+  });
+}
+initSignIn().catch(e => { $("status").textContent = `Sign-in configuration failed: ${e.message}`; $("start").disabled = true; });
 </script>
 </body>
 </html>

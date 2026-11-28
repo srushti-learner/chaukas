@@ -1,0 +1,50 @@
+FICTIONAL PLANT TRAINING DOSSIER: PRESS 4
+This original training document describes the fictional Riverton Demo
+Works, Line A, asset MCH-004, model DEMO-A; all component tags, readings
+and observations are invented, not manufacturer specifications or
+verified real-plant facts, and no operating settings or hands-on
+instructions are supplied.
+
+DEMO-ONLY MOTOR PROFILE: PRESS 4
+MOTOR-04 is the induction motor associated with pump unit PUMP-04 on
+Line A, with training run-hours counter RUN-04 and energy meter
+ENERGY-04; these labels belong only to the fictional equipment register
+and identify which records are compared during a classroom review.
+
+DEMO-ONLY PUMPING PROFILE: PRESS 4
+PUMP-04 circulates demonstration fluid around a closed-loop training
+circuit, where fluid returns to the starting reservoir; its fictional
+demand category is steady circulation during a batch, and the register
+contains no real pump curve, supplier part number or operating limits.
+
+DEMO-ONLY COMPRESSED-AIR DEMAND PROFILE: PRESS 4
+AIR-ZONE-A is the shared air utility assigned to the Line A demonstration
+fixtures; its fictional demand varies between batches, with busier
+changeover periods and quieter idle periods, so the training report
+describes a variable demand profile rather than a constant requirement.
+
+DEMO-ONLY ENERGY OBSERVATION: PRESS 4
+For training week T46, dated 16 to 22 November 2026, ENERGY-04 records
+180 kWh and RUN-04 records 40 running hours; these invented historical
+totals are classroom dataset values, not current meter readings, an
+electricity bill or evidence of a real motor's efficiency.
+
+DEMO-ONLY DATA-QUALITY RECORD: PRESS 4
+Flag DQ-04 records missing shift labels in the weekly energy report,
+so the dataset cannot separate the week's consumption by shift; the
+fictional training data steward owns this documentation issue, and
+the flag does not establish a physical equipment fault.
+
+GENERAL BACKGROUND: MOTOR LOADING
+Motor loading describes how much of a motor's rated output capacity is
+being used, while energy consumption records accumulated electrical
+use over time; the concepts are related but not interchangeable, so
+the fictional weekly kWh total alone does not establish motor load
+or efficiency.
+
+GENERAL BACKGROUND: A SYSTEM CURVE
+A system curve represents how the needs of the entire pumping circuit
+change with flow, rather than describing the pump alone; a useful
+training discussion distinguishes the circuit's demand from the
+pump's own performance information, which this fictional register
+does not provide.

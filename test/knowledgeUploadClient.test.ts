@@ -1,0 +1,411 @@
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { expect, test } from "vitest";
+import { demoManifest } from "../scripts/ragFixtures.js";
+
+const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
+const source = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+if (!source) throw new Error("Missing client script.");
+interface Plan {
+  entries: { name: string; status: string; error?: string }[];
+  assets: { tenant: string; site: string; asset: string; model: string }[];
+  ignored: string[];
+}
+const plan: (files: File[]) => Promise<Plan> = vm.runInNewContext(source + "\nplanDocumentFolder;", {
+  document: { getElementById: () => ({}) },
+  fetch: async () => ({ ok: true, json: async () => ({ enabled: false }) }),
+});
+function file(name: string, text: string): File {
+  const result = new File([text], name.split("/").at(-1)!);
+  Object.defineProperty(result, "webkitRelativePath", { value: name });
+  return result;
+}
+const manifest = JSON.stringify(demoManifest());
+const csv = "tenant_id,site_id,asset_id,display_name,manufacturer,model,line\n"
+  + "demo-plant,demo-site,MCH-004,Press 4,SYNTHETIC,DEMO-A,demo-line-1\n";
+
+interface Locator {
+  getCurrentPosition(success: (position: { coords: { latitude: number; longitude: number; accuracy: number }; timestamp: number }) => void,
+    failure: (error: { code: number }) => void, options: Record<string, unknown>): void;
+}
+function locationFixture() {
+  let success: Parameters<Locator["getCurrentPosition"]>[0] = () => {};
+  let failure: Parameters<Locator["getCurrentPosition"]>[1] = () => {};
+  const requests: Record<string, unknown>[] = [];
+  const locator: Locator = { getCurrentPosition: (ok, fail, options) => { success = ok; failure = fail; requests.push(options); } };
+  return { locator, requests, grant: () => success({ coords: { latitude: 18.52041, longitude: 73.85671, accuracy: 20 }, timestamp: Date.now() }),
+    deny: (code: number) => failure({ code }) };
+}
+function geminiClient(fail = false, geolocation?: Locator) {
+  class Element {
+    textContent = "";
+    value = "";
+    disabled = false;
+    onclick?: () => Promise<void>;
+    onchange?: () => void;
+    append() {}
+  }
+  const elements = new Map<string, Element>();
+  const element = (id: string) => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id)!;
+  };
+  const sockets: FakeSocket[] = [];
+  class FakeSocket {
+    static OPEN = 1;
+    readyState = 1;
+    sent: string[] = [];
+    onmessage?: (event: { data: string }) => void;
+    onclose?: () => void;
+    constructor(readonly url: string) {
+      sockets.push(this);
+      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(fail
+        ? { type: "error", message: "Gemini is unavailable." } : { type: "ready", model: "fake" }) }));
+    }
+    send(text: string) { this.sent.push(text); }
+    close() { this.readyState = 3; queueMicrotask(() => this.onclose?.()); }
+  }
+  const audio: FakeAudio[] = [];
+  class FakeAudio {
+    state = "suspended";
+    constructor() { audio.push(this); }
+    async resume() { this.state = "running"; }
+    async close() { this.state = "closed"; }
+  }
+  let microphoneRequests = 0;
+  const routes: string[] = [];
+  const context = vm.createContext({
+    document: { getElementById: element, createElement: () => new Element() },
+    location: { protocol: "http:", host: "127.0.0.1:8083" },
+    WebSocket: FakeSocket, AudioContext: FakeAudio, URLSearchParams, setTimeout, clearTimeout, queueMicrotask,
+    navigator: { geolocation, mediaDevices: { getUserMedia: async () => { microphoneRequests++; throw new Error("Unexpected microphone request."); } } },
+    fetch: async (route: string) => {
+      routes.push(route);
+      return { ok: true, json: async () => route === "/auth/config" ? { enabled: false, weatherLocationEnabled: true }
+        : { user: "demo-reader", role: "reader", tenant: "demo-plant", site: "demo-site" } };
+    },
+  });
+  vm.runInContext(source + "\nlocalDemo = liveDemo = useGeminiAnswers = weatherLocationEnabled = true;", context);
+  element("knowledge-machine").value = "press 14";
+  element("knowledge-query").value = "Where is the inventory label?";
+  return { context, element, sockets, audio, routes, microphoneRequests: () => microphoneRequests };
+}
+
+const flushLocation = () => new Promise(resolve => setTimeout(resolve, 0));
+function requestLocation(client: ReturnType<typeof geminiClient>, requestId = "weather-location-test") {
+  client.sockets.at(-1)?.onmessage?.({ data: JSON.stringify({ type: "weather_location_request", request_id: requestId }) });
+}
+
+test("weather automatically acquires location on a gateway request, not page load or question submission", async () => {
+  const gps = locationFixture(), client = geminiClient(false, gps.locator);
+  expect(html).not.toContain('id="use-weather-location"');
+  expect(gps.requests).toHaveLength(0);
+  await client.element("knowledge-ask").onclick?.();
+  expect(gps.requests).toHaveLength(0);
+  requestLocation(client);
+  expect(gps.requests).toHaveLength(1);
+  expect(gps.requests[0]).toMatchObject({ maximumAge: 0, timeout: 15000 });
+  gps.grant();
+  await flushLocation();
+  expect(JSON.parse(client.sockets[0].sent[1])).toMatchObject({ type: "weather_location", request_id: "weather-location-test", location: { latitude: 18.52, longitude: 73.857 } });
+  expect(JSON.parse(client.sockets[0].sent[0])).toMatchObject({ type: "text_input" });
+  expect(client.sockets[0].sent[0]).not.toContain("18.52");
+  client.element("clear-weather-location").onclick?.();
+  expect(JSON.parse(client.sockets[0].sent.at(-1)!)).toEqual({ type: "weather_location", location: null });
+  requestLocation(client, "weather-location-next");
+  await flushLocation();
+  expect(gps.requests).toHaveLength(1);
+  expect(JSON.parse(client.sockets[0].sent.at(-1)!)).toEqual({ type: "weather_location", location: null, request_id: "weather-location-next" });
+  vm.runInContext("stop();", client.context);
+});
+
+test.each([1, 2, 3])("location denial/unavailability/timeout stays explicit and city entry still works (%s)", async code => {
+  const gps = locationFixture(), client = geminiClient(false, gps.locator);
+  await client.element("knowledge-ask").onclick?.();
+  requestLocation(client);
+  gps.deny(code);
+  await flushLocation();
+  expect(client.element("weather-location-status").textContent).toMatch(/denied|could not find|timed out/);
+  expect(JSON.parse(client.sockets[0].sent.at(-1)!)).toEqual({ type: "weather_location", location: null, request_id: "weather-location-test" });
+  await client.element("knowledge-ask").onclick?.();
+  expect(JSON.parse(client.sockets[0].sent.at(-1)!).type).toBe("text_input");
+  if (code === 1) {
+    requestLocation(client, "after-denial");
+    await flushLocation();
+    expect(gps.requests).toHaveLength(1);
+  }
+  vm.runInContext("stop();", client.context);
+});
+
+test.each(["clear", "account-change", "cancel"])("late GPS callbacks cannot restore location after %s", async action => {
+  const gps = locationFixture(), client = geminiClient(false, gps.locator);
+  await client.element("knowledge-ask").onclick?.();
+  requestLocation(client);
+  if (action === "clear") client.element("clear-weather-location").onclick?.();
+  else if (action === "account-change") await vm.runInContext("loadPlantIdentity();", client.context);
+  else client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "weather_location_cancel", request_id: "weather-location-test" }) });
+  gps.grant();
+  await flushLocation();
+  expect(client.sockets[0].sent.map(text => JSON.parse(text)).filter(message => message.type === "weather_location" && message.location !== null)).toHaveLength(0);
+  vm.runInContext("stop();", client.context);
+});
+
+test("a fresh fix is reused and an expired fix is refreshed on the next weather request", async () => {
+  const gps = locationFixture(), client = geminiClient(false, gps.locator);
+  await client.element("knowledge-ask").onclick?.();
+  requestLocation(client); gps.grant(); await flushLocation();
+  requestLocation(client, "fresh-fix");
+  expect(gps.requests).toHaveLength(1);
+  expect(JSON.parse(client.sockets[0].sent.at(-1)!).request_id).toBe("fresh-fix");
+  vm.runInContext("weatherLocation.observedAt = Date.now() - 300001;", client.context);
+  requestLocation(client, "new-fix");
+  expect(gps.requests).toHaveLength(2);
+  gps.grant(); await flushLocation();
+  expect(JSON.parse(client.sockets[0].sent.at(-1)!)).toMatchObject({ request_id: "new-fix", location: { latitude: 18.52 } });
+  vm.runInContext("stop();", client.context);
+});
+
+test("an account refresh invalidates pending GPS before its identity request completes", async () => {
+  const gps = locationFixture(), client = geminiClient(false, gps.locator);
+  await client.element("knowledge-ask").onclick?.();
+  requestLocation(client);
+  const changing = vm.runInContext("loadPlantIdentity();", client.context);
+  gps.grant(); await flushLocation(); await changing;
+  expect(client.sockets[0].sent.map(text => JSON.parse(text)).filter(message => message.type === "weather_location" && message.location !== null)).toHaveLength(0);
+  vm.runInContext("stop();", client.context);
+});
+
+test("Ask Gemini sends a typed machine/question through Live without microphone access or local-answer fallback", async () => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  expect(JSON.parse(client.sockets[0].sent[0])).toEqual({
+    type: "text_input", text: "Question: Where is the inventory label?\nMachine context, only if relevant to the question: press 14",
+  });
+
+  expect(client.microphoneRequests()).toBe(0);
+  expect(client.routes).not.toContain("/api/v1/knowledge/query");
+  expect(client.audio[0].state).toBe("running");
+  vm.runInContext("stop();", client.context);
+});
+
+test("general questions need no machine and their source display cannot retain PDF citations", async () => {
+  const client = geminiClient();
+  client.element("knowledge-machine").value = "";
+  client.element("knowledge-query").value = "What is photosynthesis?";
+  await client.element("knowledge-ask").onclick?.();
+  expect(JSON.parse(client.sockets[0].sent[0]).text).toBe("Question: What is photosynthesis?");
+  client.element("knowledge-sources").textContent = "Old PDF source";
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "answer_source", workflow: "general", status: "answer", text: "General knowledge: Plants use light." }) });
+  expect(client.element("knowledge-answer").textContent).toContain("not verified plant information");
+  expect(client.element("knowledge-sources").textContent).toBe("");
+  vm.runInContext("stop();", client.context);
+});
+
+test("clock responses use automatic browser timezone, not GPS or stale document citations", async () => {
+  const gps = locationFixture(), client = geminiClient(false, gps.locator);
+  client.element("knowledge-query").value = "aaj konta vaar aahe";
+  await client.element("knowledge-ask").onclick?.();
+  expect(new URL(client.sockets[0].url).searchParams.get("time_zone")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  expect(gps.requests).toHaveLength(0);
+  client.element("knowledge-sources").textContent = "Old PDF";
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "answer_source", workflow: "clock", status: "answer", text: "आज शनिवार आहे." }) });
+  expect(client.element("knowledge-answer").textContent).toContain("Chaukas clock");
+  expect(client.element("knowledge-sources").textContent).toBe("");
+  vm.runInContext("stop();", client.context);
+});
+
+test("a closed Gemini session stops stale audio and the next typed question reconnects", async () => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "error", connection_closed: true, message: "GoAway deadline exceeded" }) });
+  expect(client.sockets[0].readyState).toBe(3);
+  expect(client.audio[0].state).toBe("closed");
+  expect(client.element("status").textContent).toContain("Press Start to reconnect");
+  await client.element("knowledge-ask").onclick?.();
+  expect(client.sockets).toHaveLength(2);
+  expect(client.sockets[1].sent).toHaveLength(1);
+  vm.runInContext("stop();", client.context);
+});
+test("account changes close the old Live session and audio queue; stale replies cannot reach the new session", async () => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  let stoppedAudio = 0;
+  client.context.stoppedAudio = () => { stoppedAudio++; };
+  vm.runInContext("sources.add({stop: stoppedAudio});", client.context);
+  await vm.runInContext("loadPlantIdentity();", client.context);
+  expect(stoppedAudio).toBe(1);
+  expect(client.audio[0].state).toBe("closed");
+  expect(client.sockets[0].readyState).toBe(3);
+  expect(vm.runInContext("sources.size", client.context)).toBe(0);
+  await client.element("knowledge-ask").onclick?.();
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "assistant_text", text: "Old account evidence." }) });
+  expect(client.element("gemini-answer").textContent).not.toContain("Old account evidence");
+  expect(client.sockets[1].sent).toHaveLength(1);
+  expect(client.audio[1].state).toBe("running");
+  vm.runInContext("stop();", client.context);
+});
+
+test("Gemini connection failures are visible and never fall back to a local answer", async () => {
+  const client = geminiClient(true);
+  await client.element("knowledge-ask").onclick?.();
+  expect(client.element("knowledge-answer").textContent).toContain("Error: Gemini is unavailable.");
+  expect(client.sockets[0].sent).toHaveLength(0);
+  expect(client.audio[0].state).toBe("closed");
+  expect(client.routes).not.toContain("/api/v1/knowledge/query");
+});
+
+test("automatic language updates need no dropdown or reconnection", async () => {
+  const client = geminiClient();
+  expect(html).not.toContain('id="conversation-language"');
+  await client.element("knowledge-ask").onclick?.();
+  expect(client.sockets[0].url).not.toContain("language=");
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "language", language: "mr", mode: "auto" }) });
+  expect(client.element("conversation-language-status").textContent).toContain("Marathi");
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "language", language: "hi", mode: "auto" }) });
+  expect(client.element("conversation-language-status").textContent).toContain("Hindi");
+  expect(client.sockets).toHaveLength(1);
+  expect(client.sockets[0].readyState).toBe(1);
+  vm.runInContext("stop();", client.context);
+});
+
+test("expired sign-in stops audio and blocks repeated voice starts until signing in again", async () => {
+  const client = geminiClient();
+  vm.runInContext("plantAuthRequired = plantAuthenticated = true;", client.context);
+  await client.element("knowledge-ask").onclick?.();
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "auth_required", message: "Sign in to Chaukas first." }) });
+  expect(client.element("identity").textContent).toContain("Choose a synthetic account");
+  expect(client.element("start").disabled).toBe(true);
+  expect(client.element("knowledge-ask").disabled).toBe(true);
+  expect(client.audio[0].state).toBe("closed");
+  await client.element("start").onclick?.();
+  expect(client.sockets).toHaveLength(1);
+  expect(client.microphoneRequests()).toBe(0);
+  await vm.runInContext("loadPlantIdentity();", client.context);
+  expect(client.element("start").disabled).toBe(false);
+  expect(client.element("knowledge-ask").disabled).toBe(false);
+});
+
+test("HTTP session expiry also enters the actionable sign-in state", async () => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  client.context.fetch = async () => ({ ok: false, status: 401, json: async () => ({ message: "Sign in to Chaukas first." }) });
+  await expect(vm.runInContext("loadPlantIdentity();", client.context)).rejects.toThrow("Sign in");
+  expect(client.element("identity").textContent).toContain("Choose a synthetic account");
+  expect(client.element("start").disabled).toBe(true);
+  expect(client.sockets[0].readyState).toBe(3);
+});
+
+test("folder planning pairs PDF and manifest within their directory and identifies ignored files and asset mappings", async () => {
+  const result = await plan([
+    file("plant/manual.pdf", "%PDF-1.4"), file("plant/manual.manifest.json", manifest),
+    file("plant/sub/manual.pdf", "%PDF-1.4"), file("plant/sub/manual.manifest.json", manifest),
+    file("plant/assets.csv", csv), file("plant/README.md", "Synthetic only."),
+  ]);
+  expect(result.entries.map(e => e.status)).toEqual(["ready", "ready"]);
+  expect(result.assets).toEqual([{ tenant: "demo-plant", site: "demo-site", asset: "MCH-004", model: "DEMO-A" }]);
+  expect(result.ignored).toEqual(["plant/README.md"]);
+});
+
+test("folder planning surfaces missing pairs and malformed JSON without hiding valid documents", async () => {
+  const result = await plan([
+    file("plant/missing.pdf", "%PDF-1.4"), file("plant/orphan.manifest.json", manifest),
+    file("plant/bad.pdf", "%PDF-1.4"), file("plant/bad.manifest.json", "{"),
+    file("plant/good.pdf", "%PDF-1.4"), file("plant/good.manifest.json", manifest),
+  ]);
+  expect(result.entries.filter(e => e.status === "error")).toHaveLength(3);
+  expect(result.entries.find(e => e.name.endsWith("good.pdf"))?.status).toBe("ready");
+});
+
+test("folder planning rejects the wrong-model fixture and invalid or duplicate asset metadata", async () => {
+  const result = await plan([
+    file("plant/manual.pdf", "%PDF-1.4"),
+    file("plant/manual.manifest.json", JSON.stringify({ ...demoManifest(), model: "DEMO-B" })),
+    file("plant/assets.csv", csv),
+  ]);
+  expect(result.entries[0]).toMatchObject({ status: "error", error: expect.stringContaining("Model mismatch") });
+  await expect(plan([file("plant/assets.csv", "asset,model\nMCH-004,DEMO-A")])).rejects.toThrow("seven-column");
+  await expect(plan([file("plant/assets.csv", csv + csv.split("\n")[1])])).rejects.toThrow("Duplicate asset");
+  await expect(plan([file("plant/readme.txt", "No documents.")])).rejects.toThrow("no PDFs");
+});
+
+test("expired and future revisions are excluded from automatic indexing", async () => {
+  const result = await plan([
+    file("plant/expired.pdf", "%PDF-1.4"),
+    file("plant/expired.manifest.json", JSON.stringify({ ...demoManifest(), expiresAt: Date.now() - 1000 })),
+    file("plant/future.pdf", "%PDF-1.4"),
+    file("plant/future.manifest.json", JSON.stringify({ ...demoManifest(), effectiveAt: Date.now() + 60000 })),
+  ]);
+  expect(result.entries.map(e => e.status)).toEqual(["skipped", "skipped"]);
+});
+
+test("an indexed ready document is not offered for upload again", () => {
+  const node = () => ({ textContent: "", disabled: false, append: () => {} });
+  const elements = new Map<string, ReturnType<typeof node>>();
+  vm.runInNewContext(source + "\nfolderPlan = fixture; renderFolderPlan();", {
+    fixture: {
+      entries: [{ name: "manual.pdf", status: "ready", document: { document_id: "uploaded", checksum: "reviewed" } }],
+      assets: [], ignored: [],
+    },
+    document: {
+      getElementById: (id: string) => {
+        if (!elements.has(id)) elements.set(id, node());
+        return elements.get(id);
+      },
+      createElement: node,
+    },
+    fetch: async () => ({ ok: true, json: async () => ({ enabled: false }) }),
+  });
+  expect(elements.get("folder-upload")?.disabled).toBe(true);
+  expect(elements.get("folder-status")?.textContent).toContain("0 waiting");
+});
+
+test.each(["matching", "changed"])("one-click indexing binds engineer approval to the exact %s checksum", async (checksum) => {
+  class Element {
+    textContent = "";
+    value = "";
+    files: File[] = [];
+    disabled = false;
+    onclick?: () => Promise<void>;
+    onchange?: () => Promise<void>;
+    append() {}
+  }
+  const elements = new Map<string, Element>();
+  const element = (id: string) => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id)!;
+  };
+  const calls: { route: string; body?: Record<string, unknown> }[] = [];
+  vm.runInNewContext(source, {
+    btoa,
+    document: { getElementById: element, createElement: () => new Element() },
+    fetch: async (route: string, options?: { body?: string }) => {
+      const body = options?.body ? JSON.parse(options.body) : undefined;
+      calls.push({ route, body });
+      const responses: Record<string, unknown> = {
+        "/auth/config": { enabled: false },
+        "/api/v1/knowledge/me": { role: "engineer", tenant: "demo-plant", site: "demo-site" },
+        "/api/v1/knowledge/assets": { ok: true },
+        "/api/v1/knowledge/documents": { document_id: "uploaded", checksum: "matching", status: "awaiting_approval" },
+        "/api/v1/knowledge/documents/uploaded": { checksum, status: "awaiting_approval" },
+        "/api/v1/knowledge/documents/uploaded/decision": { document_id: "uploaded", status: "ready" },
+      };
+      return { ok: true, json: async () => responses[route] };
+    },
+  });
+  element("document-folder").files = [
+    file("plant/manual.pdf", "%PDF-1.4"),
+    file("plant/manual.manifest.json", manifest),
+    file("plant/assets.csv", csv),
+  ];
+  await element("document-folder").onchange?.();
+  await element("folder-upload").onclick?.();
+  const approval = calls.find(c => c.route.endsWith("/decision"));
+  if (checksum === "matching") {
+    expect(approval?.body).toMatchObject({ checksum: "matching", decision: "approved" });
+    expect(element("folder-action-status").textContent).toContain("1 indexed");
+    expect(element("folder-upload").disabled).toBe(true);
+  } else {
+    expect(approval).toBeUndefined();
+    expect(element("folder-action-status").textContent).toContain("0 indexed; 1 failed");
+  }
+});

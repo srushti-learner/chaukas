@@ -1,8 +1,13 @@
 # Chaukas blueprint: planned plant-knowledge RAG addendum
 
-**27 Nov 2026. Design only: all RAG components, schemas, endpoints and events
-below are proposed and unimplemented.** No runtime, dependency or current protocol
-is changed by this document. Chaukas remains a voice trust layer in front of a
+**27 Nov 2026 target design, not a production implementation specification.**
+An opt-in prototype now implements a subset, with real local BGE-M3 CPU embeddings,
+SQLite vectors and synthetic PDF verification. Google sign-in and
+Gemini voice remain mock-verified only; the cloud RAG adapter has been removed.
+See [RAG.md](RAG.md) for actual interfaces,
+setup and remaining limitations. The 48-page PDF remains the earlier design-only
+snapshot and has not been regenerated during implementation. The proposed
+interfaces below are not all implemented as written. Chaukas remains a voice trust layer in front of a
 CMMS, not a new maintenance system. HLD means high-level design; LLD means
 low-level design.
 
@@ -97,19 +102,28 @@ split into document evidence and a live structured read. Show separate provenanc
 and the stock fetch timestamp. If the CMMS fails, say current stock is unavailable;
 do not fill the gap with a manual, cached embedding or invented count.
 
-## 4. Practical Google-backed retrieval option
+## 4. Local retrieval implementation
 
-Evaluate **Vertex AI RAG Engine** for a small managed corpus/retrieval adapter,
-with Gemini reached through the existing Vertex SDK/ADC route. This is a candidate,
-not a purchased, available or accepted integration. Before choosing it, prove
-project access, quotas, supported region, file/OCR handling, source-page retention,
-and enforceable tenant/ACL/equipment/revision filtering. If those cannot be
-guaranteed, do not send a broad corpus to generation and filter afterwards.
+**28 Nov implementation decision:** local inference is the default. Four pinned
+q8 ONNX models were compared on a synthetic Hindi/English/Romanised-Hindi set;
+BGE-M3 had the highest measured retrieval quality. The existing Node backend
+extracts pages, creates exact excerpt vectors, persists a fingerprinted flat
+index in SQLite and searches only approved, authorised chunk IDs. The selector
+returns exact quotes or abstains/escalates; it does not call a cloud LLM.
+See [measured comparison and setup](RAG.md#local-model-comparison).
 
-A small controlled retrieval service on Google Cloud is an alternative if it can
-meet the same contract; avoid a general-purpose maintenance platform or new
-microservice per trust-layer step. Provider-specific chunk/embedding tuning and
-endpoint selection wait for a successful access/filtering spike.
+RAG requires no Google-managed corpus, ADC or embedding/search API on this path.
+Google worker sign-in and Gemini voice are separate dependencies. With transfer
+unapproved, citations/quotes go only to the local browser; Gemini Live gets a
+neutral panel notification, not source passages. Cloud hosting is optional and
+would still place storage on the cloud provider's infrastructure. No deployment
+is performed, and the single-process SQLite prototype needs persistent storage
+before an autoscaled Cloud Run deployment.
+
+**Cloud RAG removed:** the earlier Google-managed retrieval option is no longer
+an available runtime path. No cloud corpus configuration or ADC is required for
+local indexing/search. The archived design PDF remains a historical snapshot,
+not a statement that this removed option is still implemented.
 
 **Vertex Gemini SDK use is not Gemini Enterprise integration.** The blueprint's
 ADK approvals agent is already conditional. Organisers must confirm team access
@@ -365,16 +379,14 @@ documents. No invented ROI or unmeasured reliability claim.
 ## 10. Open gates and references
 
 Unresolved: R owner/capacity; authorised source set and document reviewer;
-asset/model/BOM mapping; provider access/region/quotas and filtering/citation
-semantics; Gemini Enterprise access and accepted rubric integration; operational
-retention/access policy; measured latency and cost. This document resolves design
+asset/model/BOM mapping; production filtering/citation behaviour;
+Gemini Enterprise access and accepted rubric integration; operational
+hosting/retention/access policy; measured plant latency and cost. This document resolves design
 boundaries, not these access or delivery gates.
 
 Public product starting points below are **evaluation references, not validated
 capability claims**; no new public documentation was fetched for this update:
 
-- Vertex AI RAG Engine overview:
-  https://cloud.google.com/vertex-ai/generative-ai/docs/rag-engine/rag-overview
 - Gemini Enterprise overview:
   https://cloud.google.com/gemini-enterprise/docs/overview
 - Existing Vertex route: [VERTEX.md](VERTEX.md).

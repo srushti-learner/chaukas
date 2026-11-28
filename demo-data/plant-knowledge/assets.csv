@@ -1,0 +1,3 @@
+tenant_id,site_id,asset_id,display_name,manufacturer,model,line
+demo-plant,demo-site,MCH-004,Hydraulic Press 4,SYNTHETIC-NOT-A-REAL-MANUFACTURER,DEMO-A,demo-line-1
+demo-plant,demo-site,MCH-014,Hydraulic Press 14,SYNTHETIC-NOT-A-REAL-MANUFACTURER,DEMO-B,demo-line-2

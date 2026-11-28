@@ -11,6 +11,9 @@ export interface Config {
   // --- models (confirm on Day 1)
   liveModel: string;
   secondListenModel: string;
+  replyTranslationModel: string;
+  generalAnswerModel: string;
+  replyTranslationLocation: string;
   voice: string; // empty = model default
 
   // --- how to reach Google. See src/genai.ts.
@@ -63,12 +66,19 @@ export interface Config {
 
   // --- storage
   dbPath: string;
+  ragEnabled: boolean;
+  ragLocalModel: string;
+  ragLocalModelDirectory: string;
+  ragTransferApproved: boolean;
 }
 
 export function defaultConfig(overrides: Partial<Config> = {}): Config {
   return {
     liveModel: "gemini-3.8-live",
     secondListenModel: "gemini-flash-latest",
+    replyTranslationModel: "gemini-3.5-flash",
+    generalAnswerModel: "gemini-3.5-flash",
+    replyTranslationLocation: "global",
     voice: "",
     useVertex: false,
     vertexProject: "",
@@ -94,6 +104,10 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     maxUnclearReplies: 2,
     activeConfirmWhenUnverified: true,
     dbPath: "chaukas.db",
+    ragEnabled: false,
+    ragLocalModel: "bge-m3",
+    ragLocalModelDirectory: ".cache/embeddings",
+    ragTransferApproved: false,
     ...overrides,
   };
 }
@@ -112,6 +126,9 @@ export function configFromEnv(): Config {
 
   d.liveModel = s("LIVE_MODEL", d.liveModel);
   d.secondListenModel = s("SECOND_LISTEN_MODEL", d.secondListenModel);
+  d.replyTranslationModel = s("REPLY_TRANSLATION_MODEL", d.replyTranslationModel);
+  d.generalAnswerModel = s("GENERAL_ANSWER_MODEL", d.generalAnswerModel);
+  d.replyTranslationLocation = s("REPLY_TRANSLATION_LOCATION", d.replyTranslationLocation);
   d.voice = s("LIVE_VOICE", d.voice);
   // GOOGLE_GENAI_USE_VERTEXAI is the library's own variable; USE_VERTEX is the short form for secrets.env.
   d.useVertex = b("USE_VERTEX", b("GOOGLE_GENAI_USE_VERTEXAI", d.useVertex));
@@ -136,5 +153,12 @@ export function configFromEnv(): Config {
   d.maxVoiceQty = n("MAX_VOICE_QTY", d.maxVoiceQty);
   d.confirmWord = s("CONFIRM_WORD", d.confirmWord);
   d.dbPath = s("CHAUKAS_DB", d.dbPath);
+  d.ragEnabled = b("RAG_ENABLED", d.ragEnabled);
+  if (d.ragEnabled && env("RAG_PROVIDER") && env("RAG_PROVIDER") !== "local") {
+    throw new Error("Google/cloud RAG has been removed. Remove RAG_PROVIDER; Chaukas supports local RAG only.");
+  }
+  d.ragLocalModel = s("RAG_LOCAL_MODEL", d.ragLocalModel);
+  d.ragLocalModelDirectory = s("RAG_LOCAL_MODEL_DIR", d.ragLocalModelDirectory);
+  d.ragTransferApproved = b("RAG_TRANSFER_APPROVED", d.ragTransferApproved);
   return d;
 }
