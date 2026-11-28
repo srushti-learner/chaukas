@@ -10,3 +10,4 @@ secrets.env
 secrets.env*
 .cache/
 /blueprint-original-reference.pdf
+/SIGNIN_PROGRESS.md
