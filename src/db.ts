@@ -1,7 +1,7 @@
 /**
  * SQLite storage (Node's built-in node:sqlite, no native build step). In the prototype SQLite IS the plant
- * system (a mock CMMS) behind a thin interface, so a real CMMS connector can replace it later without
- * touching the pipeline.
+ * system (a mock CMMS). In MaintainX mode it retains the approved identity index, local audit and durable
+ * submission ledger; operational reads/writes go through the asynchronous connector.
  */
 import { DatabaseSync } from "node:sqlite";
 

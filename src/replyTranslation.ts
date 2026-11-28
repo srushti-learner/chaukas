@@ -1,13 +1,9 @@
 import { ThinkingLevel, type GoogleGenAI } from "@google/genai";
-import { LANGUAGE_NAMES, NATIVE_DIGITS, NATIVE_NUMBERS, type Language } from "./language.js";
+import { DIGIT_NAMES, LANGUAGE_NAMES, NATIVE_DIGITS, NATIVE_NUMBERS, hasLanguageScript, type Language } from "./language.js";
 
-export type TranslateReply = (text: string, language: Language, signal: AbortSignal, labels: string[]) => Promise<string>;
+export interface SpeechLabel { source: string; spoken: string }
+export type TranslateReply = (text: string, language: Language, signal: AbortSignal, labels: string[], speech?: readonly SpeechLabel[]) => Promise<string>;
 
-const DIGITS: Record<Language, string[]> = {
-  en: ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"],
-  hi: ["शून्य", "एक", "दो", "तीन", "चार", "पाँच", "छह", "सात", "आठ", "नौ"],
-  mr: ["शून्य", "एक", "दोन", "तीन", "चार", "पाच", "सहा", "सात", "आठ", "नऊ"],
-};
 const ENGLISH_NUMBERS = "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety";
 const SPOKEN_DIGITS = /\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/gi;
 const PROTECTED = new RegExp(
@@ -16,12 +12,13 @@ const PROTECTED = new RegExp(
 );
 
 function localDigits(text: string, language: Language): string {
-  return text.replace(SPOKEN_DIGITS, (word) => DIGITS[language][DIGITS.en.indexOf(word.toLowerCase())]);
+  return text.replace(SPOKEN_DIGITS, (word) => DIGIT_NAMES[language][DIGIT_NAMES.en.indexOf(word.toLowerCase())]);
 }
 
-export function protectReply(text: string, language: Language, labels: string[] = []) {
+export function protectReply(text: string, language: Language, labels: string[] = [], speech: readonly SpeechLabel[] = []) {
   if (/ZXQ[A-Z]+XZ/.test(text)) throw new Error("Reply contains reserved translation markers.");
   const values = new Map<string, string>();
+  const overrides = new Map(speech.map(label => [label.source, label.spoken]));
   const protect = (value: string) => {
     let index = values.size;
     let suffix = "";
@@ -30,18 +27,18 @@ export function protectReply(text: string, language: Language, labels: string[] 
       index = Math.floor(index / 26);
     } while (index);
     const key = `ZXQ${suffix}XZ`;
-    values.set(key, localDigits(value, language));
+    values.set(key, overrides.get(value) ?? localDigits(value, language));
     return key;
   };
   let masked = text;
-  for (const label of [...new Set(labels)].filter(Boolean).sort((a, b) => b.length - a.length)) {
+  for (const label of [...new Set([...labels, ...overrides.keys()])].filter(Boolean).sort((a, b) => b.length - a.length)) {
     if (masked.includes(label)) masked = masked.split(label).join(protect(label));
   }
   masked = masked.replace(PROTECTED, protect);
   return {
     masked,
     restore(translated: string): string {
-      if (!translated.trim() || translated.length > 6000 || (language !== "en" && !/[\u0900-\u097f]/u.test(translated))) {
+      if (!translated.trim() || translated.length > 6000 || !hasLanguageScript(translated, language)) {
         throw new Error("Translation is empty, oversized or not in the requested script.");
       }
       let remaining = translated;
@@ -52,7 +49,7 @@ export function protectReply(text: string, language: Language, labels: string[] 
       if (/ZXQ[A-Z]+XZ|\p{N}/u.test(remaining)) throw new Error("Translation introduced an identifier or numeric value.");
       const nativeNumbers = new Set([...Object.keys(NATIVE_DIGITS), ...Object.keys(NATIVE_NUMBERS)]);
       if (new RegExp(`\\b(?:${ENGLISH_NUMBERS.split("|").filter(word => word !== "one").join("|")})\\b`, "i").test(remaining)
-        || (remaining.match(/[\p{L}\p{M}]+/gu) ?? []).some((word) => nativeNumbers.has(word) && word !== "एक")) {
+        || (remaining.normalize("NFKC").match(/[\p{L}\p{M}]+/gu) ?? []).some(word => nativeNumbers.has(word) && NATIVE_DIGITS[word] !== 1)) {
         throw new Error("Translation introduced an unprotected spoken number.");
       }
       for (const [key, value] of values) translated = translated.split(key).join(value);
@@ -62,9 +59,9 @@ export function protectReply(text: string, language: Language, labels: string[] 
 }
 
 export function replyTranslator(client: GoogleGenAI, model: string): TranslateReply {
-  return async (text, language, signal, labels) => {
+  return async (text, language, signal, labels, speech) => {
     if (language === "en" || !text) return text;
-    const protectedReply = protectReply(text, language, labels);
+    const protectedReply = protectReply(text, language, labels, speech);
     const result = await client.models.generateContent({
       model,
       contents: JSON.stringify({ language: LANGUAGE_NAMES[language], text: protectedReply.masked }),

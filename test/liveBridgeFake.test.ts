@@ -13,6 +13,7 @@ import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, syntheti
 import { protectReply, type TranslateReply } from "../src/replyTranslation.js";
 import { answerer, type Answerer, type WeatherLocation } from "../src/answers.js";
 import { AliasIndex } from "../src/resolve.js";
+import { hasLanguageScript } from "../src/language.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -285,7 +286,7 @@ test("tool-call round trip and read-back gating", async () => {
   expect(fr.id).toBe("c1");
   expect(fr.name).toBe("report_breakdown");
   expect(fr.response.status).toBe("readback");
-  expect(fr.response.say).toContain("Hydraulic Press one four");
+  expect(fr.response.say).toContain("Hydraulic Press fourteen—digits one, four");
   expect(s.pending).not.toBeNull();
   // the browser reports "playback done" BEFORE any read-back audio arrived: must not count
   b.onPlaybackDone();
@@ -303,12 +304,12 @@ test("tool-call round trip and read-back gating", async () => {
 });
 
 test("localized readbacks retain the original action and require completed playback", async () => {
-  const { b, s, live, conn } = makeBridge(undefined, async (text, language, _signal, labels) =>
-    protectReply(text, language, labels).restore(`नोंद ${protectReply(text, language, labels).masked}`));
+  const { b, s, live, conn } = makeBridge(undefined, async (text, language, _signal, labels, speech) =>
+    protectReply(text, language, labels, speech).restore(`नोंद ${protectReply(text, language, labels, speech).masked}`));
   s.language = "mr";
   await b.onMessage(call("native", "report_breakdown", { ...BREAKDOWN, machine: "प्रेस चौदा" }));
   await settle(b);
-  expect(live.toolResponses[0].response.say).toContain("Hydraulic Press एक चार");
+  expect(live.toolResponses[0].response.say).toContain("Hydraulic Press चौदा—अंक एक, चार");
   expect(s.pending?.action.machineId).toBe("MCH-014");
   b.onPlaybackDone();
   expect(s.readbackPlayed).toBe(false);
@@ -319,23 +320,143 @@ test("localized readbacks retain the original action and require completed playb
   expect(count(conn, "work_orders")).toBe(1);
 });
 
+test("common Hindi stock, readbacks, replay, cancellation and receipts use local templates with fresh data", async () => {
+  const translate = vi.fn<TranslateReply>(async () => { throw new Error("A template must not call translation."); });
+  const { b, s, live, sent, conn } = makeBridge(undefined, translate);
+  await b.onMessage(call("stock", "check_stock", { part: "bearing 6205", reply_language: "hi" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("Bearing छह दो शून्य पाँच");
+  conn.prepare("UPDATE parts SET stock=0 WHERE id='BRG-6205'").run();
+  await b.onMessage(call("fresh-stock", "check_stock", { part: "bearing 6205", reply_language: "hi" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("स्टॉक में नहीं");
+  s.utterance = { pcm: silence(), task: null };
+  await b.onMessage(call("fault", "report_breakdown", { machine: "press 14", issue: "तेल लीक हो रहा है", reply_language: "hi" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("तेल लीक हो रहा है");
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  b.onPlaybackDone();
+  await b.onMessage(call("repeat", "user_reply", { text: "आपने क्या सुना?", reply_language: "hi" })); await settle(b);
+  expect(s.readbackPlayed).toBe(false);
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  await b.onMessage(call("early", "user_reply", { text: "हाँ", reply_language: "hi" })); await settle(b);
+  expect(count(conn, "work_orders")).toBe(0);
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  b.onPlaybackDone();
+  await b.onMessage(call("yes", "user_reply", { text: "हाँ", reply_language: "hi" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("कार्य आदेश");
+  expect(count(conn, "work_orders")).toBe(1);
+  s.utterance = { pcm: silence(), task: null };
+  await b.onMessage(call("other", "report_breakdown", { machine: "press 4", issue: "आवाज आ रही है", reply_language: "hi" })); await settle(b);
+  await b.onMessage(call("no", "user_reply", { text: "नहीं", reply_language: "hi" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("रद्द");
+  expect(translate).not.toHaveBeenCalled();
+  expect(sent.some(([, event]) => (event as { source?: string }).source === "template")).toBe(true);
+  b.close();
+});
+
+test("dynamic fault text retains the protected translation fallback rather than bypassing the provider", async () => {
+  const translate = vi.fn<TranslateReply>(async (text, language, _signal, labels, speech) => {
+    const protectedReply = protectReply(text, language, labels, speech);
+    return protectedReply.restore("विवरण " + protectedReply.masked);
+  });
+  const { b, s, live } = makeBridge(undefined, translate);
+  await b.onMessage(call("english-fault", "report_breakdown", { machine: "press 14", issue: "Error code 2 is displayed", reply_language: "hi" })); await settle(b);
+  expect(translate).toHaveBeenCalledTimes(1);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("Error code 2 is displayed");
+  expect(s.pending?.action.issue).toBe("Error code 2 is displayed");
+  b.close();
+});
+
+test("voice auditions declare only the sample tool and cannot execute actions or capture microphone input", async () => {
+  const translate = vi.fn<TranslateReply>();
+  const { b, c, s, live, conn } = makeBridge(undefined, translate);
+  c.cfg.voiceAudition = true;
+  c.cfg.voice = "Sulafat";
+  const declarations = (b.liveConfig().tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations;
+  expect(declarations.map(tool => tool.name)).toEqual(["audition_voice"]);
+  b.playVoiceSample("hi");
+  expect(live.textIn.at(-1)?.turns[0].parts[0].text).toContain("audition_voice");
+  expect(live.audioIn).toHaveLength(0);
+  await b.onMessage(call("not-allowed", "report_breakdown", BREAKDOWN)); await settle(b);
+  expect(s.pending).toBeNull();
+  await b.onMessage(call("sample", "audition_voice", { reply_language: "hi" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("आवाज़ का नमूना");
+  expect(count(conn, "work_orders")).toBe(0);
+  expect(translate).not.toHaveBeenCalled();
+  b.close();
+});
+
+test("authorised audio streams before turn completion, without waiting for the whole output", async () => {
+  const { b, sent } = makeBridge();
+  await b.onMessage(call("hello", "converse", {})); await settle(b);
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  expect(sent.filter(([kind]) => kind === "audio")).toHaveLength(1);
+  expect(sent.some(([, event]) => (event as { type?: string }).type === "turn_complete")).toBe(false);
+  b.close();
+});
+
+test("an interrupted readback can be explicitly repeated, but stale yes never restores or confirms it", async () => {
+  const { b, s, conn } = makeBridge();
+  await b.onMessage(call("fault", "report_breakdown", BREAKDOWN)); await settle(b);
+  await b.onMessage(content({ interrupted: true }));
+  expect(s.pending).toBeNull();
+  await b.onMessage(call("stale-yes", "user_reply", { text: "haan" })); await settle(b);
+  expect(s.pending).toBeNull();
+  expect(count(conn, "work_orders")).toBe(0);
+  await b.onMessage(call("question", "user_reply", { text: "What did you hear?" })); await settle(b);
+  expect(s.pending?.action.issue).toBe(BREAKDOWN.issue);
+  expect(s.readbackPlayed).toBe(false);
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  b.onPlaybackDone();
+  await b.onMessage(call("fresh-yes", "user_reply", { text: "haan" })); await settle(b);
+  expect(count(conn, "work_orders")).toBe(1);
+  b.close();
+});
+
 test("detected languages switch per turn in one session and ambiguous turns retain the last language", async () => {
   const translated: string[] = [];
-  const { b, s, live, conn } = makeBridge(undefined, async (text, language, _signal, labels) => {
+  const { b, s, live, conn } = makeBridge(undefined, async (text, language, _signal, labels, speech) => {
     translated.push(language);
-    const protectedReply = protectReply(text, language, labels);
-    return protectedReply.restore(`उत्तर ${protectedReply.masked}`);
+    const protectedReply = protectReply(text, language, labels, speech);
+    const prefix = { en: "Note", hi: "उत्तर", mr: "नोंद", bn: "নথি", ta: "பதிவு", te: "పత్రం" }[language];
+    return protectedReply.restore(`${prefix} ${protectedReply.masked}`);
   });
-  for (const [i, language] of ["en", "hi", "mr", "und", "en"].entries()) {
+  for (const [i, language] of ["en", "hi", "mr", "bn", "ta", "te", "und", "en"].entries()) {
     await b.onMessage(call(`conversation-${i}`, "converse", { reply_language: language }));
     await settle(b);
   }
-  expect(translated).toEqual(["hi", "mr", "mr"]);
+  expect(translated).toEqual([]);
+  for (const [i, language] of ["en", "hi", "mr", "bn", "ta", "te", "te", "en"].entries()) {
+    expect(hasLanguageScript(String(live.toolResponses[i].response.say), language as typeof s.language)).toBe(true);
+  }
   expect(s.language).toBe("en");
-  expect(live.toolResponses).toHaveLength(5);
+  expect(live.toolResponses).toHaveLength(8);
   expect(count(conn, "work_orders")).toBe(0);
   const declarations = (b.liveConfig().tools as { functionDeclarations: { parametersJsonSchema: { required: string[] } }[] }[])[0].functionDeclarations;
   expect(declarations.every(d => d.parametersJsonSchema.required.includes("reply_language"))).toBe(true);
+});
+
+test.each([
+  ["bn", "প্রেস চৌদ্দ", "হ্যাঁ", "নথি"],
+  ["ta", "பிரஸ் பதினான்கு", "ஆம்", "பதிவு"],
+  ["te", "ప్రెస్ పద్నాలుగు", "అవును", "పత్రం"],
+] as const)("%s readbacks retain machine identity and require audio completion before native confirmation", async (language, machine, yes, prefix) => {
+  const { b, s, live, conn } = makeBridge(undefined, async (text, target, _signal, labels, speech) => {
+    const reply = protectReply(text, target, labels, speech);
+    return reply.restore(`${prefix} ${reply.masked}`);
+  });
+  await b.onMessage(call("native-readback", "report_breakdown", { ...BREAKDOWN, machine, reply_language: language }));
+  await settle(b);
+  expect(s.language).toBe(language);
+  expect(s.pending?.action.machineId).toBe("MCH-014");
+  expect(live.toolResponses[0].response.status).toBe("readback");
+  b.onPlaybackDone();
+  expect(s.readbackPlayed).toBe(false);
+  expect(count(conn, "work_orders")).toBe(0);
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  b.onPlaybackDone();
+  await b.onMessage(call("native-confirmation", "user_reply", { text: yes, reply_language: "und" }));
+  await settle(b);
+  expect(count(conn, "work_orders")).toBe(1);
+  expect(s.language).toBe(language);
 });
 
 test("invalid language metadata cannot execute a plant action", async () => {
@@ -553,13 +674,14 @@ test("the Live config carries the tools and the VAD settings", () => {
   const { b } = makeBridge();
   const cfg = b.liveConfig();
   const names = (cfg.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map((f) => f.name);
-  expect(names).toEqual(["ask_general_question", "get_current_datetime", "get_weather", "converse", "report_breakdown", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply"]);
+  expect(names).toEqual(["ask_general_question", "get_current_datetime", "get_weather", "converse", "report_breakdown", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply", "clarify_request", "audition_voice"]);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.silenceDurationMs).toBe(400);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.startOfSpeechSensitivity).toBe("START_SENSITIVITY_HIGH");
 });
 
 test.each([
   [false, "en"], [true, "en"], [false, "hi"], [true, "hi"], [false, "mr"], [true, "mr"],
+  [false, "bn"], [true, "bn"], [false, "ta"], [true, "ta"], [false, "te"], [true, "te"],
 ] as const)("knowledge citations stay in the browser and voice excerpts require transfer approval (%s, %s)", async (approved, language) => {
   const env = setup();
   const provider = new DemoKnowledgeProvider();
@@ -577,10 +699,11 @@ test.each([
   const translationInputs: string[] = [];
   const b = new LiveBridge(c.cfg, withKnowledge, s, (kind, payload) => {
     if (kind === "event" && !Buffer.isBuffer(payload)) events.push(payload);
-  }, null, async (text, locale, _signal, labels) => {
+  }, null, async (text, locale, _signal, labels, speech) => {
     translationInputs.push(text);
-    const protectedReply = protectReply(text, locale, labels);
-    return protectedReply.restore(`नोंद ${protectedReply.masked}`);
+    const protectedReply = protectReply(text, locale, labels, speech);
+    const prefix = { en: "Note", hi: "उत्तर", mr: "नोंद", bn: "নথি", ta: "பதிவு", te: "పత్రం" }[locale];
+    return protectedReply.restore(`${prefix} ${protectedReply.masked}`);
   });
   const live = new FakeLive(); b.live = live;
   const config = b.liveConfig();

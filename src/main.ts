@@ -17,9 +17,12 @@ for (const file of ["secrets.env", ".env"]) {
 const { createApp, hasCredentials, describeRoute, NO_CREDENTIALS_MESSAGE } = await import("./server.js");
 const { configFromEnv } = await import("./config.js");
 const cfg = configFromEnv();
+if (cfg.environment !== "development") process.umask(0o077);
+const { isLoopbackHost } = await import("./localPlant.js");
 
 const port = Number(process.env.PORT || 8080);
 const host = process.env.HOST || "127.0.0.1";
+if (!isLoopbackHost(host)) throw new Error("HOST must be a localhost/loopback address. Remote hosting is not supported.");
 const app = createApp({ cfg });
 
 app.server.on("error", (e: NodeJS.ErrnoException) => {
@@ -31,7 +34,8 @@ app.server.on("error", (e: NodeJS.ErrnoException) => {
 app.server.listen(port, host, () => {
   console.log(`\nChaukas is running at http://localhost:${port}  (Ctrl+C to stop)`);
   if (hasCredentials(cfg)) console.log(`Using ${describeRoute(cfg)}`);
-  else console.log(`\nNote: ${NO_CREDENTIALS_MESSAGE}\nThe page works; pressing Start shows this message.`);
+  else console.log(`\nNote: ${NO_CREDENTIALS_MESSAGE}\nVoice requires configured Gemini access.`);
+  console.log(`Environment: ${cfg.environment}. Plant database: ${cfg.dbPath}.`);
   console.log("Trouble reaching Gemini? Run `npm run check` for a one-screen diagnosis.");
   console.log("");
 });

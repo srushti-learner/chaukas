@@ -27,9 +27,79 @@ onboarding/approval, equipment/revision/access checks and Live/browser citations
 BGE-M3 q8 was selected and integrated with persistent SQLite vectors, scoped
 local retrieval and local quote selection. No Google corpus/ADC is needed for
 this path. See [actual setup, comparison and limitations](docs/RAG.md).
-Real Google sign-in and deployment remain outstanding. The optional Google RAG
+Remote deployment remains outstanding. The optional Google RAG
 adapter and its cloud-specific configuration have now been removed; no cloud
 milestone or plant-data transfer is claimed.
+**Sign-in/UI rollback, 28 Nov:** uncommitted email approval, persistent sessions,
+logout, plant-wide account access and role-specific workspace changes were
+reverted at the user's request. The previously committed Google-subject roster
+and RAG permissions remained at that step. Google Cloud resources and plant data were not deleted.
+**Local-access follow-up:** app-user OAuth, sessions and the remaining sign-in gate
+are removed. Voice is available with backend Gemini credentials; the visible
+**Plant documents** section supports local uploads/review/approval without accounts.
+Loopback and same-origin checks protect local access, and the database binds to
+one configured plant/site. Remote production hosting is refused; this is not
+multi-user deployment access control. Physical action gates remain unchanged.
+**Hands-free UI follow-up:** users enable voice once
+and continuous microphone streaming with a speech-reactive orb. Manual question
+and machine inputs are collapsed accessibility fallbacks. Browser consent,
+source gates, spoken readbacks and engineer approvals remain required. Synthetic
+audio verifies the UI lifecycle; noisy-plant hardware validation is outstanding.
+**Indian-language follow-up:** Bengali, Tamil and Telugu join English, Hindi and
+Marathi in automatic per-turn routing. Script-aware translation validation,
+native digits/equipment references, confirmations and clock formatting are
+extended without changing document approval or physical-action gates. The rollout
+is bounded to the Gemini Live model's published Indian voice languages; worker
+accent/noise trials and retrieval-quality benchmarking remain release work.
+**Hindi action-verification follow-up, 28 Nov:** the normal MVP correctly refused
+an unknown machine because no assets were onboarded; an isolated test instance
+now uses synthetic machines without populating the MVP. Actual synthesized Hindi
+audio passed through Gemini Live, Vertex Flash second listen and guarded Hindi
+readback with `MCH-014` agreement. The unsupported Vertex Flash alias was replaced
+by `gemini-3.5-flash` on a separately configurable `global` endpoint; the bounded
+remaining-wait limit was increased from 2.5 to 5 seconds after a real timeout.
+Errors remain unverified and visible, and an empty registry requests onboarding.
+This is not a human-microphone/noise trial or a completed real spoken work-order
+acceptance checkpoint; those checkboxes remain open.
+**MVP experience follow-up:** the customer interface has no synthetic sign-in
+buttons or demo branding. Normal startup defaults to local preproduction
+and uses a separate persistent database without sample
+seeding. No employee sign-in is required. Historical fixtures and
+blueprint milestones remain development references, not production-readiness
+claims. Authorised plant onboarding, deployment access controls and device validation are
+still release prerequisites.
+
+**MaintainX integration follow-up, 28 Nov (isolated branch):** an opt-in asynchronous operational adapter
+now provides explicitly scoped asset onboarding, current-stock/open-order reads and confirmed basic breakdown
+submission. It retains local audit and durable external-reference reconciliation; remote failures never fall
+back to SQLite tickets. Unsupported parts/critical/engineer-approval workflows are blocked. The default remains
+local SQLite. Authorised scoped API discovery/onboarding, live stock and open-order reads now pass.
+Synthesized Hindi through real Gemini Live and independent second listen, followed by simulated fully drained
+readback playback and spoken confirmation, created verified MaintainX work order **131336582** for Compressor 12.
+External lookup and open-order reads confirm the same OPEN ticket. This is not human-microphone or factory-noise
+acceptance, and it is not engineer approval. Those gates remain open. PDF attachment synchronisation is not
+included. See [MaintainX setup and evidence](docs/MAINTAINX.md).
+
+**Clarification/voice-latency follow-up, 28-29 Nov (isolated branch):** MaintainX requests now retain
+their missing field and original fault across short replies, distinguish machines from parts, and bound
+failed recovery without local approvals. Machine vote splits retain that context rather than losing it.
+Numeric-only faults need details; readback/status questions repeat the existing action with a fresh
+playback gate. Reviewed Hindi operational templates avoid translation calls for common replies;
+dynamic prose and the other supported languages keep protected fallback. Native Aoede/Charon/Sulafat
+samples and safe conversational/steady comparison controls are available without microphone capture.
+At that checkpoint, all 329 offline tests and typecheck passed. Actual synthetic Hindi reads, machine clarification with
+second-listen agreement and cancellation generated authorised audio without adding a ticket.
+Measured read cases, exclusions and remaining CMMS/listener delays are in
+[the bounded voice checkpoint](docs/MAINTAINX.md#clarification-and-native-voice-checkpoint).
+This is not a controlled before/after speedup, subjective Hindi-naturalness proof or noisy-floor acceptance.
+
+**Natural-number speech follow-up, 29 Nov (user-directed):** ordinary Hindi equipment references now
+say `कंप्रेसर बारह`; write confirmation readbacks say `कंप्रेसर बारह—अंक एक, दो`.
+Ordinary quantities use whole-number speech too. Codes, leading zeros, canonical IDs, cards and
+confirmation fingerprints are unchanged. All 338 tests and typecheck pass. Actual Gemini Hindi audio
+matched the authorised sample, live open-order read, readback and cancellation text; these checks used
+synthetic typed input and simulated playback, not microphone/human acceptance, and created no ticket.
+See [number-speech evidence](docs/MAINTAINX.md#natural-number-speech-checkpoint).
 
 ## Decisions already taken
 
@@ -44,8 +114,10 @@ Settled, so we do not re-argue them mid-week:
   question to the worker, not a decision. Asking costs seconds; a wrong write costs
   far more.
 - **A listener that heard nothing is "unverified", never "disagrees".**
-- **Numbers are read digit by digit** ("Press one four"), one order line per
-  read-back.
+- **Ordinary numbered equipment and quantities use natural speech.** Write confirmation readbacks
+  add explicit digit breakdowns for multi-digit numbers (`कंप्रेसर बारह—अंक एक, दो`), one order line
+  per readback. Codes and leading-zero identities remain digit-oriented. This user-directed presentation
+  change does not change resolution, voting or confirmation authority.
 - **Lockouts, large quantities, and anything unverified need active confirmation:**
   the worker says the machine number back, not "haan".
 - **Third voter stays behind a switch** until the noise lab says it earns its cost.
@@ -119,7 +191,7 @@ each day.
 
 ## 27 to 29 Nov
 
-- [x] **Trust layer step 1.** Real IDs only, slot vote, digit-by-digit read-backs,
+- [x] **Trust layer step 1.** Real IDs only, slot vote, explicit safety digit breakdowns,
       active confirmation, order card. *Done 27 Nov, 88 tests passing.*
 - [x] **`docs/PROTOCOL.md` and the fake worker.** Write down the `/ws` message
       shapes, the tool-result statuses, the Admin API endpoints, and the database
@@ -334,7 +406,7 @@ runs two fictional machine models through real BGE-M3/SQLite retrieval and the
 knowledge/pipeline code, without network fetches. The user selected local indexing
 after reviewing Google RAG infrastructure costs. The Google RAG adapter has been
 removed, not merely disabled. `RAG_ENABLED` and document transfer remain off by
-default; worker sign-in/account setup is still separate. No cloud resources or
+default; backend Gemini service credentials are still separate. No cloud resources or
 plant-document uploads have been performed. Keeping transfer false also keeps
 retrieved excerpts out of Gemini Live; the local panel displays them.
 The workstream's acceptance checkboxes below remain open until real integration

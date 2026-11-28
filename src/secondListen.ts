@@ -11,6 +11,7 @@
 import { type GoogleGenAI, Type } from "@google/genai";
 import type { Config } from "./config.js";
 import { makeClient } from "./genai.js";
+import { LANGUAGE_NAMES } from "./language.js";
 import { now } from "./timing.js";
 
 export interface SecondListenResult {
@@ -47,10 +48,11 @@ const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` 
 export interface ListenTask {
   promise: Promise<SecondListenResult>;
   done: boolean;
+  startedAt?: number;
 }
 
 export function track(p: Promise<SecondListenResult>): ListenTask {
-  const t: ListenTask = { promise: Promise.resolve(result()), done: false };
+  const t: ListenTask = { promise: Promise.resolve(result()), done: false, startedAt: now() };
   t.promise = p.then(
     (r) => ((t.done = true), r),
     (e) => ((t.done = true), result({ error: errText(e) })), // never an unhandled rejection in the audio path
@@ -96,7 +98,7 @@ export class MockSecondListener implements SecondListener {
   }
 }
 
-const PROMPT = (machines: Options, parts: Options) => `You are checking a short audio clip from a plant technician speaking Hinglish, Hindi, Marathi or English.
+const PROMPT = (machines: Options, parts: Options) => `You are checking a short audio clip from a plant technician speaking ${Object.values(LANGUAGE_NAMES).join(", ")} or mixed-language speech.
 Decide which machine and which parts (with quantities) the technician is talking about.
 Answer ONLY with IDs from the lists below. If you cannot tell, answer "${NONE}". Do not guess.
 
@@ -162,7 +164,7 @@ export class GeminiSecondListener implements SecondListener {
 
   constructor(private cfg: Config, client?: GoogleGenAI) {
     // AI Studio key from the environment, or Vertex AI with a sign-in. See src/genai.ts.
-    this.client = client ?? makeClient(cfg);
+    this.client = client ?? makeClient(cfg.useVertex ? { ...cfg, vertexLocation: cfg.secondListenLocation } : cfg);
   }
 
   async listen(pcm16k: Buffer, machines: Options, parts: Options): Promise<SecondListenResult> {

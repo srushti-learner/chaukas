@@ -24,9 +24,8 @@
     "embedding-bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/embedding-bench.ts"
   },
   "dependencies": {
-    "@huggingface/transformers": "3.8.1",
     "@google/genai": "^2.30.0",
-    "google-auth-library": "^10.9.1",
+    "@huggingface/transformers": "3.8.1",
     "pdfjs-dist": "^6.4.299",
     "tsx": "^4.23.0",
     "ws": "^8.21.3"

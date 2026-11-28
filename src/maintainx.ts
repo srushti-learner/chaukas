@@ -1,0 +1,317 @@
+import { type Action, canonical } from "./actions.js";
+import { type Db, bumpDataVersion } from "./db.js";
+import type { ExecResult, OperationalExecutor } from "./executor.js";
+import { Tier } from "./risk.js";
+import { sha256Hex } from "./readback.js";
+
+type RecordValue = Record<string, unknown>;
+export class CmmsError extends Error {
+  constructor(readonly code: string, readonly httpStatus?: number) {
+    super(`MaintainX ${code}${httpStatus ? ` (HTTP ${httpStatus})` : ""}.`);
+  }
+}
+function object(value: unknown): RecordValue {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new CmmsError("invalid_response");
+  return value as RecordValue;
+}
+function id(value: unknown): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) throw new CmmsError("invalid_id");
+  return value;
+}
+function text(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new CmmsError("invalid_text");
+  return value;
+}
+function array(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new CmmsError("invalid_response");
+  return value;
+}
+
+export interface MaintainXOptions {
+  apiKey: string;
+  organizationId?: number;
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+}
+
+export class MaintainXClient {
+  private readonly fetcher: typeof fetch;
+  constructor(private readonly options: MaintainXOptions) {
+    if (!options.apiKey.trim()) throw new CmmsError("key_missing");
+    if (options.organizationId !== undefined) id(options.organizationId);
+    this.fetcher = options.fetch ?? fetch;
+  }
+  get organizationId(): number | undefined { return this.options.organizationId; }
+
+  async request(path: string, method = "GET", body?: unknown): Promise<RecordValue> {
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.options.apiKey}` };
+    if (this.options.organizationId !== undefined) headers["x-organization-id"] = String(this.options.organizationId);
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    let response: Response;
+    try {
+      response = await this.fetcher(`https://api.getmaintainx.com/v1${path}`, {
+        method, headers, redirect: "error", signal: AbortSignal.timeout(this.options.timeoutMs ?? 10000),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+    } catch {
+      // Do not propagate transport exceptions that could contain request headers or credentials.
+      throw new CmmsError("transport_error");
+    }
+    if (!response.ok) throw new CmmsError("request_rejected", response.status);
+    try { return object(await response.json()); }
+    catch { throw new CmmsError("invalid_response"); }
+  }
+
+  async list(path: string, key: string, params: Record<string, string> = {}): Promise<RecordValue[]> {
+    const rows: RecordValue[] = [];
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    for (let page = 0; page < 100; page++) {
+      const query = new URLSearchParams({ ...params, limit: "200", ...(cursor ? { cursor } : {}) });
+      const result = await this.request(`${path}?${query}`);
+      rows.push(...array(result[key]).map(object));
+      if (result.nextCursor === null) return rows;
+      cursor = text(result.nextCursor);
+      if (seen.has(cursor)) throw new CmmsError("pagination_cycle");
+      seen.add(cursor);
+    }
+    throw new CmmsError("pagination_limit");
+  }
+
+  async workOrder(externalId: string): Promise<RecordValue | null> {
+    try {
+      return object((await this.request(`/workorders/external/${encodeURIComponent(externalId)}`)).workOrder);
+    } catch (error) {
+      if (error instanceof CmmsError && error.httpStatus === 404) return null;
+      throw error;
+    }
+  }
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS cmms_scope(singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ organization_id INTEGER NOT NULL, location_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS cmms_entities(kind TEXT NOT NULL, local_id TEXT NOT NULL,
+ external_id INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(kind,local_id), UNIQUE(kind,external_id));
+CREATE TABLE IF NOT EXISTS cmms_submissions(request_id TEXT PRIMARY KEY, payload TEXT NOT NULL,
+ asset_id INTEGER NOT NULL, state TEXT NOT NULL, work_order_id INTEGER, status TEXT, error TEXT,
+ worker TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL);
+`;
+
+export function bindMaintainX(conn: Db, organizationId: number, locationId: number): void {
+  id(organizationId); id(locationId);
+  conn.exec("PRAGMA synchronous=FULL");
+  conn.exec(SCHEMA);
+  const scope = conn.prepare("SELECT organization_id,location_id FROM cmms_scope WHERE singleton=1").get();
+  if (scope) {
+    if (scope.organization_id !== organizationId || scope.location_id !== locationId) throw new CmmsError("database_scope_mismatch");
+    return;
+  }
+  if (["machines", "parts", "work_orders", "part_requests", "approvals"].some((table) =>
+    Number((conn.prepare(`SELECT COUNT(*) n FROM ${table}`).get() as { n: number }).n))) {
+    throw new CmmsError("requires_empty_dedicated_database");
+  }
+  conn.prepare("INSERT INTO cmms_scope VALUES(1,?,?)").run(organizationId, locationId);
+}
+
+function stockAt(part: RecordValue, locationId: number): number {
+  const locations = array(part.locations).map(object).filter((x) => x.locationId === locationId);
+  if (locations.length !== 1) throw new CmmsError("part_location_missing");
+  const quantity = locations[0].availableQuantity;
+  if (typeof quantity !== "number" || !Number.isSafeInteger(quantity) || quantity < 0) throw new CmmsError("invalid_stock");
+  return quantity;
+}
+
+export async function syncMaintainX(conn: Db, client: MaintainXClient, organizationId: number, locationId: number,
+  includeParts = false): Promise<{ assets: number; parts: number }> {
+  if (client.organizationId !== organizationId) throw new CmmsError("client_scope_mismatch");
+  bindMaintainX(conn, organizationId, locationId);
+  const organizations = await client.list("/organizations", "organizations");
+  if (!organizations.some((x) => x.id === organizationId)) throw new CmmsError("organization_scope_mismatch");
+  const locations = await client.list("/locations", "locations");
+  // Actual location-list replies can omit organizationId despite the published schema.
+  if (!locations.some((x) => x.id === locationId && (x.organizationId === undefined || x.organizationId === organizationId))) {
+    throw new CmmsError("location_scope_mismatch");
+  }
+  const assets = await client.list("/assets", "assets", { locationId: String(locationId) });
+  for (const asset of assets) {
+    id(asset.id); text(asset.name);
+    if (asset.locationId !== locationId) throw new CmmsError("asset_scope_mismatch");
+  }
+  const parts = includeParts
+    ? (await client.list("/parts", "parts")).filter((part) =>
+      array(part.locations).some((location) => object(location).locationId === locationId))
+    : [];
+  for (const part of parts) { id(part.id); text(part.name); stockAt(part, locationId); }
+  conn.exec("BEGIN IMMEDIATE");
+  try {
+    const entities = [...assets.map((x) => ({ kind: "machine", row: x })), ...parts.map((x) => ({ kind: "part", row: x }))];
+    const active = new Set(entities.map(({ kind, row }) => `${kind}:${id(row.id)}`));
+    for (const old of conn.prepare("SELECT kind,local_id,external_id FROM cmms_entities").all()) {
+      if (old.kind === "part" && !includeParts) continue;
+      if (active.has(`${old.kind}:${old.external_id}`)) continue;
+      conn.prepare("DELETE FROM aliases WHERE kind=? AND record_id=?").run(String(old.kind), String(old.local_id));
+      conn.prepare(`DELETE FROM ${old.kind === "machine" ? "machines" : "parts"} WHERE id=?`).run(String(old.local_id));
+      conn.prepare("DELETE FROM cmms_entities WHERE kind=? AND local_id=?").run(String(old.kind), String(old.local_id));
+    }
+    for (const { kind, row } of entities) {
+      const localId = `MX-${kind === "machine" ? "A" : "P"}-${id(row.id)}`;
+      const name = text(row.name);
+      if (kind === "machine") {
+        conn.prepare("INSERT INTO machines(id,name,line) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,line=excluded.line")
+          .run(localId, name, String(locationId));
+      } else {
+        conn.prepare("INSERT INTO parts(id,name,stock) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,stock=excluded.stock")
+          .run(localId, name, stockAt(row, locationId));
+      }
+      conn.prepare("INSERT INTO cmms_entities VALUES(?,?,?,?) ON CONFLICT(kind,local_id) DO UPDATE SET name=excluded.name")
+        .run(kind, localId, id(row.id), name);
+      conn.prepare("DELETE FROM aliases WHERE kind=? AND record_id=? AND source='maintainx'").run(kind, localId);
+      conn.prepare("INSERT INTO aliases(kind,record_id,alias,source,status) VALUES(?,?,?,'maintainx','approved')")
+        .run(kind, localId, name);
+    }
+    bumpDataVersion(conn);
+    conn.exec("COMMIT");
+  } catch (error) { conn.exec("ROLLBACK"); throw error; }
+  return { assets: assets.length, parts: parts.length };
+}
+
+interface Submission {
+  request_id: string; payload: string; asset_id: number; state: string;
+  work_order_id: number | null; status: string | null; error: string | null;
+}
+
+export class MaintainXExecutor implements OperationalExecutor {
+  constructor(private conn: Db, readonly client: MaintainXClient, readonly organizationId: number,
+    readonly locationId: number, private writesEnabled = false) {
+    if (client.organizationId !== organizationId) throw new CmmsError("client_scope_mismatch");
+    bindMaintainX(conn, organizationId, locationId);
+  }
+
+  unsupported(action: Action, tier: Tier): string | null {
+    if (tier === Tier.READ) return null;
+    if (tier === Tier.CRITICAL) return "MaintainX engineer approval is not integrated. This critical request is blocked.";
+    if (action.name !== "report_breakdown" || action.parts.length) {
+      return "MaintainX part-request submission is not integrated. No request has been submitted; report the breakdown without parts or use the authorised CMMS workflow.";
+    }
+    return this.writesEnabled ? null : "MaintainX submissions are disabled. Enable writes only after validating read-only access and the demo scope.";
+  }
+
+  private mapping(kind: string, localId: string): { external_id: number; name: string } {
+    const row = this.conn.prepare("SELECT external_id,name FROM cmms_entities WHERE kind=? AND local_id=?").get(kind, localId);
+    if (!row) throw new CmmsError("mapping_missing");
+    return { external_id: id(row.external_id), name: text(row.name) };
+  }
+
+  private async asset(machineId: string): Promise<number> {
+    const mapped = this.mapping("machine", machineId);
+    const asset = object((await this.client.request(`/assets/${mapped.external_id}`)).asset);
+    if (id(asset.id) !== mapped.external_id || asset.locationId !== this.locationId) throw new CmmsError("asset_scope_mismatch");
+    if (text(asset.name) !== mapped.name) throw new CmmsError("asset_changed_sync_and_reconfirm");
+    return mapped.external_id;
+  }
+
+  async stock(partId: string): Promise<number> {
+    const mapped = this.mapping("part", partId);
+    const part = object((await this.client.request(`/parts/${mapped.external_id}`)).part);
+    if (id(part.id) !== mapped.external_id || text(part.name) !== mapped.name) throw new CmmsError("part_changed_sync");
+    return stockAt(part, this.locationId);
+  }
+
+  async openWorkOrders(machineId: string): Promise<{ id: number; issue: string | null; status: string }[]> {
+    const assetId = await this.asset(machineId);
+    const orders = await this.client.list("/workorders", "workOrders", { assets: String(assetId), expand: "asset" });
+    return orders.filter((x) => {
+      this.validateOrder({ ...x, assetId: object(x.asset).id }, assetId);
+      return ["OPEN", "IN_PROGRESS", "ON_HOLD"].includes(text(x.status));
+    }).map((x) => ({ id: id(x.id), issue: `${text(x.title)} (${text(x.status)})`, status: text(x.status) }));
+  }
+
+  openDuplicatePartRequest(): never {
+    throw new CmmsError("part_requests_unsupported");
+  }
+
+  private validateOrder(order: RecordValue, assetId: number, externalId?: string): void {
+    id(order.id); text(order.status);
+    if (order.organizationId !== this.organizationId || order.assetId !== assetId || order.locationId !== this.locationId
+      || (externalId !== undefined && order.externalId !== externalId)) throw new CmmsError("receipt_scope_mismatch");
+    if (!["OPEN", "IN_PROGRESS", "ON_HOLD", "DONE", "CANCELED", "SKIPPED"].includes(String(order.status))) {
+      throw new CmmsError("unknown_work_order_status");
+    }
+  }
+
+  private save(requestId: string, state: string, error: string | null = null, order?: RecordValue): void {
+    this.conn.prepare("UPDATE cmms_submissions SET state=?,error=?,work_order_id=?,status=?,updated_at=? WHERE request_id=?")
+      .run(state, error, order ? id(order.id) : null, order ? text(order.status) : null, Date.now() / 1000, requestId);
+  }
+
+  async reconcile(requestId: string, expectedId?: number): Promise<ExecResult> {
+    const row = this.conn.prepare("SELECT * FROM cmms_submissions WHERE request_id=?").get(requestId) as Submission | undefined;
+    if (!row) throw new CmmsError("submission_missing");
+    try {
+      const order = await this.client.workOrder(requestId);
+      if (order) {
+        this.validateOrder(order, row.asset_id, requestId);
+        if (expectedId !== undefined && order.id !== expectedId) throw new CmmsError("receipt_id_mismatch");
+        const expectedIssue = text(object(JSON.parse(row.payload)).issue);
+        if (text(order.description).trim().toLowerCase() !== expectedIssue) throw new CmmsError("receipt_issue_mismatch");
+        this.save(requestId, "created", null, order);
+        return { ok: true, created: false, kind: "work_order", id: id(order.id), externalId: requestId,
+          externalStatus: text(order.status),
+          say: `MaintainX work order ${id(order.id)} exists. Status: ${text(order.status)}. This is not engineer approval.` };
+      }
+      this.save(requestId, "unknown", "not_found_after_submission");
+    } catch (error) {
+      if (!(error instanceof CmmsError)) throw error;
+      this.save(requestId, "unknown", error.code);
+    }
+    return { ok: false, created: false, kind: "unknown", id: null, externalId: requestId,
+      say: "MaintainX submission outcome is unknown. Do not submit it again. Check the CMMS and reconcile this request." };
+  }
+
+  async execute(action: Action, opts: { idemKey: string; user: string; tier: Tier }): Promise<ExecResult> {
+    const blocked = this.unsupported(action, opts.tier);
+    if (blocked) return { ok: false, created: false, kind: "unsupported", id: null, say: blocked };
+    text(action.issue); text(opts.idemKey); text(opts.user);
+    const requestId = `chaukas-${sha256Hex(`${this.organizationId}:${this.locationId}:${opts.idemKey}`)}`;
+    const payload = JSON.stringify(canonical(action));
+    const existing = this.conn.prepare("SELECT * FROM cmms_submissions WHERE request_id=?").get(requestId) as Submission | undefined;
+    if (existing) {
+      if (existing.payload !== payload) throw new CmmsError("idempotency_conflict");
+      if (existing.state === "failed") return { ok: false, created: false, kind: "error", id: null,
+        say: "MaintainX rejected this request. Resolve the recorded error before creating a new submission." };
+      return this.reconcile(requestId);
+    }
+    if (this.mapping("machine", action.machineId!).name !== action.machineLabel) throw new CmmsError("asset_changed_sync_and_reconfirm");
+    const assetId = await this.asset(action.machineId!);
+    if (this.mapping("machine", action.machineId!).name !== action.machineLabel) throw new CmmsError("asset_changed_sync_and_reconfirm");
+    const unresolved = this.conn.prepare("SELECT request_id FROM cmms_submissions WHERE asset_id=? AND state IN ('sending','unknown') LIMIT 1")
+      .get(assetId);
+    if (unresolved) return { ok: false, created: false, kind: "unknown", id: null, externalId: String(unresolved.request_id),
+      say: "An earlier MaintainX submission for this asset has an unresolved outcome. Reconcile it before submitting another report." };
+    // Recheck after the asynchronous asset lookup: another session may have claimed this request.
+    const claimed = this.conn.prepare("INSERT OR IGNORE INTO cmms_submissions(request_id,payload,asset_id,state,worker,created_at,updated_at) VALUES(?,?,?,'sending',?,?,?)")
+      .run(requestId, payload, assetId, opts.user, Date.now() / 1000, Date.now() / 1000);
+    if (!Number(claimed.changes)) return this.reconcile(requestId);
+    let response: RecordValue;
+    try {
+      response = await this.client.request("/workorders", "POST", {
+        title: `Breakdown: ${action.machineLabel}`, description: action.issue,
+        assetId, locationId: this.locationId, type: "REACTIVE", externalId: requestId,
+        externalData: { chaukasRequestId: requestId, chaukasWorker: opts.user },
+      });
+      id(response.id);
+    } catch (error) {
+      if (!(error instanceof CmmsError)) throw error;
+      const rejected = error.httpStatus !== undefined && [400, 401, 403, 404, 422, 429].includes(error.httpStatus);
+      this.save(requestId, rejected ? "failed" : "unknown", error.code);
+      if (!rejected) return this.reconcile(requestId);
+      return { ok: false, created: false, kind: "error", id: null, externalId: requestId,
+        say: `${error.message} No successful submission was confirmed.` };
+    }
+    const result = await this.reconcile(requestId, id(response.id));
+    return { ...result, created: result.ok, say: result.ok
+      ? `MaintainX work order ${result.id} created for ${action.machineLabel}. This records the breakdown; it is not engineer approval.`
+      : result.say };
+  }
+}

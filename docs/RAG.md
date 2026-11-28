@@ -1,4 +1,4 @@
-# Plant knowledge prototype: implementation and setup
+# Plant knowledge: implementation and setup
 
 **Implemented, opt-in, with real CPU local embeddings and a persistent SQLite
 vector index.** Four local models were measured on synthetic Hindi/English/
@@ -6,40 +6,48 @@ Romanised-Hindi retrieval examples; BGE-M3 q8 is the selected default.
 The Google/cloud RAG adapter has been removed. Real Vertex Gemini Live tool calls,
 grounded transcripts and generated PCM audio have been verified with the synthetic
 Press 4 and Press 14 references. A user also confirmed a basic microphone question
-and spoken reply in the normal browser. Real worker Google sign-in and noisy-plant
+and spoken reply in the normal browser. Noisy-plant
 microphone performance remain unverified. Only selected synthetic excerpts were shared for this check;
 no real plant documents or full PDFs were transferred or deployment resources provisioned.
-`RAG_ENABLED=false` remains the default; existing voice actions are unchanged when
-it is off. Local RAG does not require a Google Cloud corpus, ADC or Google embedding API.
+Normal startup defaults to the account-free local MVP with `RAG_ENABLED=true`
+and a separate persistent `chaukas-mvp.db` without sample seeding.
+`RAG_ENABLED=false` is available only for explicit development mode. Local RAG
+does not require a Google Cloud corpus, ADC or Google embedding API.
 
-## Test browser onboarding without account setup
+## Plant document onboarding
 
-Run `npm run rag-browser-demo` and open **http://127.0.0.1:8081**.
-Choose **Use synthetic engineer** to access document upload, review and approval.
+Run `npm start` and open **http://localhost:8080**. Select **Upload documents**
+in the header or use the visible **Plant documents** section below voice.
+Set `PLANT_TENANT` and `PLANT_SITE` to match the authorised manifests/assets CSV
+before first startup; their values are displayed in that section.
 The [synthetic dataset guide](../demo-data/plant-knowledge/README.md) provides
-matching PDFs, manifests and step-by-step instructions. **Use synthetic reader**
-demonstrates read-only access; the backend retains its engineer checks.
+fixture PDFs and manifests for isolated developer validation, not plant onboarding.
+The trusted local operator can upload/review/approve documents. There are no
+employee accounts or separate role workspaces in this local MVP.
 The [richer training dataset](../demo-data/plant-knowledge-rich/README.md) adds
 original fictional motor/pump profiles, air-demand context and historical energy
 observations, informed by general DOE concepts without copying its publications.
 
-This explicit, separate localhost demo uses a disposable in-memory database,
-real BGE-M3 indexing, synthetic session identities and blocked outbound fetches.
-It does not load private environment files or change normal sign-in requirements.
+The developer-only `rag-browser-demo` command uses a disposable in-memory database,
+real BGE-M3 indexing, a synthetic plant context and blocked outbound fetches.
+It does not load private environment files or change normal plant storage.
 Voice is disabled, uploads disappear when the demo stops, and it must not be
-exposed through a tunnel or proxy. Normal `npm start` still requires the real
-account setup below when RAG is enabled.
+exposed through a tunnel or proxy. Normal `npm start` never imports fixture data.
 
-The engineer panel supports single PDF/manifest pairs or a browser folder picker.
-The main flow is **choose folder -> Upload and index**. The button is the engineer's
+The document panel supports single PDF/manifest pairs or a browser folder picker.
+The main flow is **choose folder -> Upload and index**. The button is the operator's
 explicit approval to publish the valid selected documents, not a grant of access
 to arbitrary machines. Folder selection pairs same-directory `NAME.pdf` /
 `NAME.manifest.json` files, excludes expired/future revisions and reports invalid
 pairs or model mismatches. An optional `assets.csv`
 in the synthetic dataset's seven-column, unquoted format can register existing
-asset/model mappings after plant-scope checks. Each PDF is sent separately through
-the existing authenticated ingestion endpoint. The client checks the uploaded
-record's checksum and submits the engineer's approval through the existing
+asset/model mappings after plant-scope checks. For a fresh MVP database, the same
+CSV supplies explicit real machine IDs, display names and lines.
+Existing machine names/lines are not changed by this
+flow. Machine types, parts, stock and specifications are never fabricated; these
+require separate authorised plant-data onboarding. Each PDF is sent separately through
+the existing local ingestion endpoint. The client checks the uploaded
+record's checksum and submits the operator's approval through the existing
 decision endpoint, then reports Indexed only when the backend reaches `ready`.
 Registration, extraction, approval and embedding run sequentially without manual
 checksum/reason prompts. **Advanced document controls** retains individual
@@ -48,19 +56,19 @@ not infer permissions, and cannot invent manifest metadata for bare PDFs.
 
 ## Ask Gemini using local plant knowledge
 
-Run `npm run rag-live-demo` and open **http://127.0.0.1:8083**.
-This is a separate, explicitly sharing-enabled localhost demo; the offline 8081
-demo remains offline. Choose **Use synthetic engineer**, then use the same
-**choose folder -> Upload and index** flow. If the two current references are
+Run `npm start` with Gemini configured and excerpt sharing approved.
+Open **Plant documents**, then
+use the **choose folder -> Upload and index** flow. If the two current references are
 already indexed, ask immediately; do not upload the same immutable revisions again.
 
-**Ask Gemini** opens the real Gemini Live connection and sends the typed question
-and optional machine context, without requesting microphone access. For plant
+**Enable voice** requests microphone access and opens the real
+Gemini Live connection for continuous spoken questions. Alternatively, expand
+**Accessibility: keyboard alternative** and use **Send** to submit a typed
+question and optional machine context without requesting microphone access. For plant
 questions, Gemini calls
 `ask_plant_knowledge`; Chaukas retrieves locally with BGE-M3 and returns only the
 verified quote and source cue. Gemini speaks that result. The panel separately
-shows its transcript and the original document/page citation. **Start** requests
-microphone access and reuses this connection for spoken questions; **Stop** closes
+shows its transcript and the original document/page citation. **Pause voice** closes
 the connection and microphone, not the stored document index. Errors are visible;
 a failed Gemini connection does not silently fall back to a local answer.
 
@@ -107,7 +115,7 @@ forecasts, daily maximum/minimum, humidity and wind
 are not yet connected and are not answered using the current-temperature value.
 
 Current weekday/date/time uses `get_current_datetime` and the server clock,
-formatted directly in English, Hindi or Marathi. The browser automatically
+formatted directly in English, Hindi, Marathi, Bengali, Tamil or Telugu. The browser automatically
 supplies its configured timezone on connection; the server validates it using
 Intl. Legacy clients without it use explicitly labelled UTC. This is a timezone
 setting, not inferred physical location, and needs no GPS, web search or text
@@ -127,7 +135,7 @@ is needed for this prototype.
 
 ### Automatic browser location for weather
 
-In the live demo, sign in and ask "What is the temperature here?" Location is
+With voice enabled, ask "What is the temperature here?" Location is
 requested automatically for supported weather questions without an explicit city;
 the same pending question resumes after the fix arrives. Allow the browser's
 native permission if prompted; Chaukas cannot bypass it. There is no extra
@@ -139,7 +147,7 @@ This obtains one fix, not a tracking subscription. Coordinates are rounded to
 three decimal places (approximately 100-metre latitude precision) before
 leaving the browser and validated again on the backend. They live only in
 page/connection memory, expire after five minutes, and clear on Stop, reload,
-disconnect or account change. **Stop sharing location** clears the fix and
+disconnect or local-context refresh. **Stop sharing location** clears the fix and
 cancels pending acquisition and in-flight coordinate-based weather lookup/translation,
 and disables automatic acquisition until the page is reloaded. Denial also
 prevents repeated automatic permission attempts on that page. Data already
@@ -149,7 +157,7 @@ A city explicitly requested in the question takes precedence. Fresh fixes are
 reused; an expired fix is reacquired only when weather needs it. Without consent,
 after acquisition fails or after revocation, the assistant asks for a city
 instead of guessing. Acquisition waits at most twenty seconds, with a fifteen-second
-device-fix timeout. A new question, disconnect or account change cancels the
+device-fix timeout. A new question, disconnect or local-context refresh cancels the
 pending request; late callbacks and mismatched response IDs cannot restore it.
 Denied permissions, unavailable positioning, timeouts, stale fixes and estimates
 worse than 10 km are reported explicitly. Try a normal browser using HTTPS or
@@ -161,9 +169,10 @@ are not written to the plant database, documents or traces, used for plant/site
 authorisation, or supplied to general answers. This does not add reverse
 geocoding, address identification, maps, indoor positioning or location tracking.
 
-### English documents, Hindi or Marathi conversations
+### English documents, multilingual Indian-language conversations
 
-There is no language dropdown. Speak or type in English, Hindi or Marathi:
+There is no language dropdown. Speak or type in English, Hindi, Marathi, Bengali,
+Tamil or Telugu:
 Gemini infers the language of each worker turn and the reply follows it within
 the same session. Switching languages does not reconnect or discard a pending
 confirmation. Short ambiguous replies such as "okay" retain the previous
@@ -172,7 +181,7 @@ An explicit spoken language preference is also supported. The offline demo
 does not offer translated voice replies.
 
 The Live tool's `reply_language` metadata is inferred from the actual worker
-turn, not from English document text. `en`, `hi` and `mr` select the reply
+turn, not from English document text. `en`, `hi`, `mr`, `bn`, `ta` and `te` select the reply
 language; `und` preserves the previous one. Detection is probabilistic and can
 misidentify short or mixed-language speech. The display reports the detected
 reply language, not an accuracy guarantee. Greetings and capabilities use a
@@ -180,7 +189,13 @@ canned, non-action `converse` response; it cannot provide plant facts or
 acknowledge an action awaiting confirmation.
 
 The question is retrieved locally with the same multilingual BGE-M3 index; no
-translated PDF copies or new embedding model are required. After document-sharing
+translated PDF copies or new embedding model are required. For Bengali, Tamil
+and Telugu conversations, Gemini is instructed to supply concise English search
+wording for English reference documents, preserving question intent, values and
+the original machine argument. Reply language still follows the original worker
+turn. Direct native-language API queries retain normal evidence thresholds and
+may abstain on weak cross-language matches; no threshold is lowered to force an
+answer. After document-sharing
 checks, a separate Gemini text call translates the selected reply, then Gemini
 Live speaks that text. Original English quotes and document/page citations remain
 in the panel. Equipment references such as `PRESS 14`, tags, numeric values,
@@ -205,12 +220,13 @@ or superseded translations cannot authorize a replacement action. An action
 already committed is not rolled back by a later reply-translation failure:
 inspect the panel's actual operation result before retrying.
 
-Native equipment terms, Devanagari numerals and common Hindi/Marathi number and
+Native equipment terms, Devanagari/Bengali/Tamil/Telugu numerals and common native number and
 confirmation words are supported without weakening numeric mismatch thresholds,
 readback playback, action fingerprints or engineer approvals. The vocabulary is
 not exhaustive. Structural translation checks do not prove semantic accuracy
-or distinguish Hindi from Marathi reliably; `one`/`एक` are exempt from the
-introduced-number word check because they can be indefinite articles. Safety
+or distinguish Hindi from Marathi reliably; English `one` and recognised native
+one-words are exempt from the introduced-number word check because they can be
+indefinite articles. Safety
 keyword screening is conservative, not a complete multilingual safety model.
 Real Hindi and Marathi typed questions retrieved the correct English energy
 dossier's page 5, produced localized Gemini Live transcripts and generated
@@ -219,11 +235,27 @@ Automatic English -> Hindi -> Marathi -> English switching was also verified
 in one continuous Live session, including greetings and document questions.
 This does not validate physical Hindi/Marathi microphone comprehension,
 pronunciation or noisy-plant performance; those still need worker trials.
+Bengali, Tamil and Telugu are enabled across tool routing, script-aware reply
+validation, native identifier/number normalization, confirmation/cancellation,
+clock formatting and the browser language label. These are the additional Indian
+languages on the configured Gemini Live model's [published voice support list](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/configure-language-voice#languages-supported).
+Actual typed Bengali -> Tamil -> Telugu -> English switching was verified in one
+Gemini Live session. All three plant questions retrieved the synthetic English
+reference's page 2 through English search wording, produced native-script
+transcripts and generated non-silent PCM, with original citations retained.
+The corresponding direct native-language BGE-M3 queries abstained on insufficient
+matches, so this check does not establish native-only cross-language retrieval
+quality or physical microphone/audible playback quality. No permanent plant data
+was changed.
+Gujarati, Kannada, Malayalam and Punjabi are not advertised as enabled voice
+languages here. Noisy-device trials and language-specific retrieval-quality
+benchmarks remain outstanding; multilingual encoder support alone is not a
+quality guarantee.
 RAG never supplies authority to perform physical work.
 
 If the embedded Copilot browser preview shows a transcript but you cannot hear
-the reply, open **http://127.0.0.1:8083** in your normal browser, choose a synthetic
-account and click **Ask Gemini** there. The preview can receive non-silent PCM
+the reply, open the running localhost address in your normal browser and select
+**Enable voice** or the accessibility keyboard alternative. The preview can receive non-silent PCM
 and run Web Audio without audible speaker output; normal-browser playback resolved
 this in the local trial. An advancing audio queue alone does not prove a worker
 heard the read-back.
@@ -239,16 +271,14 @@ document embeddings and the vector index stay local. No Google-managed RAG is us
 
 Unlike the offline demo, document bytes, approvals and indexes persist in the
 git-ignored **`.cache/rag-live-demo.db`** across restarts. The launcher binds only
-to 127.0.0.1 and uses synthetic worker identities, not real Google employee
-authentication. Use only synthetic files, never expose it through a proxy/tunnel,
-and do not treat it as production sign-in. Normal `npm start` still requires the
-real roster/sign-in setup below; this demo does not enable RAG there.
+to 127.0.0.1 and uses a synthetic plant context. Use only synthetic files and
+never expose it through a proxy/tunnel. Normal `npm start` uses the separately
+bound real plant database and never imports this fixture database.
 
-The sign-in session itself is temporary: a backend restart or expiry requires
-signing in again, even though documents remain indexed. Refresh and choose
-**Use synthetic reader** (or engineer for uploads) before **Start**. The client
-stops audio, displays an actionable sign-in message and disables voice/query
-controls on expiry instead of repeatedly opening unauthenticated connections.
+There are no account sessions or login gates. Use **Enable voice** once to
+activate the microphone; restarting or reloading does not capture audio automatically.
+Backend Gemini credentials are still needed for voice. Document uploads remain
+available when Gemini is unconfigured. Nonlocal/cross-origin requests are rejected.
 
 ## What runs where
 
@@ -267,12 +297,11 @@ controls on expiry instead of repeatedly opening unauthenticated connections.
   only, followed by local quote selection. No LLM or external database is involved.
 - Local answers are exact relevant excerpts, not generated plant specifications.
   Gemini Live receives only a neutral panel notification when document transfer
-  is unapproved; source text/citations remain in the authenticated browser panel.
+  is unapproved; source text/citations remain in the local browser panel.
   With explicit transfer approval, excerpts can be sent for Gemini voice playback.
-- `src/plantAuth.ts`: verifies Google ID tokens, maps their stable account subject
-  to a server-controlled plant/role/equipment roster, and issues an HttpOnly
-  session cookie. Caller-supplied `?user=` is ignored for identity in RAG mode.
-- `client/index.html`: sign-in, engineer onboarding/review, a text knowledge-query
+- `src/localPlant.ts`: loopback/Host/Origin checks, persistent single-plant binding
+  and a trusted local-operator context. Caller-supplied `?user=` is ignored.
+- `client/index.html`: visible document onboarding/review, a text knowledge-query
   panel, and visible citations linked to protected original PDF pages.
 
 Ingestion keeps physical PDF pages and makes bounded overlapping chunks without
@@ -289,7 +318,7 @@ citation link.
 
 **Onboarding happens before the technician asks questions:**
 
-1. An assigned engineer registers the real asset ID and model, then supplies an
+1. The local operator registers the real asset ID and model, then supplies an
    authorised PDF and its manifest: plant/site, applicable assets/model, document
    ID/revision, effective dates, language, permission groups and source.
 2. Chaukas extracts text locally while preserving physical page numbers, stores
@@ -402,12 +431,12 @@ are MIT for E5/BGE-M3 and Apache-2.0 for multilingual MiniLM.
 Focused regressions:
 
 ```bash
-npx vitest run test/knowledge.test.ts test/plantAuthKnowledgeServer.test.ts test/liveBridgeFake.test.ts
+npx vitest run test/knowledge.test.ts test/localPlantServer.test.ts test/liveBridgeFake.test.ts
 ```
 
 Tests exercise actual PDF extraction and approved-page serving, scoped retrieval,
 revision exclusion, source conflicts, injected commands, failures/timeouts,
-revocation, HTTP sign-in/roles with a mocked verifier, the Live tool wire, current
+revocation, account-free HTTP onboarding/local-access boundaries, the Live tool wire, current
 stock and existing confirmation/engineer gates. Passing these tests does not
 establish real provider access, multilingual retrieval quality or production
 security.
@@ -416,22 +445,25 @@ security.
 
 These are separate requirements, not a report that existing Chaukas is broken.
 The server reads `secrets.env` and `.env`; it does **not** automatically read a file
-named `source.env`. Do not copy or commit tokens, keys or private roster data.
+named `source.env`. Do not copy or commit tokens or keys.
 
 For local retrieval:
 
 ```dotenv
 RAG_LOCAL_MODEL=bge-m3
 RAG_LOCAL_MODEL_DIR=.cache/embeddings
-RAG_ENABLED=false
+CHAUKAS_ENV=preproduction
+CHAUKAS_DB=chaukas-mvp.db
+RAG_ENABLED=true
 RAG_TRANSFER_APPROVED=false
+PLANT_TENANT=local-plant
+PLANT_SITE=local-site
 ```
 
-Run `npm run embedding-setup -- bge-m3` once, configure the existing plant sign-in
-settings below, then enable `RAG_ENABLED=true` and restart. `RAG_TRANSFER_APPROVED`
-may stay false: local approval/indexing and text answers work without it. Worker
-Google sign-in is still a separate external identity dependency; local RAG does
-not replace it with an unverified demo login.
+Run `npm run embedding-setup -- bge-m3` once, then restart. No employee OAuth client,
+roster, login cookie or account setup is required. `RAG_TRANSFER_APPROVED` may stay
+false: local approval/indexing and text answers work without it. Existing Gemini
+service credentials are separate; only voice/general model answers need them.
 
 `RAG_LOCAL_MODEL` also accepts `e5-small`, `e5-base` and `multilingual-minilm`,
 using each model's calibration threshold. Changing model or index
@@ -447,10 +479,9 @@ cannot be reactivated through re-indexing.
 | `RAG_LOCAL_MODEL` | Local encoder, `bge-m3` by default. Document and question vectors must use the same model. |
 | `RAG_LOCAL_MODEL_DIR` | Directory containing pinned, verified public model files; runtime never downloads missing files. |
 | `RAG_TRANSFER_APPROVED` | Permission to forward selected source excerpts to Gemini Live for speech. Keep false until approved. Local embedding/search/selection still work. Existing voice audio/questions still go to Gemini; this is not an offline voice assistant. |
-| `GOOGLE_OAUTH_CLIENT_ID` | Public web-app identifier used by Google Sign-In. Google returns a signed identity token for this app; the server checks it. This is not a password or client secret. |
-| `RAG_APP_ORIGIN` | Exact browser address, e.g. `http://localhost:8080`, approved in Google Sign-In. Prevents another website from making authenticated changes. Non-loopback deployment requires HTTPS. |
-| `RAG_PLANT_ROSTER` | Server-admin-controlled mapping of verified Google subject to plant, site, role, permission groups and asset IDs. A Google login alone must not grant access to every plant. |
-| `RAG_ENABLED` | Turns on authenticated gateway access and the local knowledge tool. Enabling without sign-in configuration fails explicitly rather than falling back to free-form demo identity. |
+| `PLANT_TENANT`, `PLANT_SITE` | Local plant namespace matching document manifests/assets CSV. The database is permanently bound on first startup; use a separate database for another plant. Existing foreign metadata fails startup. |
+| `HOST` | Loopback only: `127.0.0.1`, `localhost` or `::1`. Remote hosting is refused. |
+| `RAG_ENABLED` | Enables local document upload/retrieval; required in normal MVP startup. |
 
 `RAG_PROVIDER`, `RAG_PROJECT`, `RAG_LOCATION`, `RAG_CORPUS_ID` and
 `RAG_EMBEDDING_MODEL` are no longer needed. Enabling RAG with the obsolete
@@ -458,39 +489,55 @@ cannot be reactivated through re-indexing.
 silently assuming cloud data was migrated. Existing `USE_VERTEX`/ADC settings,
 if used, belong to the Gemini voice/second-listen route, not retrieval.
 
-A Google administrator needs to configure the web OAuth client with the correct
-JavaScript origin and identify the approved worker/engineer accounts. The roster
-uses Google's stable account **subject ID**, obtained through verified sign-in,
-not a typed worker name. No login password, OAuth client secret or ID token is
-needed in this document or a chat.
+The account-free application trusts the operator of this computer, not remote
+users. Requests require a loopback peer and Host; cross-site reads and mismatched
+Origin headers are denied. HTTP mutations require the exact localhost-page
+Origin. Browser WebSockets must match it; local Node WebSocket clients may omit
+Origin. No forwarded-IP headers grant access. Do not expose the server through
+a tunnel or reverse proxy. `CHAUKAS_ENV=production` is refused; remote/multi-user
+deployment needs separately designed access controls.
 
-Illustrative synthetic roster, **not** usable as real Google accounts:
+Local document permissions use `technicians` and `engineers` groups in one plant.
+The operator can manage registered assets and approve/revoke documents. Tenant,
+site, group, model, equipment, effective-date and revision filters remain enforced.
+Physical-action confirmations and safety-critical approval queues are unchanged;
+this local access mode does not establish independently authenticated approvers.
 
-```json
-[
-  {
-    "subject": "REPLACE_WITH_VERIFIED_GOOGLE_SUBJECT",
-    "user": "plant-engineer",
-    "tenant": "demo-plant",
-    "site": "demo-site",
-    "role": "engineer",
-    "groups": ["technicians", "engineers"],
-    "assets": ["MCH-004", "MCH-014"]
-  }
-]
-```
+### Hands-free voice interface
 
-Store the JSON as a quoted one-line `RAG_PLANT_ROSTER` value in the local environment.
-Only an engineer can register asset/model mappings, upload, inspect pending
-documents or decide approvals. Readers see only eligible source pages.
+Select **Enable voice** once to start microphone setup. Microphone permission is
+controlled by the browser; startup and page reload do not automatically capture
+audio. The offline fixture server never requests a microphone.
+
+Once enabled, the microphone continuously sends speech **and silence** to
+Gemini Live, whose existing automatic activity detection determines turn
+boundaries. There is no per-question Send button, machine field or language
+selection in the main voice view: name the machine aloud, and ambiguity still
+requires spoken clarification. The local energy meter only animates the orb;
+it does not determine authorisation or commit a request.
+
+The orb displays listening/hearing/thinking/speaking states, with read-only
+captions, source/page citations and prominent action readbacks. Keyboard input
+and full transcripts are closed accessibility alternatives; technical tuning is
+under **Advanced / Developer tools**. Reduced-motion preferences disable the animations.
+Playback completion is still acknowledged only after authorised audio drains.
+
+**Pause voice**, rejected access and hiding the page stop microphone tracks,
+cancel pending activation and clear the old audio connection. A late permission
+result cannot restart capture. An unexpected Live disconnection retries up to
+three times, opening fresh sessions without replaying previous audio or pending
+actions; a stable connection resets that budget. Permission denial, missing
+devices and exhausted retries remain visible instead of silently substituting
+a typed/local reply. Factory-noise and physical-device speech quality remain
+unverified; frontend audio-flow checks use synthetic input.
 
 Local retrieval or Vertex SDK use alone is not proof of Gemini Enterprise app
 integration or rubric eligibility.
 
 ## Onboarding in the browser
 
-Once sign-in is configured, start the backend and sign in as an assigned engineer.
-Register `MCH-004 -> DEMO-A` and `MCH-014 -> DEMO-B` for a synthetic trial.
+Start the backend and open **Plant documents**. Use a separate fixture server for
+a synthetic trial, which registers `MCH-004 -> DEMO-A` and `MCH-014 -> DEMO-B`.
 Choose a text PDF and supply a manifest such as:
 
 ```json
@@ -526,17 +573,16 @@ atomically supersedes the prior one only after successful indexing.
 
 ## Implemented API and Live contract
 
-All knowledge routes require the verified session cookie. Mutating routes also
-require the exact configured Origin.
+All routes require local access as described above. Mutating routes also require
+the exact localhost-page Origin. There are no account cookies or login routes.
 
 | Route | Behaviour |
 |-------|-----------|
-| `GET /auth/config` | Public enabled/client-ID info; contains no keys |
-| `POST /auth/login` | Verify Google credential and assigned subject; set HttpOnly cookie |
-| `GET /api/v1/knowledge/me` | Current server-assigned user/plant/role |
-| `POST /api/v1/knowledge/assets` | Engineer registers `{asset,model}` for an existing assigned asset |
+| `GET /config` | Local capabilities and plant context; contains no keys |
+| `GET /api/v1/knowledge/context` | Configured local `{tenant,site,groups,assets}` |
+| `POST /api/v1/knowledge/assets` | Operator registers `{asset,model}`; new machines also require `{displayName,line}` |
 | `POST /api/v1/knowledge/documents` | `{manifest,pdfBase64}`; HTTP 201 with immutable record ID/checksum/status, no approval implied |
-| `GET /api/v1/knowledge/documents/:id` | Engineer reviews extracted chunks and state |
+| `GET /api/v1/knowledge/documents/:id` | Operator reviews extracted chunks and state |
 | `POST /api/v1/knowledge/documents/:id/decision` | `{checksum,decision,reason}`; approved/rejected/revoked/reindex |
 | `POST /api/v1/knowledge/query` | `{machine,query}`; full discriminated knowledge result |
 | `GET /api/v1/knowledge/sources/:chunkId` | Eligible authorised citation/excerpt |
@@ -568,9 +614,9 @@ played or execute a CMMS operation. Interrupted/cancelled results stay silent.
 - Overlapping current revisions fail closed; broader semantic conflicts depend
   on the selector and require testing. No numeric relevance threshold is guessed
   from provider scores with unknown metric semantics.
-- Sessions are in-memory and expire within an hour; restart requires sign-in.
-  Local SQLite/index recovery assumes one backend process. Production durable
-  sessions, roster administration/revocation, comprehensive CMMS tenant isolation,
+- Sessions and email bindings persist in local SQLite and expire within an hour.
+  Local SQLite/index recovery assumes one backend process and persistent disk.
+  A user-management dashboard, production identity/session infrastructure, comprehensive CMMS tenant isolation,
   quotas/rate limits and distributed approval jobs remain future work.
 - The existing CMMS is still synthetic. The prototype does not make the existing
   action database a production multi-tenant plant system.

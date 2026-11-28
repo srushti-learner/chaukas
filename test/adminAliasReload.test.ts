@@ -44,8 +44,8 @@ test("an unknown admin route answers 404 as JSON, not the server's text 404", as
 test("the Admin API may use POST even though the rest of the server is GET only", async () => {
   const host = await serve();
   // The server answers 405 to a POST anywhere else; under /api/v1 the admin router decides.
-  expect((await fetch(`http://${host}/stats`, { method: "POST" })).status).toBe(405);
-  expect((await fetch(`http://${host}/api/v1/approvals/1`, { method: "POST" })).status).toBe(404);
+  expect((await fetch(`http://${host}/stats`, { method: "POST", headers: { origin: `http://${host}` } })).status).toBe(405);
+  expect((await fetch(`http://${host}/api/v1/approvals/1`, { method: "POST", headers: { origin: `http://${host}` } })).status).toBe(404);
 });
 
 test("an approved alias goes live without a restart", async () => {

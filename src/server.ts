@@ -2,7 +2,7 @@
  * Gateway: browser <-> Chaukas <-> Gemini Live. Plain node:http for the three HTTP routes, `ws` for the audio
  * WebSocket. (No web framework: fewer packages to install, and nothing here needs one.)
  *
- * WebSocket /ws?user=raju
+ * WebSocket /ws
  *   browser -> server: binary = PCM16 mono 16 kHz audio; text JSON = {"type":"playback_done"} or
  *                      {"type":"client_latency","ms":123} or {"type":"text_input","text":"..."}
  *   server -> browser: binary = PCM16 mono 24 kHz audio; text JSON events (trace, interrupted, turn_complete, ...)
@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { handleAdmin } from "./admin/routes.js";
-import { type Config, configFromEnv } from "./config.js";
+import { type Config, configFromEnv, validateVoice, validateVoiceStyle, VOICE_CHOICES } from "./config.js";
 import * as dbm from "./db.js";
 import { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials } from "./genai.js";
 import { type Bridge, LiveBridge, type ToClient } from "./liveBridge.js";
@@ -26,11 +26,13 @@ import { validateTimeZone } from "./answers.js";
 import { GeminiSecondListener, type SecondListener } from "./secondListen.js";
 import { seed } from "./seed.js";
 import { LatencyStats } from "./timing.js";
-import { Knowledge, KnowledgeError, type KnowledgeProvider } from "./knowledge.js";
+import { Knowledge, type KnowledgeProvider } from "./knowledge.js";
 import { LocalKnowledgeProvider } from "./knowledgeLocal.js";
 import { embeddingModel } from "./localEmbedding.js";
-import { PlantAuth, parsePlantRoster } from "./plantAuth.js";
+import { LocalPlant, checkLocalRequest } from "./localPlant.js";
 import { handleKnowledge } from "./knowledgeRoutes.js";
+import { MaintainXClient, MaintainXExecutor } from "./maintainx.js";
+import { parseLanguage } from "./language.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
 
@@ -44,7 +46,6 @@ export interface AppOptions {
   secondListener?: SecondListener | null | "auto";
   conn?: dbm.Db;
   knowledgeProvider?: KnowledgeProvider;
-  plantAuth?: PlantAuth;
   localDemo?: boolean;
   localDemoLive?: boolean;
 }
@@ -73,24 +74,33 @@ const defaultBridgeFactory: BridgeFactory = (cfg, chaukas, session, toClient) =>
 
 export function createApp(opts: AppOptions = {}): App {
   const cfg = opts.cfg ?? configFromEnv();
+  const protectedEnvironment = cfg.environment !== "development";
+  if (protectedEnvironment && opts.localDemo) throw new Error("Synthetic fixtures are restricted to development test servers.");
+  if (cfg.environment === "production") throw new Error("This account-free application is local-only; remote production hosting requires deployment access controls.");
+  if (protectedEnvironment && !cfg.ragEnabled) throw new Error("Local MVP document uploads require RAG_ENABLED=true.");
+  if (protectedEnvironment && cfg.dbPath === ":memory:") throw new Error("Preproduction requires a persistent plant database.");
+  if (cfg.cmmsProvider === "maintainx" && (cfg.dbPath === ":memory:" || opts.localDemo)) {
+    throw new Error("MaintainX requires a dedicated persistent database, not a synthetic fixture server.");
+  }
   const conn = opts.conn ?? dbm.connect(cfg.dbPath);
-  seed(conn);
+  if (!protectedEnvironment && cfg.cmmsProvider === "local") seed(conn);
+  const executor = cfg.cmmsProvider === "maintainx" ? new MaintainXExecutor(conn,
+    new MaintainXClient({ apiKey: process.env.MAINTAINX_API_KEY ?? "", organizationId: cfg.maintainxOrganizationId }),
+    cfg.maintainxOrganizationId, cfg.maintainxLocationId, cfg.maintainxWritesEnabled) : undefined;
   const index = AliasIndex.fromDb(conn);
   const sl = opts.secondListener === undefined || opts.secondListener === "auto" ? defaultSecondListener(cfg) : opts.secondListener;
   const stats = new LatencyStats();
   const knowledge = cfg.ragEnabled ? new Knowledge(conn, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(conn, {
     model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
   })) : undefined;
-  const auth = cfg.ragEnabled ? opts.plantAuth ?? new PlantAuth(process.env.GOOGLE_OAUTH_CLIENT_ID ?? "",
-    process.env.RAG_APP_ORIGIN ?? "", parsePlantRoster(JSON.parse(process.env.RAG_PLANT_ROSTER ?? "[]"))) : undefined;
-  const chaukas = new Chaukas(cfg, conn, index, sl, stats, knowledge);
+  const plant = new LocalPlant(conn, cfg.plantTenant, cfg.plantSite);
+  const chaukas = new Chaukas(cfg, conn, index, sl, stats, knowledge, executor);
   const bridgeFactory = opts.bridgeFactory ?? defaultBridgeFactory;
   if (opts.localDemoLive && (!opts.localDemo || !cfg.ragTransferApproved || !hasCredentials(cfg))) {
     throw new Error("A live local demo requires explicit excerpt sharing and configured Gemini access.");
   }
-  if (opts.localDemo && (!auth || (cfg.dbPath !== ":memory:" && !(opts.localDemoLive && cfg.dbPath === ".cache/rag-live-demo.db"))
-    || new URL(auth.origin).hostname !== "127.0.0.1")) {
-    throw new Error("The local demo requires plant sessions, isolated demo storage and a 127.0.0.1 origin.");
+  if (opts.localDemo && (cfg.dbPath !== ":memory:" && !(opts.localDemoLive && cfg.dbPath === ".cache/rag-live-demo.db"))) {
+    throw new Error("The local fixture server requires isolated storage.");
   }
 
   const json = (res: http.ServerResponse, body: unknown) => {
@@ -98,29 +108,33 @@ export function createApp(opts: AppOptions = {}): App {
     res.end(JSON.stringify(body));
   };
   const server = http.createServer((req, res) => {
+    try { checkLocalRequest(req); }
+    catch (error) {
+      log("local request rejected:", error instanceof Error ? error.message : String(error));
+      res.writeHead(403, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({
+        code: "local_access_denied", message: error instanceof Error ? error.message : "Local access denied.",
+      }));
+      return;
+    }
     if (opts.localDemo && (!/^127\.0\.0\.1(?::\d+)?$/.test(req.headers.host ?? "")
       || !["127.0.0.1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? ""))) {
       res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "Local demo host is not authorised." }));
       return;
     }
     const url = new URL(req.url ?? "/", "http://localhost");
-    if (url.pathname === "/auth/config" && req.method === "GET") {
-      json(res, { enabled: !!auth, clientId: auth?.clientId, localDemo: !!opts.localDemo,
-        liveDemo: !!opts.localDemoLive, geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
+    if (url.pathname === "/config" && req.method === "GET") {
+      json(res, { mode: "local", plant: plant.context(), documentsEnabled: !!knowledge,
+        cmms: cfg.cmmsProvider, cmmsWritesEnabled: cfg.cmmsProvider === "local" || cfg.maintainxWritesEnabled,
+        voiceEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
           && (!opts.localDemo || !!opts.localDemoLive),
-        weatherLocationEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive) });
+        weatherLocationEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        voice: cfg.voice, voiceStyle: cfg.voiceStyle, voiceChoices: VOICE_CHOICES });
       return;
     }
-    if (auth && knowledge && (url.pathname === "/auth/login" || url.pathname.startsWith("/api/v1/knowledge/"))) {
-      void handleKnowledge(req, res, url, auth, knowledge);
+    if (knowledge && url.pathname.startsWith("/api/v1/knowledge/")) {
+      void handleKnowledge(req, res, url, plant, knowledge);
       return;
-    }
-    if (auth && url.pathname !== "/") {
-      try { auth.identity(req); }
-      catch (e) {
-        res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ error: "Sign in to Chaukas first." }));
-        return;
-      }
     }
     // The Admin API owns everything under /api/v1, including its own HTTP methods (it needs POST).
     if (handleAdmin(req, res, url, { conn })) return;
@@ -140,6 +154,9 @@ export function createApp(opts: AppOptions = {}): App {
         stages: stats.report(),
         config: {
           live_model: cfg.liveModel, auth: describeRoute(cfg), second_listen: cfg.secondListenEnabled && sl !== null,
+          second_listen_model: cfg.secondListenModel,
+          second_listen_location: cfg.useVertex ? cfg.secondListenLocation : null,
+          second_listen_timeout_s: cfg.secondListenTimeoutS,
           speculative: chaukas.speculativeOk(), vad_silence_ms: cfg.vadSilenceMs,
         },
       });
@@ -155,41 +172,46 @@ export function createApp(opts: AppOptions = {}): App {
   const wss = new WebSocketServer({ server, path: "/ws" });
 
   wss.on("connection", (ws, req) => {
+    try { checkLocalRequest(req); }
+    catch (error) {
+      ws.send(JSON.stringify({ type: "access_denied", message: error instanceof Error ? error.message : "Local access denied." }));
+      ws.close();
+      return;
+    }
     if (opts.localDemo && !opts.localDemoLive) {
       ws.send(JSON.stringify({ type: "error", message: "Voice is disabled in this synthetic local demo. Use the document query panel." }));
       ws.close();
       return;
     }
     const params = new URL(req.url ?? "/ws", "http://localhost").searchParams;
-    const user = params.get("user") || "raju";
-    const session = new Session({ user });
-    if (auth) {
-      try {
-        auth.checkOrigin(req);
-        session.identity = auth.identity(req);
-        session.user = session.identity.user;
-        session.authorise = () => auth.identity(req);
-      } catch (e) {
-        ws.send(JSON.stringify({ type: e instanceof KnowledgeError && e.code === "unauthenticated" ? "auth_required" : "error",
-          message: e instanceof Error ? e.message : String(e) }));
-        ws.close();
-        return;
-      }
-    }
+    const session = new Session({ user: "Local operator" });
+    session.identity = plant.identity();
+    session.authorise = () => plant.identity();
     const toClient: ToClient = (kind, payload) => {
       if (ws.readyState !== WebSocket.OPEN) return;
       ws.send(kind === "audio" ? (payload as Buffer) : JSON.stringify(payload));
     };
+    session.onSubmission = inFlight => toClient("event", { type: "submission_state", in_flight: inFlight });
+    let voiceCfg: Config;
     try { session.timeZone = validateTimeZone(params.get("time_zone") ?? "UTC"); }
     catch (error) {
       toClient("event", { type: "error", message: error instanceof Error ? error.message : String(error) });
       ws.close();
       return;
     }
+    try {
+      if (params.has("audition") && params.get("audition") !== "1") throw new Error("Invalid audition setting.");
+      voiceCfg = { ...cfg, voice: validateVoice(params.get("voice") ?? cfg.voice),
+        voiceStyle: validateVoiceStyle(params.get("voice_style") ?? cfg.voiceStyle), voiceAudition: params.get("audition") === "1" };
+    } catch (error) {
+      toClient("event", { type: "error", message: error instanceof Error ? error.message : "Invalid voice setting." });
+      ws.close();
+      return;
+    }
 
     let bridge: Bridge;
     try {
-      bridge = bridgeFactory(cfg, chaukas, session, toClient);
+      bridge = bridgeFactory(voiceCfg, chaukas, session, toClient);
     } catch (e) {
       // e.g. no API key: tell the browser why, then close
       const msg = hasCredentials(cfg) ? (e instanceof Error ? `${e.name}: ${e.message}` : String(e)) : NO_CREDENTIALS_MESSAGE;
@@ -204,26 +226,39 @@ export function createApp(opts: AppOptions = {}): App {
     });
 
     ws.on("message", (data, isBinary) => {
-      if (auth) {
-        try { auth.identity(req); }
-        catch {
-          toClient("event", { type: "auth_required", message: "Plant session expired. Sign in again." });
-          bridge.close();
-          ws.close();
+      if (isBinary) {
+        if (voiceCfg.voiceAudition) {
+          toClient("event", { type: "error", message: "Voice samples do not accept microphone audio." });
           return;
         }
-      }
-      if (isBinary) {
         bridge.sendAudio(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
         return;
       }
-      let ctrl: { type?: string; ms?: number; text?: unknown; location?: unknown; request_id?: unknown };
+      let ctrl: { type?: string; ms?: number; text?: unknown; location?: unknown; request_id?: unknown; language?: unknown };
       try {
         ctrl = JSON.parse(String(data));
       } catch {
         return;
       }
-      if (ctrl.type === "playback_done") bridge.onPlaybackDone?.();
+      if (ctrl.type === "prepare_voice_change") {
+        if (session.executing) {
+          toClient("event", { type: "voice_change_rejected", message: "A CMMS submission is in flight. Wait for its result before changing voice." });
+          return;
+        }
+        chaukas.resetSession(session, "voice_changed");
+        bridge.close();
+        toClient("event", { type: "voice_change_ready" });
+        ws.close();
+      }
+      else if (ctrl.type === "voice_sample") {
+        try {
+          if (!voiceCfg.voiceAudition || !bridge.playVoiceSample || typeof ctrl.language !== "string") throw new Error("Open a separate voice sample connection.");
+          bridge.playVoiceSample(parseLanguage(ctrl.language));
+        } catch (error) {
+          toClient("event", { type: "error", message: error instanceof Error ? error.message : "Voice sample failed." });
+        }
+      }
+      else if (ctrl.type === "playback_done") bridge.onPlaybackDone?.();
       else if (ctrl.type === "client_latency") stats.record("client_speech_end_to_first_audio", Number(ctrl.ms ?? 0));
       else if (ctrl.type === "weather_location") {
         try {
@@ -241,6 +276,7 @@ export function createApp(opts: AppOptions = {}): App {
       }
       else if (ctrl.type === "text_input") {
         try {
+          if (voiceCfg.voiceAudition) throw new Error("Voice samples do not accept plant questions.");
           if (typeof ctrl.text !== "string" || !ctrl.text.trim() || ctrl.text.length > 3000) throw new Error("Supply a text question of at most 3000 characters.");
           if (!bridge.sendText) throw new Error("This voice bridge does not support text questions.");
           bridge.sendText(ctrl.text);
@@ -264,6 +300,7 @@ export function createApp(opts: AppOptions = {}): App {
       server.close(() => resolve());
       });
       await knowledge?.close();
+      if (!opts.conn) conn.close();
     },
   };
 }
