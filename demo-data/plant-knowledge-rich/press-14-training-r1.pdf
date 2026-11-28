@@ -1,0 +1,160 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R 6 0 R 8 0 R 10 0 R 12 0 R 14 0 R 16 0 R 18 0 R] /Count 8 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 423 >>
+stream
+BT /F1 12 Tf 14 TL 40 760 Td
+(FICTIONAL PLANT TRAINING DOSSIER: PRESS 14) Tj T*
+(This original training document describes the fictional Riverton Demo) Tj T*
+(Works, Line B, asset MCH-014, model DEMO-B; all component tags, readings) Tj T*
+(and observations are invented, not manufacturer specifications or) Tj T*
+(verified real-plant facts, and no operating settings or hands-on) Tj T*
+(instructions are supplied.) Tj T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 377 >>
+stream
+BT /F1 12 Tf 14 TL 40 760 Td
+(DEMO-ONLY MOTOR PROFILE: PRESS 14) Tj T*
+(MOTOR-14 is the induction motor associated with pump unit PUMP-14 on) Tj T*
+(Line B, with training run-hours counter RUN-14 and energy meter) Tj T*
+(ENERGY-14; these labels belong only to the fictional equipment register) Tj T*
+(and identify which records are compared during a classroom review.) Tj T*
+ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 384 >>
+stream
+BT /F1 12 Tf 14 TL 40 760 Td
+(DEMO-ONLY PUMPING PROFILE: PRESS 14) Tj T*
+(PUMP-14 transfers demonstration fluid between two training tanks,) Tj T*
+(without a return leg in the fictional circuit; its demand category is) Tj T*
+(scheduled transfer batches, unlike Press 4's steady circulation, and) Tj T*
+(the register contains no supplier sizing recommendation or real limits.) Tj T*
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 391 >>
+stream
+BT /F1 12 Tf 14 TL 40 760 Td
+(DEMO-ONLY COMPRESSED-AIR DEMAND PROFILE: PRESS 14) Tj T*
+(AIR-ZONE-B is the shared air utility assigned to the Line B demonstration) Tj T*
+(fixtures; its fictional demand is relatively even across a scheduled) Tj T*
+(batch, so the training report describes a flatter demand profile than) Tj T*
+(Line A, without claiming any real compressor capability.) Tj T*
+ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 13 0 R >>
+endobj
+13 0 obj
+<< /Length 379 >>
+stream
+BT /F1 12 Tf 14 TL 40 760 Td
+(DEMO-ONLY ENERGY OBSERVATION: PRESS 14) Tj T*
+(For training week T46, dated 16 to 22 November 2026, ENERGY-14 records) Tj T*
+(280 kWh and RUN-14 records 50 running hours; these invented historical) Tj T*
+(totals are classroom dataset values, not current meter readings, an) Tj T*
+(electricity bill or evidence of a real motor's efficiency.) Tj T*
+ET
+endstream
+endobj
+14 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 15 0 R >>
+endobj
+15 0 obj
+<< /Length 373 >>
+stream
+BT /F1 12 Tf 14 TL 40 760 Td
+(DEMO-ONLY DATA-QUALITY RECORD: PRESS 14) Tj T*
+(Flag DQ-14 records a missing supplier serial number in the motor) Tj T*
+(register, so MOTOR-14 is a training tag rather than a manufacturer) Tj T*
+(serial number; the fictional training data steward owns this) Tj T*
+(documentation issue, and no real replacement part can be identified.) Tj T*
+ET
+endstream
+endobj
+16 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 17 0 R >>
+endobj
+17 0 obj
+<< /Length 402 >>
+stream
+BT /F1 12 Tf 14 TL 40 760 Td
+(GENERAL BACKGROUND: MOTOR LOADING) Tj T*
+(Motor loading describes how much of a motor's rated output capacity is) Tj T*
+(being used, while energy consumption records accumulated electrical) Tj T*
+(use over time; the concepts are related but not interchangeable, so) Tj T*
+(the fictional weekly kWh total alone does not establish motor load) Tj T*
+(or efficiency.) Tj T*
+ET
+endstream
+endobj
+18 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 19 0 R >>
+endobj
+19 0 obj
+<< /Length 398 >>
+stream
+BT /F1 12 Tf 14 TL 40 760 Td
+(GENERAL BACKGROUND: A SYSTEM CURVE) Tj T*
+(A system curve represents how the needs of the entire pumping circuit) Tj T*
+(change with flow, rather than describing the pump alone; a useful) Tj T*
+(training discussion distinguishes the circuit's demand from the) Tj T*
+(pump's own performance information, which this fictional register) Tj T*
+(does not provide.) Tj T*
+ET
+endstream
+endobj
+xref
+0 20
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000162 00000 n 
+0000000259 00000 n 
+0000000385 00000 n 
+0000000859 00000 n 
+0000000985 00000 n 
+0000001413 00000 n 
+0000001539 00000 n 
+0000001974 00000 n 
+0000002102 00000 n 
+0000002545 00000 n 
+0000002673 00000 n 
+0000003104 00000 n 
+0000003232 00000 n 
+0000003657 00000 n 
+0000003785 00000 n 
+0000004239 00000 n 
+0000004367 00000 n 
+trailer
+<< /Size 20 /Root 1 0 R >>
+startxref
+4817
+%%EOF

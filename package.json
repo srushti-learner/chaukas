@@ -14,10 +14,20 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/bench.ts",
-    "fake-worker": "node --disable-warning=ExperimentalWarning --import tsx scripts/fakeWorker.ts"
+    "fake-worker": "node --disable-warning=ExperimentalWarning --import tsx scripts/fakeWorker.ts",
+    "rag-demo": "node --disable-warning=ExperimentalWarning --import tsx scripts/rag-demo.ts",
+    "rag-data-build": "node --disable-warning=ExperimentalWarning --import tsx scripts/rag-data.ts build",
+    "rag-data-demo": "node --disable-warning=ExperimentalWarning --import tsx scripts/rag-data.ts demo",
+    "rag-browser-demo": "node --disable-warning=ExperimentalWarning --import tsx scripts/rag-browser-demo.ts",
+    "rag-live-demo": "node --disable-warning=ExperimentalWarning --import tsx scripts/rag-browser-demo.ts --live",
+    "embedding-setup": "node --import tsx scripts/embedding-setup.ts",
+    "embedding-bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/embedding-bench.ts"
   },
   "dependencies": {
+    "@huggingface/transformers": "3.8.1",
     "@google/genai": "^2.30.0",
+    "google-auth-library": "^10.9.1",
+    "pdfjs-dist": "^6.4.299",
     "tsx": "^4.23.0",
     "ws": "^8.21.3"
   },

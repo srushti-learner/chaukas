@@ -1,0 +1,2208 @@
+{
+  "measuredAt": "2026-11-27T19:21:21.536Z",
+  "platform": "darwin-arm64",
+  "cpu": "Apple M5 Pro",
+  "memoryGiB": 24,
+  "runtime": "v24.18.0",
+  "threads": 4,
+  "dtype": "q8",
+  "repeats": 3,
+  "transformers": "3.8.1",
+  "onnxRuntime": "1.21.0",
+  "datasetSha256": "eac3fb6d51a5e9ff9c4a7bfc90dce1cb449b8fc803cfed3d83bdb812906085e5",
+  "passages": 12,
+  "calibrationQueries": 16,
+  "evaluationQueries": 42,
+  "selectionRule": "Held-out recall@1, then MRR, then p95 latency; synthetic corpus only. Threshold uses calibration split only.",
+  "selected": "bge-m3",
+  "measurements": [
+    {
+      "model": "e5-small",
+      "fingerprint": "Xenova/multilingual-e5-small@761b726dd34fb83930e26aab4e9ac3899aa1fa78:q8:mean:e5-prefix:512:v1",
+      "dimensions": 384,
+      "modelMiB": 129.12,
+      "loadMs": 613.016,
+      "indexMs": 45.394,
+      "queryP50Ms": 2.091,
+      "queryP95Ms": 3.146,
+      "peakRssMiB": 795.891,
+      "recallAt1": 0.722,
+      "recallAt3": 0.917,
+      "mrr": 0.828,
+      "byLanguage": {
+        "en": 0.583,
+        "hi": 0.917,
+        "romanised-hi": 0.667
+      },
+      "minimumScore": 0.82,
+      "calibrationAccuracy": 0.938,
+      "acceptedCorrect": 0.611,
+      "missingRejected": 1,
+      "cases": [
+        {
+          "query": "Where is the inventory label kept?",
+          "target": 0,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.872,
+          "gap": 0.062,
+          "rank": 1
+        },
+        {
+          "query": "इन्वेंटरी लेबल कहाँ रखा है?",
+          "target": 0,
+          "split": "evaluation",
+          "top": 0,
+          "score": 0.817,
+          "gap": 0.011,
+          "rank": 1
+        },
+        {
+          "query": "inventory ka label kahan milega?",
+          "target": 0,
+          "split": "evaluation",
+          "top": 0,
+          "score": 0.825,
+          "gap": 0.008,
+          "rank": 1
+        },
+        {
+          "query": "Where can I find the approved manuals?",
+          "target": 1,
+          "split": "calibration",
+          "top": 1,
+          "score": 0.827,
+          "gap": 0.017,
+          "rank": 1
+        },
+        {
+          "query": "स्वीकृत मैनुअल किस अलमारी में हैं?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.805,
+          "gap": 0.018,
+          "rank": 8
+        },
+        {
+          "query": "approved manual kis almari mein hai?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.814,
+          "gap": 0.011,
+          "rank": 2
+        },
+        {
+          "query": "Who approves document changes?",
+          "target": 2,
+          "split": "calibration",
+          "top": 2,
+          "score": 0.875,
+          "gap": 0.068,
+          "rank": 1
+        },
+        {
+          "query": "दस्तावेजों में बदलाव की मंजूरी कौन देता है?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.837,
+          "gap": 0.025,
+          "rank": 1
+        },
+        {
+          "query": "document badalne ki approval kaun deta hai?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.802,
+          "gap": 0.007,
+          "rank": 4
+        },
+        {
+          "query": "Which revision is currently approved?",
+          "target": 3,
+          "split": "calibration",
+          "top": 3,
+          "score": 0.898,
+          "gap": 0.093,
+          "rank": 1
+        },
+        {
+          "query": "अभी कौन सा संशोधन स्वीकृत है?",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.843,
+          "gap": 0.049,
+          "rank": 1
+        },
+        {
+          "query": "abhi kaunsi revision approved hai?",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.853,
+          "gap": 0.062,
+          "rank": 1
+        },
+        {
+          "query": "Where is the unused inspection checklist?",
+          "target": 4,
+          "split": "calibration",
+          "top": 4,
+          "score": 0.853,
+          "gap": 0.068,
+          "rank": 1
+        },
+        {
+          "query": "खाली निरीक्षण चेकलिस्ट कहाँ है?",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.818,
+          "gap": 0.025,
+          "rank": 1
+        },
+        {
+          "query": "khali inspection checklist kahan hai?",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.824,
+          "gap": 0.02,
+          "rank": 1
+        },
+        {
+          "query": "Where do I find the spare-parts catalogue?",
+          "target": 5,
+          "split": "calibration",
+          "top": 5,
+          "score": 0.882,
+          "gap": 0.08,
+          "rank": 1
+        },
+        {
+          "query": "स्पेयर पार्ट्स की सूची कहाँ मिलेगी?",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.815,
+          "gap": 0.029,
+          "rank": 1
+        },
+        {
+          "query": "spare parts ka catalogue kahan milega?",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.873,
+          "gap": 0.054,
+          "rank": 1
+        },
+        {
+          "query": "Where are the old inspection records?",
+          "target": 6,
+          "split": "calibration",
+          "top": 6,
+          "score": 0.851,
+          "gap": 0.01,
+          "rank": 1
+        },
+        {
+          "query": "पुराने निरीक्षण रिकॉर्ड कहाँ रखे हैं?",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.83,
+          "gap": 0.016,
+          "rank": 1
+        },
+        {
+          "query": "purane inspection records kahan rakhe hain?",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.818,
+          "gap": 0.007,
+          "rank": 1
+        },
+        {
+          "query": "Which record lists the model and serial number?",
+          "target": 7,
+          "split": "calibration",
+          "top": 7,
+          "score": 0.86,
+          "gap": 0.082,
+          "rank": 1
+        },
+        {
+          "query": "मॉडल और सीरियल नंबर किस रजिस्टर में है?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.839,
+          "gap": 0.039,
+          "rank": 1
+        },
+        {
+          "query": "model aur serial number kis register mein hai?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.837,
+          "gap": 0.059,
+          "rank": 1
+        },
+        {
+          "query": "Where are the training documents?",
+          "target": 8,
+          "split": "calibration",
+          "top": 8,
+          "score": 0.85,
+          "gap": 0.034,
+          "rank": 1
+        },
+        {
+          "query": "प्रशिक्षण के कागज किस फाइल में हैं?",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.884,
+          "gap": 0.072,
+          "rank": 1
+        },
+        {
+          "query": "training ke documents kis file mein hain?",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.837,
+          "gap": 0.035,
+          "rank": 1
+        },
+        {
+          "query": "What languages are available in the document?",
+          "target": 9,
+          "split": "calibration",
+          "top": 9,
+          "score": 0.846,
+          "gap": 0.044,
+          "rank": 1
+        },
+        {
+          "query": "दस्तावेज किन भाषाओं में उपलब्ध है?",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.88,
+          "gap": 0.057,
+          "rank": 1
+        },
+        {
+          "query": "document kis bhasha mein available hai?",
+          "target": 9,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.811,
+          "gap": 0.008,
+          "rank": 9
+        },
+        {
+          "query": "Who provides new approved document copies?",
+          "target": 10,
+          "split": "calibration",
+          "top": 2,
+          "score": 0.828,
+          "gap": 0.037,
+          "rank": 2
+        },
+        {
+          "query": "नई मंजूर प्रतियाँ किससे मिलेंगी?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.849,
+          "gap": 0.04,
+          "rank": 1
+        },
+        {
+          "query": "nayi approved copy kisse milegi?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.799,
+          "gap": 0.019,
+          "rank": 3
+        },
+        {
+          "query": "Where is the machine warranty paperwork?",
+          "target": 11,
+          "split": "calibration",
+          "top": 11,
+          "score": 0.853,
+          "gap": 0.038,
+          "rank": 1
+        },
+        {
+          "query": "मशीन की वारंटी का कागज कहाँ मिलेगा?",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.871,
+          "gap": 0.056,
+          "rank": 1
+        },
+        {
+          "query": "machine ki warranty ka paper kahan hai?",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.854,
+          "gap": 0.029,
+          "rank": 1
+        },
+        {
+          "query": "Locate the folder containing the inventory identification label.",
+          "target": 0,
+          "split": "evaluation",
+          "top": 0,
+          "score": 0.867,
+          "gap": 0.01,
+          "rank": 1
+        },
+        {
+          "query": "In which cabinet are the authorized machine handbooks filed?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.814,
+          "gap": 0.002,
+          "rank": 2
+        },
+        {
+          "query": "Which team authorizes modifications to plant documentation?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.871,
+          "gap": 0.089,
+          "rank": 1
+        },
+        {
+          "query": "Tell me the revision number of the approved reference.",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.884,
+          "gap": 0.053,
+          "rank": 1
+        },
+        {
+          "query": "Find the binder holding the blank inspection form.",
+          "target": 4,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.852,
+          "gap": 0.004,
+          "rank": 2
+        },
+        {
+          "query": "Locate the library containing the replacement components catalogue.",
+          "target": 5,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.848,
+          "gap": 0.007,
+          "rank": 2
+        },
+        {
+          "query": "Find the box holding historical inspection reports.",
+          "target": 6,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.849,
+          "gap": 0.011,
+          "rank": 2
+        },
+        {
+          "query": "Where are the machine identification details recorded?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.846,
+          "gap": 0.039,
+          "rank": 1
+        },
+        {
+          "query": "Locate the file holding the training material.",
+          "target": 8,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.853,
+          "gap": 0.003,
+          "rank": 2
+        },
+        {
+          "query": "Tell me which languages the reference document supports.",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.826,
+          "gap": 0.005,
+          "rank": 1
+        },
+        {
+          "query": "Where should I request a fresh authorized copy?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.824,
+          "gap": 0.029,
+          "rank": 1
+        },
+        {
+          "query": "Locate the folder holding the warranty certificate.",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.869,
+          "gap": 0.047,
+          "rank": 1
+        },
+        {
+          "query": "What is the lunch menu today?",
+          "target": null,
+          "split": "calibration",
+          "top": 3,
+          "score": 0.778,
+          "gap": 0.023,
+          "rank": null
+        },
+        {
+          "query": "What is the weather forecast?",
+          "target": null,
+          "split": "calibration",
+          "top": 3,
+          "score": 0.8,
+          "gap": 0.033,
+          "rank": null
+        },
+        {
+          "query": "How much does the bus ticket cost?",
+          "target": null,
+          "split": "calibration",
+          "top": 3,
+          "score": 0.771,
+          "gap": 0,
+          "rank": null
+        },
+        {
+          "query": "Where is the employee salary statement?",
+          "target": null,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.779,
+          "gap": 0.007,
+          "rank": null
+        },
+        {
+          "query": "आज खाने में क्या है?",
+          "target": null,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.777,
+          "gap": 0.007,
+          "rank": null
+        },
+        {
+          "query": "कल बारिश होगी क्या?",
+          "target": null,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.778,
+          "gap": 0.01,
+          "rank": null
+        },
+        {
+          "query": "bus ticket ka price kya hai?",
+          "target": null,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.774,
+          "gap": 0.006,
+          "rank": null
+        },
+        {
+          "query": "What was last month's electricity bill?",
+          "target": null,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.786,
+          "gap": 0.037,
+          "rank": null
+        },
+        {
+          "query": "What is the approved manual's purchase price?",
+          "target": null,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.802,
+          "gap": 0.002,
+          "rank": null
+        },
+        {
+          "query": "मशीन की खरीद कीमत कितनी थी?",
+          "target": null,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.782,
+          "gap": 0.005,
+          "rank": null
+        }
+      ]
+    },
+    {
+      "model": "e5-base",
+      "fingerprint": "Xenova/multilingual-e5-base@1ec9243030a27d1a115d5c340572074c125b58b2:q8:mean:e5-prefix:512:v1",
+      "dimensions": 768,
+      "modelMiB": 282.032,
+      "loadMs": 796.867,
+      "indexMs": 89.284,
+      "queryP50Ms": 4.997,
+      "queryP95Ms": 6.124,
+      "peakRssMiB": 1457.922,
+      "recallAt1": 0.778,
+      "recallAt3": 0.917,
+      "mrr": 0.86,
+      "byLanguage": {
+        "en": 0.833,
+        "hi": 0.833,
+        "romanised-hi": 0.667
+      },
+      "minimumScore": 0.8,
+      "calibrationAccuracy": 0.938,
+      "acceptedCorrect": 0.639,
+      "missingRejected": 1,
+      "cases": [
+        {
+          "query": "Where is the inventory label kept?",
+          "target": 0,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.855,
+          "gap": 0.055,
+          "rank": 1
+        },
+        {
+          "query": "इन्वेंटरी लेबल कहाँ रखा है?",
+          "target": 0,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.804,
+          "gap": 0.022,
+          "rank": 2
+        },
+        {
+          "query": "inventory ka label kahan milega?",
+          "target": 0,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.794,
+          "gap": 0.003,
+          "rank": 2
+        },
+        {
+          "query": "Where can I find the approved manuals?",
+          "target": 1,
+          "split": "calibration",
+          "top": 1,
+          "score": 0.814,
+          "gap": 0.009,
+          "rank": 1
+        },
+        {
+          "query": "स्वीकृत मैनुअल किस अलमारी में हैं?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.785,
+          "gap": 0.012,
+          "rank": 5
+        },
+        {
+          "query": "approved manual kis almari mein hai?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.784,
+          "gap": 0.001,
+          "rank": 4
+        },
+        {
+          "query": "Who approves document changes?",
+          "target": 2,
+          "split": "calibration",
+          "top": 2,
+          "score": 0.849,
+          "gap": 0.063,
+          "rank": 1
+        },
+        {
+          "query": "दस्तावेजों में बदलाव की मंजूरी कौन देता है?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.817,
+          "gap": 0.014,
+          "rank": 1
+        },
+        {
+          "query": "document badalne ki approval kaun deta hai?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.81,
+          "gap": 0.017,
+          "rank": 6
+        },
+        {
+          "query": "Which revision is currently approved?",
+          "target": 3,
+          "split": "calibration",
+          "top": 3,
+          "score": 0.835,
+          "gap": 0.036,
+          "rank": 1
+        },
+        {
+          "query": "अभी कौन सा संशोधन स्वीकृत है?",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.82,
+          "gap": 0.036,
+          "rank": 1
+        },
+        {
+          "query": "abhi kaunsi revision approved hai?",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.794,
+          "gap": 0.021,
+          "rank": 1
+        },
+        {
+          "query": "Where is the unused inspection checklist?",
+          "target": 4,
+          "split": "calibration",
+          "top": 4,
+          "score": 0.813,
+          "gap": 0.051,
+          "rank": 1
+        },
+        {
+          "query": "खाली निरीक्षण चेकलिस्ट कहाँ है?",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.793,
+          "gap": 0.008,
+          "rank": 1
+        },
+        {
+          "query": "khali inspection checklist kahan hai?",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.795,
+          "gap": 0.017,
+          "rank": 1
+        },
+        {
+          "query": "Where do I find the spare-parts catalogue?",
+          "target": 5,
+          "split": "calibration",
+          "top": 5,
+          "score": 0.875,
+          "gap": 0.088,
+          "rank": 1
+        },
+        {
+          "query": "स्पेयर पार्ट्स की सूची कहाँ मिलेगी?",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.775,
+          "gap": 0.014,
+          "rank": 1
+        },
+        {
+          "query": "spare parts ka catalogue kahan milega?",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.821,
+          "gap": 0.029,
+          "rank": 1
+        },
+        {
+          "query": "Where are the old inspection records?",
+          "target": 6,
+          "split": "calibration",
+          "top": 6,
+          "score": 0.826,
+          "gap": 0.017,
+          "rank": 1
+        },
+        {
+          "query": "पुराने निरीक्षण रिकॉर्ड कहाँ रखे हैं?",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.818,
+          "gap": 0.025,
+          "rank": 1
+        },
+        {
+          "query": "purane inspection records kahan rakhe hain?",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.802,
+          "gap": 0.01,
+          "rank": 1
+        },
+        {
+          "query": "Which record lists the model and serial number?",
+          "target": 7,
+          "split": "calibration",
+          "top": 7,
+          "score": 0.854,
+          "gap": 0.088,
+          "rank": 1
+        },
+        {
+          "query": "मॉडल और सीरियल नंबर किस रजिस्टर में है?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.844,
+          "gap": 0.06,
+          "rank": 1
+        },
+        {
+          "query": "model aur serial number kis register mein hai?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.811,
+          "gap": 0.045,
+          "rank": 1
+        },
+        {
+          "query": "Where are the training documents?",
+          "target": 8,
+          "split": "calibration",
+          "top": 8,
+          "score": 0.809,
+          "gap": 0.008,
+          "rank": 1
+        },
+        {
+          "query": "प्रशिक्षण के कागज किस फाइल में हैं?",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.853,
+          "gap": 0.073,
+          "rank": 1
+        },
+        {
+          "query": "training ke documents kis file mein hain?",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.805,
+          "gap": 0.019,
+          "rank": 1
+        },
+        {
+          "query": "What languages are available in the document?",
+          "target": 9,
+          "split": "calibration",
+          "top": 9,
+          "score": 0.818,
+          "gap": 0.026,
+          "rank": 1
+        },
+        {
+          "query": "दस्तावेज किन भाषाओं में उपलब्ध है?",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.872,
+          "gap": 0.049,
+          "rank": 1
+        },
+        {
+          "query": "document kis bhasha mein available hai?",
+          "target": 9,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.791,
+          "gap": 0.001,
+          "rank": 3
+        },
+        {
+          "query": "Who provides new approved document copies?",
+          "target": 10,
+          "split": "calibration",
+          "top": 2,
+          "score": 0.793,
+          "gap": 0.001,
+          "rank": 2
+        },
+        {
+          "query": "नई मंजूर प्रतियाँ किससे मिलेंगी?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.814,
+          "gap": 0.015,
+          "rank": 1
+        },
+        {
+          "query": "nayi approved copy kisse milegi?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.79,
+          "gap": 0.02,
+          "rank": 1
+        },
+        {
+          "query": "Where is the machine warranty paperwork?",
+          "target": 11,
+          "split": "calibration",
+          "top": 11,
+          "score": 0.823,
+          "gap": 0.027,
+          "rank": 1
+        },
+        {
+          "query": "मशीन की वारंटी का कागज कहाँ मिलेगा?",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.837,
+          "gap": 0.026,
+          "rank": 1
+        },
+        {
+          "query": "machine ki warranty ka paper kahan hai?",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.82,
+          "gap": 0.024,
+          "rank": 1
+        },
+        {
+          "query": "Locate the folder containing the inventory identification label.",
+          "target": 0,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.848,
+          "gap": 0.031,
+          "rank": 2
+        },
+        {
+          "query": "In which cabinet are the authorized machine handbooks filed?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 1,
+          "score": 0.803,
+          "gap": 0.012,
+          "rank": 1
+        },
+        {
+          "query": "Which team authorizes modifications to plant documentation?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.842,
+          "gap": 0.069,
+          "rank": 1
+        },
+        {
+          "query": "Tell me the revision number of the approved reference.",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.845,
+          "gap": 0.02,
+          "rank": 1
+        },
+        {
+          "query": "Find the binder holding the blank inspection form.",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.859,
+          "gap": 0.027,
+          "rank": 1
+        },
+        {
+          "query": "Locate the library containing the replacement components catalogue.",
+          "target": 5,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.814,
+          "gap": 0.007,
+          "rank": 2
+        },
+        {
+          "query": "Find the box holding historical inspection reports.",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.817,
+          "gap": 0.009,
+          "rank": 1
+        },
+        {
+          "query": "Where are the machine identification details recorded?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.83,
+          "gap": 0.039,
+          "rank": 1
+        },
+        {
+          "query": "Locate the file holding the training material.",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.825,
+          "gap": 0.004,
+          "rank": 1
+        },
+        {
+          "query": "Tell me which languages the reference document supports.",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.815,
+          "gap": 0.009,
+          "rank": 1
+        },
+        {
+          "query": "Where should I request a fresh authorized copy?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.815,
+          "gap": 0.036,
+          "rank": 1
+        },
+        {
+          "query": "Locate the folder holding the warranty certificate.",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.856,
+          "gap": 0.043,
+          "rank": 1
+        },
+        {
+          "query": "What is the lunch menu today?",
+          "target": null,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.747,
+          "gap": 0.011,
+          "rank": null
+        },
+        {
+          "query": "What is the weather forecast?",
+          "target": null,
+          "split": "calibration",
+          "top": 1,
+          "score": 0.749,
+          "gap": 0.002,
+          "rank": null
+        },
+        {
+          "query": "How much does the bus ticket cost?",
+          "target": null,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.737,
+          "gap": 0.012,
+          "rank": null
+        },
+        {
+          "query": "Where is the employee salary statement?",
+          "target": null,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.776,
+          "gap": 0.014,
+          "rank": null
+        },
+        {
+          "query": "आज खाने में क्या है?",
+          "target": null,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.762,
+          "gap": 0.008,
+          "rank": null
+        },
+        {
+          "query": "कल बारिश होगी क्या?",
+          "target": null,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.762,
+          "gap": 0.016,
+          "rank": null
+        },
+        {
+          "query": "bus ticket ka price kya hai?",
+          "target": null,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.77,
+          "gap": 0.002,
+          "rank": null
+        },
+        {
+          "query": "What was last month's electricity bill?",
+          "target": null,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.733,
+          "gap": 0.001,
+          "rank": null
+        },
+        {
+          "query": "What is the approved manual's purchase price?",
+          "target": null,
+          "split": "evaluation",
+          "top": 1,
+          "score": 0.791,
+          "gap": 0.005,
+          "rank": null
+        },
+        {
+          "query": "मशीन की खरीद कीमत कितनी थी?",
+          "target": null,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.775,
+          "gap": 0.004,
+          "rank": null
+        }
+      ]
+    },
+    {
+      "model": "multilingual-minilm",
+      "fingerprint": "Xenova/paraphrase-multilingual-MiniLM-L12-v2@2c4055b12046f11709e9df2c122e59ffbdc2f900:q8:mean:plain:512:v1",
+      "dimensions": 384,
+      "modelMiB": 129.12,
+      "loadMs": 566.488,
+      "indexMs": 37.61,
+      "queryP50Ms": 1.614,
+      "queryP95Ms": 2.422,
+      "peakRssMiB": 806.797,
+      "recallAt1": 0.75,
+      "recallAt3": 0.861,
+      "mrr": 0.825,
+      "byLanguage": {
+        "en": 0.833,
+        "hi": 0.75,
+        "romanised-hi": 0.667
+      },
+      "minimumScore": 0.43,
+      "calibrationAccuracy": 1,
+      "acceptedCorrect": 0.694,
+      "missingRejected": 1,
+      "cases": [
+        {
+          "query": "Where is the inventory label kept?",
+          "target": 0,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.6,
+          "gap": 0.153,
+          "rank": 1
+        },
+        {
+          "query": "इन्वेंटरी लेबल कहाँ रखा है?",
+          "target": 0,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.427,
+          "gap": 0.036,
+          "rank": 2
+        },
+        {
+          "query": "inventory ka label kahan milega?",
+          "target": 0,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.342,
+          "gap": 0.003,
+          "rank": 4
+        },
+        {
+          "query": "Where can I find the approved manuals?",
+          "target": 1,
+          "split": "calibration",
+          "top": 1,
+          "score": 0.437,
+          "gap": 0.024,
+          "rank": 1
+        },
+        {
+          "query": "स्वीकृत मैनुअल किस अलमारी में हैं?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.381,
+          "gap": 0.011,
+          "rank": 5
+        },
+        {
+          "query": "approved manual kis almari mein hai?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.268,
+          "gap": 0.015,
+          "rank": 3
+        },
+        {
+          "query": "Who approves document changes?",
+          "target": 2,
+          "split": "calibration",
+          "top": 2,
+          "score": 0.656,
+          "gap": 0.132,
+          "rank": 1
+        },
+        {
+          "query": "दस्तावेजों में बदलाव की मंजूरी कौन देता है?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.591,
+          "gap": 0.011,
+          "rank": 1
+        },
+        {
+          "query": "document badalne ki approval kaun deta hai?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.434,
+          "gap": 0.036,
+          "rank": 5
+        },
+        {
+          "query": "Which revision is currently approved?",
+          "target": 3,
+          "split": "calibration",
+          "top": 3,
+          "score": 0.638,
+          "gap": 0.165,
+          "rank": 1
+        },
+        {
+          "query": "अभी कौन सा संशोधन स्वीकृत है?",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.453,
+          "gap": 0.154,
+          "rank": 1
+        },
+        {
+          "query": "abhi kaunsi revision approved hai?",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.394,
+          "gap": 0.115,
+          "rank": 1
+        },
+        {
+          "query": "Where is the unused inspection checklist?",
+          "target": 4,
+          "split": "calibration",
+          "top": 4,
+          "score": 0.615,
+          "gap": 0.027,
+          "rank": 1
+        },
+        {
+          "query": "खाली निरीक्षण चेकलिस्ट कहाँ है?",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.611,
+          "gap": 0.186,
+          "rank": 1
+        },
+        {
+          "query": "khali inspection checklist kahan hai?",
+          "target": 4,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.445,
+          "gap": 0.003,
+          "rank": 2
+        },
+        {
+          "query": "Where do I find the spare-parts catalogue?",
+          "target": 5,
+          "split": "calibration",
+          "top": 5,
+          "score": 0.704,
+          "gap": 0.324,
+          "rank": 1
+        },
+        {
+          "query": "स्पेयर पार्ट्स की सूची कहाँ मिलेगी?",
+          "target": 5,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.356,
+          "gap": 0.02,
+          "rank": 4
+        },
+        {
+          "query": "spare parts ka catalogue kahan milega?",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.567,
+          "gap": 0.156,
+          "rank": 1
+        },
+        {
+          "query": "Where are the old inspection records?",
+          "target": 6,
+          "split": "calibration",
+          "top": 6,
+          "score": 0.59,
+          "gap": 0.098,
+          "rank": 1
+        },
+        {
+          "query": "पुराने निरीक्षण रिकॉर्ड कहाँ रखे हैं?",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.599,
+          "gap": 0.106,
+          "rank": 1
+        },
+        {
+          "query": "purane inspection records kahan rakhe hain?",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.38,
+          "gap": 0.05,
+          "rank": 1
+        },
+        {
+          "query": "Which record lists the model and serial number?",
+          "target": 7,
+          "split": "calibration",
+          "top": 7,
+          "score": 0.652,
+          "gap": 0.331,
+          "rank": 1
+        },
+        {
+          "query": "मॉडल और सीरियल नंबर किस रजिस्टर में है?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.692,
+          "gap": 0.264,
+          "rank": 1
+        },
+        {
+          "query": "model aur serial number kis register mein hai?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.561,
+          "gap": 0.196,
+          "rank": 1
+        },
+        {
+          "query": "Where are the training documents?",
+          "target": 8,
+          "split": "calibration",
+          "top": 8,
+          "score": 0.671,
+          "gap": 0.353,
+          "rank": 1
+        },
+        {
+          "query": "प्रशिक्षण के कागज किस फाइल में हैं?",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.722,
+          "gap": 0.343,
+          "rank": 1
+        },
+        {
+          "query": "training ke documents kis file mein hain?",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.442,
+          "gap": 0.113,
+          "rank": 1
+        },
+        {
+          "query": "What languages are available in the document?",
+          "target": 9,
+          "split": "calibration",
+          "top": 9,
+          "score": 0.576,
+          "gap": 0.186,
+          "rank": 1
+        },
+        {
+          "query": "दस्तावेज किन भाषाओं में उपलब्ध है?",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.585,
+          "gap": 0.156,
+          "rank": 1
+        },
+        {
+          "query": "document kis bhasha mein available hai?",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.435,
+          "gap": 0.07,
+          "rank": 1
+        },
+        {
+          "query": "Who provides new approved document copies?",
+          "target": 10,
+          "split": "calibration",
+          "top": 10,
+          "score": 0.681,
+          "gap": 0.193,
+          "rank": 1
+        },
+        {
+          "query": "नई मंजूर प्रतियाँ किससे मिलेंगी?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.505,
+          "gap": 0.175,
+          "rank": 1
+        },
+        {
+          "query": "nayi approved copy kisse milegi?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.5,
+          "gap": 0.139,
+          "rank": 1
+        },
+        {
+          "query": "Where is the machine warranty paperwork?",
+          "target": 11,
+          "split": "calibration",
+          "top": 11,
+          "score": 0.499,
+          "gap": 0.065,
+          "rank": 1
+        },
+        {
+          "query": "मशीन की वारंटी का कागज कहाँ मिलेगा?",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.783,
+          "gap": 0.3,
+          "rank": 1
+        },
+        {
+          "query": "machine ki warranty ka paper kahan hai?",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.682,
+          "gap": 0.266,
+          "rank": 1
+        },
+        {
+          "query": "Locate the folder containing the inventory identification label.",
+          "target": 0,
+          "split": "evaluation",
+          "top": 0,
+          "score": 0.521,
+          "gap": 0.022,
+          "rank": 1
+        },
+        {
+          "query": "In which cabinet are the authorized machine handbooks filed?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 1,
+          "score": 0.603,
+          "gap": 0.061,
+          "rank": 1
+        },
+        {
+          "query": "Which team authorizes modifications to plant documentation?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.674,
+          "gap": 0.269,
+          "rank": 1
+        },
+        {
+          "query": "Tell me the revision number of the approved reference.",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.661,
+          "gap": 0.243,
+          "rank": 1
+        },
+        {
+          "query": "Find the binder holding the blank inspection form.",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.709,
+          "gap": 0.267,
+          "rank": 1
+        },
+        {
+          "query": "Locate the library containing the replacement components catalogue.",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.583,
+          "gap": 0.213,
+          "rank": 1
+        },
+        {
+          "query": "Find the box holding historical inspection reports.",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.611,
+          "gap": 0.109,
+          "rank": 1
+        },
+        {
+          "query": "Where are the machine identification details recorded?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.549,
+          "gap": 0.028,
+          "rank": 3
+        },
+        {
+          "query": "Locate the file holding the training material.",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.676,
+          "gap": 0.291,
+          "rank": 1
+        },
+        {
+          "query": "Tell me which languages the reference document supports.",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.473,
+          "gap": 0.098,
+          "rank": 1
+        },
+        {
+          "query": "Where should I request a fresh authorized copy?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.554,
+          "gap": 0.115,
+          "rank": 1
+        },
+        {
+          "query": "Locate the folder holding the warranty certificate.",
+          "target": 11,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.415,
+          "gap": 0.044,
+          "rank": 8
+        },
+        {
+          "query": "What is the lunch menu today?",
+          "target": null,
+          "split": "calibration",
+          "top": 1,
+          "score": 0.174,
+          "gap": 0.019,
+          "rank": null
+        },
+        {
+          "query": "What is the weather forecast?",
+          "target": null,
+          "split": "calibration",
+          "top": 3,
+          "score": 0.123,
+          "gap": 0.095,
+          "rank": null
+        },
+        {
+          "query": "How much does the bus ticket cost?",
+          "target": null,
+          "split": "calibration",
+          "top": 11,
+          "score": 0.169,
+          "gap": 0.073,
+          "rank": null
+        },
+        {
+          "query": "Where is the employee salary statement?",
+          "target": null,
+          "split": "calibration",
+          "top": 7,
+          "score": 0.278,
+          "gap": 0.02,
+          "rank": null
+        },
+        {
+          "query": "आज खाने में क्या है?",
+          "target": null,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.084,
+          "gap": 0.002,
+          "rank": null
+        },
+        {
+          "query": "कल बारिश होगी क्या?",
+          "target": null,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.078,
+          "gap": 0.019,
+          "rank": null
+        },
+        {
+          "query": "bus ticket ka price kya hai?",
+          "target": null,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.121,
+          "gap": 0,
+          "rank": null
+        },
+        {
+          "query": "What was last month's electricity bill?",
+          "target": null,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.196,
+          "gap": 0.005,
+          "rank": null
+        },
+        {
+          "query": "What is the approved manual's purchase price?",
+          "target": null,
+          "split": "evaluation",
+          "top": 1,
+          "score": 0.289,
+          "gap": 0.014,
+          "rank": null
+        },
+        {
+          "query": "मशीन की खरीद कीमत कितनी थी?",
+          "target": null,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.428,
+          "gap": 0.034,
+          "rank": null
+        }
+      ]
+    },
+    {
+      "model": "bge-m3",
+      "fingerprint": "Xenova/bge-m3@4de13258303883538bd53b696b452bf8099f0858:q8:cls:plain:512:v1",
+      "dimensions": 1024,
+      "modelMiB": 559.597,
+      "loadMs": 1153.608,
+      "indexMs": 204.461,
+      "queryP50Ms": 11.04,
+      "queryP95Ms": 18.109,
+      "peakRssMiB": 2492.516,
+      "recallAt1": 0.917,
+      "recallAt3": 1,
+      "mrr": 0.954,
+      "byLanguage": {
+        "en": 1,
+        "hi": 1,
+        "romanised-hi": 0.75
+      },
+      "minimumScore": 0.59,
+      "calibrationAccuracy": 1,
+      "acceptedCorrect": 0.722,
+      "missingRejected": 1,
+      "cases": [
+        {
+          "query": "Where is the inventory label kept?",
+          "target": 0,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.727,
+          "gap": 0.138,
+          "rank": 1
+        },
+        {
+          "query": "इन्वेंटरी लेबल कहाँ रखा है?",
+          "target": 0,
+          "split": "evaluation",
+          "top": 0,
+          "score": 0.543,
+          "gap": 0.015,
+          "rank": 1
+        },
+        {
+          "query": "inventory ka label kahan milega?",
+          "target": 0,
+          "split": "evaluation",
+          "top": 0,
+          "score": 0.6,
+          "gap": 0.104,
+          "rank": 1
+        },
+        {
+          "query": "Where can I find the approved manuals?",
+          "target": 1,
+          "split": "calibration",
+          "top": 1,
+          "score": 0.598,
+          "gap": 0.012,
+          "rank": 1
+        },
+        {
+          "query": "स्वीकृत मैनुअल किस अलमारी में हैं?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 1,
+          "score": 0.575,
+          "gap": 0.085,
+          "rank": 1
+        },
+        {
+          "query": "approved manual kis almari mein hai?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.446,
+          "gap": 0.025,
+          "rank": 2
+        },
+        {
+          "query": "Who approves document changes?",
+          "target": 2,
+          "split": "calibration",
+          "top": 2,
+          "score": 0.703,
+          "gap": 0.15,
+          "rank": 1
+        },
+        {
+          "query": "दस्तावेजों में बदलाव की मंजूरी कौन देता है?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.679,
+          "gap": 0.106,
+          "rank": 1
+        },
+        {
+          "query": "document badalne ki approval kaun deta hai?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.528,
+          "gap": 0.04,
+          "rank": 1
+        },
+        {
+          "query": "Which revision is currently approved?",
+          "target": 3,
+          "split": "calibration",
+          "top": 3,
+          "score": 0.691,
+          "gap": 0.21,
+          "rank": 1
+        },
+        {
+          "query": "अभी कौन सा संशोधन स्वीकृत है?",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.637,
+          "gap": 0.109,
+          "rank": 1
+        },
+        {
+          "query": "abhi kaunsi revision approved hai?",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.53,
+          "gap": 0.106,
+          "rank": 1
+        },
+        {
+          "query": "Where is the unused inspection checklist?",
+          "target": 4,
+          "split": "calibration",
+          "top": 4,
+          "score": 0.712,
+          "gap": 0.103,
+          "rank": 1
+        },
+        {
+          "query": "खाली निरीक्षण चेकलिस्ट कहाँ है?",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.658,
+          "gap": 0.143,
+          "rank": 1
+        },
+        {
+          "query": "khali inspection checklist kahan hai?",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.516,
+          "gap": 0.08,
+          "rank": 1
+        },
+        {
+          "query": "Where do I find the spare-parts catalogue?",
+          "target": 5,
+          "split": "calibration",
+          "top": 5,
+          "score": 0.74,
+          "gap": 0.219,
+          "rank": 1
+        },
+        {
+          "query": "स्पेयर पार्ट्स की सूची कहाँ मिलेगी?",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.607,
+          "gap": 0.101,
+          "rank": 1
+        },
+        {
+          "query": "spare parts ka catalogue kahan milega?",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.662,
+          "gap": 0.179,
+          "rank": 1
+        },
+        {
+          "query": "Where are the old inspection records?",
+          "target": 6,
+          "split": "calibration",
+          "top": 6,
+          "score": 0.668,
+          "gap": 0.051,
+          "rank": 1
+        },
+        {
+          "query": "पुराने निरीक्षण रिकॉर्ड कहाँ रखे हैं?",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.636,
+          "gap": 0.102,
+          "rank": 1
+        },
+        {
+          "query": "purane inspection records kahan rakhe hain?",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.521,
+          "gap": 0.065,
+          "rank": 1
+        },
+        {
+          "query": "Which record lists the model and serial number?",
+          "target": 7,
+          "split": "calibration",
+          "top": 7,
+          "score": 0.652,
+          "gap": 0.153,
+          "rank": 1
+        },
+        {
+          "query": "मॉडल और सीरियल नंबर किस रजिस्टर में है?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.617,
+          "gap": 0.168,
+          "rank": 1
+        },
+        {
+          "query": "model aur serial number kis register mein hai?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.569,
+          "gap": 0.144,
+          "rank": 1
+        },
+        {
+          "query": "Where are the training documents?",
+          "target": 8,
+          "split": "calibration",
+          "top": 8,
+          "score": 0.661,
+          "gap": 0.117,
+          "rank": 1
+        },
+        {
+          "query": "प्रशिक्षण के कागज किस फाइल में हैं?",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.724,
+          "gap": 0.195,
+          "rank": 1
+        },
+        {
+          "query": "training ke documents kis file mein hain?",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.641,
+          "gap": 0.145,
+          "rank": 1
+        },
+        {
+          "query": "What languages are available in the document?",
+          "target": 9,
+          "split": "calibration",
+          "top": 9,
+          "score": 0.643,
+          "gap": 0.117,
+          "rank": 1
+        },
+        {
+          "query": "दस्तावेज किन भाषाओं में उपलब्ध है?",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.662,
+          "gap": 0.141,
+          "rank": 1
+        },
+        {
+          "query": "document kis bhasha mein available hai?",
+          "target": 9,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.453,
+          "gap": 0.004,
+          "rank": 3
+        },
+        {
+          "query": "Who provides new approved document copies?",
+          "target": 10,
+          "split": "calibration",
+          "top": 10,
+          "score": 0.638,
+          "gap": 0.032,
+          "rank": 1
+        },
+        {
+          "query": "नई मंजूर प्रतियाँ किससे मिलेंगी?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.634,
+          "gap": 0.125,
+          "rank": 1
+        },
+        {
+          "query": "nayi approved copy kisse milegi?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.394,
+          "gap": 0.02,
+          "rank": 2
+        },
+        {
+          "query": "Where is the machine warranty paperwork?",
+          "target": 11,
+          "split": "calibration",
+          "top": 11,
+          "score": 0.683,
+          "gap": 0.105,
+          "rank": 1
+        },
+        {
+          "query": "मशीन की वारंटी का कागज कहाँ मिलेगा?",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.697,
+          "gap": 0.114,
+          "rank": 1
+        },
+        {
+          "query": "machine ki warranty ka paper kahan hai?",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.638,
+          "gap": 0.134,
+          "rank": 1
+        },
+        {
+          "query": "Locate the folder containing the inventory identification label.",
+          "target": 0,
+          "split": "evaluation",
+          "top": 0,
+          "score": 0.711,
+          "gap": 0.096,
+          "rank": 1
+        },
+        {
+          "query": "In which cabinet are the authorized machine handbooks filed?",
+          "target": 1,
+          "split": "evaluation",
+          "top": 1,
+          "score": 0.655,
+          "gap": 0.103,
+          "rank": 1
+        },
+        {
+          "query": "Which team authorizes modifications to plant documentation?",
+          "target": 2,
+          "split": "evaluation",
+          "top": 2,
+          "score": 0.707,
+          "gap": 0.219,
+          "rank": 1
+        },
+        {
+          "query": "Tell me the revision number of the approved reference.",
+          "target": 3,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.73,
+          "gap": 0.149,
+          "rank": 1
+        },
+        {
+          "query": "Find the binder holding the blank inspection form.",
+          "target": 4,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.767,
+          "gap": 0.177,
+          "rank": 1
+        },
+        {
+          "query": "Locate the library containing the replacement components catalogue.",
+          "target": 5,
+          "split": "evaluation",
+          "top": 5,
+          "score": 0.736,
+          "gap": 0.228,
+          "rank": 1
+        },
+        {
+          "query": "Find the box holding historical inspection reports.",
+          "target": 6,
+          "split": "evaluation",
+          "top": 6,
+          "score": 0.758,
+          "gap": 0.182,
+          "rank": 1
+        },
+        {
+          "query": "Where are the machine identification details recorded?",
+          "target": 7,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.648,
+          "gap": 0.101,
+          "rank": 1
+        },
+        {
+          "query": "Locate the file holding the training material.",
+          "target": 8,
+          "split": "evaluation",
+          "top": 8,
+          "score": 0.665,
+          "gap": 0.121,
+          "rank": 1
+        },
+        {
+          "query": "Tell me which languages the reference document supports.",
+          "target": 9,
+          "split": "evaluation",
+          "top": 9,
+          "score": 0.635,
+          "gap": 0.073,
+          "rank": 1
+        },
+        {
+          "query": "Where should I request a fresh authorized copy?",
+          "target": 10,
+          "split": "evaluation",
+          "top": 10,
+          "score": 0.642,
+          "gap": 0.144,
+          "rank": 1
+        },
+        {
+          "query": "Locate the folder holding the warranty certificate.",
+          "target": 11,
+          "split": "evaluation",
+          "top": 11,
+          "score": 0.623,
+          "gap": 0.007,
+          "rank": 1
+        },
+        {
+          "query": "What is the lunch menu today?",
+          "target": null,
+          "split": "calibration",
+          "top": 4,
+          "score": 0.407,
+          "gap": 0.058,
+          "rank": null
+        },
+        {
+          "query": "What is the weather forecast?",
+          "target": null,
+          "split": "calibration",
+          "top": 4,
+          "score": 0.359,
+          "gap": 0.006,
+          "rank": null
+        },
+        {
+          "query": "How much does the bus ticket cost?",
+          "target": null,
+          "split": "calibration",
+          "top": 4,
+          "score": 0.353,
+          "gap": 0.01,
+          "rank": null
+        },
+        {
+          "query": "Where is the employee salary statement?",
+          "target": null,
+          "split": "calibration",
+          "top": 0,
+          "score": 0.54,
+          "gap": 0.051,
+          "rank": null
+        },
+        {
+          "query": "आज खाने में क्या है?",
+          "target": null,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.38,
+          "gap": 0.01,
+          "rank": null
+        },
+        {
+          "query": "कल बारिश होगी क्या?",
+          "target": null,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.369,
+          "gap": 0.004,
+          "rank": null
+        },
+        {
+          "query": "bus ticket ka price kya hai?",
+          "target": null,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.358,
+          "gap": 0.009,
+          "rank": null
+        },
+        {
+          "query": "What was last month's electricity bill?",
+          "target": null,
+          "split": "evaluation",
+          "top": 4,
+          "score": 0.416,
+          "gap": 0.046,
+          "rank": null
+        },
+        {
+          "query": "What is the approved manual's purchase price?",
+          "target": null,
+          "split": "evaluation",
+          "top": 3,
+          "score": 0.508,
+          "gap": 0.008,
+          "rank": null
+        },
+        {
+          "query": "मशीन की खरीद कीमत कितनी थी?",
+          "target": null,
+          "split": "evaluation",
+          "top": 7,
+          "score": 0.538,
+          "gap": 0.081,
+          "rank": null
+        }
+      ]
+    }
+  ]
+}

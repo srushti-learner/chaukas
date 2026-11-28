@@ -1,0 +1,129 @@
+import { createHash } from "node:crypto";
+import type { Db } from "./db.js";
+import { KnowledgeError, type Chunk, type Evidence, type KnowledgeProvider } from "./knowledge.js";
+import { LocalEmbedder, cosine, embeddingModels, modelFingerprint, type Embedder, type EmbeddingModel } from "./localEmbedding.js";
+
+export interface LocalKnowledgeOptions {
+  model: EmbeddingModel;
+  directory?: string;
+}
+export function splitExcerpts(text: string): string[] {
+  const pieces: string[] = [];
+  for (const sentence of text.match(/[^.!?।]+[.!?।]?/gu) ?? []) {
+    let rest = sentence.trim();
+    while (rest.length > 500) {
+      const space = rest.lastIndexOf(" ", 500);
+      const cut = space >= 250 ? space : 500;
+      pieces.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) pieces.push(rest);
+  }
+  if (!pieces.length) throw new KnowledgeError("invalid_request", "Chunk has no indexable text.");
+  return pieces;
+}
+
+export class LocalKnowledgeProvider implements KnowledgeProvider {
+  private loading?: Promise<LocalEmbedder>;
+  private fingerprint: string;
+  private dimensions: number;
+  private minimumScore: number;
+  constructor(private conn: Db, private options: LocalKnowledgeOptions, private injected?: Embedder) {
+    this.fingerprint = (injected?.fingerprint ?? modelFingerprint(options.model)) + ":excerpts-v1";
+    this.dimensions = injected?.dimensions ?? embeddingModels[options.model].dimensions;
+    this.minimumScore = embeddingModels[options.model].minimumScore;
+    conn.exec(`CREATE TABLE IF NOT EXISTS knowledge_local_vectors(
+      chunk_id TEXT NOT NULL, fingerprint TEXT NOT NULL, ordinal INTEGER NOT NULL,
+      checksum TEXT NOT NULL, quote TEXT NOT NULL, vector BLOB NOT NULL,
+      PRIMARY KEY(chunk_id,fingerprint,ordinal));`);
+  }
+
+  private handle(chunkId: string): string {
+    return `local:${createHash("sha256").update(this.fingerprint).digest("hex")}:${chunkId}`;
+  }
+  private embedder(): Promise<Embedder> {
+    return this.injected ? Promise.resolve(this.injected) : this.loading ??= LocalEmbedder.load(this.options.model, this.options.directory);
+  }
+  private decode(value: unknown): number[] {
+    if (!(value instanceof Uint8Array) || value.length !== this.dimensions * 4) {
+      throw new KnowledgeError("index_mismatch", "Stored local vector is invalid; ask an engineer to re-index the reviewed document.", 503);
+    }
+    const bytes = Buffer.from(value);
+    const vector = Array.from({ length: this.dimensions }, (_, i) => bytes.readFloatLE(i * 4));
+    cosine(vector, vector);
+    return vector;
+  }
+
+  async upload(chunk: Chunk, signal: AbortSignal, reindex = false): Promise<string> {
+    signal.throwIfAborted();
+    const checksum = createHash("sha256").update(chunk.text).digest("hex");
+    const existing = this.conn.prepare("SELECT checksum,vector FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=?")
+      .all(chunk.id, this.fingerprint);
+    if (existing.length) {
+      if (existing.some((r) => r.checksum !== checksum)) throw new KnowledgeError("index_mismatch", "Immutable local chunk content changed.", 503);
+      if (!reindex) {
+        for (const row of existing) this.decode(row.vector);
+        return this.handle(chunk.id);
+      }
+    }
+    const quotes = splitExcerpts(chunk.text);
+    const vectors = await (await this.embedder()).embed(quotes, "passage", signal);
+    signal.throwIfAborted();
+    if (vectors.length !== quotes.length) throw new KnowledgeError("invalid_embedding", "Model omitted excerpt vectors.", 503);
+    this.conn.exec("BEGIN");
+    try {
+      this.conn.prepare("DELETE FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=?").run(chunk.id, this.fingerprint);
+      for (let i = 0; i < quotes.length; i++) {
+        if (vectors[i].length !== this.dimensions) throw new KnowledgeError("invalid_embedding", "Model vector dimensions changed.", 503);
+        cosine(vectors[i], vectors[i]);
+        const bytes = Buffer.alloc(this.dimensions * 4);
+        vectors[i].forEach((v, j) => bytes.writeFloatLE(v, j * 4));
+        this.decode(bytes);
+        this.conn.prepare("INSERT OR IGNORE INTO knowledge_local_vectors VALUES(?,?,?,?,?,?)")
+          .run(chunk.id, this.fingerprint, i, checksum, quotes[i], bytes);
+      }
+      this.conn.exec("COMMIT");
+    } catch (e) { this.conn.exec("ROLLBACK"); throw e; }
+    return this.handle(chunk.id);
+  }
+
+  async retrieve(query: string, files: Record<string, string>, signal: AbortSignal): Promise<Evidence[]> {
+    const ids = Object.keys(files);
+    if (!ids.length || ids.length > 100) throw new KnowledgeError("invalid_request", "Local retrieval requires 1-100 authorised chunks.");
+    if (ids.some((id) => files[id] !== this.handle(id))) {
+      throw new KnowledgeError("index_mismatch", "Document index belongs to another provider/model; ask an engineer to re-index the reviewed document.", 503);
+    }
+    const [queryVector] = await (await this.embedder()).embed([query], "query", signal);
+    if (!queryVector || queryVector.length !== this.dimensions) throw new KnowledgeError("invalid_embedding", "Model omitted the query vector.", 503);
+    const ranked: Evidence[] = [];
+    // Exact cosine search is sufficient for the bounded prototype; SQL limits the candidate set before scoring.
+    for (const id of ids) {
+      signal.throwIfAborted();
+      const rows = this.conn.prepare("SELECT quote,vector FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=? ORDER BY ordinal")
+        .all(id, this.fingerprint);
+      if (!rows.length) throw new KnowledgeError("index_mismatch", "An approved local index is missing; ask an engineer to re-index the reviewed document.", 503);
+      for (const row of rows) {
+        if (typeof row.quote !== "string" || !row.quote.trim()) throw new KnowledgeError("index_mismatch", "Stored local quote is invalid.", 503);
+        ranked.push({ chunkId: id, quote: row.quote, score: cosine(queryVector, this.decode(row.vector)) });
+      }
+    }
+    ranked.sort((a, b) => b.score! - a.score! || a.chunkId.localeCompare(b.chunkId) || a.quote.localeCompare(b.quote));
+    return ranked.filter((e) => e.score! >= this.minimumScore).slice(0, 5);
+  }
+
+  async select(_query: string, evidence: Evidence[], signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (evidence.some((e) => typeof e.score !== "number" || !Number.isFinite(e.score))) {
+      throw new KnowledgeError("invalid_embedding", "Local selection requires scored evidence.", 503);
+    }
+    const ranked = [...evidence].sort((a, b) => b.score! - a.score!);
+    if (!ranked.length || ranked[0].score! < this.minimumScore) return { status: "no_evidence" as const, evidence: [] };
+    const distinct = ranked.find((e) => e.quote.replace(/\s+/g, " ").trim() !== ranked[0].quote.replace(/\s+/g, " ").trim());
+    if (distinct && ranked[0].score! - distinct.score! < 0.02) {
+      return { status: "conflicting_source" as const, evidence: [ranked[0], distinct] };
+    }
+    return { status: "success" as const, evidence: [ranked[0]] };
+  }
+
+  async close(): Promise<void> { if (this.loading) await (await this.loading).close(); }
+}

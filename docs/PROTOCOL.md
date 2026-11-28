@@ -22,13 +22,24 @@ the real pipeline. Read its output alongside this file.
 
 `ws://<host>/ws?user=<worker id>`
 
-One socket per worker. Binary frames are audio; text frames are JSON.
+One socket per worker. Language is inferred per worker turn through the Live
+tool's `reply_language` metadata (`en`, `hi`, `mr`, or `und` to retain the last
+language). English is the initial default. Language changes do not reconnect
+or confirm an action. Binary frames are audio; text frames are JSON.
 
 ### The client sends
+
+The browser connects to `/ws?user=raju&time_zone=Asia%2FKolkata` using its
+automatically detected timezone, not GPS. The server validates the timezone;
+missing values use UTC, while invalid values produce an explicit error and close.
 
 | Frame | Meaning |
 |-------|---------|
 | binary | PCM16, mono, 16 kHz, little-endian. Send as it is captured, roughly 20 ms per frame |
+| `{"type":"text_input","text":"..."}` | A typed user turn to the connected Gemini Live session, without microphone capture. Nonempty text, at most 3000 characters. Uses the same tools and action gates; invalid/unsupported input emits `error` |
+| `{"type":"weather_location","request_id":"...","location":{"latitude":0,"longitude":0,"accuracy":100,"observedAt":0}}` | Illustrative shape only: respond to an active location request with a browser-permissioned fix and actual epoch-ms timestamp. Matching request ID is required; late/unknown IDs are rejected. Finite coordinates, accuracy 0-10000 m, age at most five minutes and clock skew at most one minute; rounded to three decimals. Gateway/weather-only context, never a Gemini tool argument |
+| `{"type":"weather_location","request_id":"...","location":null}` | Acquisition denied, unavailable, timed out or disabled; resume the same weather call with honest city clarification |
+| `{"type":"weather_location","location":null}` | Clear the connection's fix and cancel in-flight coordinate-based weather lookup/translation |
 | `{"type":"playback_done"}` | The audio queue drained. **Required.** A confirm is ignored until the read-back has actually finished playing |
 | `{"type":"client_latency","ms":812}` | Measured end of speech to first audio back. Optional, feeds `/stats` |
 
@@ -44,11 +55,18 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"order","card":{...}\|null}` | The pending order, or `null` when nothing is pending. See below |
 | `{"type":"user_text","text":"..."}` | Transcript of the worker, as it arrives |
 | `{"type":"assistant_text","text":"..."}` | Transcript of what Chaukas is saying |
+| `{"type":"localized_reply","language":"hi","text":"...","original":"..."}` | Validated translated tool reply and its original text for the local client; original source citations stay unchanged |
+| `{"type":"language","language":"mr","mode":"auto"}` | Inferred reply language for this turn, not a user-selected setting |
+| `{"type":"answer_source","workflow":"general","status":"answer","text":"..."}` | General/current answer provenance, separate from plant-document evidence; clears stale PDF citations. Weather also includes provider, location, `temperature_c`, `as_of`, `retrieved_at` and `source_url`. Clock replies use `workflow:"clock"`, `time_zone`, `as_of` and `retrieved_at` |
+| `{"type":"weather_location","status":"enabled"}` | Location-control acknowledgement: `enabled`, `cleared`, `expired` or `error` (with `message`). Never echoes coordinates |
+| `{"type":"weather_location_request","request_id":"..."}` | Automatically acquire one browser-permissioned fix for an eligible weather question without a city. No extra application confirmation. Gateway waits at most twenty seconds; browser fix timeout is fifteen seconds |
+| `{"type":"weather_location_cancel","request_id":"..."}` | Invalidate pending acquisition; do not send any late fix for this ID. Issued on new question, timeout, failed acquisition or disconnect |
 | `{"type":"interrupted"}` | The worker spoke over the reply. Stop playback and clear the queue |
 | `{"type":"turn_complete"}` | The model turn ended. When the queue drains, send `playback_done` |
 | `{"type":"trace",...}` | Per-turn timings and the decision, for debugging |
 | `{"type":"latency","name":"...","ms":12.3}` | A single measurement |
-| `{"type":"error","message":"..."}` | Something failed. Show it; do not fail silently |
+| `{"type":"error","message":"..."}` | Something failed. Show it; do not fail silently. `connection_closed:true` means the Live session ended: stop stale audio/socket state and reconnect for the next question |
+| `{"type":"auth_required","message":"..."}` | Missing/expired plant session; stop audio and require sign-in before reconnecting |
 
 ### The order card
 
@@ -87,12 +105,36 @@ Every tool call is answered with `{status, say, instruction?}`. **Only these thr
 Live says `say` word for word and follows `instruction` when present. Everything else the pipeline returns
 stays in the gateway and reaches the browser as events.
 
+Voice output requires a nonempty authorised tool reply. A direct model answer
+without one is suppressed and produces an `answer_source` error with
+`workflow: "unresolved"`. Intermediate Live tool-call completion markers are
+not forwarded as playback completion; `turn_complete` follows the actual
+authorised audio turn, so a readback cannot complete on an early tool marker.
+
+Every Live tool schema requires `reply_language`, inferred from the worker's
+actual turn. The gateway validates this metadata independently of plant
+identities and action authority. The `converse` tool returns only a canned
+greeting/capabilities message, never plant facts or writes; while an action
+awaits confirmation its `say` is empty. Confirmation remains `user_reply`.
+
+`ask_general_question({question, reply_language})` returns labelled, stable
+general knowledge, never a fallback for missing plant evidence.
+`get_weather({question, location?, reply_language})` retrieves current outdoor
+temperature only. An explicit city takes precedence over private browser context.
+An omitted/current-location reference uses a fresh, consented browser fix if
+available; otherwise missing/ambiguous location returns `clarify`. Invalid or stale
+provider data returns an explicit error. These questions supersede pending
+actions without executing them. They do not create approvals or work orders.
+`redirect` asks the worker/Live to use the correct source rather than guessing.
+
 After a proposal:
 
 | `status` | Meaning |
 |----------|---------|
 | `readback` | The order was understood. The read-back is in `say`; a confirm follows |
 | `answer` | A read-only question, answered directly. Nothing is pending |
+| `conversation` | Canned greeting/capabilities response; no plant action or retrieved facts |
+| `redirect` | The question needs another source; no factual fallback was generated |
 | `clarify` | Chaukas is not sure. `say` asks the question, naming both options when there are two |
 | `unknown` | A name did not match any record. Twice in a row goes to an engineer |
 | `duplicate` | That part is already on an open request |
@@ -192,3 +234,65 @@ whatever you tell it to, which is how decision mode simulates a specific mishear
 
 See `scripts/fakeWorker.ts` for a complete working example, and `test/trustLayer.test.ts` for how each
 decision is asserted.
+
+---
+
+## 7. Optional plant-document knowledge prototype
+
+This extension is implemented behind **`RAG_ENABLED=false` by default**. With it
+off, the earlier interfaces and demo identity behaviour remain unchanged.
+With it on, sign-in is required for gateway/knowledge access; the server verifies
+a Google ID token and maps its subject to the configured plant/role/assets.
+`?user=` no longer establishes identity. See [RAG.md](RAG.md) for setup rationale,
+local model comparison, actual admin endpoints and remaining sign-in/deployment limitations.
+
+Retrieval is local-only: CPU BGE-M3 embeddings, persistent SQLite
+vectors and local exact-quote selection, without Google RAG or generation calls
+inside retrieval. With explicit `RAG_TRANSFER_APPROVED=true`, Gemini Live receives
+the verified excerpt/source cue in `say` and generates speech from it. Full PDFs
+and embeddings do not cross the Live tool wire. The sharing-enabled browser's
+**Ask Gemini** uses `text_input`; its machine/question envelope is a user request,
+not evidence or authority to perform an action.
+When `RAG_TRANSFER_APPROVED=false`, successful document quotes/citations are
+delivered only in the authenticated browser event. The Live wire retains
+`{status,say,instruction?}` but sends a neutral panel notification instead of
+source text. No-evidence/error messages remain explicit. This does not stop the
+existing voice audio/questions from reaching Gemini.
+
+The Live tool declarations add:
+
+```text
+ask_plant_knowledge({machine: string, query: string})
+```
+
+It is read-only and is not used for live stock, open work orders or executing
+physical work. A new knowledge request supersedes a pending write, requiring a
+fresh proposal/read-back if the worker subsequently wants that action.
+
+**The Live response still contains only `{status,say,instruction?}`.** Internal
+knowledge outcomes map to existing wire statuses: success -> `answer`;
+ambiguous_machine -> `clarify`; ordinary no_evidence/conflicting_source ->
+explicit abstention `answer`; unsupported safety -> `blocked`; failure -> `error`.
+
+The browser additionally receives `{type:"knowledge", ...KnowledgeResult}`.
+Every result contains `request_id,status,say` and exactly the outcome's payload:
+
+| Internal status | Additional payload |
+|-----------------|--------------------|
+| `success` | `answer,evidence,resolved_machine:{asset_id,model},retrieved_at` |
+| `no_evidence` | `reason,evidence:[],escalate` |
+| `ambiguous_machine` | `question,candidates:[{asset_id,label}]` |
+| `conflicting_source` | `reason,evidence,escalate:true` |
+| `error` | `code,message,retryable` |
+
+A citation contains `chunk_id,document_id,revision,title,page_start,page_end,
+source,source_ref,quote`. Pages are original physical PDF pages; `source_ref`
+opens a same-origin authenticated PDF endpoint at that page. The endpoint rechecks
+document approval, validity and permissions. Citations do not authorise work,
+confirm an action or satisfy an action's playback/read-back gate.
+
+When a detected conflict lacks two usable cited passages, the prototype abstains
+as `no_evidence` with escalation instead of inventing conflict citations.
+HTTP knowledge queries return this full internal result; they never execute
+an action. See RAG.md for the synchronous prototype onboarding routes, which
+intentionally differ from the blueprint's future asynchronous job API.

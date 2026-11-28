@@ -1,0 +1,13 @@
+{
+  "documentId": "training-MCH-014",
+  "revision": "1",
+  "title": "Fictional Press 14 equipment and energy dossier",
+  "tenant": "demo-plant",
+  "site": "demo-site",
+  "assets": ["MCH-014"],
+  "model": "DEMO-B",
+  "groups": ["technicians"],
+  "effectiveAt": 1767225600000,
+  "language": "en",
+  "source": "original-synthetic-training-data"
+}

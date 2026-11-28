@@ -2,16 +2,25 @@
  * Exercise liveBridge.ts against a scripted fake of the Live session (NOT the real service).
  * This checks our own handling logic: tool-call round trip, read-back gating, interruption, cancellation.
  */
-import type { LiveServerMessage } from "@google/genai";
-import { expect, test } from "vitest";
+import { LiveServerMessage } from "@google/genai";
+import { expect, test, vi } from "vitest";
 import { count } from "../src/db.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
 import type { Hint, SecondListenResult } from "../src/secondListen.js";
-import { pcm, setup, silence, sleep } from "./helpers.js";
+import { freshDb, pcm, setup, silence, sleep } from "./helpers.js";
+import { Knowledge } from "../src/knowledge.js";
+import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, syntheticPdf } from "../scripts/ragFixtures.js";
+import { protectReply, type TranslateReply } from "../src/replyTranslation.js";
+import { answerer, type Answerer, type WeatherLocation } from "../src/answers.js";
+import { AliasIndex } from "../src/resolve.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
   audioIn: { data: string; mimeType: string }[] = [];
+  textIn: { turns: { role: string; parts: { text: string }[] }[]; turnComplete: boolean }[] = [];
+  sendClientContent(p: { turns: { role: string; parts: { text: string }[] }[]; turnComplete: boolean }) {
+    this.textIn.push(p);
+  }
   sendToolResponse(p: { functionResponses: { id?: string; name?: string; response: Record<string, unknown> }[] }) {
     this.toolResponses.push(...p.functionResponses);
   }
@@ -21,11 +30,11 @@ class FakeLive implements LiveLike {
   close() {}
 }
 
-function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0]) {
+function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0], translate?: TranslateReply, questions?: Answerer) {
   const env = setup();
   const { c, s } = env.make(listener);
   const sent: [string, unknown][] = [];
-  const b = new LiveBridge(c.cfg, c, s, (kind, payload) => sent.push([kind, payload]), null);
+  const b = new LiveBridge(c.cfg, c, s, (kind, payload) => sent.push([kind, payload]), null, translate, questions);
   const live = new FakeLive();
   b.live = live;
   return { b, c, s, sent, live, conn: env.conn };
@@ -37,6 +46,236 @@ const content = (sc: Record<string, unknown>) => ({ serverContent: sc }) as unkn
 const settle = (b: LiveBridge) => Promise.all([...b.calls.values()].map((c) => c.done));
 
 const BREAKDOWN = { machine: "press 14", issue: "hydraulic leak", parts: [{ part: "bearing 6205", quantity: 2 }] };
+
+function automaticWeatherQuestions(locations: (string | WeatherLocation)[] = []): Answerer {
+  return answerer(AliasIndex.fromDb(freshDb()), async () => ({ kind: "answer", answer: "Plants use light to make sugars." }),
+    async location => {
+      locations.push(location);
+      return { status: "answer", say: "Current outdoor temperature is 24 degrees Celsius.",
+        answerSource: { workflow: "weather", status: "answer", text: "Weather provider", temperature_c: 24 } };
+    });
+}
+function locationRequest(sent: [string, unknown][]): string {
+  const request = sent.map(([, event]) => event as { type?: string; request_id?: string }).find(event => event.type === "weather_location_request");
+  if (!request?.request_id) throw new Error("No browser location request.");
+  return request.request_id;
+}
+const browserFix = () => ({ latitude: 18.52041, longitude: 73.85671, accuracy: 20, observedAt: Date.now() });
+
+test("weather waits for automatic browser acquisition and resumes the same tool without exposing coordinates", async () => {
+  const locations: (string | WeatherLocation)[] = [];
+  const { b, live, sent } = makeBridge(undefined, undefined, automaticWeatherQuestions(locations));
+  try {
+    await b.onMessage(call("weather", "get_weather", { question: "Temperature here?" }));
+    await sleep(0);
+    expect(live.toolResponses).toHaveLength(0);
+    expect(locations).toHaveLength(0);
+    b.setWeatherLocation(browserFix(), locationRequest(sent));
+    await settle(b);
+    expect(locations).toEqual([expect.objectContaining({ latitude: 18.52, longitude: 73.857 })]);
+    expect(live.toolResponses).toHaveLength(1);
+    expect(live.toolResponses[0]).toMatchObject({ id: "weather", response: { status: "answer" } });
+    expect(live.toolResponses[0].response).not.toHaveProperty("needsBrowserLocation");
+    expect(JSON.stringify(live.toolResponses)).not.toContain("18.52");
+    expect(() => b.setWeatherLocation(browserFix(), locationRequest(sent))).toThrow("no longer active");
+  } finally { b.close(); }
+});
+
+test("general, plant, unsupported weather and explicit-city questions never acquire browser location", async () => {
+  const { b, sent } = makeBridge(undefined, undefined, automaticWeatherQuestions());
+  try {
+    const questions = [
+      ["ask_general_question", { question: "What is photosynthesis?" }],
+      ["get_weather", { question: "What is Press 4's energy consumption?" }],
+      ["get_weather", { question: "What is the humidity here?" }],
+      ["get_weather", { question: "Temperature in London?", location: "London" }],
+    ] as const;
+    for (const [name, args] of questions) {
+      await b.onMessage(call(name + args.question, name, args));
+      await settle(b);
+    }
+    expect(sent.some(([, event]) => (event as { type?: string }).type === "weather_location_request")).toBe(false);
+  } finally { b.close(); }
+});
+
+test("overlapping weather calls acquire only for the latest request and leave no unresolved acquisition", async () => {
+  const { b, live, sent } = makeBridge(undefined, undefined, automaticWeatherQuestions());
+  try {
+    const message = new LiveServerMessage();
+    message.toolCall = { functionCalls: [
+      { id: "old-weather", name: "get_weather", args: { question: "Temperature here?" } },
+      { id: "new-weather", name: "get_weather", args: { question: "Temperature here again?" } },
+    ] };
+    await b.onMessage(message);
+    await sleep(0);
+    expect(sent.filter(([, event]) => (event as { type?: string }).type === "weather_location_request")).toHaveLength(1);
+    b.setWeatherLocation(browserFix(), locationRequest(sent));
+    await settle(b);
+    expect(live.toolResponses.map(response => response.id)).toEqual(["new-weather"]);
+    expect(b.calls.size).toBe(0);
+  } finally { b.close(); }
+});
+
+test.each(["denied", "timeout"])("automatic location %s returns city clarification, never invented weather", async mode => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const locations: (string | WeatherLocation)[] = [];
+  const { b, live, sent } = makeBridge(undefined, undefined, automaticWeatherQuestions(locations));
+  try {
+    await b.onMessage(call("weather", "get_weather", { question: "Temperature here?" }));
+    await vi.advanceTimersByTimeAsync(0);
+    const id = locationRequest(sent);
+    if (mode === "denied") b.setWeatherLocation(null, id);
+    else await vi.advanceTimersByTimeAsync(20000);
+    await settle(b);
+    expect(locations).toHaveLength(0);
+    expect(live.toolResponses[0]).toMatchObject({ id: "weather", response: { status: "clarify", say: expect.stringContaining("city and country") } });
+    expect(() => b.setWeatherLocation(browserFix(), id)).toThrow("no longer active");
+  } finally { b.close(); vi.useRealTimers(); }
+});
+
+test.each(["typed", "speech", "new-tool", "close"])("a %s change cancels pending location and rejects late fixes", async mode => {
+  const { b, live, sent } = makeBridge(undefined, undefined, automaticWeatherQuestions());
+  try {
+    await b.onMessage(call("weather", "get_weather", { question: "Temperature here?" }));
+    await sleep(0);
+    const id = locationRequest(sent);
+    if (mode === "typed") b.sendText("What is photosynthesis?");
+    else if (mode === "speech") await b.onMessage(content({ inputTranscription: { text: "What is photosynthesis?" } }));
+    else if (mode === "new-tool") await b.onMessage(call("general", "ask_general_question", { question: "What is photosynthesis?" }));
+    else b.close();
+    await settle(b);
+    expect(live.toolResponses.some(response => response.id === "weather")).toBe(false);
+    expect(sent.some(([, event]) => (event as { type?: string; request_id?: string }).type === "weather_location_cancel"
+      && (event as { request_id?: string }).request_id === id)).toBe(true);
+    expect(() => b.setWeatherLocation(browserFix(), id)).toThrow("no longer active");
+  } finally { b.close(); }
+});
+
+test("browser location is weather-only, expires, and never enters the model tool response", async () => {
+  const locations: (WeatherLocation | undefined)[] = [];
+  const questions: Answerer = async (name, _args, _language, _signal, location) => {
+    locations.push(location);
+    return { status: "answer", say: "Source answer", answerSource: { workflow: name === "get_weather" ? "weather" : "general", status: "answer", text: "Source answer" } };
+  };
+  const { b, live } = makeBridge(undefined, undefined, questions);
+  const observedAt = Date.now();
+  b.setWeatherLocation({ latitude: 18.52041, longitude: 73.85671, accuracy: 20, observedAt });
+  await b.onMessage(call("general", "ask_general_question", { question: "What is photosynthesis?" })); await settle(b);
+  await b.onMessage(call("gps", "get_weather", { question: "Temperature here?" })); await settle(b);
+  expect(locations[0]).toBeUndefined();
+  expect(locations[1]).toMatchObject({ latitude: 18.52, longitude: 73.857 });
+  expect(JSON.stringify(live.toolResponses)).not.toContain("18.52");
+  expect(() => b.setWeatherLocation({ latitude: 91, longitude: 73.8, accuracy: 20, observedAt })).toThrow("invalid");
+  await b.onMessage(call("invalid-fix", "get_weather", { question: "Temperature here?" })); await settle(b);
+  expect(locations[2]).toBeUndefined();
+  b.setWeatherLocation({ latitude: 18.52, longitude: 73.857, accuracy: 20, observedAt });
+  const clock = vi.spyOn(Date, "now").mockReturnValue(observedAt + 300001);
+  try {
+    await b.onMessage(call("expired", "get_weather", { question: "Temperature here?" })); await settle(b);
+    expect(locations[3]).toBeUndefined();
+  } finally { clock.mockRestore(); b.close(); }
+});
+
+test("browser location expires on the backend even if an idle tab never sends a clear control", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const { b, sent } = makeBridge();
+  try {
+    b.setWeatherLocation({ latitude: 18.52, longitude: 73.857, accuracy: 20, observedAt: Date.now() });
+    vi.advanceTimersByTime(300000);
+    expect(sent.some(([, event]) => (event as { type?: string; status?: string }).type === "weather_location"
+      && (event as { status?: string }).status === "expired")).toBe(true);
+  } finally { b.close(); vi.useRealTimers(); }
+});
+
+test.each([["lookup", false], ["translation", false], ["lookup", true], ["translation", true]] as const)(
+  "revocation cancels weather %s (automatically acquired: %s) without cancelling a city request", async (stage, automatic) => {
+  let finish: () => void = () => {};
+  let activeSignal: AbortSignal | undefined;
+  const value = { status: "answer" as const, say: "Weather source", answerSource: { workflow: "weather" as const, status: "answer" as const, text: "Weather source" } };
+  const questions: Answerer = async (_name, args, _language, signal, location) => {
+    if (!location && args.location === undefined) return { ...value, status: "clarify", needsBrowserLocation: true };
+    if (!location || stage === "translation") return value;
+    activeSignal = signal;
+    return new Promise(resolve => { finish = () => resolve(value); });
+  };
+  const translate: TranslateReply = async (_text, _language, signal) => {
+    activeSignal = signal;
+    return new Promise(resolve => { finish = () => resolve("हवामान"); });
+  };
+  const { b, live, sent } = makeBridge(undefined, translate, questions);
+  if (!automatic) b.setWeatherLocation(browserFix());
+  await b.onMessage(call("gps", "get_weather", { question: "Temperature here?", reply_language: stage === "translation" ? "mr" : "en" }));
+  if (automatic) {
+    await sleep(0);
+    b.setWeatherLocation(browserFix(), locationRequest(sent));
+  }
+  await sleep(20);
+  b.setWeatherLocation(null);
+  expect(activeSignal?.aborted).toBe(true);
+  finish(); await settle(b);
+  expect(live.toolResponses).toHaveLength(0);
+  await b.onMessage(call("city", "get_weather", { question: "Temperature in London?", location: "London", reply_language: "en" })); await settle(b);
+  expect(live.toolResponses.map(response => response.id)).toEqual(["city"]);
+  b.close();
+});
+
+test("a direct model answer without an authorised tool is not played or displayed", async () => {
+  const { b, sent } = makeBridge();
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] },
+    outputTranscription: { text: "Unverified plant facts" }, turnComplete: true }));
+  expect(sent.some(([kind]) => kind === "audio")).toBe(false);
+  expect(sent.some(([, payload]) => (payload as { type?: string }).type === "assistant_text")).toBe(false);
+  expect(sent.some(([, payload]) => (payload as { type?: string; workflow?: string }).type === "answer_source"
+    && (payload as { workflow?: string }).workflow === "unresolved")).toBe(true);
+});
+
+test("a skipped answer tool gets one routing retry, never unverified audio or an endless retry loop", async () => {
+  const { b, live, sent } = makeBridge();
+  b.sendText("aaj konta vaar aahe");
+  const direct = content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] },
+    outputTranscription: { text: "Unverified answer" }, turnComplete: true });
+  await b.onMessage(direct);
+  expect(live.textIn).toHaveLength(2);
+  expect(live.textIn[1].turns[0].parts[0].text).toContain("matching declared tool");
+  await b.onMessage(direct);
+  expect(live.textIn).toHaveLength(2);
+  expect(sent.filter(([kind]) => kind === "audio")).toHaveLength(0);
+  expect(sent.some(([, event]) => (event as { type?: string; status?: string }).type === "answer_source"
+    && (event as { status?: string }).status === "error")).toBe(true);
+  b.close();
+});
+
+test("the Marathi calendar tool uses the session timezone and deterministic localized text, not translation or GPS", async () => {
+  const questions = answerer(AliasIndex.fromDb(freshDb()), undefined, undefined, () => Date.parse("2026-11-28T09:00:00Z"));
+  const { b, live, s, sent } = makeBridge(undefined, async () => { throw new Error("Clock text must not require translation"); }, questions);
+  s.timeZone = "Asia/Kolkata";
+  await b.onMessage(call("clock", "get_current_datetime", { question: "aaj konta vaar aahe", reply_language: "mr" }));
+  await settle(b);
+  expect(live.toolResponses[0]).toMatchObject({ id: "clock", response: { status: "answer", say: expect.stringContaining("आज शनिवार आहे") } });
+  expect(sent.some(([, event]) => (event as { type?: string }).type === "weather_location_request")).toBe(false);
+  expect(sent.some(([, event]) => (event as { type?: string; workflow?: string }).type === "answer_source"
+    && (event as { workflow?: string }).workflow === "clock")).toBe(true);
+  b.close();
+});
+
+test.each(["typed", "speech"])("an early tool marker does not end verified audio, and a new %s turn needs a new source", async (mode) => {
+  const { b, sent } = makeBridge();
+  await b.onMessage(call("greet", "converse", {}));
+  await settle(b);
+  await b.onMessage(content({ turnComplete: true }));
+  expect(sent.some(([, payload]) => (payload as { type?: string }).type === "turn_complete")).toBe(false);
+  const audio = { modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } };
+  await b.onMessage(content({ ...audio, turnComplete: true }));
+  await b.onMessage(content({ outputTranscription: { text: "Late verified transcript" } }));
+  expect(sent.filter(([kind]) => kind === "audio")).toHaveLength(1);
+  expect(sent.filter(([, payload]) => (payload as { type?: string }).type === "turn_complete")).toHaveLength(1);
+  expect(sent.some(([, payload]) => (payload as { text?: string }).text === "Late verified transcript")).toBe(true);
+  if (mode === "typed") b.sendText("What is the stock of bearing 6205?");
+  else await b.onMessage(content({ inputTranscription: { text: "What is the stock of bearing 6205?" } }));
+  await b.onMessage(content({ ...audio, outputTranscription: { text: "Invented stock value" }, turnComplete: true }));
+  expect(sent.filter(([kind]) => kind === "audio")).toHaveLength(1);
+  expect(sent.some(([, payload]) => (payload as { text?: string }).text === "Invented stock value")).toBe(false);
+});
 
 test("tool-call round trip and read-back gating", async () => {
   const { b, s, sent, live, conn } = makeBridge();
@@ -61,6 +300,153 @@ test("tool-call round trip and read-back gating", async () => {
   await settle(b);
   expect(live.toolResponses.at(-1)!.response.status).toBe("executed");
   expect(count(conn, "work_orders")).toBe(1);
+});
+
+test("localized readbacks retain the original action and require completed playback", async () => {
+  const { b, s, live, conn } = makeBridge(undefined, async (text, language, _signal, labels) =>
+    protectReply(text, language, labels).restore(`नोंद ${protectReply(text, language, labels).masked}`));
+  s.language = "mr";
+  await b.onMessage(call("native", "report_breakdown", { ...BREAKDOWN, machine: "प्रेस चौदा" }));
+  await settle(b);
+  expect(live.toolResponses[0].response.say).toContain("Hydraulic Press एक चार");
+  expect(s.pending?.action.machineId).toBe("MCH-014");
+  b.onPlaybackDone();
+  expect(s.readbackPlayed).toBe(false);
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  b.onPlaybackDone();
+  await b.onMessage(call("confirm-native", "user_reply", { text: "होय" }));
+  await settle(b);
+  expect(count(conn, "work_orders")).toBe(1);
+});
+
+test("detected languages switch per turn in one session and ambiguous turns retain the last language", async () => {
+  const translated: string[] = [];
+  const { b, s, live, conn } = makeBridge(undefined, async (text, language, _signal, labels) => {
+    translated.push(language);
+    const protectedReply = protectReply(text, language, labels);
+    return protectedReply.restore(`उत्तर ${protectedReply.masked}`);
+  });
+  for (const [i, language] of ["en", "hi", "mr", "und", "en"].entries()) {
+    await b.onMessage(call(`conversation-${i}`, "converse", { reply_language: language }));
+    await settle(b);
+  }
+  expect(translated).toEqual(["hi", "mr", "mr"]);
+  expect(s.language).toBe("en");
+  expect(live.toolResponses).toHaveLength(5);
+  expect(count(conn, "work_orders")).toBe(0);
+  const declarations = (b.liveConfig().tools as { functionDeclarations: { parametersJsonSchema: { required: string[] } }[] }[])[0].functionDeclarations;
+  expect(declarations.every(d => d.parametersJsonSchema.required.includes("reply_language"))).toBe(true);
+});
+
+test("invalid language metadata cannot execute a plant action", async () => {
+  const { b, s, live, conn } = makeBridge();
+  await b.onMessage(call("bad-language", "report_breakdown", { ...BREAKDOWN, reply_language: "fr" }));
+  await settle(b);
+  expect(live.toolResponses[0].response.status).toBe("error");
+  expect(s.pending).toBeNull();
+  expect(count(conn, "work_orders")).toBe(0);
+});
+
+test("a general question supersedes a pending action without confirming it or translating an already localized answer", async () => {
+  let translations = 0;
+  const questions: Answerer = async () => ({ status: "answer", say: "सामान्य माहिती: झाडे प्रकाश वापरतात.", localized: true,
+    answerSource: { workflow: "general", status: "answer", text: "सामान्य माहिती" } });
+  const { b, s, live, sent, conn } = makeBridge(undefined, async () => { translations++; throw new Error("Must not translate twice"); }, questions);
+  await b.onMessage(call("action", "report_breakdown", BREAKDOWN));
+  await settle(b);
+  await b.onMessage(call("general", "ask_general_question", { question: "Photosynthesis?", reply_language: "mr" }));
+  await settle(b);
+  expect(s.pending).toBeNull();
+  expect(live.toolResponses.at(-1)!.response.say).toContain("सामान्य");
+  expect(translations).toBe(0);
+  expect(sent.some(([kind, payload]) => kind === "event" && (payload as { type: string }).type === "answer_source")).toBe(true);
+  expect(count(conn, "work_orders")).toBe(0);
+});
+
+test("failed live data does not generate an invented fallback answer", async () => {
+  const { b, live, conn } = makeBridge(undefined, undefined, async () => { throw new Error("Provider failed"); });
+  await b.onMessage(call("weather", "get_weather", { question: "Temperature?", location: "Pune" }));
+  await settle(b);
+  expect(live.toolResponses[0].response.status).toBe("error");
+  expect(live.toolResponses[0].response.say).not.toMatch(/\d/);
+  expect(count(conn, "work_orders")).toBe(0);
+});
+
+test.each([false, true])("a superseded external answer stays silent even if its provider finishes later (%s)", async (fails) => {
+  let finish: () => void = () => {};
+  const questions: Answerer = () => new Promise((resolve, reject) => {
+    finish = () => fails ? reject(new Error("Late provider failure")) : resolve({ status: "answer", say: "Old general answer", localized: true,
+      answerSource: { workflow: "general", status: "answer", text: "Old general answer" } });
+  });
+  const { b, s, live } = makeBridge(undefined, undefined, questions);
+  await b.onMessage(call("old-question", "ask_general_question", { question: "What is photosynthesis?" }));
+  await sleep(20);
+  await b.onMessage(call("new-action", "report_breakdown", BREAKDOWN));
+  await sleep(20);
+  finish();
+  await settle(b);
+  expect(live.toolResponses.map(response => response.id)).toEqual(["new-action"]);
+  expect(s.pending?.action.machineId).toBe("MCH-014");
+});
+
+test("casual conversation cannot replace or acknowledge a pending readback", async () => {
+  const { b, s, live, sent, conn } = makeBridge();
+  await b.onMessage(call("pending", "report_breakdown", BREAKDOWN));
+  await settle(b);
+  const pending = s.pending;
+  await b.onMessage(call("greeting", "converse", { reply_language: "und" }));
+  await settle(b);
+  expect(live.toolResponses.at(-1)!.response.say).toBe("");
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  expect(sent.some(([kind]) => kind === "audio")).toBe(false);
+  b.onPlaybackDone();
+  expect(s.pending).toBe(pending);
+  expect(s.readbackPlayed).toBe(false);
+  expect(count(conn, "work_orders")).toBe(0);
+});
+
+test("failed localization invalidates the readback and cannot authorize a write", async () => {
+  const { b, s, live, sent, conn } = makeBridge(undefined, async () => { throw new Error("Invalid translation"); });
+  s.language = "hi";
+  await b.onMessage(call("failed-native", "report_breakdown", BREAKDOWN));
+  await settle(b);
+  expect(live.toolResponses[0].response.status).toBe("error");
+  expect(String(live.toolResponses[0].response.say)).toContain("अनुवाद");
+  expect(s.pending).toBeNull();
+  b.onPlaybackDone();
+  expect(s.readbackPlayed).toBe(false);
+  expect(sent.some(([kind, payload]) => kind === "event" && (payload as { operation_status?: string }).operation_status === "readback")).toBe(true);
+  expect(count(conn, "work_orders")).toBe(0);
+});
+
+test("cancelled localization cannot send a late reply or leave a confirmable action", async () => {
+  let release: (text: string) => void = () => {};
+  const { b, s, live } = makeBridge(undefined, () => new Promise(resolve => { release = resolve; }));
+  s.language = "hi";
+  await b.onMessage(call("slow-native", "report_breakdown", BREAKDOWN));
+  await sleep(20);
+  await b.onMessage({ toolCallCancellation: { ids: ["slow-native"] } } as unknown as LiveServerMessage);
+  release("उत्तर");
+  await settle(b);
+  expect(live.toolResponses).toEqual([]);
+  expect(s.pending).toBeNull();
+});
+
+test("a superseded localized readback cannot acknowledge a replacement action", async () => {
+  const releases: ((text: string) => void)[] = [];
+  const { b, s, live } = makeBridge(undefined, () => new Promise(resolve => { releases.push(resolve); }));
+  s.language = "hi";
+  await b.onMessage(call("old-native", "report_breakdown", BREAKDOWN));
+  await sleep(20);
+  await b.onMessage(call("replacement", "report_breakdown", { ...BREAKDOWN, machine: "press 4" }));
+  await sleep(20);
+  expect(releases).toHaveLength(2);
+  releases[0]("पुराना उत्तर");
+  releases[1]("नया उत्तर");
+  await settle(b);
+  expect(live.toolResponses.map(r => r.id)).toEqual(["replacement"]);
+  expect(s.pending?.action.machineId).toBe("MCH-004");
+  b.close();
 });
 
 test("an interrupt during the read-back invalidates it", async () => {
@@ -113,6 +499,17 @@ test("VAD and audio forwarding", async () => {
   await s.utterance!.task!.promise;
 });
 
+test("typed questions enter the same Live session without requiring microphone audio", () => {
+  const { b, live } = makeBridge();
+  const text = "Machine: press 14\nQuestion: Where is the inventory label?";
+  b.sendText(text);
+  expect(live.textIn).toEqual([{ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true }]);
+  expect(live.audioIn).toEqual([]);
+  expect(() => b.sendText("")).toThrow("text question");
+  b.live = null;
+  expect(() => b.sendText(text)).toThrow("not ready");
+});
+
 test("start(): audio sent before Live connects is queued then flushed in order; a server close is shown", async () => {
   const env = setup();
   const { c, s } = env.make();
@@ -144,13 +541,63 @@ test("start(): audio sent before Live connects is queued then flushed in order; 
   callbacks.onclose?.({ code: 1008, reason: "models/wrong-name is not found" });
   const err = sent.find(([k, p]) => k === "event" && (p as { type: string }).type === "error");
   expect((err![1] as { message: string }).message).toContain("models/wrong-name is not found");
+  expect((err![1] as { connection_closed?: boolean }).connection_closed).toBe(true);
+  expect(b.live).toBeNull();
+  expect(() => b.sendText("What day is it?")).toThrow("not ready");
+  const previous = sent.length;
+  await b.onMessage(content({ outputTranscription: { text: "Late closed-session answer" }, turnComplete: true }));
+  expect(sent).toHaveLength(previous);
 });
 
 test("the Live config carries the tools and the VAD settings", () => {
   const { b } = makeBridge();
   const cfg = b.liveConfig();
   const names = (cfg.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map((f) => f.name);
-  expect(names).toEqual(["report_breakdown", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply"]);
+  expect(names).toEqual(["ask_general_question", "get_current_datetime", "get_weather", "converse", "report_breakdown", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply"]);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.silenceDurationMs).toBe(400);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.startOfSpeechSensitivity).toBe("START_SENSITIVITY_HIGH");
+});
+
+test.each([
+  [false, "en"], [true, "en"], [false, "hi"], [true, "hi"], [false, "mr"], [true, "mr"],
+] as const)("knowledge citations stay in the browser and voice excerpts require transfer approval (%s, %s)", async (approved, language) => {
+  const env = setup();
+  const provider = new DemoKnowledgeProvider();
+  const knowledge = new Knowledge(env.conn, env.index, provider);
+  knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  const doc = await knowledge.ingest(demoEngineer, demoManifest(), syntheticPdf(["The inventory label is on the blue folder."]));
+  await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Synthetic review");
+  const { c, s } = env.make();
+  c.cfg.ragTransferApproved = approved;
+  const { Chaukas } = await import("../src/pipeline.js");
+  const withKnowledge = new Chaukas(c.cfg, env.conn, env.index, c.sl, c.stats, knowledge);
+  s.identity = demoReader;
+  s.language = language;
+  const events: Record<string, unknown>[] = [];
+  const translationInputs: string[] = [];
+  const b = new LiveBridge(c.cfg, withKnowledge, s, (kind, payload) => {
+    if (kind === "event" && !Buffer.isBuffer(payload)) events.push(payload);
+  }, null, async (text, locale, _signal, labels) => {
+    translationInputs.push(text);
+    const protectedReply = protectReply(text, locale, labels);
+    return protectedReply.restore(`नोंद ${protectedReply.masked}`);
+  });
+  const live = new FakeLive(); b.live = live;
+  const config = b.liveConfig();
+  expect(JSON.stringify(config.tools)).toContain("ask_plant_knowledge");
+  await b.onMessage(call("knowledge", "ask_plant_knowledge", { machine: "press 4", query: "Where is the label?" }));
+  await settle(b);
+  expect(Object.keys(live.toolResponses[0].response).sort()).toEqual(approved ? ["say", "status"] : ["instruction", "say", "status"]);
+  expect(live.toolResponses[0].response.status).toBe("answer");
+  expect(JSON.stringify(live.toolResponses[0].response).includes("blue folder")).toBe(approved);
+  expect(translationInputs.some(text => text.includes("blue folder"))).toBe(approved && language !== "en");
+  expect(events.find((e) => e.type === "knowledge")).toMatchObject({ status: "success", evidence: [{ revision: "2", page_start: 1 }] });
+  await b.onMessage(call("no-evidence", "ask_plant_knowledge", { machine: "press 4", query: "Missing information?" }));
+  await settle(b);
+  expect(String(live.toolResponses[1].response.say)).toContain("sufficient");
+  expect(String(live.toolResponses[1].response.say)).not.toContain("excerpts are available");
+  b.onPlaybackDone();
+  expect(s.readbackPlayed).toBe(false);
+  expect(count(env.conn, "work_orders")).toBe(0);
+  env.conn.close();
 });

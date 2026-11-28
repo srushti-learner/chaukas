@@ -1,0 +1,58 @@
+export const passages = [
+  "The inventory label for the synthetic press is kept in the blue document folder beside the asset register.",
+  "Approved manuals for the synthetic press are stored in cabinet C, shelf two.",
+  "The document-control team approves changes to the synthetic plant's operating documents.",
+  "The current approved reference is revision seven, effective from 12 January 2025.",
+  "The blank inspection checklist is in the green binder at the records desk.",
+  "The synthetic spare-parts catalogue can be found in the engineering document library.",
+  "Archived inspection records are stored in the yellow archive box.",
+  "The asset register contains the synthetic machine's model name and serial number.",
+  "प्रशिक्षण दस्तावेज सफेद फाइल में रखे हैं। यह केवल काल्पनिक संयंत्र का उदाहरण है।",
+  "दस्तावेज की भाषा हिंदी और अंग्रेजी है। यह केवल काल्पनिक संयंत्र का उदाहरण है।",
+  "नई स्वीकृत प्रतियों के लिए दस्तावेज नियंत्रण डेस्क से संपर्क करें। यह काल्पनिक उदाहरण है।",
+  "काल्पनिक मशीन की वारंटी का कागज बैंगनी फोल्डर में रखा है।",
+];
+// Each topic has independently phrased English, Hindi and Romanised Hindi queries.
+const questions = [
+  ["Where is the inventory label kept?", "इन्वेंटरी लेबल कहाँ रखा है?", "inventory ka label kahan milega?"],
+  ["Where can I find the approved manuals?", "स्वीकृत मैनुअल किस अलमारी में हैं?", "approved manual kis almari mein hai?"],
+  ["Who approves document changes?", "दस्तावेजों में बदलाव की मंजूरी कौन देता है?", "document badalne ki approval kaun deta hai?"],
+  ["Which revision is currently approved?", "अभी कौन सा संशोधन स्वीकृत है?", "abhi kaunsi revision approved hai?"],
+  ["Where is the unused inspection checklist?", "खाली निरीक्षण चेकलिस्ट कहाँ है?", "khali inspection checklist kahan hai?"],
+  ["Where do I find the spare-parts catalogue?", "स्पेयर पार्ट्स की सूची कहाँ मिलेगी?", "spare parts ka catalogue kahan milega?"],
+  ["Where are the old inspection records?", "पुराने निरीक्षण रिकॉर्ड कहाँ रखे हैं?", "purane inspection records kahan rakhe hain?"],
+  ["Which record lists the model and serial number?", "मॉडल और सीरियल नंबर किस रजिस्टर में है?", "model aur serial number kis register mein hai?"],
+  ["Where are the training documents?", "प्रशिक्षण के कागज किस फाइल में हैं?", "training ke documents kis file mein hain?"],
+  ["What languages are available in the document?", "दस्तावेज किन भाषाओं में उपलब्ध है?", "document kis bhasha mein available hai?"],
+  ["Who provides new approved document copies?", "नई मंजूर प्रतियाँ किससे मिलेंगी?", "nayi approved copy kisse milegi?"],
+  ["Where is the machine warranty paperwork?", "मशीन की वारंटी का कागज कहाँ मिलेगा?", "machine ki warranty ka paper kahan hai?"],
+];
+export const queries = questions.flatMap((values, target) => values.map((query, i) => ({
+  query, target, language: ["en", "hi", "romanised-hi"][i],
+  split: i === 0 ? "calibration" : "evaluation",
+}))).concat([
+  "Locate the folder containing the inventory identification label.",
+  "In which cabinet are the authorized machine handbooks filed?",
+  "Which team authorizes modifications to plant documentation?",
+  "Tell me the revision number of the approved reference.",
+  "Find the binder holding the blank inspection form.",
+  "Locate the library containing the replacement components catalogue.",
+  "Find the box holding historical inspection reports.",
+  "Where are the machine identification details recorded?",
+  "Locate the file holding the training material.",
+  "Tell me which languages the reference document supports.",
+  "Where should I request a fresh authorized copy?",
+  "Locate the folder holding the warranty certificate.",
+].map((query, target) => ({ query, target, language: "en", split: "evaluation" })));
+export const missingQueries = [
+  { query: "What is the lunch menu today?", split: "calibration" },
+  { query: "What is the weather forecast?", split: "calibration" },
+  { query: "How much does the bus ticket cost?", split: "calibration" },
+  { query: "Where is the employee salary statement?", split: "calibration" },
+  { query: "आज खाने में क्या है?", split: "evaluation" },
+  { query: "कल बारिश होगी क्या?", split: "evaluation" },
+  { query: "bus ticket ka price kya hai?", split: "evaluation" },
+  { query: "What was last month's electricity bill?", split: "evaluation" },
+  { query: "What is the approved manual's purchase price?", split: "evaluation" },
+  { query: "मशीन की खरीद कीमत कितनी थी?", split: "evaluation" },
+];

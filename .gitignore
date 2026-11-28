@@ -8,3 +8,5 @@ secrets.env
 *.db-shm
 .DS_Store
 secrets.env*
+.cache/
+/blueprint-original-reference.pdf

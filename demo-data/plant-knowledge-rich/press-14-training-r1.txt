@@ -1,0 +1,50 @@
+FICTIONAL PLANT TRAINING DOSSIER: PRESS 14
+This original training document describes the fictional Riverton Demo
+Works, Line B, asset MCH-014, model DEMO-B; all component tags, readings
+and observations are invented, not manufacturer specifications or
+verified real-plant facts, and no operating settings or hands-on
+instructions are supplied.
+
+DEMO-ONLY MOTOR PROFILE: PRESS 14
+MOTOR-14 is the induction motor associated with pump unit PUMP-14 on
+Line B, with training run-hours counter RUN-14 and energy meter
+ENERGY-14; these labels belong only to the fictional equipment register
+and identify which records are compared during a classroom review.
+
+DEMO-ONLY PUMPING PROFILE: PRESS 14
+PUMP-14 transfers demonstration fluid between two training tanks,
+without a return leg in the fictional circuit; its demand category is
+scheduled transfer batches, unlike Press 4's steady circulation, and
+the register contains no supplier sizing recommendation or real limits.
+
+DEMO-ONLY COMPRESSED-AIR DEMAND PROFILE: PRESS 14
+AIR-ZONE-B is the shared air utility assigned to the Line B demonstration
+fixtures; its fictional demand is relatively even across a scheduled
+batch, so the training report describes a flatter demand profile than
+Line A, without claiming any real compressor capability.
+
+DEMO-ONLY ENERGY OBSERVATION: PRESS 14
+For training week T46, dated 16 to 22 November 2026, ENERGY-14 records
+280 kWh and RUN-14 records 50 running hours; these invented historical
+totals are classroom dataset values, not current meter readings, an
+electricity bill or evidence of a real motor's efficiency.
+
+DEMO-ONLY DATA-QUALITY RECORD: PRESS 14
+Flag DQ-14 records a missing supplier serial number in the motor
+register, so MOTOR-14 is a training tag rather than a manufacturer
+serial number; the fictional training data steward owns this
+documentation issue, and no real replacement part can be identified.
+
+GENERAL BACKGROUND: MOTOR LOADING
+Motor loading describes how much of a motor's rated output capacity is
+being used, while energy consumption records accumulated electrical
+use over time; the concepts are related but not interchangeable, so
+the fictional weekly kWh total alone does not establish motor load
+or efficiency.
+
+GENERAL BACKGROUND: A SYSTEM CURVE
+A system curve represents how the needs of the entire pumping circuit
+change with flow, rather than describing the pump alone; a useful
+training discussion distinguishes the circuit's demand from the
+pump's own performance information, which this fictional register
+does not provide.

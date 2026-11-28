@@ -1,0 +1,5 @@
+SYNTHETIC NEGATIVE TEST: MCH-004 is incorrectly marked DEMO-B.
+
+This wrong-model source incorrectly says the label is on a pink folder.
+
+This upload must be rejected by the asset/model validation.

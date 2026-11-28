@@ -70,6 +70,21 @@ test("Hindi number words resolve", () => {
   expect(top(ix.resolve("machine", "press chauda"))?.id).toBe("MCH-014");
 });
 
+test.each([
+  ["प्रेस चार", "machine", "MCH-004"], ["प्रेस चौदह", "machine", "MCH-014"],
+  ["प्रेस चौदा", "machine", "MCH-014"], ["प्रेस१४", "machine", "MCH-014"],
+  ["बेयरिंग छह दो शून्य पाँच", "part", "BRG-6205"],
+  ["बेअरिंग सहा दोन शून्य पाच", "part", "BRG-6205"],
+])("native-script equipment resolves without changing identity: %s", (text, kind, id) => {
+  expect(top(index().resolve(kind as "machine" | "part", text))?.id).toBe(id);
+});
+
+test("native-script wrong numbers cannot resolve to another asset or part", () => {
+  expect(index().resolve("machine", "प्रेस ४१").status).not.toBe("resolved");
+  expect(index().resolve("part", "बेअरिंग ६४०५").status).not.toBe("resolved");
+  expect(normalize("अज्ञात नाव")).toBe("अज्ञात नाव");
+});
+
 test("a shared alias is ambiguous", () => {
   const ix = index();
   ix.addAlias("machine", "MCH-021", "belt wala");

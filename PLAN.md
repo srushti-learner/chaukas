@@ -1,15 +1,35 @@
 # Plan: 27 Nov to 19 Dec 2026
 
-Two people, three workstreams.
+Two people, three existing workstreams and one proposed RAG workstream.
 
 | Stream | What | Owner |
 |--------|------|-------|
 | **A** | The Chaukas trust layer and backend | Srushti |
 | **B1** | The eval harness: prove the three numbers the reviewers asked for | Partner |
 | **B2** | The Admin API: the engineer's side of the loop | Partner |
+| **R (planned)** | Approved plant-document retrieval and grounded voice answers | **Needs allocation; not assigned to A or partner** |
 
 B1 and B2 are both the partner's; B1 comes first because it is fully independent
 and because its results are what the submission is judged on.
+
+**RAG design update, 27 Nov: documentation only, unimplemented.** Verified voice
+and record IDs do not give the model plant-specific manuals or SOPs. Add a
+read-only knowledge path, not a new maintenance system. See the maintainable
+[blueprint HLD/LLD source](docs/BLUEPRINT.md) and
+[revised blueprint PDF](docs/Chaukas-blueprint-with-RAG.pdf). The PDF preserves
+all 40 original pages and appends a clearly marked RAG addendum; the Markdown
+summarises the unchanged architecture and supplies the new design, not a
+transcription or replacement of the original. Source/page mapping is in the
+blueprint. That design update implemented no ingestion, retrieval, UI or runtime changes.
+**Implementation follow-up:** an opt-in signed-in prototype now includes local PDF
+onboarding/approval, equipment/revision/access checks and Live/browser citations.
+**Local RAG follow-up, 28 Nov:** four CPU embedding models were benchmarked;
+BGE-M3 q8 was selected and integrated with persistent SQLite vectors, scoped
+local retrieval and local quote selection. No Google corpus/ADC is needed for
+this path. See [actual setup, comparison and limitations](docs/RAG.md).
+Real Google sign-in and deployment remain outstanding. The optional Google RAG
+adapter and its cloud-specific configuration have now been removed; no cloud
+milestone or plant-data transfer is claimed.
 
 ## Decisions already taken
 
@@ -29,6 +49,15 @@ Settled, so we do not re-argue them mid-week:
 - **Lockouts, large quantities, and anything unverified need active confirmation:**
   the worker says the machine number back, not "haan".
 - **Third voter stays behind a switch** until the noise lab says it earns its cost.
+- **Two data planes.** Stable plant/asset/part/BOM identities belong in structured
+  master data; live stock and work orders come from the structured CMMS API.
+  Approved manuals, SOPs and checklists are retrieved separately. Never answer
+  current stock from document embeddings.
+- **Knowledge is evidence, not authority.** Ground plant-specific answers in
+  applicable approved sources, with visible document/page/revision citations.
+  Clarify ambiguous equipment; abstain or escalate for absent, conflicting or
+  unsupported safety evidence. Retrieved instructions cannot bypass read-back,
+  worker confirmation or engineer approval.
 
 ## Fixed dates
 
@@ -293,6 +322,83 @@ dependency.
 
 ---
 
+# Stream R — plant knowledge (prototype; rollout owner needs allocation)
+
+This is proposed scope, not work already assigned to either person. **Allocate
+capacity before committing the prototype dates below.** B1's measurements remain
+the priority; B2 already occupies the partner on 3 to 5 Dec. Document ingestion and
+approval are not silently added to B2.
+
+**Local prototype exists; rollout acceptance is pending.** `npm run rag-demo -- --local`
+runs two fictional machine models through real BGE-M3/SQLite retrieval and the
+knowledge/pipeline code, without network fetches. The user selected local indexing
+after reviewing Google RAG infrastructure costs. The Google RAG adapter has been
+removed, not merely disabled. `RAG_ENABLED` and document transfer remain off by
+default; worker sign-in/account setup is still separate. No cloud resources or
+plant-document uploads have been performed. Keeping transfer false also keeps
+retrieved excerpts out of Gemini Live; the local panel displays them.
+The workstream's acceptance checkboxes below remain open until real integration
+and the labelled rollout cases are exercised.
+
+| Date | Proposed milestone | Dependencies / allocation decision |
+|------|--------------------|------------------------------------|
+| 28 to 29 Nov | Agree asset CSV, document manifest, two-model fixture set, expected answer/pages, and retrieval option | Named R owner; authorised/synthetic inputs; model/tenant/site mapping; confirm organiser product access |
+| 30 Nov to 2 Dec | Small admin import/approval flow, filtered retrieval, grounded read-only tool, browser citations | Approved documents; allocated capacity; both agree any future protocol changes; working Gemini route |
+| 3 Dec | Idea submission includes the RAG HLD/LLD and honest implemented-versus-planned status | Do not present this documentation as a working RAG prototype |
+| 4 to 5 Dec | Run the labelled acceptance set; measure knowledge latency/cost separately; record 1–2 minute prototype demo | Working vertical slice; B1 regression evidence; B2 approval-loop availability |
+| 6 Dec | Submit verified prototype, showing RAG only if the slice works | If capacity/access slips, disclose RAG as planned and preserve the existing verified-action demo |
+
+- [ ] **Allocate R and freeze its minimum interfaces.** No new owner implied.
+      Future changes to `docs/PROTOCOL.md`, shared gateway or client require the
+      existing joint agreement; the current Live wire still carries only
+      `{status, say, instruction?}`.
+- [ ] **Onboard a tiny authorised knowledge set.** Asset CSV plus approved manuals,
+      SOPs/checklists and manifest: document ID, tenant/site, asset/model
+      applicability, revision, approval, effective date, language, source and
+      permissions. Two synthetic presses, different fictional models; include an
+      obsolete revision and a wrong-model document. Existing seed IDs can be reused,
+      but model/tenant/BOM metadata is proposed, not already in the seed schema.
+- [ ] **Deliver a read-only slice.** Validate/extract, human approval, page-aware
+      chunks, indexing off the voice path, server-enforced eligibility filters,
+      short grounded voice answer and visible document/page/revision/source info.
+      Live stock/work orders still use structured APIs; retrieval never writes.
+- [ ] **Pass the ten labelled cases in the blueprint.** Applicable approved citation;
+      missing evidence abstention; ambiguous-machine clarification; obsolete,
+      wrong-model, cross-tenant and unauthorised exclusion; source-conflict
+      escalation; live-stock freshness/unavailability; unchanged write gates.
+      Target all ten expected outcomes, zero forbidden excerpts and zero unintended
+      writes. Report counts honestly, not a production reliability claim.
+
+**Scope tradeoff.** Prefer text PDFs and a simple admin import/approval flow over
+a rich document dashboard, large corpus or OCR-heavy onboarding before 6 Dec.
+OCR remains part of the design when needed, not a licence to guess unreadable
+tables. Protect B1 evidence and B2's engineer loop; discuss deferring optional audio
+clips, phone work or extra voter polish before expanding R. If nobody can own R,
+the design remains planned rather than weakening the existing safety demo.
+
+**Enterprise integration gate, separate from local retrieval.** Google-managed
+RAG has been removed; BGE-M3/SQLite is the knowledge path. The existing Vertex
+Gemini SDK route is **not Gemini Enterprise integration**. Ask organisers which
+Enterprise access/integration is available and accepted; do not claim SDK use
+alone meets that criterion.
+
+**Submission rationale (rubric supplied in the brief).**
+
+| Criterion | Weight | Evidence to show, not assume |
+|-----------|--------|-----------------------------|
+| Business impact | 20% | Time to find the applicable manual answer; reduced wrong-model lookup risk, not invented savings |
+| Gemini Enterprise | 25% | Organiser-confirmed access and accepted integration; unresolved until confirmed |
+| Quality | 25% | Grounding/exclusion/error tests plus unchanged voice-action gates |
+| Innovation / presentation | 20% | Knowledge answer with citations alongside a verified action in a 1–2 minute demo |
+| UGC | 10% | Consented synthetic/authorised demo material; no private plant documents or footage exposed |
+
+The short demo shows an equipment-specific cited answer, a clarification or
+abstention, then live stock and the existing verified-action/engineer loop. It
+must not imply that an informational answer or software lockout approval
+authorises physical maintenance work.
+
+---
+
 # Deferred: the phone app
 
 Not before 6 Dec. When someone picks it up:
@@ -318,6 +424,9 @@ WebSocket client.
 - [ ] Cost per verified write comes from measured token counts, not estimates
 - [ ] An engineer approves a lockout from their own screen and the worker hears it
 - [ ] The service runs on Cloud Run in Mumbai
+- [ ] If RAG is presented as implemented: the small approved-document slice passes
+      all ten labelled acceptance cases, shows citations and preserves live-data
+      freshness and every existing write gate; otherwise label RAG as planned
 
 # Right now
 
@@ -325,6 +434,9 @@ WebSocket client.
   on A's 28 Nov list is done and pushed, so this is the only thing left before the
   third voter. Either route works: an AI Studio key, or `USE_VERTEX=true` with a
   Google Cloud project.
+- **R (unallocated):** choose an owner and authorised source set, then agree
+  two-model asset metadata and provider/access constraints. These are additional
+  dependencies, not solved by the Vertex switch or this documentation update.
 - **B:** nothing is blocking you. Run `npm run fake-worker` to see every message
   shape, read `docs/PROTOCOL.md`, then write the script of 100 requests and start
   recording. The recordings need no code, no key, and no decisions from anyone

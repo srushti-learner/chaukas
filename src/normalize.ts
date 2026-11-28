@@ -6,8 +6,10 @@
  * and phonetic matching in resolve.ts absorbs spelling differences.
  */
 import { extractOne } from "./fuzz.js";
+import { asciiDigits, NATIVE_DIGITS, NATIVE_NUMBERS, NATIVE_TERMS } from "./language.js";
 
 export const DIGIT_WORDS: Record<string, number> = {
+  ...NATIVE_DIGITS,
   zero: 0, shunya: 0, sifar: 0,
   ek: 1, one: 1,
   do: 2, two: 2,
@@ -21,6 +23,7 @@ export const DIGIT_WORDS: Record<string, number> = {
 };
 
 export const TEEN_WORDS: Record<string, number> = {
+  ...NATIVE_NUMBERS,
   das: 10, ten: 10, gyarah: 11, eleven: 11, barah: 12, twelve: 12,
   terah: 13, thirteen: 13, chaudah: 14, fourteen: 14, pandrah: 15, fifteen: 15,
   solah: 16, sixteen: 16, satrah: 17, seventeen: 17, atharah: 18, eighteen: 18,
@@ -51,12 +54,12 @@ function fuzzyNumber(tok: string): string | null {
   return out;
 }
 
-const SPLIT_ALPHA_DIGIT = /(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/g;
-const NON_WORD = /[^a-z0-9\s]+/g;
+const SPLIT_ALPHA_DIGIT = /(?<=[\p{L}\p{M}])(?=\d)|(?<=\d)(?=[\p{L}\p{M}])/gu;
+const NON_WORD = /[^\p{L}\p{M}0-9\s]+/gu;
 const WS = /\s+/g;
 
 export function normalize(text: string): string {
-  let t = text.toLowerCase().trim();
+  let t = asciiDigits(text.normalize("NFKC")).toLowerCase().trim();
   t = t.replace(NON_WORD, " ").replace(WS, " ").replace(SPLIT_ALPHA_DIGIT, " ");
   const out: string[] = [];
   const digitRun: string[] = [];
@@ -66,7 +69,8 @@ export function normalize(text: string): string {
       digitRun.length = 0;
     }
   };
-  for (const tok of t.split(/\s+/).filter(Boolean)) {
+  for (const word of t.split(/\s+/).filter(Boolean)) {
+    const tok = NATIVE_TERMS[word] ?? word;
     if (has(TEEN_WORDS, tok)) {
       flush();
       out.push(String(TEEN_WORDS[tok]));

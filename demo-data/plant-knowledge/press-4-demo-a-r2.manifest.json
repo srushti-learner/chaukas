@@ -1,0 +1,13 @@
+{
+  "documentId": "manual-MCH-004",
+  "revision": "2",
+  "title": "Synthetic Press 4 DEMO-A reference",
+  "tenant": "demo-plant",
+  "site": "demo-site",
+  "assets": ["MCH-004"],
+  "model": "DEMO-A",
+  "groups": ["technicians"],
+  "effectiveAt": 1767225600000,
+  "language": "en",
+  "source": "synthetic-demo"
+}

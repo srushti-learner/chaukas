@@ -15,6 +15,7 @@ import { type Action, canonical, newAction } from "./actions.js";
 import { Audit } from "./audit.js";
 import type { Config } from "./config.js";
 import { classifyReply } from "./confirm.js";
+import type { Language } from "./language.js";
 import { type Db, dataVersion } from "./db.js";
 import { Executor } from "./executor.js";
 import { normalize, numbers } from "./normalize.js";
@@ -24,6 +25,7 @@ import { Tier, tierFor } from "./risk.js";
 import { type Hint, type ListenTask, type SecondListenResult, type SecondListener, track } from "./secondListen.js";
 import { LatencyStats, TurnTrace } from "./timing.js";
 import { type Decision, type SlotOutcome, vote } from "./vote.js";
+import type { Knowledge, PlantIdentity } from "./knowledge.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
@@ -61,16 +63,21 @@ const BYTES_PER_MS = 32; // 16 kHz, 16-bit mono
 export class Session {
   id = newId();
   user = "raju";
+  language: Language = "en";
+  timeZone = "UTC";
   pending: Pending | null = null;
   readbackPlayed = false;
   unclearCount = 0;
   unknownStreak = 0;
   utterance: Clip | null = null;
   lastAudioIn = 0;
+  identity?: PlantIdentity;
+  authorise?: () => PlantIdentity;
+  requestGeneration = 0;
   private utterances: { seq: number; pcm: Buffer }[] = [];
   private seq = 0;
 
-  constructor(init: Partial<Pick<Session, "user" | "utterance">> = {}) {
+  constructor(init: Partial<Pick<Session, "user" | "utterance" | "language">> = {}) {
     Object.assign(this, init);
   }
 
@@ -170,6 +177,7 @@ export class Chaukas {
     readonly index: AliasIndex,
     public sl: SecondListener | null,
     readonly stats: LatencyStats = new LatencyStats(),
+    readonly knowledge?: Knowledge,
   ) {
     this.audit = new Audit(conn);
     this.executor = new Executor(conn);
@@ -310,7 +318,17 @@ export class Chaukas {
   }
 
   private async proposeInner(session: Session, name: string, a: Args, trace: TurnTrace, signal?: AbortSignal): Promise<Out> {
-    if (session.pending) this.dropPending(session, "superseded", trace.turnId); // a new request replaces the pending one
+    const generation = this.beginRequest(session, trace);
+    if (name === "ask_plant_knowledge") {
+      if (!this.knowledge) return say("blocked", "Plant document retrieval is not enabled.");
+      const result = await trace.stageAsync("knowledge", () => this.knowledge!.ask(session.authorise?.() ?? session.identity,
+        typeof a.machine === "string" ? a.machine : "", typeof a.query === "string" ? a.query : "", signal));
+      if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
+      session.authorise?.();
+      const status = result.status === "error" ? "error" : result.status === "ambiguous_machine" ? "clarify"
+        : result.status === "no_evidence" && result.reason === "unsupported_safety" ? "blocked" : "answer";
+      return say(status, result.say, { knowledge: result });
+    }
 
     // An engineer may have approved a new alias since the last request: pick it up without a restart.
     if (this.index.refreshIfStale(this.conn)) {
@@ -546,6 +564,13 @@ export class Chaukas {
   }
 
   // ------------------------------------------------------------------ events from the audio path
+  /** New questions and proposals supersede pending actions, never confirm them. */
+  beginRequest(session: Session, trace: TurnTrace): number {
+    const generation = ++session.requestGeneration;
+    if (session.pending) this.dropPending(session, "superseded", trace.turnId);
+    return generation;
+  }
+
   /** Client reports the read-back finished playing. Only now can a confirm count. */
   onPlaybackDone(session: Session): void {
     if (session.pending) {
@@ -556,6 +581,7 @@ export class Chaukas {
 
   /** Worker interrupted before the read-back finished (or a function call was cancelled). */
   invalidate(session: Session, reason: string): void {
+    session.requestGeneration++;
     if (session.pending && !session.readbackPlayed) this.dropPending(session, reason, session.pending.turnId);
   }
 
