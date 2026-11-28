@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaukas - Engineer console</title>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #eef3f7; color: #172b46; }
+  header { background: #142e4c; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  header a { color: white; }
+  .brand { font-weight: 750; font-size: 24px; }
+  h2 { font-size: 20px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 20px; }
+  .card { background: #fff; border-radius: 18px; padding: 20px 24px; margin-bottom: 18px; border: 1px solid #dbe4ee; }
+  .muted { color: #53657b; font-size: 14px; }
+  button { font-size: 14px; padding: 9px 14px; border: 0; border-radius: 10px; background: #1f3a7a; color: #fff; cursor: pointer; }
+  button.reject { background: #8a2346; }
+  button.secondary { background: #e6edf4; color: #172b46; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #008c95; outline-offset: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e3e9f0; vertical-align: top; white-space: pre-line; }
+  td pre { margin: 0; white-space: pre-wrap; font-size: 12px; }
+  input, select { font-size: 14px; padding: 7px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .status { min-height: 1.4em; }
+</style>
+</head>
+<body>
+<header><span class="brand">Chaukas engineer console</span>
+  <span><span id="who"></span> &middot; <a href="/">Voice assistant</a></span></header>
+<main>
+  <div class="card" id="denied" hidden><p id="denied-text"></p><p><a href="/">Go to sign-in</a></p></div>
+  <div id="console" hidden>
+    <section class="card">
+      <div class="row"><h2 style="margin:0">Approvals</h2>
+        <select id="approval-filter" aria-label="Approval status"><option value="pending">Pending</option><option value="approved">Approved</option>
+          <option value="rejected">Rejected</option><option value="all">All</option></select>
+        <button class="secondary" id="approval-refresh">Refresh</button></div>
+      <p class="muted">Safety-critical actions a worker confirmed by voice. You cannot decide an approval you requested yourself.</p>
+      <table><thead><tr><th>#</th><th>Kind</th><th>Action</th><th>Requested by</th><th>Status</th><th>Decision</th></tr></thead>
+        <tbody id="approvals"></tbody></table>
+      <div class="status muted" id="approval-status" role="status"></div>
+    </section>
+    <section class="card">
+      <div class="row"><h2 style="margin:0">Tickets</h2>
+        <select id="ticket-filter" aria-label="Ticket status"><option value="open">Open</option><option value="closed">Closed</option><option value="all">All</option></select>
+        <button class="secondary" id="ticket-refresh">Refresh</button></div>
+      <p class="muted" id="ticket-help">Work orders raised by voice. Closing a ticket removes it from the open list the assistant reads out.</p>
+      <table><thead><tr><th>#</th><th>Machine</th><th>Issue</th><th>Raised by</th><th>Status</th><th>Update</th></tr></thead>
+        <tbody id="tickets"></tbody></table>
+      <div class="status muted" id="ticket-status" role="status"></div>
+    </section>
+    <section class="card" id="users-card">
+      <h2 style="margin-top:0">People</h2>
+      <p class="muted">Technicians use voice and chat. Engineers also upload and remove documents, decide approvals, handle tickets and manage people.</p>
+      <form class="row" id="add-user">
+        <input id="new-name" placeholder="Name" maxlength="80" required aria-label="Name">
+        <select id="new-role" aria-label="Role"><option value="technician">Technician</option><option value="engineer">Engineer</option></select>
+        <input id="new-pin" placeholder="PIN (4-12 digits)" inputmode="numeric" pattern="\d{4,12}" required aria-label="PIN">
+        <button type="submit">Add person</button>
+      </form>
+      <table><thead><tr><th>Name</th><th>Role</th><th>Active</th><th>Change</th></tr></thead><tbody id="users"></tbody></table>
+      <div class="status muted" id="user-status" role="status"></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const cell = (row, text) => { const td = document.createElement("td"); td.textContent = text ?? ""; row.append(td); return td; };
+const when = s => s ? new Date(Number(s) * 1000).toLocaleString() : "";
+function deny(text) { $("console").hidden = true; $("denied").hidden = false; $("denied-text").textContent = text; }
+async function api(url, body) {
+  const response = await fetch(url, body === undefined ? {} : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const value = await response.json().catch(() => ({}));
+  if (response.status === 401) deny("Your sign-in has ended. Sign in again.");
+  if (!response.ok) throw new Error(value.message || value.error || `Request failed (${response.status})`);
+  return value;
+}
+function button(label, cls, onClick) {
+  const b = document.createElement("button"); b.type = "button"; b.textContent = label; if (cls) b.className = cls; b.onclick = onClick; return b;
+}
+function empty(body, columns) { const row = document.createElement("tr"); cell(row, "Nothing here.").colSpan = columns; body.append(row); }
+
+async function loadApprovals() {
+  const { approvals } = await api(`/api/v1/approvals?status=${$("approval-filter").value}`);
+  $("approvals").textContent = "";
+  for (const a of approvals) {
+    const row = document.createElement("tr");
+    cell(row, a.id); cell(row, a.kind);
+    const pre = document.createElement("pre"); pre.textContent = JSON.stringify(a.payload, null, 1); cell(row, "").append(pre);
+    cell(row, `${a.requested_by ?? ""}\n${when(a.created_at)}`);
+    cell(row, a.status);
+    const decide = cell(row, "");
+    if (a.status === "pending") {
+      const reason = document.createElement("input"); reason.placeholder = "Reason (required)"; reason.setAttribute("aria-label", `Reason for approval ${a.id}`);
+      const act = decision => async () => {
+        try { await api(`/api/v1/approvals/${a.id}`, { decision, reason: reason.value }); $("approval-status").textContent = `Approval ${a.id} ${decision}.`; await loadApprovals(); }
+        catch (e) { $("approval-status").textContent = e.message; }
+      };
+      decide.append(reason, " ", button("Approve", "", act("approved")), " ", button("Reject", "reject", act("rejected")));
+    } else decide.textContent = `${a.decided_by ?? ""}: ${a.decision_reason ?? ""}\n${when(a.decided_at)}`;
+    $("approvals").append(row);
+  }
+  if (!approvals.length) empty($("approvals"), 6);
+}
+
+async function loadTickets() {
+  const { work_orders, managed_in } = await api(`/api/v1/work-orders?status=${$("ticket-filter").value}`);
+  const remote = managed_in === "maintainx";
+  $("ticket-help").textContent = remote ? "Tickets for this plant are managed in MaintainX; this list is read-only."
+    : "Work orders raised by voice. Closing a ticket removes it from the open list the assistant reads out.";
+  $("tickets").textContent = "";
+  for (const t of work_orders) {
+    const row = document.createElement("tr");
+    cell(row, t.id); cell(row, t.machine_id); cell(row, t.issue); cell(row, `${t.created_by ?? ""}\n${when(t.created_at)}`);
+    cell(row, t.status + (t.updated_by ? `\n${t.updated_by}: ${t.note ?? ""}` : ""));
+    const update = cell(row, "");
+    if (!remote) {
+      const note = document.createElement("input"); note.placeholder = "Note"; note.setAttribute("aria-label", `Note for ticket ${t.id}`);
+      const next = t.status === "open" ? "closed" : "open";
+      update.append(note, " ", button(next === "closed" ? "Close" : "Reopen", "", async () => {
+        try { await api(`/api/v1/work-orders/${t.id}`, { status: next, note: note.value }); $("ticket-status").textContent = `Ticket ${t.id} ${next}.`; await loadTickets(); }
+        catch (e) { $("ticket-status").textContent = e.message; }
+      }));
+    }
+    $("tickets").append(row);
+  }
+  if (!work_orders.length) empty($("tickets"), 6);
+}
+
+async function loadUsers() {
+  const { users } = await api("/api/v1/users");
+  $("users").textContent = "";
+  for (const u of users) {
+    const row = document.createElement("tr");
+    cell(row, u.name); cell(row, u.role); cell(row, u.active ? "yes" : "no");
+    const change = async (changes, done) => {
+      try { await api(`/api/v1/users/${u.id}`, changes); $("user-status").textContent = `${u.name}: ${done}.`; await loadUsers(); }
+      catch (e) { $("user-status").textContent = e.message; }
+    };
+    const pin = document.createElement("input"); pin.placeholder = "New PIN"; pin.inputMode = "numeric"; pin.setAttribute("aria-label", `New PIN for ${u.name}`);
+    cell(row, "").append(
+      button(u.role === "engineer" ? "Make technician" : "Make engineer", "secondary",
+        () => change({ role: u.role === "engineer" ? "technician" : "engineer" }, "role changed")), " ",
+      button(u.active ? "Deactivate" : "Reactivate", u.active ? "reject" : "", () => change({ active: !u.active }, u.active ? "deactivated" : "reactivated")), " ",
+      pin, " ", button("Set PIN", "secondary", () => change({ pin: pin.value }, "PIN changed")));
+    $("users").append(row);
+  }
+}
+
+$("add-user").onsubmit = async event => {
+  event.preventDefault();
+  try {
+    await api("/api/v1/users", { name: $("new-name").value, role: $("new-role").value, pin: $("new-pin").value });
+    $("user-status").textContent = `${$("new-name").value} added.`; $("new-name").value = $("new-pin").value = "";
+    await loadUsers();
+  } catch (e) { $("user-status").textContent = e.message; }
+};
+$("approval-filter").onchange = $("approval-refresh").onclick = () => loadApprovals().catch(e => { $("approval-status").textContent = e.message; });
+$("ticket-filter").onchange = $("ticket-refresh").onclick = () => loadTickets().catch(e => { $("ticket-status").textContent = e.message; });
+
+(async () => {
+  const { user, mode } = await api("/api/v1/auth/me");
+  if (!user) return deny("Sign in as an engineer to use this console.");
+  if (user.role !== "engineer") return deny(`${user.name} is a technician. Approvals, tickets and people are managed by engineers.`);
+  $("who").textContent = `${user.name} (engineer)`;
+  $("console").hidden = false;
+  $("users-card").hidden = mode !== "roster";
+  await Promise.all([loadApprovals(), loadTickets(), mode === "roster" ? loadUsers() : undefined]);
+})().catch(e => deny(`The console could not load: ${e.message}`));
+</script>
+</body>
+</html>

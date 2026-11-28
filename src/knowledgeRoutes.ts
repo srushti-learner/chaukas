@@ -1,6 +1,6 @@
 import type http from "node:http";
 import { json, readJson } from "./admin/routes.js";
-import { KnowledgeError, type Knowledge } from "./knowledge.js";
+import { KnowledgeError, type Knowledge, type PlantIdentity } from "./knowledge.js";
 import type { LocalPlant } from "./localPlant.js";
 
 function bodyObject(body: unknown): Record<string, unknown> {
@@ -8,13 +8,18 @@ function bodyObject(body: unknown): Record<string, unknown> {
   return body as Record<string, unknown>;
 }
 
-export async function handleKnowledge(req: http.IncomingMessage, res: http.ServerResponse, url: URL, plant: LocalPlant, knowledge: Knowledge): Promise<void> {
+const engineerOnly = (identity: PlantIdentity, what: string) => {
+  if (identity.role !== "engineer") throw new KnowledgeError("forbidden", `Only an engineer can ${what}.`, 403);
+};
+
+export async function handleKnowledge(req: http.IncomingMessage, res: http.ServerResponse, url: URL, plant: LocalPlant, knowledge: Knowledge,
+  identity: PlantIdentity = plant.identity()): Promise<void> {
   try {
-    const identity = plant.identity();
     const route = url.pathname.slice("/api/v1/knowledge".length);
     if (route === "/context" && req.method === "GET") {
       json(res, plant.context());
     } else if (route === "/assets" && req.method === "POST") {
+      engineerOnly(identity, "register machines");
       const body = bodyObject(await readJson(req));
       if (typeof body.asset !== "string" || typeof body.model !== "string") throw new KnowledgeError("invalid_request", "Supply asset and model.");
       let definition: { displayName: string; line: string } | undefined;
@@ -28,6 +33,7 @@ export async function handleKnowledge(req: http.IncomingMessage, res: http.Serve
       knowledge.registerAsset({ ...identity, assets: [...identity.assets, asset] }, asset, body.model, definition);
       json(res, { ok: true }, 201);
     } else if (route === "/documents" && req.method === "POST") {
+      engineerOnly(identity, "upload documents");
       const body = bodyObject(await readJson(req));
       if (typeof body.pdfBase64 !== "string" || !body.pdfBase64 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(body.pdfBase64)) {
         throw new KnowledgeError("invalid_request", "Supply pdfBase64 and manifest.");
@@ -35,9 +41,10 @@ export async function handleKnowledge(req: http.IncomingMessage, res: http.Serve
       const doc = await knowledge.ingest(identity, body.manifest, Buffer.from(body.pdfBase64, "base64"));
       json(res, { document_id: doc.id, checksum: doc.checksum, status: doc.status, pages: [...new Set(doc.chunks.map((c) => c.page))].length }, 201);
     } else if (/^\/documents\/[^/]+$/.test(route) && req.method === "GET") {
-      if (identity.role !== "engineer") throw new KnowledgeError("forbidden", "Only an engineer can review pending documents.", 403);
+      engineerOnly(identity, "review pending documents");
       json(res, knowledge.get(identity, route.split("/")[2]));
     } else if (/^\/documents\/[^/]+\/decision$/.test(route) && req.method === "POST") {
+      engineerOnly(identity, "approve or remove documents");
       const body = bodyObject(await readJson(req));
       if (typeof body.checksum !== "string" || typeof body.decision !== "string" || typeof body.reason !== "string") {
         throw new KnowledgeError("invalid_request", "Supply checksum, decision and reason.");

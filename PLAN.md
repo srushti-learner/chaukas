@@ -363,16 +363,22 @@ after the prototype.
 
 ## 3 to 5 Dec: approvals and closing the loop (needs handoffs 2 and 7)
 
-- [ ] **List pending approvals.** `GET /api/v1/approvals?status=pending`, showing
+- [x] **List pending approvals.** `GET /api/v1/approvals?status=pending`, showing
       kind, payload, who asked, when.
-- [ ] **Approve or reject.** `POST /api/v1/approvals/:id` with a decision and a
+- [x] **Approve or reject.** `POST /api/v1/approvals/:id` with a decision and a
       reason. *Done when:* a lockout created by a voice session appears on the list
       and can be decided.
-- [ ] **The engineer page.** A plain page in `admin-web/` listing pending items with
+- [x] **The engineer page.** A plain page in `admin-web/` listing pending items with
       two buttons. Plain HTML is fine; the demo is about the loop, not the styling.
 - [ ] **The worker hears the outcome.** Approve a lockout on the screen, start a
       voice session, and Chaukas says it was approved.
       *Done when:* the full round trip works end to end. This is the demo.
+      *Still open:* needs handoff 7 from stream A. The decision is already stored
+      (`decided_by`, `decided_at`, `decision_reason`) and audited as `approval_decided`.
+- [x] **Roster and roles** (added). Name + PIN sign-in; technicians get voice and chat,
+      engineers also documents, approvals, tickets and people. This touched stream-A files
+      (`src/server.ts`, `src/localPlant.ts`, `src/knowledgeRoutes.ts`, `src/config.ts`,
+      `client/index.html`) for gating only.
 
 ## After the prototype, 7 to 13 Dec: polish for demo day
 

@@ -39,9 +39,12 @@ export class LocalPlant {
     conn.prepare("INSERT OR IGNORE INTO local_plant_scope VALUES(1,?,?)").run(tenant, site);
   }
 
-  identity(): PlantIdentity {
-    return { subject: "local-operator", user: "Local operator", tenant: this.tenant, site: this.site,
-      groups: ["technicians", "engineers"], role: "engineer",
+  /** With no person given, the implicit local operator (CHAUKAS_AUTH=local), who has engineer rights. */
+  identity(person?: { id?: number; name: string; role: "technician" | "engineer" }): PlantIdentity {
+    const engineer = !person || person.role === "engineer";
+    return { subject: person?.id !== undefined ? `user:${person.id}` : "local-operator", user: person?.name ?? "Local operator",
+      tenant: this.tenant, site: this.site,
+      groups: engineer ? ["technicians", "engineers"] : ["technicians"], role: engineer ? "engineer" : "reader",
       assets: this.conn.prepare("SELECT id FROM machines ORDER BY id").all().map(row => String(row.id)) };
   }
 

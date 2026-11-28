@@ -23,7 +23,8 @@ function database(seeded = false) {
 }
 async function serve(options: AppOptions = {}) {
   const conn = options.conn ?? database();
-  const app = createApp({ cfg: defaultConfig({ environment: "preproduction", ragEnabled: true }),
+  // Document-boundary tests run as the implicit local operator; roster sign-in is covered in roster.test.ts.
+  const app = createApp({ cfg: defaultConfig({ environment: "preproduction", ragEnabled: true, authMode: "local" }),
     secondListener: null, knowledgeProvider: new DemoKnowledgeProvider(), ...options, conn });
   apps.push(app);
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
@@ -37,28 +38,32 @@ async function serve(options: AppOptions = {}) {
 }
 const fixtureConfig = () => defaultConfig({ ragEnabled: true, plantTenant: demoEngineer.tenant, plantSite: demoEngineer.site });
 
-test("normal launch uses an unseeded persistent MVP database without account setup", async () => {
-  for (const key of ["CHAUKAS_ENV", "CHAUKAS_DB", "RAG_ENABLED", "PLANT_TENANT", "PLANT_SITE"]) vi.stubEnv(key, "");
+test("normal launch uses an unseeded persistent MVP database behind the local roster sign-in", async () => {
+  for (const key of ["CHAUKAS_ENV", "CHAUKAS_DB", "RAG_ENABLED", "PLANT_TENANT", "PLANT_SITE", "CHAUKAS_AUTH"]) vi.stubEnv(key, "");
   const cfg = configFromEnv();
   expect(cfg).toMatchObject({ environment: "preproduction", dbPath: "chaukas-mvp.db", ragEnabled: true,
-    plantTenant: "local-plant", plantSite: "local-site" });
+    plantTenant: "local-plant", plantSite: "local-site", authMode: "roster" });
   expect(() => createApp({ cfg, localDemo: true })).toThrow("restricted to development");
   expect(() => createApp({ cfg: { ...cfg, dbPath: ":memory:" } })).toThrow("persistent plant database");
   expect(() => createApp({ cfg: { ...cfg, ragEnabled: false } })).toThrow("document uploads");
   expect(() => createApp({ cfg: { ...cfg, environment: "production" } })).toThrow("local-only");
+  vi.stubEnv("CHAUKAS_AUTH", "google");
+  expect(configFromEnv).toThrow("CHAUKAS_AUTH");
+  vi.stubEnv("CHAUKAS_AUTH", "");
   vi.stubEnv("CHAUKAS_ENV", "typo");
   expect(configFromEnv).toThrow("CHAUKAS_ENV");
   const { base, conn } = await serve({ cfg });
   const page = await (await fetch(base)).text();
   expect(page).toContain('href="#knowledge-admin"');
   expect(page).toContain('id="knowledge-admin" open');
-  expect(page).not.toMatch(/signin|sign-in|accounts\.google\.com/);
+  expect(page).not.toMatch(/accounts\.google\.com/);
   const config = await fetch(base + "/config");
   expect(config.headers.get("set-cookie")).toBeNull();
   expect(await config.json()).toMatchObject({ mode: "local", documentsEnabled: true,
-    plant: { tenant: "local-plant", site: "local-site", assets: [] } });
-  for (const route of ["/api/v1/health", "/api/v1/knowledge/context", "/stats"]) {
-    expect((await fetch(base + route)).status).toBe(200);
+    plant: { tenant: "local-plant", site: "local-site", assets: [] }, auth: { mode: "roster", needsSetup: true, user: null } });
+  expect((await fetch(base + "/api/v1/health")).status).toBe(200);
+  for (const route of ["/api/v1/knowledge/context", "/stats", "/api/v1/approvals"]) {
+    expect((await fetch(base + route)).status).toBe(401);
   }
   expect((await fetch(base + "/auth/config")).status).toBe(404);
   expect(Number(conn.prepare("SELECT COUNT(*) AS count FROM machines").get()?.count)).toBe(0);

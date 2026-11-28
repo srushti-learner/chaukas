@@ -7,7 +7,8 @@
  *                      {"type":"client_latency","ms":123} or {"type":"text_input","text":"..."}
  *   server -> browser: binary = PCM16 mono 24 kHz audio; text JSON events (trace, interrupted, turn_complete, ...)
  * GET /stats             rolling p50 / p95 / p99 per stage
- * GET /audit/:turnId     the audit trace of one turn
+ * GET /audit/:turnId     the audit trace of one turn (engineer)
+ * GET /engineer          the engineer console (admin-web/index.html)
  * /api/v1/*              the Admin API, owned by src/admin/routes.ts (see PLAN.md and docs/PROTOCOL.md)
  */
 import { readFile } from "node:fs/promises";
@@ -15,7 +16,8 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { handleAdmin } from "./admin/routes.js";
+import { type Actor, handleAdmin, requestActor } from "./admin/routes.js";
+import { Roster } from "./admin/roster.js";
 import { type Config, configFromEnv, validateVoice, validateVoiceStyle, VOICE_CHOICES } from "./config.js";
 import * as dbm from "./db.js";
 import { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials } from "./genai.js";
@@ -29,12 +31,14 @@ import { LatencyStats } from "./timing.js";
 import { Knowledge, type KnowledgeProvider } from "./knowledge.js";
 import { LocalKnowledgeProvider } from "./knowledgeLocal.js";
 import { embeddingModel } from "./localEmbedding.js";
+import { KnowledgeError } from "./knowledge.js";
 import { LocalPlant, checkLocalRequest } from "./localPlant.js";
 import { handleKnowledge } from "./knowledgeRoutes.js";
 import { MaintainXClient, MaintainXExecutor } from "./maintainx.js";
 import { parseLanguage } from "./language.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
+const ADMIN_WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "admin-web");
 
 export { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials } from "./genai.js";
 
@@ -94,6 +98,7 @@ export function createApp(opts: AppOptions = {}): App {
     model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
   })) : undefined;
   const plant = new LocalPlant(conn, cfg.plantTenant, cfg.plantSite);
+  const adminCtx = { conn, roster: cfg.authMode === "roster" ? new Roster(conn) : undefined, cmmsProvider: cfg.cmmsProvider };
   const chaukas = new Chaukas(cfg, conn, index, sl, stats, knowledge, executor);
   const bridgeFactory = opts.bridgeFactory ?? defaultBridgeFactory;
   if (opts.localDemoLive && (!opts.localDemo || !cfg.ragTransferApproved || !hasCredentials(cfg))) {
@@ -103,10 +108,22 @@ export function createApp(opts: AppOptions = {}): App {
     throw new Error("The local fixture server requires isolated storage.");
   }
 
-  const json = (res: http.ServerResponse, body: unknown) => {
-    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  const json = (res: http.ServerResponse, body: unknown, status = 200) => {
+    res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
     res.end(JSON.stringify(body));
   };
+  // Roster mode: 401 without a signed-in user, 403 when an engineer is required. Returns the actor if allowed.
+  const allow = (req: http.IncomingMessage, res: http.ServerResponse, engineer = false): Actor | undefined => {
+    const actor = requestActor(adminCtx, req);
+    if (!actor) json(res, { error: "sign_in_required", message: "Sign in first." }, 401);
+    else if (engineer && actor.role !== "engineer") json(res, { error: "forbidden", message: "Only an engineer can do this." }, 403);
+    else return actor;
+    return undefined;
+  };
+  const page = (res: http.ServerResponse, dir: string) => readFile(path.join(dir, "index.html")).then(
+    (html) => res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html),
+    () => res.writeHead(500, { "content-type": "text/plain" }).end(`${path.basename(dir)}/index.html is missing`),
+  );
   const server = http.createServer((req, res) => {
     try { checkLocalRequest(req); }
     catch (error) {
@@ -123,7 +140,10 @@ export function createApp(opts: AppOptions = {}): App {
     }
     const url = new URL(req.url ?? "/", "http://localhost");
     if (url.pathname === "/config" && req.method === "GET") {
+      const actor = requestActor(adminCtx, req);
       json(res, { mode: "local", plant: plant.context(), documentsEnabled: !!knowledge,
+        auth: { mode: cfg.authMode, needsSetup: adminCtx.roster?.isEmpty() ?? false,
+          user: actor ? { id: actor.id ?? null, name: actor.name, role: actor.role } : null },
         cmms: cfg.cmmsProvider, cmmsWritesEnabled: cfg.cmmsProvider === "local" || cfg.maintainxWritesEnabled,
         voiceEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
@@ -133,23 +153,26 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     if (knowledge && url.pathname.startsWith("/api/v1/knowledge/")) {
-      void handleKnowledge(req, res, url, plant, knowledge);
+      const actor = allow(req, res);
+      if (actor) void handleKnowledge(req, res, url, plant, knowledge, plant.identity(adminCtx.roster ? actor : undefined));
       return;
     }
     // The Admin API owns everything under /api/v1, including its own HTTP methods (it needs POST).
-    if (handleAdmin(req, res, url, { conn })) return;
+    if (handleAdmin(req, res, url, adminCtx)) return;
     if (req.method !== "GET" && req.method !== "HEAD") {
       res.writeHead(405, { allow: "GET" }).end();
       return;
     }
     if (url.pathname === "/") {
-      readFile(path.join(CLIENT_DIR, "index.html")).then(
-        (html) => res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html),
-        () => res.writeHead(500, { "content-type": "text/plain" }).end("client/index.html is missing"),
-      );
+      void page(res, CLIENT_DIR);
+      return;
+    }
+    if (url.pathname === "/engineer") {
+      void page(res, ADMIN_WEB_DIR);
       return;
     }
     if (url.pathname === "/stats") {
+      if (!allow(req, res)) return;
       json(res, {
         stages: stats.report(),
         config: {
@@ -164,6 +187,7 @@ export function createApp(opts: AppOptions = {}): App {
     }
     const audit = url.pathname.match(/^\/audit\/([^/]+)$/);
     if (audit) {
+      if (!allow(req, res, true)) return;
       json(res, chaukas.audit.forTurn(decodeURIComponent(audit[1])));
       return;
     }
@@ -183,10 +207,21 @@ export function createApp(opts: AppOptions = {}): App {
       ws.close();
       return;
     }
+    const actor = requestActor(adminCtx, req);
+    if (!actor) {
+      ws.send(JSON.stringify({ type: "access_denied", message: "Sign in before using voice." }));
+      ws.close();
+      return;
+    }
     const params = new URL(req.url ?? "/ws", "http://localhost").searchParams;
-    const session = new Session({ user: "Local operator" });
-    session.identity = plant.identity();
-    session.authorise = () => plant.identity();
+    const person = adminCtx.roster ? actor : undefined;
+    const session = new Session({ user: actor.name });
+    session.identity = plant.identity(person);
+    // Re-checked before each knowledge answer, so a signed-out or deactivated user stops getting plant documents.
+    session.authorise = () => {
+      if (person && !requestActor(adminCtx, req)) throw new KnowledgeError("sign_in_required", "Your sign-in has ended. Sign in again.", 401);
+      return plant.identity(person);
+    };
     const toClient: ToClient = (kind, payload) => {
       if (ws.readyState !== WebSocket.OPEN) return;
       ws.send(kind === "audio" ? (payload as Buffer) : JSON.stringify(payload));

@@ -200,17 +200,41 @@ Everything under `/api/v1`, served by `src/admin/routes.ts`. That file and every
 
 It owns its own HTTP methods, so POST works there even though the rest of the server is GET-only.
 
-Already there:
+`/health` is public. Every other route needs a signed-in **engineer** (401
+`sign_in_required`, 403 `forbidden` for a technician). Errors are `{ error, message }`.
+The engineer console at `/engineer` (`admin-web/index.html`) drives these routes.
 
 ```
-GET /api/v1/health   ->  { ok: true, pending_approvals: 0, pending_aliases: 0 }
+GET  /api/v1/health                      { ok: true, pending_approvals, pending_aliases }
+
+GET  /api/v1/auth/me                     { mode, needsSetup, user: {id,name,role} | null }
+POST /api/v1/auth/setup                  { name, pin }   first engineer, empty roster only (409 after)
+POST /api/v1/auth/login                  { name, pin }   sets the session cookie; 429 after 5 misses
+POST /api/v1/auth/logout                 clears it
+
+GET  /api/v1/users                       the roster (roster mode only)
+POST /api/v1/users                       { name, role: "technician" | "engineer", pin }  -> 201
+POST /api/v1/users/:id                   { active?, role?, pin? }  ends that person's sessions;
+                                         the last active engineer cannot be removed (409 last_engineer)
+
+GET  /api/v1/approvals?status=pending|approved|rejected|all
+POST /api/v1/approvals/:id               { decision: "approved" | "rejected", reason }
+                                         404 missing, 409 already decided, 403 self_approval
+                                         (the requester cannot decide their own request).
+                                         The decider is the signed-in engineer; audited as
+                                         approval_decided with turn_id approval:<id>
+
+GET  /api/v1/work-orders?status=open|closed|all   { work_orders, managed_in }
+POST /api/v1/work-orders/:id             { status: "open" | "closed", note? }
+                                         409 managed_remotely when the CMMS is MaintainX
 ```
 
-Planned, in `PLAN.md` order:
+Document upload, review and removal stay on `/api/v1/knowledge/*` (section 7) and are
+engineer-only in roster mode.
+
+Planned:
 
 ```
-GET  /api/v1/approvals?status=pending    what is waiting for an engineer
-POST /api/v1/approvals/:id               { decision: "approved" | "rejected", reason, by }
 GET  /api/v1/audit?turn=<id>             one turn, end to end
 GET  /api/v1/aliases?status=pending      candidate aliases learned from corrections
 POST /api/v1/aliases/:id                 { decision }
@@ -225,10 +249,11 @@ written again.
 
 | Table | Columns that matter | Notes |
 |-------|--------------------|-------|
-| `approvals` | `id, kind, payload, status, created_at, requested_by` | One row per safety-critical action a worker confirmed. `status` starts `pending`. `payload` is the canonical action as JSON |
+| `approvals` | `id, kind, payload, status, created_at, requested_by, decided_by, decided_at, decision_reason` | One row per safety-critical action a worker confirmed. `status` starts `pending`. `payload` is the canonical action as JSON. `requested_by` is the signed-in worker's name |
 | `aliases` | `id, kind, record_id, alias, lang, source, speaker, status` | How people say a name. `status` is `approved` or `pending`; `source` is `seed`, `drafted` or `learned` |
 | `audit` | `id, ts, turn_id, kind, payload` | Several rows per turn: `readback`, `reply`, `executed`, `vote_split`, `alias_index_reloaded`. `payload` is JSON |
-| `work_orders`, `part_requests` | `id, status, idem_key, created_at, created_by` | What was actually written |
+| `work_orders`, `part_requests` | `id, status, idem_key, created_at, created_by` | What was actually written. `work_orders` also has `updated_by, updated_at, note` |
+| `users`, `user_sessions` | `id, name, role, active` / `token_hash, user_id, expires_at` | The local roster. PINs are scrypt hashes; only a sha256 of each session token is stored |
 
 **One rule, and forgetting it is the classic bug:** after changing `machines`, `parts` or `aliases`, call
 `bumpDataVersion(conn)`. The resolver holds approved aliases in memory and reloads only when that version
@@ -275,19 +300,28 @@ decision is asserted.
 ## 7. Plant-document knowledge and local access
 
 Normal startup defaults to **`CHAUKAS_ENV=preproduction`**, with `RAG_ENABLED=true`,
-no sign-in and persistent `chaukas-mvp.db` storage. Sample data is not seeded.
+roster sign-in and persistent `chaukas-mvp.db` storage. Sample data is not seeded.
 Requests require a loopback peer and Host. Cross-site browser reads and mismatched
 Origin headers are rejected. HTTP mutations require the page's exact localhost
 Origin; browser WebSockets must also match it. Node WebSocket clients may omit
 Origin, but still require a loopback peer/Host. HTTP rejection is 403 with
 `code: "local_access_denied"`; WebSocket rejection is `access_denied`.
 `GET /config` exposes `mode: "local"`, `plant: {tenant,site,groups,assets}`,
-`documentsEnabled`, `voiceEnabled`, `geminiAnswers` and `weatherLocationEnabled`.
-There are no login endpoints, account cookies or session-expiry gates.
+`documentsEnabled`, `voiceEnabled`, `geminiAnswers`, `weatherLocationEnabled` and
+`auth: {mode, needsSetup, user}`.
+`CHAUKAS_AUTH=roster` (the default outside development) keeps a local roster of
+named people, each a `technician` or an `engineer`, signed in with name + PIN.
+The session is an HttpOnly, SameSite=Strict `chaukas_session` cookie lasting 12 hours.
+The first visit creates the first engineer. Technicians get voice and chat; engineers
+also manage documents, approvals, tickets and people. Knowledge routes, `/stats` and
+`/ws` require a signed-in person; `/audit/:id` requires an engineer. This separates
+people on one shared computer and is not internet-grade security.
+`CHAUKAS_AUTH=local` (the development default) has no sign-in and uses a single
+local-operator engineer.
 Backend Gemini credentials remain required for voice, not for document uploads.
 Disabling RAG and synthetic test servers requires explicit development mode.
 `GET /api/v1/knowledge/context` returns `tenant,site,groups,assets`.
-The server supplies a local-operator identity; `?user=` does not establish identity.
+The server derives identity from the session (or local operator); `?user=` does not establish identity.
 `PLANT_TENANT` and `PLANT_SITE` bind the database to one plant; changed/foreign
 metadata fails startup rather than exposing another plant.
 `POST /api/v1/knowledge/assets` registers an `asset` with

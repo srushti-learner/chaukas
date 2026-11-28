@@ -341,13 +341,49 @@ test("local startup exposes uploads without account or role-specific workspaces"
   const client = geminiClient();
   await vm.runInContext("initLocalApp();", client.context);
   expect(client.element("knowledge-admin").hidden).toBe(false);
+  expect(client.element("app-main").hidden).toBe(false);
   expect(client.element("plant-context").textContent).toContain("demo-plant");
   expect(client.element("start").disabled).toBe(false);
   expect(client.routes).not.toContain("/api/v1/knowledge/documents");
-  for (const id of ["workspace-tabs", "documents-tab", "account-summary", "signout", "signin", "google-signin"]) {
+  for (const id of ["workspace-tabs", "documents-tab", "account-summary", "google-signin"]) {
     expect(html).not.toContain(`id="${id}"`);
   }
   expect(client.microphoneRequests()).toBe(0);
+});
+
+function rosterClient(user: { name: string; role: string } | null, needsSetup = false) {
+  const client = geminiClient();
+  client.context.fetch = async (route: string) => {
+    client.routes.push(route);
+    return { ok: true, json: async () => route === "/config"
+      ? { voiceEnabled: true, documentsEnabled: true, auth: { mode: "roster", needsSetup, user } }
+      : { tenant: "demo-plant", site: "demo-site", groups: ["technicians"], assets: ["MCH-004"] } };
+  };
+  return client;
+}
+
+test("roster mode asks for sign-in, or first-engineer setup, before loading the plant", async () => {
+  for (const setup of [false, true]) {
+    const client = rosterClient(null, setup);
+    await vm.runInContext("initLocalApp();", client.context);
+    expect(client.element("app-main").hidden).toBe(true);
+    expect(client.element("signin-heading").textContent).toBe(setup ? "Set up the first engineer" : "Sign in");
+    expect(client.routes).toEqual(["/config"]);
+  }
+});
+
+test("a signed-in technician gets voice and chat but no document, approval or ticket controls", async () => {
+  const technician = rosterClient({ name: "Ravi", role: "technician" });
+  await vm.runInContext("initLocalApp();", technician.context);
+  expect(technician.element("signed-in-user").textContent).toBe("Ravi (technician)");
+  expect(technician.element("knowledge-admin").hidden).toBe(true);
+  expect(technician.element("documents-link").hidden).toBe(true);
+  expect(technician.element("engineer-link").hidden).toBe(true);
+  expect(technician.element("start").disabled).toBe(false);
+  const engineer = rosterClient({ name: "Asha", role: "engineer" });
+  await vm.runInContext("initLocalApp();", engineer.context);
+  expect(engineer.element("knowledge-admin").hidden).toBe(false);
+  expect(engineer.element("engineer-link").hidden).toBe(false);
 });
 
 test("manual asset onboarding sends explicit display name and line for a new machine", async () => {

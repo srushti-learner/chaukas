@@ -36,16 +36,17 @@ test("the Admin API is mounted at /api/v1 and reports what is waiting", async ()
 
 test("an unknown admin route answers 404 as JSON, not the server's text 404", async () => {
   const host = await serve();
-  const res = await fetch(`http://${host}/api/v1/approvals`);
+  const res = await fetch(`http://${host}/api/v1/no-such-thing`);
   expect(res.status).toBe(404);
-  expect(await res.json()).toMatchObject({ error: "no such route", route: "/approvals" });
+  expect(await res.json()).toMatchObject({ error: "not_found" });
 });
 
 test("the Admin API may use POST even though the rest of the server is GET only", async () => {
   const host = await serve();
   // The server answers 405 to a POST anywhere else; under /api/v1 the admin router decides.
   expect((await fetch(`http://${host}/stats`, { method: "POST", headers: { origin: `http://${host}` } })).status).toBe(405);
-  expect((await fetch(`http://${host}/api/v1/approvals/1`, { method: "POST", headers: { origin: `http://${host}` } })).status).toBe(404);
+  expect((await fetch(`http://${host}/api/v1/approvals/1`, { method: "POST", headers: { origin: `http://${host}` },
+    body: JSON.stringify({ decision: "approved", reason: "checked" }) })).status).toBe(404); // routed: no approval 1 yet
 });
 
 test("an approved alias goes live without a restart", async () => {

@@ -25,6 +25,9 @@ export function validateVoiceStyle(style: string): "conversational" | "steady" {
 
 export interface Config {
   environment: "development" | "preproduction" | "production";
+  // "roster": named technician/engineer accounts with PINs and role checks. "local": one implicit local
+  // operator with engineer rights (development fixtures only, or an explicit CHAUKAS_AUTH=local opt-out).
+  authMode: "roster" | "local";
   // --- models (confirm on Day 1)
   liveModel: string;
   secondListenModel: string;
@@ -101,6 +104,7 @@ export interface Config {
 export function defaultConfig(overrides: Partial<Config> = {}): Config {
   return {
     environment: "development",
+    authMode: (overrides.environment ?? "development") === "development" ? "local" : "roster",
     liveModel: "gemini-3.8-live",
     secondListenModel: "gemini-3.5-flash",
     secondListenLocation: "global",
@@ -208,6 +212,9 @@ export function configFromEnv(): Config {
   d.plantTenant = s("PLANT_TENANT", d.plantTenant);
   d.plantSite = s("PLANT_SITE", d.plantSite);
   d.ragEnabled = b("RAG_ENABLED", d.environment !== "development");
+  const auth = s("CHAUKAS_AUTH", d.environment === "development" ? "local" : "roster");
+  if (auth !== "roster" && auth !== "local") throw new Error("CHAUKAS_AUTH must be roster or local.");
+  d.authMode = auth;
   if (d.ragEnabled && env("RAG_PROVIDER") && env("RAG_PROVIDER") !== "local") {
     throw new Error("Google/cloud RAG has been removed. Remove RAG_PROVIDER; Chaukas supports local RAG only.");
   }

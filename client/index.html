@@ -9,6 +9,11 @@
   [hidden] { display: none !important; }
   body { font-family: system-ui, sans-serif; margin: 0; background: #eef3f7; color: #172b46; }
   header { background: #142e4c; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+  #signin { max-width: 420px; margin: 40px auto; }
+  #signin label { display: block; margin: 12px 0; }
+  #signin input { width: 100%; font-size: 18px; padding: 10px; }
+  header nav { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  header nav a { color: white; }
   .brand { font-weight: 750; font-size: 23px; letter-spacing: -.5px; }
   main { max-width: 1000px; margin: 0 auto; padding: 28px 20px; }
   .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
@@ -75,8 +80,21 @@
 </style>
 </head>
 <body>
-<header><span class="brand">Chaukas</span><a href="#knowledge-admin" style="color:white">Upload documents</a></header>
-<main>
+<header><span class="brand">Chaukas</span><nav>
+  <a href="#knowledge-admin" id="documents-link">Upload documents</a>
+  <a href="/engineer" id="engineer-link" hidden>Engineer console</a>
+  <span id="signed-in-user" hidden></span>
+  <button id="sign-out" class="secondary" hidden>Sign out</button>
+</nav></header>
+<form class="card" id="signin" hidden>
+  <h1 id="signin-heading">Sign in</h1>
+  <p class="muted" id="signin-help">Enter your name and PIN. Ask an engineer if you do not have one.</p>
+  <label>Name <input id="signin-name" autocomplete="username" maxlength="80" required></label>
+  <label>PIN <input id="signin-pin" type="password" inputmode="numeric" autocomplete="current-password" pattern="\d{4,12}" required></label>
+  <button id="signin-submit" type="submit">Sign in</button>
+  <div id="signin-status" role="status" class="muted"></div>
+</form>
+<main id="app-main">
   <section id="assistant-panel">
   <h1 id="welcome-heading">How can I help?</h1>
   <p class="muted" id="assignment-context">Speak naturally. Chaukas follows your language automatically.</p>
@@ -320,6 +338,7 @@ async function api(url, body) {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
   });
   const value = await response.json();
+  if (response.status === 401 && value.error === "sign_in_required") { showSignIn(false); }
   if (value.code === "local_access_denied") {
     stop(); setVoiceState("blocked", value.message || "This page cannot access the local Chaukas server.");
   }
@@ -492,8 +511,40 @@ async function loadPlantContext() {
   $("plant-context").textContent = `Local plant: ${context.tenant} / ${context.site}. Manifest groups: ${context.groups.join(", ")}.`;
   return context;
 }
+function showSignIn(firstEngineer) {
+  stop();
+  $("app-main").hidden = true; $("signin").hidden = false;
+  $("signin-heading").textContent = firstEngineer ? "Set up the first engineer" : "Sign in";
+  $("signin-help").textContent = firstEngineer
+    ? "No one is registered yet. Choose your name and a 4-12 digit PIN. You become the first engineer and can add technicians."
+    : "Enter your name and PIN. Ask an engineer if you do not have one.";
+  $("signin-submit").textContent = firstEngineer ? "Create engineer and sign in" : "Sign in";
+  $("signin").onsubmit = async event => {
+    event.preventDefault();
+    try {
+      await api(firstEngineer ? "/api/v1/auth/setup" : "/api/v1/auth/login", { name: $("signin-name").value, pin: $("signin-pin").value });
+      location.reload();
+    } catch (error) { $("signin-status").textContent = error.message; $("signin-pin").value = ""; }
+  };
+  $("signin-name").focus?.();
+}
+function showSignedIn(user) {
+  const engineer = user.role === "engineer";
+  $("signed-in-user").hidden = $("sign-out").hidden = false;
+  $("signed-in-user").textContent = `${user.name} (${user.role})`;
+  $("engineer-link").hidden = !engineer;
+  // Technicians use voice and chat only; documents, approvals and tickets are the engineer's.
+  $("documents-link").hidden = $("knowledge-admin").hidden = !engineer;
+  $("sign-out").onclick = async () => { stop(); await api("/api/v1/auth/logout", {}).catch(() => {}); location.reload(); };
+  return engineer;
+}
 async function initLocalApp() {
   const config = await api("/config");
+  let canManageDocuments = true;
+  if (config.auth?.mode === "roster") {
+    if (!config.auth.user) { showSignIn(config.auth.needsSetup); return; }
+    canManageDocuments = showSignedIn(config.auth.user);
+  }
   weatherLocationEnabled = config.weatherLocationEnabled === true;
   voiceEnabled = config.voiceEnabled === true;
   for (const choice of config.voiceChoices || []) {
@@ -511,7 +562,7 @@ async function initLocalApp() {
   $("start").disabled = !voiceEnabled;
   $("knowledge-ask").disabled = !config.documentsEnabled && !useGeminiAnswers;
   $("document-folder").disabled = $("document-pdf").disabled = $("document-manifest-file").disabled = !config.documentsEnabled;
-  $("knowledge-admin").hidden = false;
+  $("knowledge-admin").hidden = !canManageDocuments;
   if (config.documentsEnabled) await loadPlantContext();
   else $("plant-context").textContent = "Document retrieval is disabled. Set RAG_ENABLED=true and restart to enable uploads.";
   setVoiceState(voiceEnabled ? "paused" : "blocked", voiceEnabled

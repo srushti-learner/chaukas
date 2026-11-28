@@ -18,7 +18,8 @@ CMMS PDF synchronisation and engineer approvals are not integrated.
 BGE-M3 was selected from four measured local models;
 indexing, search and quote selection run in Chaukas with no Google RAG calls.
 The optional Google/cloud retrieval adapter has been removed.
-The normal launch path is the local MVP: no user accounts or sign-in,
+The normal launch path is the local MVP: a local roster with name + PIN sign-in
+(the first visit creates the first engineer; engineers add technicians at `/engineer`),
 persistent plant storage, and no automatic sample-data seeding. Only this computer
 can access it; remote hosting is not supported.
 Source excerpts stay out of Gemini Live unless document transfer is explicitly approved.
