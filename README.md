@@ -86,6 +86,21 @@ deployment access controls and factory-device validation remain release prerequi
 On a Mac you can also double-click `start.command` in Finder: it installs on first run, starts the server and opens
 the browser.
 
+### Engineer approvals and history
+
+On the first visit, set up the engineer account with a name and a 4–12 digit PIN. Sign in at `/` to use the
+voice assistant; open `/engineer` for the engineer console. Engineers can add technicians or other engineers,
+change roles and PINs, deactivate accounts, manage plant documents, review work orders, and decide approvals.
+The roster is local to this computer; it is not an internet-facing identity system.
+
+Voice-confirmed safety-critical requests appear under **Approvals**. An engineer must enter a reason to approve
+or reject a request, and the requester cannot approve their own request. Decisions are retained in the local
+database with the engineer, reason and decision time. Use the **Approved**, **Rejected** or **All** filter to
+review history; each filter lists the newest 200 matching records. The history is not automatically cleared.
+When the requesting technician next speaks, Chaukas reports the decision and rejection reason; an approved
+lockout reminder still requires following the plant's physical lockout procedure. This spoken outcome needs
+Gemini service access, while the console and approval APIs work without voice credentials.
+
 If your machine installs packages through a company feed: the lockfile pins every package to a version published
 before 16 Oct 2026, because feeds often hold back brand-new releases. When you update packages, keep that in mind
 (`npm install --before=YYYY-MM-DD` picks only versions older than a date).
@@ -121,7 +136,7 @@ Do not reuse those databases, identities or document approvals for a plant pilot
 | `src/operationalReply.ts` | typed local operational-language templates, with guarded dynamic translation fallback |
 | `src/server.ts`, `src/main.ts`, `client/index.html` | HTTP + WebSocket gateway, entry point, browser client with a live latency readout |
 | `src/genai.ts` | which route reaches Google: an AI Studio key, or Vertex AI signed in with ADC |
-| `src/admin/` | the Admin API under `/api/v1` (the engineer's side; owned by the second stream): `routes.ts` routes to `approvals.ts`, `workOrders.ts`, `roster.ts` and `notices.ts` |
+| `src/admin/` | the Admin API under `/api/v1`: `routes.ts` dispatches to `approvals.ts`, `workOrders.ts` and `roster.ts`; `schema.ts` owns decision columns, `http.ts` shared HTTP helpers, and `notices.ts` spoken outcomes |
 | `docs/PROTOCOL.md` | the contract every client builds against; `npm run fake-worker` replays it live |
 | `test/`, `scripts/bench.ts` | tests (vitest) and the local benchmark |
 
