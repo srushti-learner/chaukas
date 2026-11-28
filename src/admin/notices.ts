@@ -9,7 +9,7 @@
 import type { Db } from "../db.js";
 import type { Language } from "../language.js";
 import { spokenDigits, spokenEquipment } from "../readback.js";
-import { ensureAdminSchema } from "./routes.js";
+import { ensureAdminSchema } from "./schema.js";
 
 export interface ApprovalNotice {
   id: number;

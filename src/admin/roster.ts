@@ -8,6 +8,7 @@
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type http from "node:http";
 import type { Db } from "../db.js";
+import { AdminError } from "./http.js";
 
 export type Role = "technician" | "engineer";
 export const ROLES: readonly Role[] = ["technician", "engineer"];
@@ -25,9 +26,9 @@ export const SESSION_TTL_S = 12 * 3600;
 const MAX_FAILURES = 5;
 const LOCKOUT_MS = 5 * 60_000;
 
-export class RosterError extends Error {
-  constructor(readonly code: string, message: string, readonly httpStatus = 400) {
-    super(message);
+export class RosterError extends AdminError {
+  constructor(code: string, message: string, httpStatus = 400) {
+    super(code, message, httpStatus);
     this.name = "RosterError";
   }
 }

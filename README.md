@@ -121,7 +121,7 @@ Do not reuse those databases, identities or document approvals for a plant pilot
 | `src/operationalReply.ts` | typed local operational-language templates, with guarded dynamic translation fallback |
 | `src/server.ts`, `src/main.ts`, `client/index.html` | HTTP + WebSocket gateway, entry point, browser client with a live latency readout |
 | `src/genai.ts` | which route reaches Google: an AI Studio key, or Vertex AI signed in with ADC |
-| `src/admin/routes.ts` | the Admin API under `/api/v1` (the engineer's side; owned by the second stream) |
+| `src/admin/` | the Admin API under `/api/v1` (the engineer's side; owned by the second stream): `routes.ts` routes to `approvals.ts`, `workOrders.ts`, `roster.ts` and `notices.ts` |
 | `docs/PROTOCOL.md` | the contract every client builds against; `npm run fake-worker` replays it live |
 | `test/`, `scripts/bench.ts` | tests (vitest) and the local benchmark |
 

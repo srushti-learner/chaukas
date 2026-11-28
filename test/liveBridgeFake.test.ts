@@ -14,7 +14,7 @@ import { protectReply, type TranslateReply } from "../src/replyTranslation.js";
 import { answerer, type Answerer, type WeatherLocation } from "../src/answers.js";
 import { AliasIndex } from "../src/resolve.js";
 import { hasLanguageScript } from "../src/language.js";
-import { ensureAdminSchema } from "../src/admin/routes.js";
+import { ensureAdminSchema } from "../src/admin/schema.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];

@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { json, readJson } from "./admin/routes.js";
+import { json, readJson } from "./admin/http.js";
 import { KnowledgeError, type Knowledge, type PlantIdentity } from "./knowledge.js";
 import type { LocalPlant } from "./localPlant.js";
 
