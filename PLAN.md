@@ -236,9 +236,9 @@ two kinds of model, not two copies of one.
 - [ ] **Capture corrections as candidate aliases.** When the worker corrects
       Chaukas, write what they said into `aliases` with `status='pending'` and
       `source='learned'`. *Done when:* a corrected request leaves a pending row.
-- [ ] **Worker hears the approval outcome.** When an approval is decided, the next
+- [x] **Worker hears the approval outcome.** When an approval is decided, the next
       session tells the worker. *Done when:* approve a lockout from the API, start a
-      session, hear the result.
+      session, hear the result. Built by B2 (see Stream B2); verified against a fake Live only.
 - [ ] **Voice undo.** "Undo that" reverses the last write inside a short window, as
       a new audited record, never a silent delete.
       *Done when:* a work order is created, undone, and both records exist with the
@@ -370,11 +370,15 @@ after the prototype.
       and can be decided.
 - [x] **The engineer page.** A plain page in `admin-web/` listing pending items with
       two buttons. Plain HTML is fine; the demo is about the loop, not the styling.
-- [ ] **The worker hears the outcome.** Approve a lockout on the screen, start a
+- [x] **The worker hears the outcome.** Approve a lockout on the screen, start a
       voice session, and Chaukas says it was approved.
       *Done when:* the full round trip works end to end. This is the demo.
-      *Still open:* needs handoff 7 from stream A. The decision is already stored
-      (`decided_by`, `decided_at`, `decision_reason`) and audited as `approval_decided`.
+      Built in `src/admin/notices.ts` with handoff 7 wired into `src/liveBridge.ts` (stream-A
+      file): the decision is prefixed to the requester's next ordinary reply, and a new
+      session with decisions waiting prompts Live to say them. English and Hindi wording is
+      fixed; other languages are translated with names protected. Each decision is spoken
+      once (`notified_at`, audited `approval_outcome_spoken`). Tested against a fake Live;
+      not yet heard through a real microphone session.
 - [x] **Roster and roles** (added). Name + PIN sign-in; technicians get voice and chat,
       engineers also documents, approvals, tickets and people. This touched stream-A files
       (`src/server.ts`, `src/localPlant.ts`, `src/knowledgeRoutes.ts`, `src/config.ts`,

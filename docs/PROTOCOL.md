@@ -72,6 +72,7 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"turn_complete"}` | The model turn ended. When the queue drains, send `playback_done` |
 | `{"type":"trace",...}` | Per-turn timings and the decision, for debugging |
 | `{"type":"latency","name":"...","ms":12.3}` | A single measurement |
+| `{"type":"approval_outcome","text":"...","notices":[{"id":12,"kind":"request_lockout","status":"approved","machine":"...","decided_by":"...","reason":"..."}]}` | An engineer's decision on this worker's earlier request was just spoken, prefixed to that reply. Each decision is spoken once |
 | `{"type":"submission_state","in_flight":true}` | Disable voice replacement/new actions until the final submission result. Pause may stop microphone capture while retaining this receipt connection |
 | `{"type":"voice_change_ready"}` | Pending confirmation is cleared; open a fresh connection with the selected voice |
 | `{"type":"voice_change_rejected","message":"..."}` | Submission is in flight; keep its connection and wait for the recorded result |
@@ -222,7 +223,13 @@ POST /api/v1/approvals/:id               { decision: "approved" | "rejected", re
                                          404 missing, 409 already decided, 403 self_approval
                                          (the requester cannot decide their own request).
                                          The decider is the signed-in engineer; audited as
-                                         approval_decided with turn_id approval:<id>
+                                         approval_decided with turn_id approval:<id>.
+                                         The requesting worker hears the decision at the
+                                         start of their next ordinary reply (never inside a
+                                         read-back or while an action is pending); a session
+                                         that connects with decisions waiting asks Live to
+                                         say them. Delivery sets notified_at and is audited
+                                         as approval_outcome_spoken
 
 GET  /api/v1/work-orders?status=open|closed|all   { work_orders, managed_in }
 POST /api/v1/work-orders/:id             { status: "open" | "closed", note? }
@@ -249,7 +256,7 @@ written again.
 
 | Table | Columns that matter | Notes |
 |-------|--------------------|-------|
-| `approvals` | `id, kind, payload, status, created_at, requested_by, decided_by, decided_at, decision_reason` | One row per safety-critical action a worker confirmed. `status` starts `pending`. `payload` is the canonical action as JSON. `requested_by` is the signed-in worker's name |
+| `approvals` | `id, kind, payload, status, created_at, requested_by, decided_by, decided_at, decision_reason, notified_at` | One row per safety-critical action a worker confirmed. `status` starts `pending`. `payload` is the canonical action as JSON. `requested_by` is the signed-in worker's name. `notified_at` is set once the decision was spoken to them |
 | `aliases` | `id, kind, record_id, alias, lang, source, speaker, status` | How people say a name. `status` is `approved` or `pending`; `source` is `seed`, `drafted` or `learned` |
 | `audit` | `id, ts, turn_id, kind, payload` | Several rows per turn: `readback`, `reply`, `executed`, `vote_split`, `alias_index_reloaded`. `payload` is JSON |
 | `work_orders`, `part_requests` | `id, status, idem_key, created_at, created_by` | What was actually written. `work_orders` also has `updated_by, updated_at, note` |

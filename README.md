@@ -14,7 +14,7 @@ Optional MaintainX integration: **[Setup, scope and acceptance](docs/MAINTAINX.m
 The adapter supports scoped asset onboarding, live inventory/open-order reads and confirmed basic breakdown
 submissions. Local SQLite remains the default; remote writes are opt-in. A synthesized Hindi confirmation
 created a verified real MaintainX demo ticket; human-microphone/noisy-floor acceptance remains outstanding.
-CMMS PDF synchronisation and engineer approvals are not integrated.
+CMMS PDF synchronisation is not integrated; engineer approvals are local only (the `/engineer` console).
 BGE-M3 was selected from four measured local models;
 indexing, search and quote selection run in Chaukas with no Google RAG calls.
 The optional Google/cloud retrieval adapter has been removed.
@@ -140,6 +140,7 @@ Do not reuse those databases, identities or document approvals for a plant pilot
 | Browser client | basic normal-browser microphone question and spoken Gemini reply confirmed by the user; noisy-plant performance unverified |
 | MaintainX clarification and native-voice comparison | bounded session-local missing-field/vote-split recovery; three native voices generated actual Hindi samples; synthetic recovery/cancellation verified without new tickets |
 | Back-office approvals agent (ADK, Gemini Enterprise) | not started |
+| Local roster, engineer console (`/engineer`), approvals API, spoken approval outcome | built and tested with a fake Live; not yet heard in a real microphone session |
 | Plant-document RAG, page citations, approval/equipment/revision/access checks | local BGE-M3 CPU/SQLite implementation; selected synthetic excerpts grounded actual Gemini Live answers; account-free localhost access; Google RAG removed |
 | Dialect memory (learn aliases from confirmed corrections, engineer approval) | index supports adding aliases; the learn-and-approve flow is not built |
 | Voice undo, plant-system-down queue | not started (stretch goals) |

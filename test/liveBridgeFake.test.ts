@@ -14,6 +14,7 @@ import { protectReply, type TranslateReply } from "../src/replyTranslation.js";
 import { answerer, type Answerer, type WeatherLocation } from "../src/answers.js";
 import { AliasIndex } from "../src/resolve.js";
 import { hasLanguageScript } from "../src/language.js";
+import { ensureAdminSchema } from "../src/admin/routes.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -723,4 +724,78 @@ test.each([
   expect(s.readbackPlayed).toBe(false);
   expect(count(env.conn, "work_orders")).toBe(0);
   env.conn.close();
+});
+
+function decided(conn: ReturnType<typeof makeBridge>["conn"], user: string, status: "approved" | "rejected", kind = "request_lockout") {
+  const machine = conn.prepare("SELECT id, name FROM machines ORDER BY id LIMIT 1").get() as { id: string; name: string };
+  const id = Number(conn.prepare("INSERT INTO approvals(kind,payload,status,requested_by,created_at) VALUES(?,?,?,?,?)")
+    .run(kind, JSON.stringify({ name: kind, machine_id: machine.id, issue: "", parts: [] }), "pending", user, 1).lastInsertRowid);
+  ensureAdminSchema(conn);
+  conn.prepare("UPDATE approvals SET status=?,decided_by=?,decided_at=?,decision_reason=? WHERE id=?")
+    .run(status, "Meera", 2, status === "rejected" ? "Line is running" : "Checked", id);
+  return { id, machine: machine.name };
+}
+
+test("the worker hears an engineer's decision once, before the next ordinary reply", async () => {
+  const { b, s, sent, live, conn } = makeBridge();
+  const mine = decided(conn, s.user, "approved");
+  const rejected = decided(conn, s.user, "rejected", "request_part");
+  decided(conn, "someone else", "approved");
+  await b.onMessage(call("hello", "converse", {}));
+  await settle(b);
+  const say = String(live.toolResponses[0].response.say);
+  expect(say).toContain(`your lockout request ${mine.id} for ${mine.machine} was approved by Meera. Follow the plant lockout procedure`);
+  expect(say).toContain(`part request ${rejected.id}`);
+  expect(say).toContain("rejected by Meera. Reason: Line is running. Do not proceed");
+  expect(say.endsWith("Hello. Tell me what you need.")).toBe(true);
+  expect(say).not.toContain("someone else");
+  expect(sent.some(([, e]) => (e as { type?: string }).type === "approval_outcome")).toBe(true);
+  expect(conn.prepare("SELECT COUNT(*) c FROM audit WHERE kind='approval_outcome_spoken'").get()).toEqual({ c: 1 });
+  await b.onMessage(call("again", "converse", {}));
+  await settle(b);
+  expect(live.toolResponses[1].response.say).toBe("Hello. Tell me what you need.");
+  b.close();
+});
+
+test("decisions are never mixed into a read-back and wait while an action is pending", async () => {
+  const { b, s, live, conn } = makeBridge();
+  await b.onMessage(call("bd", "report_breakdown", BREAKDOWN));
+  await settle(b);
+  expect(live.toolResponses[0].response.status).toBe("readback");
+  decided(conn, s.user, "approved");
+  await b.onMessage(call("greet", "converse", {}));
+  await settle(b);
+  expect(JSON.stringify(live.toolResponses)).not.toContain("Update:");
+  expect(conn.prepare("SELECT COUNT(*) c FROM approvals WHERE notified_at IS NULL").get()).toEqual({ c: 1 });
+  b.close();
+});
+
+test("Hindi decisions use reviewed wording, other languages are translated with names protected", async () => {
+  const translate = vi.fn<TranslateReply>(async (text) => `[mr] ${text}`);
+  const { b, s, live, conn } = makeBridge(undefined, translate);
+  const first = decided(conn, s.user, "rejected");
+  await b.onMessage(call("hi", "converse", { reply_language: "hi" }));
+  await settle(b);
+  expect(String(live.toolResponses[0].response.say)).toContain("Meera ने अस्वीकार कर दिया है। कारण: Line is running।");
+  expect(translate).not.toHaveBeenCalled();
+  decided(conn, s.user, "approved");
+  await b.onMessage(call("mr", "converse", { reply_language: "mr" }));
+  await settle(b);
+  const [english, language, , labels] = translate.mock.calls[0];
+  expect(english).toContain("approved by Meera");
+  expect(language).toBe("mr");
+  expect(labels).toEqual(expect.arrayContaining([first.machine, "Meera"]));
+  expect(String(live.toolResponses[1].response.say)).toContain("[mr] Update:");
+  b.close();
+});
+
+test("a connecting worker with waiting decisions is prompted to hear them without speaking first", () => {
+  const { b, s, live, conn } = makeBridge();
+  const nudge = () => (b as unknown as { nudgeApprovalOutcomes(): void }).nudgeApprovalOutcomes();
+  nudge();
+  expect(live.textIn).toHaveLength(0);
+  decided(conn, s.user, "approved");
+  nudge();
+  expect(live.textIn[0].turns[0].parts[0].text).toContain("not a worker request");
+  b.close();
 });

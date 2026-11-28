@@ -91,7 +91,7 @@ export function ensureAdminSchema(conn: Db): void {
     const have = new Set(conn.prepare(`PRAGMA table_info(${table})`).all().map((c) => String(c.name)));
     for (const column of columns) if (!have.has(column.split(" ")[0])) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${column}`);
   };
-  add("approvals", ["decided_by TEXT", "decided_at REAL", "decision_reason TEXT"]);
+  add("approvals", ["decided_by TEXT", "decided_at REAL", "decision_reason TEXT", "notified_at REAL"]);
   add("work_orders", ["updated_by TEXT", "updated_at REAL", "note TEXT"]);
   prepared.add(conn);
 }
@@ -114,7 +114,8 @@ function approvalRow(row: Record<string, unknown>) {
   let payload: unknown = row.payload;
   try { payload = JSON.parse(String(row.payload)); } catch { /* keep raw text */ }
   return { id: Number(row.id), kind: row.kind, payload, status: row.status, created_at: row.created_at, requested_by: row.requested_by,
-    decided_by: row.decided_by ?? null, decided_at: row.decided_at ?? null, decision_reason: row.decision_reason ?? null };
+    decided_by: row.decided_by ?? null, decided_at: row.decided_at ?? null, decision_reason: row.decision_reason ?? null,
+    notified_at: row.notified_at ?? null };
 }
 
 /**

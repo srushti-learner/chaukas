@@ -853,6 +853,7 @@ function onServer(e) {
   }
   else if (m.type === "trace") log(`${m.call} -> ${m.status}  ${m.trace ? JSON.stringify(m.trace.stages_ms) + " total " + m.trace.total_ms + "  " + JSON.stringify(m.trace.notes) : ""}`);
   else if (m.type === "latency") log(`${m.name}: ${m.ms} ms`);
+  else if (m.type === "approval_outcome") for (const n of m.notices || []) log(`Engineer decision: request ${n.id} ${n.status} by ${n.decided_by}${n.reason ? " (" + n.reason + ")" : ""}`);
   else if (m.type === "ready") { liveReady = true; setVoiceState(voiceWanted ? "connecting" : "paused", voiceWanted ? undefined : "Ready for your conversation"); }
   else if (m.type === "error") {
     log("ERROR " + m.message);

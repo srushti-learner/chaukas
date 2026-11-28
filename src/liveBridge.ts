@@ -26,6 +26,10 @@ import { replyTranslator, type TranslateReply } from "./replyTranslation.js";
 import { spokenDigits } from "./readback.js";
 import { answerer, generalProvider, needsBrowserWeatherLocation, validateWeatherLocation, WEATHER_LOCATION_MAX_AGE_MS, type Answerer, type WeatherLocation } from "./answers.js";
 import { operationalSpeechLabels, renderOperationalReply } from "./operationalReply.js";
+import { markNotified, noticeLabels, noticeText, pendingNotices, type ApprovalNotice } from "./admin/notices.js";
+
+const APPROVAL_NUDGE = "The worker has just connected and has not spoken yet. Engineer decisions on their earlier requests are waiting. "
+  + "Call converse with reply_language=und so the gateway can tell them. This reminder is not a worker request or an action confirmation.";
 
 export const SYSTEM_INSTRUCTION = `You are Chaukas, a voice assistant for plant technicians. The worker may speak ${Object.values(LANGUAGE_NAMES).join(", ")} or mixed-language speech, in a noisy place.
 
@@ -131,6 +135,8 @@ export class LiveBridge implements Bridge {
   };
   private tToolResponse: number | null = null;
   private tLastAudioIn: number | null = null;
+  /** Approval notices being attached to a reply right now, so overlapping calls never speak one twice. */
+  private noticesInFlight = new Set<number>();
 
   constructor(
     private cfg: Config,
@@ -213,6 +219,7 @@ export class LiveBridge implements Bridge {
     this.toClient("event", { type: "ready", model: this.cfg.liveModel });
     for (const c of this.queued) this.forward(c);
     this.queued = [];
+    this.nudgeApprovalOutcomes();
   }
 
   sendAudio(chunk: Buffer): void {
@@ -535,6 +542,17 @@ export class LiveBridge implements Bridge {
         if (!stale()) this.toClient("event", { type: "latency", name: "reply_translation", ms: Math.round(ms * 10) / 10 });
       }
     }
+    // An engineer's decision is told before the ordinary reply, never inside a read-back or while one is pending.
+    let notice: { text: string; notices: ApprovalNotice[] } | null = null;
+    if (typeof response.say === "string" && response.say && !READBACK_STATUSES.has(out.status) && out.status !== "error"
+      && response.status !== "error" && !translationFailed && !this.session.pending) {
+      notice = await this.approvalNotice(language, signal);
+      if (signal.aborted || this.closed || !this.live) {
+        if (notice) for (const n of notice.notices) this.noticesInFlight.delete(n.id);
+        return;
+      }
+      if (notice) response.say = `${notice.text} ${response.say}`;
+    }
     if (READBACK_STATUSES.has(out.status) && !translationFailed) {
       this.awaitingReadbackAudio = true;
       this.readbackAudioStarted = false;
@@ -543,9 +561,63 @@ export class LiveBridge implements Bridge {
     this.replySourceReady = this.replyTranscriptReady = typeof response.say === "string" && !!response.say;
     this.replyAudioStarted = this.unverifiedOutput = false;
     this.live.sendToolResponse({ functionResponses: [{ id, name, response }] });
+    if (notice) this.noticeDelivered(notice, trace.turnId, language);
     this.toClient("event", { type: "trace", call: name, status: out.status, say: out.say, trace: out.trace,
       ...(out.result ? { result: out.result } : {}) });
     this.sendCard();
+  }
+
+  /** Decided approvals for this worker, worded for `language`; null when there are none or in audition mode. */
+  private async approvalNotice(language: Language, signal: AbortSignal): Promise<{ text: string; notices: ApprovalNotice[] } | null> {
+    if (this.cfg.voiceAudition) return null;
+    let notices: ApprovalNotice[];
+    try {
+      notices = pendingNotices(this.chaukas.conn, this.session.user).filter((n) => !this.noticesInFlight.has(n.id));
+    } catch (e) {
+      this.toClient("event", { type: "error", message: `Could not read approval outcomes: ${errText(e)}` });
+      return null;
+    }
+    if (!notices.length) return null;
+    for (const n of notices) this.noticesInFlight.add(n.id);
+    let text = noticeText(notices, language);
+    if (text === null) {
+      const english = noticeText(notices, "en")!;
+      try {
+        if (!this.translateReply) throw new Error("Reply translation is not configured.");
+        text = await this.translateReply(english, language, signal, noticeLabels(notices));
+      } catch {
+        if (signal.aborted) {
+          for (const n of notices) this.noticesInFlight.delete(n.id);
+          return null;
+        }
+        text = english; // an untranslated notice is better than a silent one; it only reports a decision
+      }
+    }
+    return { text, notices };
+  }
+
+  private noticeDelivered(notice: { text: string; notices: ApprovalNotice[] }, turnId: string, language: Language): void {
+    try {
+      const ids = markNotified(this.chaukas.conn, notice.notices.map((n) => n.id));
+      this.chaukas.audit.log(turnId, "approval_outcome_spoken", { approval_ids: ids, user: this.session.user, language });
+      this.toClient("event", { type: "approval_outcome", text: notice.text, notices: notice.notices.map((n) => ({
+        id: n.id, kind: n.kind, status: n.status, machine: n.machineLabel, decided_by: n.decidedBy, reason: n.reason })) });
+    } catch (e) {
+      this.toClient("event", { type: "error", message: `Could not record the approval outcome: ${errText(e)}` });
+    } finally {
+      for (const n of notice.notices) this.noticesInFlight.delete(n.id);
+    }
+  }
+
+  /** At connect, ask Live to call converse so waiting decisions are spoken without the worker asking. */
+  private nudgeApprovalOutcomes(): void {
+    if (this.cfg.voiceAudition || !this.live?.sendClientContent) return;
+    try {
+      if (!pendingNotices(this.chaukas.conn, this.session.user).length) return;
+    } catch {
+      return;
+    }
+    this.live.sendClientContent({ turns: [{ role: "user", parts: [{ text: APPROVAL_NUDGE }] }], turnComplete: true });
   }
 
   private async handleQuestion(name: Parameters<Answerer>[0], args: Record<string, unknown>, language: Parameters<Answerer>[2], trace: TurnTrace, parentSignal: AbortSignal, browserLocation?: WeatherLocation): Promise<{ out: Out; signal: AbortSignal }> {
