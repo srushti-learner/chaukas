@@ -1,7 +1,7 @@
 /**
  * Second listen: a separate Gemini call hears the saved audio clip again.
  *
- * It sees only the candidate lists (real machines and parts) and never Live's answer, so it is an independent
+ * It sees only the candidate lists (real machines and parts) and never Live's answer, so it is a separate
  * reading of the same audio. Both calls are Gemini, so blind spots can be shared; the read-back is the final
  * safeguard. Whether the second listen reduces wrong actions enough to justify its delay is something we
  * MEASURE (wrong actions with and without it), not assume.
@@ -15,6 +15,7 @@ import { LANGUAGE_NAMES } from "./language.js";
 import { now } from "./timing.js";
 
 export interface SecondListenResult {
+  intent?: string | null; // Separate semantic reading, not statistically independent or speaker authentication.
   machineId: string | null; // null = did not hear a machine (an abstention, not a disagreement)
   parts: [string, number | null][];
   confidence: number | null;
@@ -108,7 +109,9 @@ ${machines.map(([i, n]) => `${i}: ${n}`).join("\n")}
 PARTS:
 ${parts.map(([i, n]) => `${i}: ${n}`).join("\n")}
 
-Return JSON: {"machine_id": an ID or "${NONE}", "parts": [{"part_id": an ID or "${NONE}", "quantity": integer or null}], "confidence": number between 0 and 1}`;
+Also identify the actual requested intent: report_breakdown, request_part, request_lockout, check_stock,
+list_work_orders, or "${NONE}". Background discussion or an unclear request is "${NONE}", never a guessed write.
+Return JSON: {"intent": the intent, "machine_id": an ID or "${NONE}", "parts": [{"part_id": an ID or "${NONE}", "quantity": integer or null}], "confidence": number between 0 and 1}`;
 
 /**
  * The response schema lists the real IDs as an enum, so the model cannot answer with a record that does not
@@ -118,6 +121,7 @@ export function responseSchema(machines: Options, parts: Options) {
   return {
     type: Type.OBJECT,
     properties: {
+      intent: { type: Type.STRING, enum: ["report_breakdown", "request_part", "request_lockout", "check_stock", "list_work_orders", NONE] },
       machine_id: { type: Type.STRING, enum: [...machines.map(([i]) => i), NONE] },
       parts: {
         type: Type.ARRAY,
@@ -132,15 +136,16 @@ export function responseSchema(machines: Options, parts: Options) {
       },
       confidence: { type: Type.NUMBER, nullable: true },
     },
-    required: ["machine_id", "parts"],
+    required: ["intent", "machine_id", "parts", "confidence"],
   };
 }
 
-type RawAnswer = { machine_id?: string | null; parts?: { part_id?: string | null; quantity?: number | null }[]; confidence?: number | null };
+type RawAnswer = { intent?: string | null; machine_id?: string | null; parts?: { part_id?: string | null; quantity?: number | null }[]; confidence?: number | null };
 
 /** Keep only real IDs. Anything else (including "none") becomes an abstention, never a value. */
 export function parseAnswer(raw: string, machines: Options, parts: Options): Omit<SecondListenResult, "latencyMs" | "error"> {
   const out = JSON.parse(raw) as RawAnswer;
+  if (!out || typeof out !== "object" || (out.parts !== undefined && !Array.isArray(out.parts))) throw new Error("Invalid second-listen response.");
   const mOk = new Set(machines.map(([i]) => i));
   const pOk = new Set(parts.map(([i]) => i));
   const dropped: string[] = [];
@@ -154,9 +159,12 @@ export function parseAnswer(raw: string, machines: Options, parts: Options): Omi
   const ps: [string, number | null][] = [];
   for (const p of out.parts ?? []) {
     const id = keep(p.part_id, pOk);
-    if (id) ps.push([id, typeof p.quantity === "number" ? p.quantity : null]);
+    if (id) ps.push([id, typeof p.quantity === "number" && Number.isSafeInteger(p.quantity) && p.quantity > 0 ? p.quantity : null]);
   }
-  return { machineId, parts: ps, confidence: out.confidence ?? null, raw, ...(dropped.length ? { dropped } : {}) };
+  const intents = ["report_breakdown", "request_part", "request_lockout", "check_stock", "list_work_orders"];
+  const intent = typeof out.intent === "string" && intents.includes(out.intent) ? out.intent : null;
+  const confidence = typeof out.confidence === "number" && Number.isFinite(out.confidence) && out.confidence >= 0 && out.confidence <= 1 ? out.confidence : null;
+  return { intent, machineId, parts: ps, confidence, raw, ...(dropped.length ? { dropped } : {}) };
 }
 
 export class GeminiSecondListener implements SecondListener {
@@ -169,6 +177,7 @@ export class GeminiSecondListener implements SecondListener {
 
   async listen(pcm16k: Buffer, machines: Options, parts: Options): Promise<SecondListenResult> {
     const t = now();
+    const abortSignal = AbortSignal.timeout(Math.max(15000, this.cfg.secondListenTimeoutS * 1000));
     try {
       const contents = [{
         role: "user",
@@ -177,7 +186,7 @@ export class GeminiSecondListener implements SecondListener {
           { text: PROMPT(machines, parts) },
         ],
       }];
-      const base = { responseMimeType: "application/json", responseSchema: responseSchema(machines, parts), temperature: 0 };
+      const base = { responseMimeType: "application/json", responseSchema: responseSchema(machines, parts), temperature: 0, abortSignal };
       const budget = this.cfg.secondListenThinkingBudget;
       let resp;
       try {
@@ -187,7 +196,7 @@ export class GeminiSecondListener implements SecondListener {
           config: budget === null ? base : { ...base, thinkingConfig: { thinkingBudget: budget } },
         });
       } catch (e) {
-        if (budget === null) throw e;
+        if (budget === null || abortSignal.aborted) throw e;
         // some models reject a thinking budget: retry once with the model default
         resp = await this.client.models.generateContent({ model: this.cfg.secondListenModel, contents, config: base });
       }

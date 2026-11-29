@@ -36,7 +36,9 @@ export interface VoteResult {
 
 const RANK: Record<Decision, number> = { repeat: 3, split: 2, unverified: 1, agree: 0 };
 
-const usable = (r: SecondListenResult | null): r is SecondListenResult => r !== null && !r.error;
+const usable = (r: SecondListenResult | null): r is SecondListenResult => r !== null && !r.error
+  && !r.dropped?.length && (r.confidence === null ? r.intent === undefined
+    : Number.isFinite(r.confidence) && r.confidence >= 0.5 && r.confidence <= 1);
 
 function outcome(slot: string, first: string, others: (string | null)[]): SlotOutcome {
   const heard = others.filter((v): v is string => v !== null);
@@ -49,6 +51,8 @@ function outcome(slot: string, first: string, others: (string | null)[]): SlotOu
 export function vote(action: Action, results: (SecondListenResult | null)[]): VoteResult {
   const rs = results.filter(usable);
   const slots: SlotOutcome[] = [];
+  // Legacy offline fixtures omit intent; real parser returns null for missing/invalid intent.
+  if (rs.some(r => r.intent !== undefined)) slots.push(outcome("intent", action.name, rs.map(r => r.intent ?? null)));
 
   if (action.machineId) slots.push(outcome("machine", action.machineId, rs.map((r) => r.machineId)));
 

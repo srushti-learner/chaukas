@@ -178,9 +178,9 @@ test("missing-machine context survives wrong part tools, bounds recovery and fil
   expect((await c.propose(s, "request_part", { part: "Compressor", quantity: 12 })).say).toBe("");
   expect(count(f.conn, "approvals")).toBe(0);
   s.addUtterance(silence());
-  expect(await c.handleClarification(s, "12")).toMatchObject({ status: "readback", second_listen: "agrees" });
+  expect(await c.handleClarification(s, "12")).toMatchObject({ status: "readback", second_listen: "unverified" });
   expect(s.pending?.action).toMatchObject({ machineId: "MX-A-12", issue: "असामान्य आवाज", parts: [] });
-  expect((await c.handleReply(s, "हाँ")).status).toBe("ignored_early");
+  expect((await c.handleReply(s, "12")).status).toBe("ignored_early");
   c.onPlaybackDone(s);
   expect((await c.handleReply(s, "नहीं")).status).toBe("cancelled");
   expect(f.posts).toHaveLength(0);

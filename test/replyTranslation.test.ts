@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 import { protectReply } from "../src/replyTranslation.js";
 import { parseLanguage, unsafeKnowledgeText } from "../src/language.js";
-import { operationalSpeechLabels, renderOperationalReply } from "../src/operationalReply.js";
+import { operationalSpeechLabels, renderOperationalReply, type OperationalReply } from "../src/operationalReply.js";
 import { newAction } from "../src/actions.js";
+import { spokenWorkOrderId } from "../src/readback.js";
 
 test("translation keeps tags, units, source titles and native spoken readback digits", () => {
   const reply = protectReply("Press one four: MOTOR-14 used 280 kWh over 50 hours. Source: Training dossier.", "mr",
@@ -49,12 +50,50 @@ test("local Hindi clarification repeats the retained fault, while dynamic prose 
   expect(renderOperationalReply({ kind: "stock", label: "Bearing 6205", quantity: 0 }, "mr")).toBeNull();
 });
 
-test("Hindi order states preserve numeric IDs and unknown states do not become successful local translations", () => {
+test("Hindi order states use whole-number IDs and unknown states do not become successful local translations", () => {
   expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", orders: [{ id: 123, issue: null, status: "OPEN" }] }, "hi"))
-    .toContain("आदेश एक दो तीन: खुला है");
+    .toContain("आदेश एक सौ तेईस: खुला है");
   expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", orders: [{ id: 123, issue: null, status: "NEW_VENDOR_STATE" }] }, "hi")).toBeNull();
   expect(renderOperationalReply({ kind: "outcome", machine: "Compressor 12", partCount: 0,
     result: { ok: false, kind: "unknown", created: false, id: null, say: "Uncertain submission." } }, "hi")).toContain("अनिश्चित");
+});
+
+test("Hindi work-order lists and verified creation receipts speak each complete long ID without changing it", () => {
+  const orders = [131340072, 131336991, 131336582].map(id => ({ id, issue: null, status: "OPEN" }));
+  expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", orders }, "hi")).toBe(
+    "कंप्रेसर बारह के तीन खुले कार्य आदेश हैं। "
+    + "आदेश तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर: खुला है। "
+    + "आदेश तेरह करोड़ तेरह लाख छत्तीस हज़ार नौ सौ इक्यानवे: खुला है। "
+    + "आदेश तेरह करोड़ तेरह लाख छत्तीस हज़ार पाँच सौ बयासी: खुला है।");
+  expect(orders.map(order => order.id)).toEqual([131340072, 131336991, 131336582]);
+  expect(renderOperationalReply({ kind: "outcome", machine: "Compressor 12", partCount: 0,
+    result: { ok: true, kind: "work_order", created: true, id: 131340072, say: "Created.", externalStatus: "OPEN" } }, "hi"))
+    .toBe("कार्य आदेश तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर कंप्रेसर बारह के लिए बना दिया। स्थिति: खुला है।");
+});
+
+test.each([
+  ["10000000", "एक करोड़"], ["100000", "एक लाख"], ["1000", "एक हज़ार"], ["100", "एक सौ"],
+  ["10000001", "एक करोड़ एक"], ["100100", "एक लाख एक सौ"], ["0", "शून्य"],
+  ["012", "शून्य एक दो"], ["WO-012B", "WO-शून्य एक दोB"],
+])("work-order speech preserves place values and code boundaries for %s", (id, expected) => {
+  expect(spokenWorkOrderId(id, "hi")).toBe(expected);
+});
+
+test("protected fallback translation retains whole work-order numbers without reinterpreting unrelated codes", () => {
+  const operation: OperationalReply = { kind: "orders", machine: "Compressor 12", orders: [{ id: 131340072, issue: null, status: "OPEN" }] };
+  const reply = protectReply("Compressor 12: work order 131340072 is open. MOTOR-012B.", "hi", [],
+    operationalSpeechLabels(operation, "hi"));
+  const restored = reply.restore(`नोंद: ${reply.masked}`);
+  expect(restored).toContain("तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर");
+  expect(restored).toContain("MOTOR-012B");
+  expect(() => reply.restore(`नोंद: ${reply.masked.replace(/ZXQ[A-Z]+XZ/, "")}`)).toThrow("protected");
+});
+
+test("a short work-order ID override cannot rewrite digits inside a protected part code", () => {
+  const operation: OperationalReply = { kind: "orders", machine: "Compressor 2", orders: [{ id: 12, issue: null, status: "OPEN" }] };
+  const reply = protectReply("Work order 12 is open. MOTOR-012B and BRG-12 are part codes.", "hi", [],
+    operationalSpeechLabels(operation, "hi"));
+  expect(reply.restore(`नोंद: ${reply.masked}`)).toBe("नोंद: Work order बारह is open. MOTOR-012B and BRG-12 are part codes.");
 });
 
 test("Hindi reads use natural machine/count speech, but action readback retains every code and explicit quantity digit", () => {

@@ -258,6 +258,7 @@ export function createApp(opts: AppOptions = {}): App {
           toClient("event", { type: "error", message: error instanceof Error ? error.message : "Voice sample failed." });
         }
       }
+      else if (ctrl.type === "progress_done" && typeof ctrl.request_id === "string") bridge.onProgressDone?.(ctrl.request_id);
       else if (ctrl.type === "playback_done") bridge.onPlaybackDone?.();
       else if (ctrl.type === "client_latency") stats.record("client_speech_end_to_first_audio", Number(ctrl.ms ?? 0));
       else if (ctrl.type === "weather_location") {

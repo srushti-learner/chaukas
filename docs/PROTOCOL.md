@@ -46,6 +46,7 @@ are refused. Samples have their own language setting; normal conversation langua
 | `{"type":"weather_location","request_id":"...","location":null}` | Acquisition denied, unavailable, timed out or disabled; resume the same weather call with honest city clarification |
 | `{"type":"weather_location","location":null}` | Clear the connection's fix and cancel in-flight coordinate-based weather lookup/translation |
 | `{"type":"playback_done"}` | The audio queue drained. **Required.** A confirm is ignored until the read-back has actually finished playing |
+| `{"type":"progress_done","request_id":"CH-..."}` | Separate progress audio finished or was interrupted. Releases only its microphone/audio lease; never confirms or completes a readback |
 | `{"type":"client_latency","ms":812}` | Measured end of speech to first audio back. Optional, feeds `/stats` |
 | `{"type":"voice_sample","language":"hi"}` | Request reviewed sample text in an audition-only connection. No microphone or plant action |
 | `{"type":"prepare_voice_change"}` | Request permission to replace the connection. Rejected during dispatch; otherwise clears pending action/clarification and closes the old connection. Never replay its confirmation |
@@ -72,6 +73,12 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"turn_complete"}` | The model turn ended. When the queue drains, send `playback_done` |
 | `{"type":"trace",...}` | Per-turn timings and the decision, for debugging |
 | `{"type":"latency","name":"...","ms":12.3}` | A single measurement |
+| `{"type":"work_status","request_id":"CH-...","turn_id":"...","sequence":1,"stage":"resolving","elapsed_ms":12,"timestamp":"..."}` | Actual backend stage and monotonically increasing connection sequence. Ignore stale events; submitting/reconciling pins the request |
+| `{"type":"receipt","request_id":"CH-...","turn_id":"...","kind":"query","state":"answered","provider":"Chaukas","operation":"check_stock","timestamp":"..."}` | Query/request trace proof, not a CMMS ticket. Verified MaintainX work orders instead include `kind:"work_order"`, `state:"confirmed"`, `record_id`, `vendor_status`, `machine` and `correlation_id` |
+| `{"type":"progress_availability","language":"hi","status":"warming"}` | Fixed native audio warmup is `warming`, `ready` or `error`; not plant work or an operation outcome |
+| `{"type":"progress_audio","request_id":"CH-...","stage":"fetching_live_data","text":"...","data":"..."}` | Base64 PCM16 mono24kHz approved progress, separate from normal binary/readback audio. Does not contribute to answer latency or playback completion |
+| `{"type":"progress_cancel","request_id":"CH-..."}` | Stop only this request's progress playback immediately |
+| `{"type":"progress_error","request_id":"CH-...","message":"..."}` | Spoken progress failed; keep showing actual request status, never substitute client TTS or claim success |
 | `{"type":"submission_state","in_flight":true}` | Disable voice replacement/new actions until the final submission result. Pause may stop microphone capture while retaining this receipt connection |
 | `{"type":"voice_change_ready"}` | Pending confirmation is cleared; open a fresh connection with the selected voice |
 | `{"type":"voice_change_rejected","message":"..."}` | Submission is in flight; keep its connection and wait for the recorded result |
@@ -130,7 +137,36 @@ Canonical action IDs, order-card values, fingerprints and listener/confirmation 
 The `localized_reply` event contains the final authorised speech text, which can differ from canonical
 audit/readback text. Leading-zero identities and alphanumeric part/model codes keep digit-only rendering.
 Shared language helpers use reviewed words for 0-20; larger whole numbers remain numeric for native audio.
+Ordinary Hindi work-order numbers are the exception: lists and verified work-order outcome replies
+compose the complete number with hundred/thousand/lakh/crore units (for example, `131340072` becomes
+`तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर`). This uses only verified work-order IDs, including protected
+translation overrides; approval/part-request IDs, codes, readback rules and visible numeric receipts
+are unchanged.
 This does not expand recognised input number vocabulary or weaken active confirmation.
+
+MaintainX now always uses active machine repeat-back, even with slot agreement. All expected numbers must
+match exactly; unrelated background prose, another equipment family and extra numbers do not satisfy it.
+Measured PCM shorter than 300ms, RMS below150, or clipped fraction at least10% cannot corroborate a request
+or confirm a write. Audio-origin confirmations also need current measured evidence; typed input remains
+explicitly separate. These vetoes are not a speech/noise classifier or speaker authentication.
+Actual second-listener results include intent and bounded numeric confidence; missing/invalid metadata,
+confidence below0.5, errors and unregistered IDs abstain. High confidence never overrides disagreement.
+The underlying request has an abort budget of at least15s (or configured remaining-wait duration if longer);
+the existing five-second default remaining wait is unchanged. No retry follows request-budget cancellation.
+
+Progress detection is six seconds after backend tool receipt, once per operation, with a thirty-second
+connection cooldown. A separate no-microphone native session generates only fixed approved wording,
+using one final tool response, never streaming operational partial results. Its transcript is checked
+before buffered audio is usable; generation is bounded to12s/480000bytes.
+Up to six voice/style/language entries per connection are cached in memory; at most two background
+warmups run together. No facts, stock, IDs, results, user speech or confirmation state are cached.
+Warmup does not delay ready/fast requests. Cold audio may arrive later or fail visibly.
+Final results/corrections/disconnect cancel queued progress without waiting for it. Disconnect during
+dispatch is not proof of vendor cancellation: an unresolved outcome remains unknown.
+During progress playback the microphone is not forwarded. **Interrupt update and speak** stops it,
+clears partial captured buffers and suppresses a500ms echo tail; then repeat the correction/cancellation.
+Automatic hands-free barge-in and real-room echo rejection are not established. Progress never supplies
+worker speech, second-listen evidence, a fingerprint or `playback_done`.
 
 Every Live tool schema requires `reply_language`, inferred from the worker's
 actual turn. The gateway validates this metadata independently of plant

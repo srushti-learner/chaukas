@@ -28,6 +28,7 @@ import { LatencyStats, TurnTrace, now } from "./timing.js";
 import { type Decision, type SlotOutcome, vote } from "./vote.js";
 import type { Knowledge, PlantIdentity } from "./knowledge.js";
 import type { MissingField, OperationalReply } from "./operationalReply.js";
+import { acousticEvidence, type AcousticEvidence } from "./acoustic.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
@@ -47,6 +48,7 @@ export interface Clip {
   pcm: Buffer;
   task: ListenTask | null;
   lastSeq?: number; // the newest utterance inside this clip
+  quality?: AcousticEvidence;
 }
 
 export interface Pending {
@@ -97,6 +99,7 @@ export class Session {
   requestGeneration = 0;
   executing = false;
   onSubmission?: (inFlight: boolean) => void;
+  requireAudioEvidence = false;
   private utterances: { seq: number; pcm: Buffer }[] = [];
   private seq = 0;
 
@@ -128,7 +131,8 @@ export class Session {
   }
 
   private rebuild(): Clip {
-    this.utterance = { pcm: Buffer.concat(this.utterances.map((u) => u.pcm)), task: null, lastSeq: this.seq };
+    const pcm = Buffer.concat(this.utterances.map((u) => u.pcm));
+    this.utterance = { pcm, quality: acousticEvidence(pcm), task: null, lastSeq: this.seq };
     return this.utterance;
   }
 }
@@ -167,7 +171,7 @@ const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" 
 
 /** Python-style int(): whole numbers or digit strings only. */
 function toInt(v: unknown): number | null {
-  if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
+  if (typeof v === "number" && Number.isSafeInteger(v)) return v;
   if (typeof v === "string" && /^\s*[-+]?\d+\s*$/.test(v)) return parseInt(v, 10);
   return null;
 }
@@ -252,6 +256,7 @@ export class Chaukas {
     Promise<[SecondListenResult | null, string]> {
     const clip = session.utterance;
     if (!clip) return [null, "no_audio"];
+    if (clip.quality?.usable === false) return [null, "audio_unusable"];
     let task = clip.task;
     if (!task) {
       task = clip.task = this.startSecondListen(clip.pcm, hint, args);
@@ -364,7 +369,7 @@ export class Chaukas {
 
   async handleClarification(session: Session, text: string, trace = new TurnTrace(newId(), "clarify_request"),
     signal?: AbortSignal): Promise<Out> {
-    if (session.pending || session.executing) return this.handleReply(session, text);
+    if (session.pending || session.executing) return this.handleReply(session, text, trace);
     const context = session.clarification;
     if (!context) return operational("nothing_pending", "There is no request awaiting details.", { kind: "nothing_pending" });
     if (classifyReply(text) === "reject") {
@@ -503,9 +508,11 @@ export class Chaukas {
     if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
 
     // ---- the slot vote: Live is the first voter; every other hearing votes per slot (machine, part, quantity)
-    const v = trace.stage("vote", () => vote(action, [state === "ok" ? second : null]));
+    const poorAudio = session.utterance?.quality?.usable === false;
+    trace.notes.acoustic_quality = session.utterance?.quality ?? "not_measured";
+    const v = trace.stage("vote", () => vote(action, [state === "ok" && !poorAudio ? second : null]));
     const verdict = state !== "ok"
-      ? (({ timeout: "timeout", no_audio: "no_audio", disabled: "skipped" } as Record<string, string>)[state] ?? state)
+      ? (({ timeout: "timeout", no_audio: "no_audio", audio_unusable: "unverified", disabled: "skipped" } as Record<string, string>)[state] ?? state)
       : v.decision === "agree" ? "agrees" : v.decision === "unverified" ? "unverified" : "disagrees";
     if (v.decision === "split" || v.decision === "repeat") {
       this.audit.log(trace.turnId, "vote_" + v.decision, { first: canonical(action), second, slot: v.deciding });
@@ -528,7 +535,7 @@ export class Chaukas {
 
     // ---- how strong the worker's confirm must be: a missing second opinion makes the human check stronger
     const unverified = v.decision !== "agree";
-    const active = tier === Tier.CRITICAL || (unverified && this.cfg.activeConfirmWhenUnverified);
+    const active = tier === Tier.CRITICAL || this.cfg.cmmsProvider === "maintainx" || (unverified && this.cfg.activeConfirmWhenUnverified);
     const challenge = active ? challengeFor(action, this.cfg.maxVoiceQty) : null;
 
     // ---- build the read-back from the structured action, one order line per step
@@ -585,8 +592,7 @@ export class Chaukas {
   }
 
   // ------------------------------------------------------------------ worker's reply to the read-back
-  async handleReply(session: Session, text: string): Promise<Out> {
-    const trace = new TurnTrace(newId(), "user_reply");
+  async handleReply(session: Session, text: string, trace = new TurnTrace(newId(), "user_reply")): Promise<Out> {
     const clip = session.utterance;
     try {
       const out = await this.handleReplyInner(session, text, trace);
@@ -636,6 +642,11 @@ export class Chaukas {
         // an early or filler answer does not count: the full read-back must finish playing first
         return say("ignored_early", "");
       }
+      if (session.utterance?.quality?.usable === false || (session.requireAudioEvidence && !session.utterance?.quality)) {
+        this.audit.log(p.turnId, "confirmation_audio_unusable", { quality: session.utterance?.quality ?? null });
+        return operational("unclear", "The confirmation audio was too short, quiet or clipped. Repeat the full machine name or cancel.",
+          { kind: "confirmation", challenge: ch, confirmWord: this.cfg.confirmWord });
+      }
       const current = fingerprint(p.action, dataVersion(this.conn));
       if (current !== p.fingerprint) {
         p.fingerprint = current;
@@ -664,7 +675,9 @@ export class Chaukas {
       session.onSubmission?.(true);
       let out;
       try {
-        out = await trace.stageAsync("execute", async () => this.executor.execute(p.action, { idemKey: idem, user: session.user, tier: p.tier }));
+        out = await trace.stageAsync("execute", async () => this.executor.execute(p.action, {
+          idemKey: idem, user: session.user, tier: p.tier, onStage: name => trace.onStage?.(name),
+        }));
       } catch (error) {
         if (!(error instanceof CmmsError)) throw error;
         this.audit.log(p.turnId, "cmms_error", { code: error.code, http_status: error.httpStatus, idem_key: idem });
@@ -708,20 +721,32 @@ export class Chaukas {
    * "chaudah" and "14" are all 14); a name without digits is matched through the resolver.
    */
   checkChallenge(ch: Challenge, text: string): "match" | "mismatch" | "none" {
+    if (/(?:^|\s)[+\-\u2212]\s*\p{N}/u.test(text)) return "none";
     const said = numbers(normalize(text ?? "")).split(",").filter(Boolean);
     if (ch.kind === "quantity") {
       if (!said.length) return "none";
-      return said.includes(ch.expect) ? "match" : "mismatch";
+      return said.length === 1 && said[0] === ch.expect && this.challengeWords(ch, text) ? "match" : "mismatch";
     }
     const kind: Kind = ch.kind;
     const want = numbers(normalize(this.index.label(kind, ch.expect))).split(",").filter(Boolean);
     if (want.length) {
       if (!said.length) return "none";
-      return want.every((d) => said.includes(d)) ? "match" : "mismatch";
+      if (said.join(",") !== want.join(",")) return "mismatch";
+      return this.challengeWords(ch, text) ? "match" : "none";
     }
     const r = this.index.resolve(kind, text ?? "");
     if (r.status !== "resolved") return "none";
-    return top(r)!.id === ch.expect ? "match" : "mismatch";
+    return top(r)!.id === ch.expect && this.challengeWords(ch, text) ? "match" : "mismatch";
+  }
+
+  private challengeWords(ch: Challenge, text: string): boolean {
+    const label = ch.kind === "quantity" ? "" : normalize(this.index.label(ch.kind, ch.expect));
+    const aliases = ch.kind === "quantity" ? "" : this.conn.prepare(
+      "SELECT alias FROM aliases WHERE kind=? AND record_id=? AND status='approved'",
+    ).all(ch.kind, ch.expect).map(row => normalize(String(row.alias))).join(" ");
+    const allowed = new Set((label + " " + aliases + " machine number name quantity part confirm yes haan hai ka is the "
+      + "मशीन का नंबर नाम मात्रा पार्ट है हाँ हो क्रमांक संख्या").split(/\s+/));
+    return normalize(text).split(/\s+/).every(word => /^\d+$/.test(word) || allowed.has(word));
   }
 
   /** What the browser shows while the read-back plays: the order in large text, the current line marked. */

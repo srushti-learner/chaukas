@@ -28,6 +28,15 @@ without Send or machine-entry forms. A voice orb shows hearing/thinking/playback
 states. Browser microphone/audio consent remains required; Pause and
 hiding the page stop capture. Keyboard input and transcripts are collapsed
 alternatives, not the primary workflow.
+Connected requests now show real backend stages, elapsed time and a Chaukas trace/request ID.
+Confirmed MaintainX submissions show the externally verified work-order ID; query IDs are explicitly
+not CMMS tickets. Slow operations attempt one concise native progress announcement after six seconds,
+with a thirty-second cooldown. Fixed approved audio warms in the background; live data and receipts are
+never cached. During an announcement, use **Interrupt update and speak**, then repeat your correction
+or cancellation; automatic hands-free barge-in during progress is not supported.
+MaintainX writes always require explicit machine repeat-back after complete readback playback, even
+when both hearings agree. Short/quiet/clipped confirmation audio and conflicting or missing evidence
+cannot supply approval. This is not speaker authentication or proven noisy-floor reliability.
 English, Hindi, Marathi, Bengali, Tamil and Telugu reply languages are detected automatically per turn,
 including switches within one conversation; there is no language dropdown.
 Reviewed common Hindi operational replies use typed local templates with freshly fetched CMMS data,

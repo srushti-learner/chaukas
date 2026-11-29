@@ -26,6 +26,8 @@ import { replyTranslator, type TranslateReply } from "./replyTranslation.js";
 import { spokenDigits } from "./readback.js";
 import { answerer, generalProvider, needsBrowserWeatherLocation, validateWeatherLocation, WEATHER_LOCATION_MAX_AGE_MS, type Answerer, type WeatherLocation } from "./answers.js";
 import { operationalSpeechLabels, renderOperationalReply } from "./operationalReply.js";
+import { WorkStatus, receipt, progressText, SLOW_PROGRESS_MS, PROGRESS_COOLDOWN_MS, type WorkItem, type WorkStage } from "./workStatus.js";
+import { nativeProgressAudio } from "./progressAudio.js";
 
 export const SYSTEM_INSTRUCTION = `You are Chaukas, a voice assistant for plant technicians. The worker may speak ${Object.values(LANGUAGE_NAMES).join(", ")} or mixed-language speech, in a noisy place.
 
@@ -94,6 +96,7 @@ export interface Bridge {
   setWeatherLocation?(value: unknown, requestId?: string): void;
   onPlaybackDone?(): void;
   playVoiceSample?(language: Language): void;
+  onProgressDone?(requestId: string): void;
   close(): void;
 }
 
@@ -102,6 +105,8 @@ const MAX_QUEUED_CHUNKS = 400; // audio that arrives before Live is connected; b
 const BYTES_PER_MS = 32; // 16 kHz, 16-bit mono
 /** Tool results whose `say` is a read-back: its audio must finish playing before a confirm counts. */
 const READBACK_STATUSES = new Set(["readback", "readback_again"]);
+const PROGRESS_STAGES = new Set<WorkStage>(["processing", "resolving", "verifying_speech", "fetching_live_data",
+  "retrieving_documents", "generating_answer", "submitting", "reconciling"]);
 
 export class LiveBridge implements Bridge {
   live: LiveLike | null = null;
@@ -131,6 +136,17 @@ export class LiveBridge implements Bridge {
   };
   private tToolResponse: number | null = null;
   private tLastAudioIn: number | null = null;
+  private work: WorkStatus;
+  private workHeartbeat: ReturnType<typeof setInterval>;
+  private progressTimer?: ReturnType<typeof setTimeout>;
+  private progressAbort?: AbortController;
+  private progressPlayback?: string;
+  private progressDrainTimer?: ReturnType<typeof setTimeout>;
+  private lastProgressAt = -Infinity;
+  private progressSpeaker?: (text: string, signal: AbortSignal) => Promise<Buffer>;
+  private progressCache = new Map<string, Buffer>();
+  private progressWarm = new Map<string, { abort: AbortController; promise: Promise<Buffer> }>();
+  private progressWarmAttempted = new Set<string>();
 
   constructor(
     private cfg: Config,
@@ -140,6 +156,7 @@ export class LiveBridge implements Bridge {
     client?: GoogleGenAI | null,
     translateReply?: TranslateReply,
     questions?: Answerer,
+    progressSpeaker?: (text: string, signal: AbortSignal) => Promise<Buffer>,
   ) {
     this.client = client === undefined ? makeClient(cfg) : client; // AI Studio key or Vertex sign-in
     const translationClient = client === undefined && cfg.useVertex
@@ -147,6 +164,91 @@ export class LiveBridge implements Bridge {
     this.translateReply = translateReply ?? (translationClient ? replyTranslator(translationClient, cfg.replyTranslationModel) : undefined);
     this.answerQuestion = questions ?? answerer(chaukas.index, translationClient ? generalProvider(translationClient, cfg.generalAnswerModel) : undefined);
     this.vad = new UtteranceBuffer(cfg);
+    this.work = new WorkStatus(session.id, event => this.toClient("event", { ...event }));
+    const progressClient = this.client;
+    this.progressSpeaker = progressSpeaker ?? (progressClient ? (text, signal) => nativeProgressAudio(progressClient, this.cfg, text, signal) : undefined);
+    this.workHeartbeat = setInterval(() => {
+      if (this.work.active) this.work.update(this.work.active, this.work.active.stage);
+    }, 1000);
+    this.workHeartbeat.unref();
+  }
+
+  private cancelProgress(): void {
+    clearTimeout(this.progressTimer);
+    clearTimeout(this.progressDrainTimer);
+    this.progressAbort?.abort();
+    this.progressAbort = undefined;
+    if (this.progressPlayback) {
+      this.toClient("event", { type: "progress_cancel", request_id: this.progressPlayback });
+      this.vad = new UtteranceBuffer(this.cfg);
+    }
+    this.progressPlayback = undefined;
+  }
+
+  onProgressDone(requestId: string): void {
+    if (requestId === this.progressPlayback) this.cancelProgress();
+  }
+
+  private progressKey(language: Language): string {
+    return `${this.cfg.voice ?? "default"}/${this.cfg.voiceStyle}/${language}`;
+  }
+
+  private warmProgress(language: Language): void {
+    const key = this.progressKey(language);
+    const speaker = this.progressSpeaker;
+    if (!speaker || this.cfg.voiceAudition || this.closed || this.progressWarmAttempted.has(key)
+      || this.progressWarm.size >= 2) return;
+    this.progressWarmAttempted.add(key);
+    const abort = new AbortController();
+    this.toClient("event", { type: "progress_availability", language, status: "warming" });
+    const promise = Promise.resolve().then(() => speaker(progressText("processing", language), abort.signal))
+      .then(audio => {
+        if (!abort.signal.aborted && !this.closed) {
+          this.progressCache.set(key, audio);
+          this.toClient("event", { type: "progress_availability", language, status: "ready" });
+        }
+        return audio;
+      }).catch(error => {
+        if (!abort.signal.aborted && !this.closed) this.toClient("event", {
+          type: "progress_availability", language, status: "error",
+          message: "Delay voice warmup was unavailable. Visible request status remains available." });
+        throw error;
+      }).finally(() => this.progressWarm.delete(key));
+    this.progressWarm.set(key, { abort, promise });
+    void promise.catch(() => {});
+  }
+
+  private startProgress(item: WorkItem | undefined): void {
+    if (!item || this.cfg.voiceAudition) return;
+    this.progressTimer = setTimeout(() => {
+      if (!this.progressSpeaker || this.closed || this.work.active !== item || this.replySourceReady
+        || this.awaitingReadbackAudio || this.readbackAudioStarted || Date.now() - this.lastProgressAt < PROGRESS_COOLDOWN_MS) return;
+      const stage = item.stage;
+      if (!PROGRESS_STAGES.has(stage)) return;
+      this.lastProgressAt = Date.now();
+      const controller = new AbortController();
+      this.progressAbort = controller;
+      const text = progressText(stage, this.session.language);
+      const key = this.progressKey(this.session.language);
+      const cached = this.progressCache.get(key);
+      const audio = cached ? Promise.resolve(cached) : this.progressWarm.get(key)?.promise
+        ?? this.progressSpeaker(text, controller.signal);
+      void audio.then(audio => {
+        if (controller.signal.aborted || this.closed || this.work.active !== item || !PROGRESS_STAGES.has(item.stage)
+          || this.replySourceReady || this.awaitingReadbackAudio || this.readbackAudioStarted) return;
+        this.progressCache.set(key, audio);
+        this.progressPlayback = item.requestId;
+        this.toClient("event", { type: "progress_audio", request_id: item.requestId, text,
+          stage: item.stage, data: audio.toString("base64"), elapsed_ms: Date.now() - item.started });
+        this.progressDrainTimer = setTimeout(() => this.onProgressDone(item.requestId), audio.length / 48 + 1500);
+      }).catch(() => {
+        if (!controller.signal.aborted && this.work.active === item && !this.closed) {
+          this.toClient("event", { type: "progress_error", request_id: item.requestId,
+            message: "The spoken progress update was unavailable. The visible status remains active." });
+        }
+      });
+    }, SLOW_PROGRESS_MS);
+    this.progressTimer.unref();
   }
 
   // ------------------------------------------------------------------ config
@@ -211,12 +313,14 @@ export class LiveBridge implements Bridge {
     }
     this.live = session;
     this.toClient("event", { type: "ready", model: this.cfg.liveModel });
+    this.warmProgress(this.session.language);
     for (const c of this.queued) this.forward(c);
     this.queued = [];
   }
 
   sendAudio(chunk: Buffer): void {
-    if (this.closed) return;
+    if (this.closed || this.progressPlayback) return;
+    this.session.requireAudioEvidence = true;
     const t = now();
     this.tLastAudioIn = t;
     this.session.lastAudioIn = t;
@@ -226,7 +330,8 @@ export class LiveBridge implements Bridge {
       const clip = this.session.addUtterance(utt, this.cfg.maxClipS);
       // Speculate only on what can be a request: not while a read-back waits for its answer ("haan", a number),
       // and not on a clip too short to hold one. Either way the second listen still runs at the tool call if needed.
-      if (this.chaukas.speculativeOk() && !this.session.pending && clip.pcm.length >= this.cfg.minSpeculativeMs * BYTES_PER_MS) {
+      if (this.chaukas.speculativeOk() && !this.session.pending && clip.quality?.usable !== false
+        && clip.pcm.length >= this.cfg.minSpeculativeMs * BYTES_PER_MS) {
         clip.task = this.chaukas.startSecondListen(clip.pcm);
       }
     }
@@ -241,7 +346,9 @@ export class LiveBridge implements Bridge {
   sendText(text: string): void {
     if (!text.trim() || text.length > 3000) throw new Error("Supply a text question of at most 3000 characters.");
     if (!this.live?.sendClientContent) throw new Error("Gemini Live is not ready for text questions.");
+    this.session.requireAudioEvidence = false;
     this.cancelWeatherCalls();
+    this.cancelProgress();
     this.sourceRetryAttempted = false;
     this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
     this.live.sendClientContent({ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true });
@@ -314,6 +421,11 @@ export class LiveBridge implements Bridge {
 
   close(): void {
     this.closed = true;
+    this.cancelProgress();
+    for (const warm of this.progressWarm.values()) warm.abort.abort();
+    this.progressWarm.clear(); this.progressCache.clear(); this.progressWarmAttempted.clear();
+    clearInterval(this.workHeartbeat);
+    this.work.cancel();
     this.chaukas.resetSession(this.session, "voice_connection_closed");
     this.pendingWeatherLocation?.finish(undefined, true);
     this.dropWeatherLocation();
@@ -331,6 +443,8 @@ export class LiveBridge implements Bridge {
     const sc = msg.serverContent;
     if (sc) {
       if (sc.interrupted) {
+        this.cancelProgress();
+        this.work.cancel();
         this.cancelWeatherCalls();
         this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
         this.chaukas.invalidate(this.session, "interrupted_during_readback");
@@ -338,7 +452,9 @@ export class LiveBridge implements Bridge {
         this.toClient("event", { type: "interrupted" });
         this.sendCard();
       }
-      if (sc.inputTranscription?.text) { this.cancelWeatherCalls(); this.sourceRetryAttempted = false; }
+      if (sc.inputTranscription?.text) {
+        this.cancelProgress(); this.cancelWeatherCalls(); this.sourceRetryAttempted = false;
+      }
       if (sc.inputTranscription?.text && !this.replySourceReady) {
         this.replyTranscriptReady = false;
         this.unverifiedOutput = false;
@@ -385,6 +501,8 @@ export class LiveBridge implements Bridge {
           this.calls.delete(id);
         }
       }
+      this.cancelProgress();
+      this.work.cancel();
       this.chaukas.invalidate(this.session, "tool_call_cancelled");
       this.sendCard();
     }
@@ -414,6 +532,7 @@ export class LiveBridge implements Bridge {
   }
 
   private startCall(id: string, name: string, args: Record<string, unknown>): void {
+    this.cancelProgress();
     this.pendingWeatherLocation?.finish(undefined, true);
     const abort = new AbortController();
     const done = this.handleCall(id, name, args, abort.signal).finally(() => {
@@ -427,6 +546,17 @@ export class LiveBridge implements Bridge {
     let signal = parentSignal;
     const tRecv = now();
     const trace = new TurnTrace(newId(), name);
+    const item = this.work.begin(trace.turnId, name);
+    trace.onStage = stage => {
+      const mapped: WorkStage = stage === "resolve" ? "resolving"
+        : stage === "second_listen_wait" || stage === "vote" ? "verifying_speech"
+        : ["answer", "get_weather", "weather_at_location"].includes(stage) ? "fetching_live_data"
+        : stage === "browser_location" ? "needs_input" : stage === "knowledge" ? "retrieving_documents"
+        : stage === "submit" || stage === "execute" ? "submitting"
+        : stage === "reconcile" ? "reconciling" : "generating_answer";
+      this.work.update(item, mapped);
+    };
+    this.startProgress(item);
     if (this.tLastAudioIn !== null) {
       // Time since we last forwarded audio: end-of-speech wait plus Live's own time to emit the call.
       const ms = tRecv - this.tLastAudioIn;
@@ -447,6 +577,7 @@ export class LiveBridge implements Bridge {
         language = parseLanguage(args.reply_language);
         this.session.language = language;
         this.toClient("event", { type: "language", language, mode: "auto" });
+        this.warmProgress(language);
       }
       if (this.cfg.voiceAudition && name !== "audition_voice") {
         out = { status: "blocked", say: "", instruction: "This session only permits audition_voice. No plant actions or questions are allowed." };
@@ -463,17 +594,27 @@ export class LiveBridge implements Bridge {
         : name === "clarify_request"
         ? await this.chaukas.handleClarification(this.session, (typeof args.text === "string" && args.text) || this.userText, trace, signal)
         : name === "user_reply"
-        ? await this.chaukas.handleReply(this.session, (typeof args.text === "string" && args.text) || this.userText)
+        ? await this.chaukas.handleReply(this.session, (typeof args.text === "string" && args.text) || this.userText, trace)
         : await this.chaukas.propose(this.session, name, args, trace, signal);
     } catch (e) {
-      if (e instanceof Cancelled || signal.aborted) return; // Live cancelled the call (the worker spoke again): send nothing
+      if (e instanceof Cancelled || signal.aborted) {
+        if (this.work.active === item) { this.cancelProgress(); this.work.cancel(); }
+        return;
+      }
       out = name === "ask_general_question" || name === "get_weather" || name === "get_current_datetime"
         ? { status: "error", say: "I could not obtain an answer from that source. Please try again.",
           answerSource: { workflow: name === "get_weather" ? "weather" : name === "get_current_datetime" ? "clock" : "general", status: "error", text: "The answer source failed; no fallback answer was guessed." } }
         : { status: "error", say: "Sorry, something went wrong. Please say that again." };
       this.toClient("event", { type: "error", message: `Tool ${name} failed: ${errText(e)}` });
     }
-    if (signal.aborted || !this.live) return;
+    if (signal.aborted || !this.live) {
+      if (out.result && item && this.work.active === item) {
+        this.toClient("event", receipt(item, out));
+        this.work.end(item, out.status === "executed" ? "success" : out.status === "submission_unknown" ? "unknown" : "error");
+      }
+      return;
+    }
+    this.work.update(item, "generating_answer");
     if (out.knowledge) this.toClient("event", { type: "knowledge", ...out.knowledge as Record<string, unknown> });
     if (out.answerSource) this.toClient("event", { type: "answer_source", ...out.answerSource as Record<string, unknown> });
     const response: Record<string, unknown> = {};
@@ -539,6 +680,16 @@ export class LiveBridge implements Bridge {
       this.awaitingReadbackAudio = true;
       this.readbackAudioStarted = false;
     }
+    this.cancelProgress();
+    if (item && this.work.active === item) {
+      this.toClient("event", receipt(item, out));
+      if (READBACK_STATUSES.has(out.status) && !translationFailed) this.work.update(item, "awaiting_playback");
+      else if (["unclear", "ignored_early"].includes(out.status)) this.work.update(item, "awaiting_confirmation");
+      else this.work.end(item, out.status === "executed" ? "success" : translationFailed ? "error"
+        : out.status === "answer" || out.status === "voice_sample" ? "success"
+        : out.status === "submission_unknown" ? "unknown" : out.status === "cancelled" || out.status === "correction" ? "cancelled"
+        : out.status === "error" || translationFailed ? "error" : "needs_input");
+    }
     this.tToolResponse = now();
     this.replySourceReady = this.replyTranscriptReady = typeof response.say === "string" && !!response.say;
     this.replyAudioStarted = this.unverifiedOutput = false;
@@ -593,6 +744,7 @@ export class LiveBridge implements Bridge {
     if (this.readbackAudioStarted) {
       this.readbackAudioStarted = false;
       this.chaukas.onPlaybackDone(this.session);
+      this.work.update(this.work.active, "awaiting_confirmation");
     }
   }
 }

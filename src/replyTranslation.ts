@@ -5,6 +5,7 @@ export interface SpeechLabel { source: string; spoken: string }
 export type TranslateReply = (text: string, language: Language, signal: AbortSignal, labels: string[], speech?: readonly SpeechLabel[]) => Promise<string>;
 
 const ENGLISH_NUMBERS = "zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety";
+const NUMBER_LABEL = new RegExp(`^(?:\\p{N}+|(?:${ENGLISH_NUMBERS})(?:\\s+(?:${ENGLISH_NUMBERS}))*)$`, "iu");
 const SPOKEN_DIGITS = /\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/gi;
 const PROTECTED = new RegExp(
   `\\b(?:press|pump|motor|compressor|lathe|mill|bearing|conveyor|tank|machine|line)\\s+(?:\\p{N}+|(?:${ENGLISH_NUMBERS})(?:\\s+(?:${ENGLISH_NUMBERS}))*)\\b|\\b(?:[A-Z]{2,}[A-Z0-9]*(?:-[A-Z0-9]+)+|[A-Z]+\\d+[A-Z0-9]*)\\b|[+-]?\\p{N}+(?:[.,]\\p{N}+)*(?:\\s*(?:kWh|kW|mm|rpm|gpm|Hz|°C|%))?|\\b(?:${ENGLISH_NUMBERS})(?:\\s+(?:${ENGLISH_NUMBERS}))*\\b|\\bkWh\\b`,
@@ -31,7 +32,8 @@ export function protectReply(text: string, language: Language, labels: string[] 
     return key;
   };
   let masked = text;
-  for (const label of [...new Set([...labels, ...overrides.keys()])].filter(Boolean).sort((a, b) => b.length - a.length)) {
+  // Number-only overrides apply to complete protected tokens, never substrings of a part/model code.
+  for (const label of [...new Set([...labels, ...overrides.keys()])].filter(label => label && !NUMBER_LABEL.test(label)).sort((a, b) => b.length - a.length)) {
     if (masked.includes(label)) masked = masked.split(label).join(protect(label));
   }
   masked = masked.replace(PROTECTED, protect);
