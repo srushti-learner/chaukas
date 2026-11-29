@@ -90,8 +90,16 @@
       <button id="stop" class="secondary" disabled hidden>Pause voice</button>
     </div>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
+    <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
   </div>
   <div class="card" id="order" aria-live="polite"></div>
+  <div class="card" id="work-status" hidden>
+    <strong id="work-stage"></strong>
+    <div class="muted" id="work-detail"></div>
+    <div id="progress-caption"></div>
+    <button id="progress-interrupt" class="secondary" hidden>Interrupt update and speak</button>
+  </div>
+  <div class="card" id="receipts" hidden aria-label="Request receipts"></div>
   <div class="card" id="knowledge" hidden aria-live="polite">
     <div class="source-panel"><div id="knowledge-answer" class="muted" role="status">Plant answers use approved sources. Answers do not authorise maintenance.</div><div id="knowledge-sources"></div></div>
   </div>
@@ -172,6 +180,10 @@ let useGeminiAnswers = false, liveReady = false, connecting;
 let weatherLocationEnabled = false, weatherLocation, weatherLocationTimer, weatherLocationRequest = 0;
 let automaticWeatherLocation = true, pendingWeatherLocationId;
 const sources = new Set(); const lats = [];
+const progressSources = new Set();
+let progressRequest, currentWork, workSequence = 0, progressQuietUntil = 0;
+let conversationLanguage = "en";
+const progressAvailability = new Map();
 let folderPlan;
 let lastMessage, lastSpeaker;
 let voiceState = "paused", voiceWanted = false, voiceGeneration = 0, startingVoice, voiceRetries = 0, voiceRetryTimer, voiceStableTimer;
@@ -559,6 +571,9 @@ async function connectLive(audition = false) {
   if (ws?.readyState === WebSocket.OPEN) await prepareVoiceChange();
   if (connecting) return connecting;
   receiptOnly = false;
+  workSequence = 0; currentWork = undefined; stopProgress();
+  progressAvailability.clear(); conversationLanguage = "en";
+  $("delay-audio-status").textContent = "Delay voice warms up in the background.";
   playCtx = new AudioContext({ sampleRate: OUT_RATE });
   nextTime = 0;
   setVoiceState("connecting");
@@ -660,6 +675,7 @@ async function start(retry = false) {
     let buf = [], buffered = 0;
     tap.port.onmessage = e => {
       if (generation !== voiceGeneration || !voiceWanted || !liveReady || ws?.readyState !== WebSocket.OPEN) return;
+      if (progressSources.size || performance.now() < progressQuietUntil) { buf = []; buffered = 0; return; }
       const f = downsample(e.data, input.sampleRate);
       let sum = 0; for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
       const level = Math.sqrt(sum / f.length), time = performance.now();
@@ -688,6 +704,9 @@ async function start(retry = false) {
 
 function stop() {
   const keepReceipt = submissionBusy && ws?.readyState === WebSocket.OPEN;
+  if (!keepReceipt && currentWork && !["success", "error", "unknown", "cancelled", "needs_input"].includes(currentWork.stage)) {
+    $("work-stage").textContent = "Voice disconnected; no new result confirmed";
+  }
   voiceGeneration++; voiceWanted = false; startingVoice = undefined;
   clearTimeout(voiceRetryTimer); clearTimeout(voiceStableTimer);
   clearWeatherLocation(undefined, false);
@@ -713,7 +732,7 @@ function stop() {
   updateVoiceControls();
 }
 
-function playPcm(ab) {
+function playPcm(ab, progress = false) {
   if (receiptOnly) return;
   const i16 = new Int16Array(ab), f32 = new Float32Array(i16.length);
   for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
@@ -721,9 +740,18 @@ function playPcm(ab) {
   const s = playCtx.createBufferSource(); s.buffer = b; s.connect(playCtx.destination);
   const now = playCtx.currentTime; nextTime = Math.max(now + 0.01, nextTime);
   s.start(nextTime); nextTime += b.duration;
-  sources.add(s); s.onended = () => { sources.delete(s); checkDrain(); };
+  if (progress) {
+    const id = progressRequest;
+    progressSources.add(s);
+    s.onended = () => {
+      progressSources.delete(s);
+      if (progressRequest === id && !progressSources.size) stopProgress();
+    };
+  } else {
+    sources.add(s); s.onended = () => { sources.delete(s); checkDrain(); };
+  }
   if (voiceState !== "speaking") setVoiceState("speaking");
-  if (lastVoice) {                                                          // first audio since the worker spoke
+  if (lastVoice && !progress) {                                             // Progress is not answer latency.
     const ms = performance.now() - lastVoice; lastVoice = 0; lats.push(ms);
     $("lat").textContent = Math.round(ms) + " ms";
     const s2 = [...lats].sort((a, b) => a - b);
@@ -731,7 +759,22 @@ function playPcm(ab) {
     if (ws.readyState === 1) ws.send(JSON.stringify({ type: "client_latency", ms }));
   }
 }
-function stopPlayback() { for (const s of sources) { try { s.stop(); } catch (e) {} } sources.clear(); nextTime = 0; }
+function stopProgress() {
+  const id = progressRequest; progressRequest = undefined;
+  for (const s of progressSources) { try { s.stop(); } catch (e) { log("ERROR stopping progress audio: " + e.message); } }
+  progressSources.clear();
+  if (!sources.size) nextTime = 0;
+  $("progress-caption").textContent = "";
+  $("progress-interrupt").hidden = true;
+  if (id) progressQuietUntil = performance.now() + 500;
+  if (id && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: id }));
+}
+$("progress-interrupt").onclick = () => {
+  stopProgress();
+  $("progress-caption").textContent = "Update stopped. Wait a moment, then repeat your correction or cancellation. This does not cancel a submitted request.";
+  if (voiceWanted) setVoiceState("listening");
+};
+function stopPlayback() { stopProgress(); for (const s of sources) { try { s.stop(); } catch (e) {} } sources.clear(); nextTime = 0; }
 function checkDrain() {   // the read-back counts as played only when the audio has really finished
   if (turnDone && sources.size === 0) {
     turnDone = false; if (ws.readyState === 1) ws.send(JSON.stringify({ type: "playback_done" }));
@@ -764,9 +807,54 @@ function showOrder(c) {
 }
 
 function onServer(e) {
-  if (e.data instanceof ArrayBuffer) { playPcm(e.data); return; }
+  if (e.data instanceof ArrayBuffer) { stopProgress(); playPcm(e.data); return; }
   const m = JSON.parse(e.data);
-  if (m.type === "order") showOrder(m.card);
+  if (m.type === "progress_availability") {
+    progressAvailability.set(m.language, m.status);
+    if (m.language === conversationLanguage) showProgressAvailability();
+  }
+  else if (m.type === "work_status") {
+    if (!Number.isSafeInteger(m.sequence) || m.sequence <= workSequence) return;
+    workSequence = m.sequence; currentWork = m;
+    const labels = { processing: "Processing your request", resolving: "Matching registered identities",
+      verifying_speech: "Verifying speech and intent", fetching_live_data: "Fetching current plant records",
+      retrieving_documents: "Retrieving approved documents", generating_answer: "Preparing the authorised reply",
+      awaiting_playback: "Wait for the complete readback", awaiting_confirmation: "Waiting for your confirmation",
+      needs_input: "More details needed; no success confirmed", submitting: "Submitting the confirmed request",
+      reconciling: "Checking the exact vendor receipt", success: "Request completed", error: "Request failed",
+      unknown: "Outcome unknown; do not resubmit", cancelled: "Request cancelled" };
+    $("work-status").hidden = false;
+    $("work-stage").textContent = labels[m.stage] || m.stage;
+    $("work-detail").textContent = `${m.request_id} · ${Math.floor(m.elapsed_ms / 1000)}s elapsed`;
+  }
+  else if (m.type === "progress_audio") {
+    if (m.request_id !== currentWork?.request_id || sources.size || receiptOnly || !playCtx || playCtx.state !== "running") {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: m.request_id }));
+      return;
+    }
+    stopProgress(); progressRequest = m.request_id;
+    $("progress-caption").textContent = "Spoken progress update (not a readback): " + m.text
+      + " Microphone forwarding is paused. Interrupt the update, then repeat your correction or cancellation.";
+    $("progress-interrupt").hidden = false;
+    const bytes = Uint8Array.from(atob(m.data), c => c.charCodeAt(0));
+    playPcm(bytes.buffer, true);
+  }
+  else if (m.type === "progress_cancel" && m.request_id === progressRequest) stopProgress();
+  else if (m.type === "progress_error") {
+    if (m.request_id === currentWork?.request_id) $("progress-caption").textContent = m.message;
+  }
+  else if (m.type === "receipt") {
+    if (currentWork && m.request_id !== currentWork.request_id) return;
+    const el = $("receipts"); el.hidden = false;
+    const entry = document.createElement("div");
+    entry.textContent = (m.kind === "work_order" && m.state === "confirmed"
+      ? `Verified ${m.provider} work order ${m.record_id} (${m.vendor_status || "confirmed"}). ${m.machine || ""}. Not engineer approval.`
+      : `${m.kind === "query" ? "Query request" : "Chaukas request"} ${m.request_id}: ${m.state}. Not a CMMS ticket.`)
+      + ` ${m.timestamp} · Trace ${m.turn_id}`;
+    el.append(entry);
+    while (el.children.length > 6) el.firstChild.remove();
+  }
+  else if (m.type === "order") showOrder(m.card);
   else if (m.type === "submission_state") {
     submissionBusy = m.in_flight === true; updateVoiceControls();
   }
@@ -774,6 +862,7 @@ function onServer(e) {
   else if (m.type === "voice_change_rejected") voiceChange?.reject(new Error(m.message));
   else if (m.type === "access_denied") { stop(); setVoiceState("blocked", m.message); }
   else if (m.type === "language") {
+    conversationLanguage = m.language; showProgressAvailability();
     $("conversation-language-status").textContent = "Reply language: " + ({ en: "English", hi: "Hindi", mr: "Marathi", bn: "Bengali", ta: "Tamil", te: "Telugu" }[m.language] || m.language) + " (automatic)";
   }
   else if (m.type === "knowledge") showKnowledge(m);
@@ -787,6 +876,7 @@ function onServer(e) {
   else if (m.type === "interrupted") { stopPlayback(); turnDone = false; setVoiceState(voiceWanted ? "hearing" : "thinking"); log("interrupted"); }
   else if (m.type === "turn_complete") { turnDone = true; checkDrain(); }
   else if (m.type === "user_text") {
+    stopProgress();
     if (lastSpeaker !== "worker") { spokenCaption = ""; replyCaption = ""; $("knowledge-sources").textContent = ""; }
     spokenCaption += m.text;
     $("voice-caption").textContent = "You: " + spokenCaption;
@@ -809,6 +899,12 @@ function onServer(e) {
     else setVoiceState("error", m.message);
   }
   else log(JSON.stringify(m));
+}
+function showProgressAvailability() {
+  const status = progressAvailability.get(conversationLanguage);
+  $("delay-audio-status").textContent = status === "ready" ? "Delay voice ready."
+    : status === "error" ? "Delay voice unavailable. Request status remains visible."
+    : "Delay voice warms up in the background.";
 }
 $("start").onclick = () => activateHandsFree();
 $("stop").onclick = stop;

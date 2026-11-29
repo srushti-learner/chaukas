@@ -24,6 +24,7 @@ export class TurnTrace {
   notes: Record<string, unknown> = {};
 
   constructor(public turnId: string, public action = "") {}
+  onStage?: (name: string) => void;
 
   mark(name: string): number {
     const t = now();
@@ -38,6 +39,7 @@ export class TurnTrace {
 
   /** Time a synchronous stage. */
   stage<T>(name: string, fn: () => T): T {
+    this.onStage?.(name);
     const s = now();
     try {
       return fn();
@@ -48,6 +50,7 @@ export class TurnTrace {
 
   /** Time an asynchronous stage. */
   async stageAsync<T>(name: string, fn: () => Promise<T>): Promise<T> {
+    this.onStage?.(name);
     const s = now();
     try {
       return await fn();

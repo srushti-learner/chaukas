@@ -648,7 +648,8 @@ test("start(): audio sent before Live connects is queued then flushed in order; 
       },
     },
   };
-  const b = new LiveBridge(c.cfg, c, s, (kind, payload) => sent.push([kind, payload]), fakeClient as never);
+  const b = new LiveBridge(c.cfg, c, s, (kind, payload) => sent.push([kind, payload]), fakeClient as never,
+    undefined, undefined, async () => Buffer.alloc(4800));
   const starting = b.start();
   b.sendAudio(Buffer.from([1, 2]));
   b.sendAudio(Buffer.from([3, 4]));

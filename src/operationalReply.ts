@@ -1,7 +1,7 @@
 import type { Action } from "./actions.js";
 import type { ExecResult } from "./executor.js";
 import { hasLanguageScript, type Language } from "./language.js";
-import { readbackSteps, spokenDigits, spokenEquipment, spokenQuantity, type Challenge } from "./readback.js";
+import { readbackSteps, spokenDigits, spokenEquipment, spokenQuantity, spokenWorkOrderId, type Challenge } from "./readback.js";
 import type { SpeechLabel } from "./replyTranslation.js";
 
 export type MissingField = "machine" | "part" | "issue" | "quantity";
@@ -59,13 +59,17 @@ export function operationalSpeechLabels(reply: OperationalReply | undefined, lan
     }
   } else if (reply?.kind === "orders" || reply?.kind === "outcome") {
     add(reply.machine, spokenEquipment(reply.machine, language));
+    const ids = reply.kind === "orders" ? reply.orders.map(order => order.id)
+      : reply.result.ok && reply.result.kind === "work_order" && reply.result.id !== null
+        ? Array.isArray(reply.result.id) ? reply.result.id : [reply.result.id] : [];
+    for (const id of ids) add(String(id), spokenWorkOrderId(String(id), language));
   } else if (reply?.kind === "clarification" && reply.field === "machine") {
     for (const choice of reply.choices) add(choice, spokenEquipment(choice, language, reply.safety));
   }
   return labels;
 }
 
-/** Only reviewed scaffolding is localised. Identities stay verbatim; digit sequences use the shared readback rules. */
+/** Only reviewed scaffolding is localised; verified number speech never changes the underlying identities. */
 export function renderOperationalReply(reply: OperationalReply | undefined, language: Language): string | null {
   if (!reply) return null;
   if (reply.kind === "greeting") return GREETING[language];
@@ -97,7 +101,7 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       if (!reply.orders.length) return `${machine(reply.machine)} के लिए कोई खुला कार्य आदेश नहीं है।`;
       if (reply.orders.some(order => !order.status || !STATUS[order.status])) return null;
       return `${machine(reply.machine)} के ${quantity(reply.orders.length)} खुले कार्य आदेश हैं। `
-        + reply.orders.map(order => `आदेश ${digits(String(order.id))}: ${STATUS[order.status!]}`).join("। ") + "।";
+        + reply.orders.map(order => `आदेश ${spokenWorkOrderId(String(order.id), "hi")}: ${STATUS[order.status!]}`).join("। ") + "।";
     case "readback": {
       const a = reply.action;
       if (a.name === "report_breakdown" && !hasLanguageScript(a.issue, "hi")) return null;
@@ -134,7 +138,8 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
         return null;
       }
       if (r.id === null) return null;
-      const ids = digits(Array.isArray(r.id) ? r.id.join(", ") : String(r.id));
+      const ids = (Array.isArray(r.id) ? r.id : [r.id])
+        .map(id => r.kind === "work_order" ? spokenWorkOrderId(String(id), "hi") : digits(String(id))).join(", ");
       if (r.kind === "approval") return `इंजीनियर की मंजूरी के लिए अनुरोध ${ids} ${r.created ? "भेज दिया" : "पहले ही भेजा गया है"}। मंजूरी से पहले काम न करें।`;
       if (r.kind === "part_request") return `पार्ट अनुरोध ${ids} ${r.created ? "बना दिया" : "पहले से मौजूद है"}।`;
       if (r.kind !== "work_order" || r.id === null) return null;

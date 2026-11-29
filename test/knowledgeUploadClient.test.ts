@@ -104,7 +104,7 @@ function geminiClient(fail = false, geolocation?: Locator) {
   const context = vm.createContext({
     document: { getElementById: element, createElement: () => new Element(), head: { append() {} } },
     location: { protocol: "http:", host: "127.0.0.1:8083" },
-    WebSocket: FakeSocket, AudioContext: FakeAudio, URLSearchParams, setTimeout, clearTimeout, queueMicrotask,
+    WebSocket: FakeSocket, AudioContext: FakeAudio, URLSearchParams, setTimeout, clearTimeout, queueMicrotask, atob, performance: { now: () => 1000 },
     navigator: { geolocation, mediaDevices: { getUserMedia: async () => { microphoneRequests++; throw new Error("Unexpected microphone request."); } } },
     fetch: async (route: string) => {
       routes.push(route);
@@ -177,6 +177,85 @@ test("pausing during dispatch stops the microphone but keeps the receipt connect
 function requestLocation(client: ReturnType<typeof geminiClient>, requestId = "weather-location-test") {
   client.sockets.at(-1)?.onmessage?.({ data: JSON.stringify({ type: "weather_location_request", request_id: requestId }) });
 }
+
+test("progress drains separately, mutes microphone forwarding and discards partial captured buffers", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  await vm.runInContext("activateHandsFree();", client.context);
+  const socket = client.sockets[0], tap = microphone.nodes[0];
+  const send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  send({ type: "work_status", request_id: "CH-current", turn_id: "turn", sequence: 1, stage: "fetching_live_data", elapsed_ms: 6000 });
+  tap.port.onmessage?.({ data: new Float32Array(160).fill(.1) });
+  send({ type: "progress_audio", request_id: "CH-current", text: "Still checking.", data: "AAAAAA==" });
+  tap.port.onmessage?.({ data: new Float32Array(320).fill(.1) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(0);
+  client.playback[0].onended?.();
+  microphone.advance(501);
+  expect(socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value)))
+    .toEqual([{ type: "progress_done", request_id: "CH-current" }]);
+  tap.port.onmessage?.({ data: new Float32Array(160).fill(.1) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(0);
+  tap.port.onmessage?.({ data: new Float32Array(160).fill(.1) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(1);
+  vm.runInContext("stop();", client.context);
+});
+
+test("explicit interruption stops progress and resumes fresh speech, never forwarding overlapped echo/correction samples", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  await vm.runInContext("activateHandsFree();", client.context);
+  const socket = client.sockets[0], tap = microphone.nodes[0];
+  socket.onmessage?.({ data: JSON.stringify({ type: "work_status", request_id: "CH-interrupt", sequence: 1, stage: "fetching_live_data", elapsed_ms: 6000 }) });
+  socket.onmessage?.({ data: JSON.stringify({ type: "progress_audio", request_id: "CH-interrupt", text: "Checking.", data: "AAAAAA==" }) });
+  tap.port.onmessage?.({ data: new Float32Array(320).fill(.5) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(0);
+  expect(client.element("progress-caption").textContent).toContain("Microphone forwarding is paused");
+  await client.element("progress-interrupt").onclick?.();
+  expect(vm.runInContext("progressSources.size", client.context)).toBe(0);
+  expect(client.element("progress-caption").textContent).toContain("repeat your correction or cancellation");
+  tap.port.onmessage?.({ data: new Float32Array(320).fill(.5) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(0);
+  microphone.advance(501);
+  tap.port.onmessage?.({ data: new Float32Array(320).fill(.2) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(1);
+  expect(socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value)))
+    .toContainEqual({ type: "progress_done", request_id: "CH-interrupt" });
+  vm.runInContext("stop();", client.context);
+});
+
+test("stale status, receipts and queued progress cannot overwrite the current query", async () => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  const socket = client.sockets[0], send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  send({ type: "work_status", request_id: "CH-new", turn_id: "new", sequence: 2, stage: "fetching_live_data", elapsed_ms: 7000 });
+  send({ type: "work_status", request_id: "CH-old", turn_id: "old", sequence: 1, stage: "success", elapsed_ms: 0 });
+  send({ type: "receipt", request_id: "CH-old", kind: "work_order", state: "confirmed", record_id: 999 });
+  send({ type: "progress_audio", request_id: "CH-old", text: "Old update", data: "AAAAAA==" });
+  expect(client.element("work-detail").textContent).toContain("CH-new");
+  expect(client.element("receipts").textContent).toBe("");
+  expect(client.playback).toHaveLength(0);
+  send({ type: "receipt", request_id: "CH-new", turn_id: "new", kind: "query", state: "answered", timestamp: "synthetic" });
+  expect(client.element("receipts").textContent).toContain("Query request CH-new");
+  expect(client.element("receipts").textContent).toContain("Not a CMMS ticket");
+  vm.runInContext("stop();", client.context);
+});
+
+test("final primary audio cancels progress; only primary playback drains the readback acknowledgement", async () => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  const socket = client.sockets[0], send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  send({ type: "work_status", request_id: "CH-test", sequence: 1, stage: "fetching_live_data", elapsed_ms: 6000 });
+  send({ type: "progress_audio", request_id: "CH-test", text: "Checking.", data: "AAAAAA==" });
+  vm.runInContext("onServer({ data: new ArrayBuffer(4) });", client.context);
+  send({ type: "turn_complete" });
+  const controls = () => socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value));
+  expect(controls().filter(event => event.type === "progress_done")).toHaveLength(1);
+  expect(controls().filter(event => event.type === "playback_done")).toHaveLength(0);
+  client.playback[0].onended?.();
+  expect(controls().filter(event => event.type === "playback_done")).toHaveLength(0);
+  client.playback[1].onended?.();
+  expect(controls().filter(event => event.type === "playback_done")).toHaveLength(1);
+  vm.runInContext("stop();", client.context);
+  expect(client.element("progress-caption").textContent).toBe("");
+});
 
 test("weather automatically acquires location on a gateway request, not page load or question submission", async () => {
   const gps = locationFixture(), client = geminiClient(false, gps.locator);

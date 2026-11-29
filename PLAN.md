@@ -96,10 +96,25 @@ This is not a controlled before/after speedup, subjective Hindi-naturalness proo
 **Natural-number speech follow-up, 29 Nov (user-directed):** ordinary Hindi equipment references now
 say `कंप्रेसर बारह`; write confirmation readbacks say `कंप्रेसर बारह—अंक एक, दो`.
 Ordinary quantities use whole-number speech too. Codes, leading zeros, canonical IDs, cards and
-confirmation fingerprints are unchanged. All 338 tests and typecheck pass. Actual Gemini Hindi audio
+confirmation fingerprints are unchanged. At that checkpoint, all 338 tests and typecheck passed. Actual Gemini Hindi audio
 matched the authorised sample, live open-order read, readback and cancellation text; these checks used
 synthetic typed input and simulated playback, not microphone/human acceptance, and created no ticket.
 See [number-speech evidence](docs/MAINTAINX.md#natural-number-speech-checkpoint).
+
+**Progress, proof and verification follow-up (isolated pilot):** real turn-scoped stages and elapsed
+time are visible; confirmed vendor IDs and labelled Chaukas query IDs distinguish success, cancellation,
+failure and unknown outcome. Fixed approved native delay audio prewarms without delaying connection or
+caching plant data. A warmed eight-second fixture announced at 6.002s and cancelled progress/returned
+its query receipt at 8.003s. Cold generation can be slower or fail visibly; no ETA is promised.
+Use **Interrupt update and speak**, then repeat the correction/cancellation; automatic hands-free
+progress barge-in remains unimplemented. MaintainX always challenges machine identity after full
+playback; acoustic vetoes and intent/quantity/confidence checks strengthen abstention, not speaker identity.
+The seven-case seeded synthetic evaluation had four agreements requiring repeat-back, one challenge,
+two clarifications and zero casual-yes accepts or writes. This is not noisy-floor acceptance or a
+controlled before/after accuracy comparison. All 357 offline tests and typecheck passed at this checkpoint.
+See [progress and noise evidence](docs/MAINTAINX.md#progress-receipts-and-noise-safeguards).
+Remaining release work includes real microphone/echo/plant-noise trials and authenticated worker access;
+unsupported vendor workflows and the existing project ownership/checkmarks are unchanged.
 
 ## Decisions already taken
 

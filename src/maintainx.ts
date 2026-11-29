@@ -245,7 +245,8 @@ export class MaintainXExecutor implements OperationalExecutor {
       .run(state, error, order ? id(order.id) : null, order ? text(order.status) : null, Date.now() / 1000, requestId);
   }
 
-  async reconcile(requestId: string, expectedId?: number): Promise<ExecResult> {
+  async reconcile(requestId: string, expectedId?: number, onStage?: (name: string) => void): Promise<ExecResult> {
+    onStage?.("reconcile");
     const row = this.conn.prepare("SELECT * FROM cmms_submissions WHERE request_id=?").get(requestId) as Submission | undefined;
     if (!row) throw new CmmsError("submission_missing");
     try {
@@ -269,7 +270,7 @@ export class MaintainXExecutor implements OperationalExecutor {
       say: "MaintainX submission outcome is unknown. Do not submit it again. Check the CMMS and reconcile this request." };
   }
 
-  async execute(action: Action, opts: { idemKey: string; user: string; tier: Tier }): Promise<ExecResult> {
+  async execute(action: Action, opts: { idemKey: string; user: string; tier: Tier; onStage?: (name: string) => void }): Promise<ExecResult> {
     const blocked = this.unsupported(action, opts.tier);
     if (blocked) return { ok: false, created: false, kind: "unsupported", id: null, say: blocked };
     text(action.issue); text(opts.idemKey); text(opts.user);
@@ -280,7 +281,7 @@ export class MaintainXExecutor implements OperationalExecutor {
       if (existing.payload !== payload) throw new CmmsError("idempotency_conflict");
       if (existing.state === "failed") return { ok: false, created: false, kind: "error", id: null,
         say: "MaintainX rejected this request. Resolve the recorded error before creating a new submission." };
-      return this.reconcile(requestId);
+      return this.reconcile(requestId, undefined, opts.onStage);
     }
     if (this.mapping("machine", action.machineId!).name !== action.machineLabel) throw new CmmsError("asset_changed_sync_and_reconfirm");
     const assetId = await this.asset(action.machineId!);
@@ -292,9 +293,10 @@ export class MaintainXExecutor implements OperationalExecutor {
     // Recheck after the asynchronous asset lookup: another session may have claimed this request.
     const claimed = this.conn.prepare("INSERT OR IGNORE INTO cmms_submissions(request_id,payload,asset_id,state,worker,created_at,updated_at) VALUES(?,?,?,'sending',?,?,?)")
       .run(requestId, payload, assetId, opts.user, Date.now() / 1000, Date.now() / 1000);
-    if (!Number(claimed.changes)) return this.reconcile(requestId);
+    if (!Number(claimed.changes)) return this.reconcile(requestId, undefined, opts.onStage);
     let response: RecordValue;
     try {
+      opts.onStage?.("submit");
       response = await this.client.request("/workorders", "POST", {
         title: `Breakdown: ${action.machineLabel}`, description: action.issue,
         assetId, locationId: this.locationId, type: "REACTIVE", externalId: requestId,
@@ -305,11 +307,11 @@ export class MaintainXExecutor implements OperationalExecutor {
       if (!(error instanceof CmmsError)) throw error;
       const rejected = error.httpStatus !== undefined && [400, 401, 403, 404, 422, 429].includes(error.httpStatus);
       this.save(requestId, rejected ? "failed" : "unknown", error.code);
-      if (!rejected) return this.reconcile(requestId);
+      if (!rejected) return this.reconcile(requestId, undefined, opts.onStage);
       return { ok: false, created: false, kind: "error", id: null, externalId: requestId,
         say: `${error.message} No successful submission was confirmed.` };
     }
-    const result = await this.reconcile(requestId, id(response.id));
+    const result = await this.reconcile(requestId, id(response.id), opts.onStage);
     return { ...result, created: result.ok, say: result.ok
       ? `MaintainX work order ${result.id} created for ${action.machineLabel}. This records the breakdown; it is not engineer approval.`
       : result.say };

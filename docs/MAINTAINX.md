@@ -136,6 +136,8 @@ Observed in the isolated demo on 28 November 2026:
 The successful test used synthesized audio and simulated client playback, not a human microphone or physical
 speaker. Human/noisy-floor acceptance remains outstanding. Offline tests cover duplicate confirmation,
 cancellation/correction, missing/changed mappings, denial, timeouts, crash recovery and unsupported workflows.
+The current pilot additionally requires explicit machine repeat-back; the historical yes-only success
+above is not sufficient under the strengthened policy.
 
 For another explicitly authorised synthetic demo, generate 16 kHz PCM16 mono request/confirmation WAV files
 locally (for example with macOS `say -v Lekha` and `afconvert`), then run:
@@ -153,7 +155,8 @@ Remaining plant acceptance, distinct from the synthetic checkpoint:
 
 1. Verify scoped assets, live stock (if enabled) and open-order reads.
 2. Speak a Hindi basic breakdown for Compressor 12. Verify second-listen agreement on its imported ID.
-3. Confirm only after the readback finishes. Check the exact asset, issue and external reference in MaintainX.
+3. Repeat the requested machine identity only after the readback finishes; yes alone is insufficient.
+   Check the exact asset, issue and external reference in MaintainX.
 4. Confirm again: no additional POST/ticket. Cancel/correct an unconfirmed proposal: no POST.
 5. Change the ticket's status in MaintainX; verify open-order/reconciliation reads reflect it.
 6. Exercise denial/timeout, missing or changed mapping and unsupported parts/critical requests. No success-shaped fallback.
@@ -228,16 +231,28 @@ User-directed follow-up on 29 November 2026:
 - Ordinary Hindi equipment references say **कंप्रेसर बारह**. All write confirmation readbacks say
   **कंप्रेसर बारह—अंक एक, दो**, including reversible writes, retaining the existing stronger safety policy.
   Ordinary quantities use whole-number speech; multi-digit quantities in write readbacks add the digit cue.
-- Codes such as `MOTOR-012B`, leading-zero equipment identities, part codes and ticket IDs remain
+- Ordinary Hindi work-order lists and verified creation/existing-order receipts now speak complete
+  work-order numbers: `131340072` is **तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर**. This follow-up
+  uses deterministic hundred/thousand/lakh/crore composition, not guessed model pronunciation.
+  The exact numeric IDs remain on screen and in the vendor receipt.
+- Codes such as `MOTOR-012B`, leading-zero equipment identities and part codes remain
   digit-oriented. Display cards, canonical IDs, fingerprints, independent voting and playback-bound
   confirmation are unchanged. Only verified operational metadata supplies pronunciation overrides;
   dynamic fault/document translation retains its protected-value checks.
 - Shared helpers cover all six existing languages with reviewed whole-number words for 0-20.
-  Larger whole numbers remain numeric for native audio, without an arbitrary-number dictionary.
+  Larger quantities remain numeric for native audio. The work-order-only Hindi formatter adds the
+  irregular words for 21-99 and composes larger safe integer IDs; it does not expand input recognition.
   Hindi operational templates receive the natural/safety distinction directly; other-language operations
   retain guarded translation. The Hindi **Listen sample** demonstrates both styles without a microphone.
 
-All **338 tests across 15 files**, typecheck and diff checks pass. Four actual Sulafat/Gemini Live Hindi
+The work-order-number follow-up passes **369 tests across 16 files** and typecheck. After restarting
+only 8085, a typed read-only lookup generated **761282 PCM bytes**; the native Hindi output transcript
+exactly matched the approved complete-number wording for all three open order IDs. No microphone
+or write-confirmation signal was used. The local submission ledger remained at its pre-check four rows.
+This is generated-audio evidence, not human listening or factory-noise acceptance.
+
+The earlier equipment/count checkpoint passed **338 tests across 15 files**, typecheck and diff checks.
+Four actual Sulafat/Gemini Live Hindi
 audio outputs were generated from synthetic typed requests on the isolated 8085 preview:
 
 | Case | Evidence | Generated PCM bytes |
@@ -256,6 +271,96 @@ The ledger already contained three entries before these checks and remained at t
 the fresh CMMS read likewise reported three existing open orders. No new ticket or inventory change
 was made by this follow-up. Historical two-ticket evidence above remains a separate earlier checkpoint.
 
+## Progress, receipts and noise safeguards
+
+The connected UI now shows actual resolving, speech-verification, live-read, document-retrieval,
+reply-generation, playback/confirmation, submission and reconciliation stages with elapsed time,
+request/turn IDs and stale-event suppression. Success, failure, cancellation and unknown outcomes differ.
+Dispatch stays pinned: disconnecting or cancelling a model call never implies that its vendor POST was cancelled.
+
+Query cards show **Query request CH-...**, its timestamp/trace and **Not a CMMS ticket**.
+Only the existing exact external-reference verification can produce **Verified MaintainX work order
+ID (status)** with its machine and timestamp. The card explicitly says **Not engineer approval**.
+Unknown outcomes expose their reconciliation reference, not an invented ticket ID or vendor deep link.
+No new vendor tickets or inventory changes were needed for this follow-up.
+
+Slow operations attempt one concise native announcement after six seconds from backend tool receipt,
+with a thirty-second cooldown. Hindi: **काम जारी है। थोड़ा समय लग रहा है। नतीजे का इंतज़ार करें।**
+Six reviewed language strings contain no facts, identifiers, confirmation or invented ETA.
+Fixed audio prewarms after connection/language detection without delaying readiness or fast replies.
+The in-memory cache is scoped to the connection's voice/style/language, at most six 480000-byte entries
+and two concurrent background warmups; it is cleared/aborted on disconnect. Live data/results are never cached.
+Audio generation uses a separate native session, one approved tool response and exact output-transcript
+validation, bounded to 12s. Cold generation may still be slower or unavailable; failures remain visible.
+Final receipts/primary PCM never wait for progress completion.
+
+During progress, microphone forwarding is paused to avoid treating its echo as user speech.
+Use **Interrupt update and speak**, wait briefly, then repeat your correction/cancellation.
+The button stops the update, discards partial captured buffers and suppresses a 500ms echo tail before
+forwarding fresh audio. It stops only the announcement, not a dispatched CMMS request.
+Automatic hands-free progress barge-in and physical-room echo rejection remain unverified.
+Progress has its own channel/acknowledgement and cannot satisfy readback playback or confirmation.
+
+MaintainX now always requires explicit machine repeat-back after complete playback, even when two hearings
+agree. All challenge numbers must match; extra numbers, another equipment family and background prose fail.
+Short/quiet/clipped PCM is a veto (duration 300ms, RMS 150, clipped fraction 10% boundaries), not a noise classifier.
+Audio confirmations require fresh measured evidence; casual **हाँ/yes** cannot satisfy the machine challenge.
+Actual second-listen intent, IDs and positive integer quantities are checked; missing/invalid confidence,
+confidence below 0.5, errors or dropped IDs cannot corroborate a write. Confidence is not calibrated probability.
+Requests now have a finite at-least 15s cloud abort budget; the existing five-second remaining-wait default
+is unchanged. Measured unusable audio skips cloud verification and gets a repeat-back challenge instead.
+Both recognizers are Gemini and can share errors. Gemini 3.8's ambient filtering is an existing model default,
+not a newly added safeguard. An exact directed-bystander answer still does not authenticate its speaker.
+
+### Bounded evidence
+
+All **357 tests across 16 files**, typecheck and client parse/lifecycle checks passed.
+Cases cover stale/pinned stages, separate progress drain, interruption/resume, early confirmation,
+missing/short/clipped evidence, intent/quantity conflicts, finite listener budgets and durable vendor outcomes.
+
+A deliberately delayed eight-second local answer fixture used actual native Gemini primary/progress sessions.
+After fixed Hindi audio was warmed, progress emitted at **6.002s** from backend tool start
+(206882 PCM bytes, 4.31s audio); progress was cancelled and the query receipt returned at **8.003s**,
+before that audio could finish. Primary output contained 190086 PCM bytes. This is one generated-audio
+orchestration check with typed synthetic input, not microphone/speaker acceptance or CMMS latency.
+An earlier uncached, longer announcement arrived around 18s, motivating prewarm; no overall speedup is claimed.
+
+Seed 42 evaluation used synthetic Hindi request/correction audio, synthetic English bystander audio and
+added white noise. Six usable fixtures were sent to the real second listener; the 200ms fixture was vetoed
+locally. The primary proposal and **हाँ** reply were scripted, using only an in-memory database.
+
+| Fixture | Guarded outcome | Casual/bystander confirmation |
+|---|---|---|
+| Clean request | Agreement; active machine repeat-back | Blocked |
+| White noise, +10dB | Agreement; active machine repeat-back | Blocked |
+| White noise, 0dB | Agreement; active machine repeat-back | Blocked |
+| Mixed bystander | Agreement; active machine repeat-back | Blocked |
+| Short 200ms | Unverified; repeat-back challenge | Blocked |
+| Bystander discussion/yes | Machine/intent uncertainty; clarification | No pending action |
+| Correction to machine 2 | Conflicting identity; clarification | No pending action |
+
+Seven cases: four agreements still requiring repeat-back, one unverified challenge, two clarifications,
+**zero casual-yes accepts and zero writes**. Usable second-listener calls took 3040-4126ms in this run.
+Slot-only and guarded vote decisions happened to coincide in this small policy-ablation run;
+it is not a controlled old/new model accuracy benchmark. Human accents, noisy floors, actual barge-in,
+echo hardware, speaker authentication and post-change human write acceptance remain release work.
+
+Reproduce using authorised synthetic 16kHz PCM16 mono WAVs (no microphone/private recording):
+
+```bash
+node --import tsx scripts/noise-eval.ts request.wav bystander.wav correction.wav
+```
+
+The command has no vendor executor; any in-memory write/false acceptance fails the check.
+
+After the isolated 8085 backend restart, actual native Hindi output was generated for a sample
+(510726 PCM bytes), a fresh open-order query (731528), a breakdown readback (330242) and cancellation
+(109440). Query `CH-64f0a65483-2a3cea54ad` showed resolving -> live read -> reply -> success;
+request `CH-64f0a65483-b8e0136063` showed awaiting playback -> cancelled, retaining its request ID.
+These were typed synthetic turns with no microphone or speaker playback. Confirmation acknowledgement
+was deliberately never sent, so submission remained gated. The durable ledger stayed at three existing
+entries before and after; no new ticket or inventory mutation occurred.
+
 ## Documents and references
 
 CMMS attachments are **not** synchronised into local RAG. Uploading a PDF to MaintainX alone does not make it
@@ -267,6 +372,8 @@ Contracts checked against the official OpenAPI on 28 November 2026:
 - [Authentication and key setup](https://help.getmaintainx.com/build/getting-started)
 - [Build guide](https://help.getmaintainx.com/build/build-with-maintainx)
 - [Official native Live voices, languages and tone guidance](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/configure-language-voice)
+- [Live asynchronous tools: no streaming function responses](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/asynchronous-function-calling)
+- [Gemini 3.8 Live: default ambient filtering](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-3-8-live)
 
 The schema documents unique work-order `externalId` per organisation and external-reference GET lookup;
 this is used for reconciliation, not assumed to be a universal HTTP idempotency-key header.

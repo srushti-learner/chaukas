@@ -53,6 +53,38 @@ export function spokenQuantity(value: string, language: Language = "en", safety 
     : whole;
 }
 
+const HINDI_CARDINALS = [
+  ...DIGIT_NAMES.hi, ...TEEN_NAMES.hi,
+  "इक्कीस", "बाईस", "तेईस", "चौबीस", "पच्चीस", "छब्बीस", "सत्ताईस", "अट्ठाईस", "उनतीस", "तीस",
+  "इकतीस", "बत्तीस", "तैंतीस", "चौंतीस", "पैंतीस", "छत्तीस", "सैंतीस", "अड़तीस", "उनतालीस", "चालीस",
+  "इकतालीस", "बयालीस", "तैंतालीस", "चवालीस", "पैंतालीस", "छियालीस", "सैंतालीस", "अड़तालीस", "उनचास", "पचास",
+  "इक्यावन", "बावन", "तिरपन", "चौवन", "पचपन", "छप्पन", "सत्तावन", "अट्ठावन", "उनसठ", "साठ",
+  "इकसठ", "बासठ", "तिरसठ", "चौंसठ", "पैंसठ", "छियासठ", "सड़सठ", "अड़सठ", "उनहत्तर", "सत्तर",
+  "इकहत्तर", "बहत्तर", "तिहत्तर", "चौहत्तर", "पचहत्तर", "छिहत्तर", "सतहत्तर", "अठहत्तर", "उनासी", "अस्सी",
+  "इक्यासी", "बयासी", "तिरासी", "चौरासी", "पचासी", "छियासी", "सतासी", "अट्ठासी", "नवासी", "नब्बे",
+  "इक्यानवे", "बानवे", "तिरानवे", "चौरानवे", "पंचानवे", "छियानवे", "सत्तानवे", "अट्ठानवे", "निन्यानवे",
+];
+const HINDI_SCALES: readonly (readonly [number, string])[] = [
+  [10000000, "करोड़"], [100000, "लाख"], [1000, "हज़ार"], [100, "सौ"],
+];
+
+function hindiCardinal(value: number): string {
+  for (const [scale, name] of HINDI_SCALES) {
+    if (value >= scale) {
+      const remainder = value % scale;
+      return `${hindiCardinal(Math.floor(value / scale))} ${name}${remainder ? ` ${hindiCardinal(remainder)}` : ""}`;
+    }
+  }
+  return HINDI_CARDINALS[value];
+}
+
+/** Ordinary verified work-order numbers only; codes and leading-zero identifiers stay digit-oriented. */
+export function spokenWorkOrderId(value: string, language: Language = "en"): string {
+  const text = asciiDigits(value);
+  if (!/^(?:0|[1-9]\d*)$/.test(text) || !Number.isSafeInteger(Number(text))) return spokenDigits(value, language);
+  return language === "hi" ? hindiCardinal(Number(text)) : spokenQuantity(text, language);
+}
+
 export function spokenEquipment(label: string, language: Language = "en", safety = false): string {
   const match = asciiDigits(label).match(/^(.+\p{L})\s+((?:0|[1-9]\d*))$/u);
   if (!match) return spokenDigits(label, language);
