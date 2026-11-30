@@ -29,6 +29,7 @@ import { type Decision, type SlotOutcome, vote } from "./vote.js";
 import type { Knowledge, PlantIdentity } from "./knowledge.js";
 import type { MissingField, OperationalReply } from "./operationalReply.js";
 import { acousticEvidence, type AcousticEvidence } from "./acoustic.js";
+import { faultMismatch } from "./secondListen.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
@@ -49,6 +50,13 @@ export interface Clip {
   task: ListenTask | null;
   lastSeq?: number; // the newest utterance inside this clip
   quality?: AcousticEvidence;
+  rawPcm?: Buffer;
+}
+export interface NativeReplyEvidence {
+  clipSeq: number | undefined;
+  text: string;
+  isCurrent: () => boolean;
+  failureReasons?: () => string[];
 }
 
 export interface Pending {
@@ -100,7 +108,7 @@ export class Session {
   executing = false;
   onSubmission?: (inFlight: boolean) => void;
   requireAudioEvidence = false;
-  private utterances: { seq: number; pcm: Buffer }[] = [];
+  private utterances: { seq: number; pcm: Buffer; rawPcm: Buffer }[] = [];
   private seq = 0;
 
   constructor(init: Partial<Pick<Session, "user" | "utterance" | "language">> = {}) {
@@ -108,8 +116,9 @@ export class Session {
   }
 
   /** A finished utterance from the gateway. Returns the clip of all speech since the last finished request. */
-  addUtterance(pcm: Buffer, maxClipS = 15): Clip {
-    this.utterances.push({ seq: ++this.seq, pcm });
+  addUtterance(pcm: Buffer, maxClipS = 15, rawPcm = pcm): Clip {
+    if (pcm.length !== rawPcm.length) throw new Error("Selected/raw utterances must remain aligned.");
+    this.utterances.push({ seq: ++this.seq, pcm, rawPcm });
     let total = this.utterances.reduce((n, u) => n + u.pcm.length, 0);
     while (total > maxClipS * 1000 * BYTES_PER_MS && this.utterances.length > 1) total -= this.utterances.shift()!.pcm.length;
     return this.rebuild();
@@ -132,7 +141,8 @@ export class Session {
 
   private rebuild(): Clip {
     const pcm = Buffer.concat(this.utterances.map((u) => u.pcm));
-    this.utterance = { pcm, quality: acousticEvidence(pcm), task: null, lastSeq: this.seq };
+    const rawPcm = Buffer.concat(this.utterances.map((u) => u.rawPcm));
+    this.utterance = { pcm, rawPcm, quality: acousticEvidence(rawPcm), task: null, lastSeq: this.seq };
     return this.utterance;
   }
 }
@@ -302,7 +312,8 @@ export class Chaukas {
       const p = needMachine(true);
       if (p) return [null, p];
       action.issue = str(a.issue).trim();
-      if (name === "report_breakdown" && !meaningfulIssue(action.issue)) {
+      if (name === "report_breakdown" && (!meaningfulIssue(action.issue)
+        || ix.resolve("machine", action.issue).candidates.some(candidate => normalize(candidate.alias) === normalize(action.issue)))) {
         return [null, say("clarify", "What is the problem with it? Describe the fault, not only a number.", { field: "issue" })];
       }
       lines = Array.isArray(a.parts) ? (a.parts as Args[]) : [];
@@ -426,6 +437,9 @@ export class Chaukas {
       this.audit.log(trace.turnId, "clarification_mismatch", { name, args: a, expected_action: previous.name });
       return this.awaitField(session, previous.name, previous.args, "machine", previous, true);
     }
+    if (previous?.name === name && !previous.blocked) {
+      a = { ...previous.args, ...Object.fromEntries(Object.entries(a).filter(([, value]) => value !== undefined && value !== null && value !== "")) };
+    }
     if (previous?.name === name && previous.field === "machine" && meaningfulIssue(str(previous.args.issue))
       && !meaningfulIssue(str(a.issue))) a = { ...a, issue: previous.args.issue };
     const generation = this.beginRequest(session, trace);
@@ -510,6 +524,14 @@ export class Chaukas {
     // ---- the slot vote: Live is the first voter; every other hearing votes per slot (machine, part, quantity)
     const poorAudio = session.utterance?.quality?.usable === false;
     trace.notes.acoustic_quality = session.utterance?.quality ?? "not_measured";
+    if (action.name === "report_breakdown" && state === "ok" && !poorAudio
+      && second?.intent === "report_breakdown" && second.issue !== undefined && faultMismatch(action.issue, second.issue)) {
+      this.audit.log(trace.turnId, "fault_evidence_conflict", { first: action.issue, second: second.issue });
+      const out = this.awaitField(session, name, a, "issue", previous, false);
+      return { ...out, reason: "fault_evidence_conflict",
+        operation: { kind: "clarification", field: "issue", choices: [], heardIssue: action.issue, faultConflict: true },
+        instruction: "The two hearings disagree on the fault or negation. Ask the worker to restate the fault. Keep the resolved machine; do not infer a fault or submit." };
+    }
     const v = trace.stage("vote", () => vote(action, [state === "ok" && !poorAudio ? second : null]));
     const verdict = state !== "ok"
       ? (({ timeout: "timeout", no_audio: "no_audio", audio_unusable: "unverified", disabled: "skipped" } as Record<string, string>)[state] ?? state)
@@ -578,24 +600,81 @@ export class Chaukas {
     if (action.name === "check_stock") {
       const p = action.parts[0];
       const n = await this.executor.stock(p.partId);
-      return operational("answer", n ? `${p.partLabel}: ${n} in stock.` : `${p.partLabel}: none in stock.`,
-        { kind: "stock", label: p.partLabel, quantity: n });
+      const recordId = this.executor.partRecordId?.(p.partId);
+      const text = recordId
+        ? `Found ${p.partLabel}. CMMS part ID ${spokenDigits(recordId)}. Current stock: ${n}.`
+        : n ? `${p.partLabel}: ${n} in stock.` : `${p.partLabel}: none in stock.`;
+      return { ...operational("answer", text, { kind: "stock", label: p.partLabel, quantity: n, recordId }),
+        result: { partId: p.partId, label: p.partLabel, quantity: n, ...(recordId ? { cmmsPartId: recordId } : {}) } };
     }
     if (action.name === "list_work_orders") {
       const rows = await this.executor.openWorkOrders(action.machineId!);
-      const items = rows.slice(0, 3).map((r) => r.issue || "no description").join("; ");
-      const text = rows.length ? `${action.machineLabel} has ${rows.length} open work order${rows.length !== 1 ? "s" : ""}: ${items}.`
+      const first = rows[0];
+      const text = first ? `${action.machineLabel} has ${rows.length} open work order${rows.length !== 1 ? "s" : ""}. `
+        + `First order ${spokenDigits(String(first.id))}: ${first.issue || "no description"}. The full list is on the screen.`
         : `${action.machineLabel} has no open work orders.`;
-      return operational("answer", text, { kind: "orders", machine: action.machineLabel, orders: rows });
+      return operational("answer", text, { kind: "orders", machine: action.machineLabel, orders: rows },
+        { result: { machineId: action.machineId, orders: rows } });
     }
     return say("error", "I cannot read that action.");
   }
 
   // ------------------------------------------------------------------ worker's reply to the read-back
-  async handleReply(session: Session, text: string, trace = new TurnTrace(newId(), "user_reply")): Promise<Out> {
+  async handleReply(session: Session, text: string, trace = new TurnTrace(newId(), "user_reply"), source?: NativeReplyEvidence): Promise<Out> {
     const clip = session.utterance;
     try {
-      const out = await this.handleReplyInner(session, text, trace);
+      let out: Out;
+      if (session.executing) out = await this.handleReplyInner(session, text, trace);
+      else if (session.requireAudioEvidence && (session.pending || session.replayable || session.clarification)) {
+        const pending = session.pending, replayable = session.replayable, clarification = session.clarification;
+        const generation = session.requestGeneration;
+        const context = pending ?? replayable;
+        const challenge = context ? context.steps[context.step].challenge : null;
+        if (!clip?.quality?.usable) out = this.denyConfirmation(session, trace, challenge, "audio",
+          ["audio_missing_or_unusable", ...source?.failureReasons?.() ?? []]);
+        else if (clip.lastSeq === undefined || source?.clipSeq !== clip.lastSeq
+          || !source.text.trim() || !source.isCurrent()) {
+          out = this.denyConfirmation(session, trace, challenge, "source", [
+            "native_source_missing_or_stale",
+            ...(!source ? ["native_source_absent"] : source.failureReasons?.() ?? []),
+            ...(source && source.clipSeq !== clip.lastSeq ? ["native_clip_sequence_mismatch"] : []),
+          ]);
+        }
+        else {
+          const [heard, state] = await trace.stageAsync("confirmation_second_listen",
+            () => this.secondListenResult(session, {}, { confirmation: true }, trace));
+          if (session.pending !== pending || session.replayable !== replayable || session.clarification !== clarification
+            || session.requestGeneration !== generation) throw new Cancelled();
+          const matches = (evidence: string) => {
+            if (isReadbackQuestion(text)) return isReadbackQuestion(evidence);
+            if (isReadbackQuestion(evidence)) return false;
+            if (challenge && this.checkChallenge(challenge, text) === "match") return this.checkChallenge(challenge, evidence) === "match";
+            return classifyReply(text) === classifyReply(evidence)
+              && numbers(normalize(text)) === numbers(normalize(evidence));
+          };
+          const failures = [
+            state !== "ok" ? `second_listen_${state}` : null,
+            !heard?.transcript ? "transcript_missing" : null,
+            heard?.confidence === null || heard?.confidence === undefined || heard.confidence < .5 ? "confidence_insufficient" : null,
+            heard?.dropped?.length ? "identifiers_dropped" : null,
+            session.utterance !== clip ? "capture_changed" : null,
+            !source.isCurrent() ? "native_source_changed" : null,
+            challenge?.kind === "machine" && this.checkChallenge(challenge, text) === "match"
+              && heard?.machineId !== challenge.expect ? "machine_identity_mismatch" : null,
+            !matches(source.text) ? "native_wording_mismatch" : null,
+            heard?.transcript && !matches(heard.transcript) ? "second_wording_mismatch" : null,
+          ].filter((failure): failure is string => failure !== null);
+          if (!source.isCurrent()) failures.push(...source.failureReasons?.() ?? []);
+          if (failures.length) {
+            const onlySourceChanged = failures.every(failure => failure === "native_source_changed"
+              || failure === "native_audio_generation_changed" || failure === "native_transcript_changed"
+              || failure === "native_transcript_partial" || failure === "native_source_consumed"
+              || failure === "native_clip_unbound" || failure === "native_transcript_empty");
+            out = this.denyConfirmation(session, trace, challenge, state === "timeout" || state === "error"
+              ? "service" : onlySourceChanged ? "source" : "verification", [...new Set(failures)]);
+          } else out = await this.handleReplyInner(session, text, trace);
+        }
+      } else out = await this.handleReplyInner(session, text, trace);
       out.trace = trace.summary();
       // A correction's words are the next request: keep that speech for the proposal Live is about to make.
       if (out.status !== "correction" && (!session.clarification || session.clarification.blocked)) session.consumeSpeech(clip);
@@ -603,6 +682,35 @@ export class Chaukas {
     } finally {
       this.stats.recordTrace(trace);
     }
+  }
+
+  private denyConfirmation(session: Session, trace: TurnTrace, challenge: Challenge | null,
+    denial: "audio" | "source" | "verification" | "service", failures: string[]): Out {
+    session.unclearCount++;
+    this.audit.log(trace.turnId, "confirmation_evidence_conflict", { failures, denial,
+      retry_count: session.unclearCount, retry_limit: this.cfg.maxUnclearReplies,
+      readback_played: session.readbackPlayed, step: session.pending?.step ?? null });
+    if (session.unclearCount > this.cfg.maxUnclearReplies) {
+      this.dropPending(session, "confirmation_evidence_limit", trace.turnId);
+      session.replayable = null;
+      session.clarification = null;
+      return operational("cancelled", "Confirmation could not be verified after repeated attempts. Nothing was submitted. Cancelled; start again when the audio is clearer, or use the keyboard alternative for a new request.",
+        { kind: "cancelled", confirmationLimit: true }, { reason: "confirmation_evidence_limit" });
+    }
+    const expectedMachine = challenge?.kind === "machine" ? this.index.label("machine", challenge.expect) : undefined;
+    if (denial === "source") return operational("unclear",
+      "The complete new confirmation could not be linked to its recording. Wait until I finish speaking, pause briefly, then give your whole reply. If this repeats, use the keyboard alternative for a new request, or cancel.",
+      { kind: "confirmation", challenge, confirmWord: this.cfg.confirmWord, denial, expectedMachine },
+      { reason: "confirmation_evidence_conflict", denial, failures });
+    if (denial === "service") return operational("unclear",
+      "The confirmation service is temporarily unavailable. Nothing was submitted. Try again later or cancel.",
+      { kind: "confirmation", challenge, confirmWord: this.cfg.confirmWord, denial, expectedMachine },
+      { reason: "confirmation_evidence_conflict", denial, failures,
+        instruction: "Verification is unavailable, not a hearing correction. Do not retry a tool or action automatically. Wait for the worker to retry later or cancel." });
+    return operational("unclear", `Confirmation could not be verified (${failures.join(", ")}). ${expectedMachine
+      ? `Say the full registered name ${expectedMachine}, or its digits separately,` : "Repeat your complete reply,"} or cancel.`,
+      { kind: "confirmation", challenge, confirmWord: this.cfg.confirmWord, denial, expectedMachine },
+      { reason: "confirmation_evidence_conflict", denial, failures });
   }
 
   private async handleReplyInner(session: Session, text: string, trace: TurnTrace): Promise<Out> {
@@ -637,15 +745,19 @@ export class Chaukas {
 
     // With a challenge, the worker's words must match the expected number or name; "haan" alone is not enough.
     const confirmed = ch ? answer === "match" : kind === "confirm";
+    if (kind === "reject") {
+      this.dropPending(session, "rejected", p.turnId);
+      session.clarification = null;
+      session.replayable = null;
+      return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
+    }
     if (confirmed) {
       if (!session.readbackPlayed) {
         // an early or filler answer does not count: the full read-back must finish playing first
         return say("ignored_early", "");
       }
       if (session.utterance?.quality?.usable === false || (session.requireAudioEvidence && !session.utterance?.quality)) {
-        this.audit.log(p.turnId, "confirmation_audio_unusable", { quality: session.utterance?.quality ?? null });
-        return operational("unclear", "The confirmation audio was too short, quiet or clipped. Repeat the full machine name or cancel.",
-          { kind: "confirmation", challenge: ch, confirmWord: this.cfg.confirmWord });
+        return this.denyConfirmation(session, trace, ch, "audio", ["audio_missing_or_unusable"]);
       }
       const current = fingerprint(p.action, dataVersion(this.conn));
       if (current !== p.fingerprint) {
@@ -693,14 +805,18 @@ export class Chaukas {
         { kind: "outcome", result: out, machine: p.action.machineLabel, partCount: p.action.parts.length }, { result: out });
     }
 
-    if (kind === "reject" && answer !== "mismatch") {
-      this.dropPending(session, "rejected", p.turnId);
-      return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
-    }
-
     // A different number than the one read back, or new details: it is a correction, never a confirm.
+    if (ch?.kind === "machine" && answer === "none" && /^compress \d+$/u.test(normalize(text))
+      && numbers(normalize(text)) === numbers(normalize(this.index.label("machine", ch.expect)))) {
+      return this.denyConfirmation(session, trace, ch, "verification", ["unapproved_machine_wording"]);
+    }
     if (answer === "mismatch" || kind === "correct") {
       this.dropPending(session, "corrected", p.turnId);
+      session.replayable = null;
+      session.clarification = { name: p.action.name, args: { machine: p.action.machineLabel, issue: p.action.issue,
+        ...(p.action.parts.length <= 1 ? { part: p.action.parts[0]?.partLabel, quantity: p.action.parts[0]?.qty }
+          : { parts: p.action.parts.map(part => ({ part: part.partLabel, quantity: part.qty })) }) },
+        field: ch?.kind === "quantity" ? "quantity" : answer === "mismatch" ? "machine" : "issue", attempts: 0, blocked: false };
       return say("correction", "", {
         instruction: "The worker corrected the details. Call the proposal tool again using the corrected details they "
           + "just said. Say nothing until the tool returns.",
@@ -769,6 +885,7 @@ export class Chaukas {
   /** New questions and proposals supersede pending actions, never confirm them. */
   beginRequest(session: Session, trace: TurnTrace): number {
     const generation = ++session.requestGeneration;
+    session.unclearCount = 0;
     if (session.pending) this.dropPending(session, "superseded", trace.turnId);
     session.clarification = null;
     session.replayable = null;

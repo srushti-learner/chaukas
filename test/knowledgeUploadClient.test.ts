@@ -42,6 +42,7 @@ function geminiClient(fail = false, geolocation?: Locator) {
   class Element {
     private text = "";
     children: Element[] = [];
+    parent?: Element;
     get textContent(): string { return this.text + this.children.map(child => child.textContent).join(""); }
     set textContent(value: string) { this.text = value; this.children = []; }
     value = "";
@@ -52,7 +53,10 @@ function geminiClient(fail = false, geolocation?: Locator) {
     ariaSelected = "";
     onclick?: () => Promise<void>;
     onchange?: () => void;
-    append(...children: Element[]) { this.children.push(...children); }
+    append(...children: Element[]) { children.forEach(child => { child.parent = this; }); this.children.push(...children); }
+    prepend(child: Element) { child.parent = this; this.children.unshift(child); }
+    get lastChild() { return this.children.at(-1); }
+    remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
   }
   const elements = new Map<string, Element>();
   const element = (id: string) => {
@@ -87,7 +91,7 @@ function geminiClient(fail = false, geolocation?: Locator) {
     destination = {};
     currentTime = 0;
     audioWorklet = { addModule: async () => {} };
-    constructor() { audio.push(this); }
+    constructor(options?: { sampleRate?: number }) { this.sampleRate = options?.sampleRate ?? 16000; audio.push(this); }
     async resume() { this.state = "running"; }
     async close() { this.state = "closed"; }
     createMediaStreamSource() { return { connect() {} }; }
@@ -102,9 +106,10 @@ function geminiClient(fail = false, geolocation?: Locator) {
   let microphoneRequests = 0;
   const routes: string[] = [];
   const context = vm.createContext({
-    document: { getElementById: element, createElement: () => new Element(), head: { append() {} } },
+    document: { getElementById: element, createElement: () => new Element(),
+      createTextNode: (text: string) => { const node = new Element(); node.textContent = text; return node; }, head: { append() {} } },
     location: { protocol: "http:", host: "127.0.0.1:8083" },
-    WebSocket: FakeSocket, AudioContext: FakeAudio, URLSearchParams, setTimeout, clearTimeout, queueMicrotask, atob, performance: { now: () => 1000 },
+    WebSocket: FakeSocket, AudioContext: FakeAudio, URLSearchParams, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
     navigator: { geolocation, mediaDevices: { getUserMedia: async () => { microphoneRequests++; throw new Error("Unexpected microphone request."); } } },
     fetch: async (route: string) => {
       routes.push(route);
@@ -121,10 +126,12 @@ function geminiClient(fail = false, geolocation?: Locator) {
 
 function syntheticMicrophone(client: ReturnType<typeof geminiClient>) {
   let requests = 0, stopped = 0, time = 1000;
-  const capture = { getTracks: () => [{ stop: () => { stopped++; } }] };
+  const track = { stop: () => { stopped++; }, getSettings: () => ({ sampleRate: 48000, echoCancellation: true }) };
+  const capture = { getTracks: () => [track], getAudioTracks: () => [track] };
   const nodes: { port: { onmessage?: ((event: { data: Float32Array }) => void) | null }; connect(): void }[] = [];
   class Tap {
-    port = {};
+    port: { onmessage: ((event: { data: Float32Array }) => void) | null; postMessage(): void } =
+      { onmessage: null, postMessage() {} };
     constructor() { nodes.push(this); }
     connect() {}
   }
@@ -137,6 +144,44 @@ function syntheticMicrophone(client: ReturnType<typeof geminiClient>) {
 }
 
 const flushLocation = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test("CMMS read panels retain all verified order IDs and zero-stock identity without parsing issue HTML", () => {
+  const client = geminiClient();
+  const orders = [131381767, 131340072, 131336991, 131336582].map(id => ({ id, status: "OPEN", issue: "<img src=x onerror=alert(1)>" }));
+  const send = (result: unknown) => {
+    client.context.readResult = { type: "cmms_read", provider: "maintainx", observed_at: "test timestamp", turn_id: "test", result };
+    vm.runInContext("onServer({data: JSON.stringify(readResult)});", client.context);
+  };
+  send({ kind: "orders", machine: "Compressor 12", orders });
+  const panel = client.element("cmms-reads");
+  expect(panel.hidden).toBe(false);
+  for (const order of orders) expect(panel.textContent).toContain(String(order.id));
+  expect(panel.textContent).toContain("<img src=x onerror=alert(1)>");
+  send({ kind: "stock", label: "Bearing 6205", recordId: "21004210", quantity: 0 });
+  expect(panel.textContent).toContain("Bearing 6205 · CMMS part ID 21004210 · Available stock: 0");
+  for (let i = 0; i < 8; i++) send({ kind: "stock", label: "Bearing 6205", recordId: "21004210", quantity: 0 });
+  expect(panel.children).toHaveLength(6);
+  expect(client.sockets).toHaveLength(0);
+});
+
+test("opt-in RNNoise capture sends selected/raw pairs at 16 kHz and exposes actual capture settings", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  await flushLocation();
+  client.element("rnnoise").disabled = false;
+  vm.runInContext('$("rnnoise").checked = true;', client.context);
+  await vm.runInContext("activateHandsFree();", client.context);
+  expect(microphone.requests()).toBe(1);
+  expect(client.audio.some(audio => audio.sampleRate === 48000)).toBe(true);
+  expect(client.element("capture-settings").textContent).toContain("echoCancellation");
+  vm.runInContext(`for (let i = 0; i < 2; i++) node.port.onmessage({data:{
+    selected: new Float32Array(480).fill(.1), raw: new Float32Array(480).fill(.5), processing_ms:.5}});`, client.context);
+  const packet = client.sockets[0].sent.map(text => typeof text === "string" ? JSON.parse(text) : null)
+    .find(value => value?.type === "audio_frame");
+  expect(Buffer.from(packet.selected, "base64")).toHaveLength(640);
+  expect(Buffer.from(packet.raw, "base64")).toHaveLength(640);
+  expect(Buffer.from(packet.raw, "base64").readInt16LE(0)).toBeGreaterThan(Buffer.from(packet.selected, "base64").readInt16LE(0));
+  vm.runInContext("stop();", client.context);
+});
 
 test("voice samples never request a microphone, and enabling voice afterward opens a fresh operational connection", async () => {
   const client = geminiClient();

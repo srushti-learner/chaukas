@@ -16,7 +16,7 @@ test.each([
   ["हाँ जी", "confirm"], ["होय बरोबर आहे", "confirm"], ["हो करा", "confirm"],
   ["जी हाँ बिल्कुल सही है", "confirm"], ["बिल्कुल 12", "correct"], ["बिल्कुल नहीं", "unclear"],
   ["नहीं, अनुरोध रद्द कर दीजिए", "reject"], ["cancel the request please", "reject"],
-  ["नहीं, अनुरोध 12 रद्द कर दीजिए", "correct"], ["cancel the request but use 2", "correct"],
+  ["नहीं, अनुरोध 12 रद्द कर दीजिए", "reject"], ["cancel the request but use 2", "correct"],
   ["नहीं", "reject"], ["नाही", "reject"], ["थांबा", "reject"],
   ["हाँ नहीं", "unclear"], ["हो नाही", "unclear"],
   ["हाँ प्रेस चार", "correct"], ["हो प्रेस १४", "correct"], ["हाँ दो", "correct"],

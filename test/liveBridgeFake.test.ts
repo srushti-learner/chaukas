@@ -48,6 +48,45 @@ const settle = (b: LiveBridge) => Promise.all([...b.calls.values()].map((c) => c
 
 const BREAKDOWN = { machine: "press 14", issue: "hydraulic leak", parts: [{ part: "bearing 6205", quantity: 2 }] };
 
+test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)(
+  "incomplete breakdowns ask missing fields in %s and retain the action without inventing a fault", async language => {
+    const translated: string[] = [];
+    const { b, c, s, live, conn } = makeBridge(undefined, async (text, target, _signal, labels, speech) => {
+      translated.push(target);
+      const reply = protectReply(text, target, labels, speech);
+      const prefix = { en: "Note", hi: "उत्तर", mr: "नोंद", bn: "নথি", ta: "பதிவு", te: "పత్రం" }[target];
+      return reply.restore(`${prefix} ${reply.masked}`);
+    });
+    c.cfg.cmmsProvider = "maintainx";
+    await b.onMessage(call("start", "report_breakdown", { machine: "", issue: "", reply_language: language }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)!.response.status).toBe("clarify");
+    expect(hasLanguageScript(String(live.toolResponses.at(-1)!.response.say), language)).toBe(true);
+    expect(s.clarification).toMatchObject({ name: "report_breakdown", field: "machine", args: { machine: "", issue: "" } });
+    expect(s.pending).toBeNull();
+
+    await b.onMessage(call("machine", "clarify_request", { text: "press 14", reply_language: "und" }));
+    await settle(b);
+    expect(s.language).toBe(language);
+    expect(live.toolResponses.at(-1)!.response.status).toBe("clarify");
+    expect(hasLanguageScript(String(live.toolResponses.at(-1)!.response.say), language)).toBe(true);
+    expect(s.clarification).toMatchObject({ name: "report_breakdown", field: "issue", args: { machine: "press 14", issue: "" } });
+
+    await b.onMessage(call("not-a-fault", "clarify_request", { text: "14", reply_language: "und" }));
+    await settle(b);
+    expect(s.clarification?.field).toBe("issue");
+    expect(s.pending).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+
+    await b.onMessage(call("cancel", "clarify_request", { text: "cancel", reply_language: "und" }));
+    await settle(b);
+    expect(s.clarification).toBeNull();
+    expect(s.pending).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+    expect(translated.length > 0).toBe(!["hi", "mr", "en"].includes(language));
+    expect(translated.every(target => target === language)).toBe(true);
+  });
+
 function automaticWeatherQuestions(locations: (string | WeatherLocation)[] = []): Answerer {
   return answerer(AliasIndex.fromDb(freshDb()), async () => ({ kind: "answer", answer: "Plants use light to make sugars." }),
     async location => {
@@ -349,6 +388,65 @@ test("common Hindi stock, readbacks, replay, cancellation and receipts use local
   expect(live.toolResponses.at(-1)?.response.say).toContain("रद्द");
   expect(translate).not.toHaveBeenCalled();
   expect(sent.some(([, event]) => (event as { source?: string }).source === "template")).toBe(true);
+  b.close();
+});
+
+test("Marathi operational requests survive a down translator without accepting a machine name as a fault", async () => {
+  const translate = vi.fn<TranslateReply>(async () => { throw Object.assign(new Error("Unavailable"), { status: 429 }); });
+  const { b, c, s, live, conn } = makeBridge(undefined, translate);
+  c.cfg.cmmsProvider = "maintainx";
+  await b.onMessage(call("stock-mr", "check_stock", { part: "bearing 6205", reply_language: "mr" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("सध्या साठ्यात");
+  conn.prepare("UPDATE parts SET stock=0 WHERE id='BRG-6205'").run();
+  await b.onMessage(call("fresh-mr", "check_stock", { part: "bearing 6205", reply_language: "mr" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("साठ्यात नाही");
+  await b.onMessage(call("missing-mr", "report_breakdown", { machine: "", issue: "", reply_language: "mr" })); await settle(b);
+  await b.onMessage(call("machine-mr", "clarify_request", { text: "प्रेस चौदा", reply_language: "mr" })); await settle(b);
+  await b.onMessage(call("not-fault-mr", "clarify_request", { text: "प्रेस चौदा", reply_language: "mr" })); await settle(b);
+  expect(s.clarification?.field).toBe("issue");
+  expect(s.pending).toBeNull();
+  expect(live.toolResponses.at(-1)?.response.say).toContain("समस्या");
+  await b.onMessage(call("fault-mr", "clarify_request", { text: "तेल गळत आहे", reply_language: "mr" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.status).toBe("readback");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("तेल गळत आहे");
+  expect(s.pending?.action.issue).toBe("तेल गळत आहे");
+  b.onPlaybackDone();
+  expect(s.readbackPlayed).toBe(false);
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  b.onPlaybackDone();
+  await b.onMessage(call("confirm-mr", "user_reply", { text: "प्रेस चौदा", reply_language: "mr" })); await settle(b);
+  expect(count(conn, "work_orders")).toBe(1);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("कार्य आदेश");
+  await b.onMessage(call("next-mr", "report_breakdown", { machine: "press 4", issue: "आवाज येत आहे", reply_language: "mr" })); await settle(b);
+  await b.onMessage(call("cancel-mr", "user_reply", { text: "नाही", reply_language: "mr" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response.say).toContain("रद्द");
+  expect(count(conn, "work_orders")).toBe(1);
+  expect(translate).not.toHaveBeenCalled();
+  b.close();
+});
+
+test("a receipt translation outage preserves the completed operation and never retries its mutation", async () => {
+  let translations = 0;
+  const translate: TranslateReply = async (text, language, _signal, labels, speech) => {
+    if (++translations > 1) throw Object.assign(new Error("Unavailable"), { status: 429, code: "RESOURCE_EXHAUSTED" });
+    const reply = protectReply(text, language, labels, speech);
+    return reply.restore(`विवरण ${reply.masked}`);
+  };
+  const { b, c, s, live, conn } = makeBridge(undefined, translate);
+  const execute = c.executor.execute.bind(c.executor);
+  const mutation = vi.spyOn(c.executor, "execute").mockImplementation(async (a, opts) => ({ ...await execute(a, opts), externalStatus: "FUTURE_STATE" }));
+  await b.onMessage(call("receipt-start", "report_breakdown", { ...BREAKDOWN, reply_language: "hi" })); await settle(b);
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  b.onPlaybackDone();
+  await b.onMessage(call("receipt-confirm", "user_reply", { text: "haan", reply_language: "hi" })); await settle(b);
+  expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "executed", operation_status: "executed", reply_status: "unavailable" });
+  expect(count(conn, "work_orders")).toBe(1);
+  expect(mutation).toHaveBeenCalledTimes(1);
+  const failure = conn.prepare("SELECT payload FROM audit WHERE kind='reply_translation_failed'").get();
+  expect(JSON.parse(String(failure?.payload))).toMatchObject({ operation_status: "executed", failure: { http_status: 429, code: "RESOURCE_EXHAUSTED" } });
+  await b.onMessage(call("receipt-repeat", "user_reply", { text: "haan", reply_language: "hi" })); await settle(b);
+  expect(mutation).toHaveBeenCalledTimes(1);
+  expect(s.pending).toBeNull();
   b.close();
 });
 

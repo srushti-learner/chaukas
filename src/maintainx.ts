@@ -218,6 +218,10 @@ export class MaintainXExecutor implements OperationalExecutor {
     return stockAt(part, this.locationId);
   }
 
+  partRecordId(partId: string): string {
+    return String(this.mapping("part", partId).external_id);
+  }
+
   async openWorkOrders(machineId: string): Promise<{ id: number; issue: string | null; status: string }[]> {
     const assetId = await this.asset(machineId);
     const orders = await this.client.list("/workorders", "workOrders", { assets: String(assetId), expand: "asset" });

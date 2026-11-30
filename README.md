@@ -37,6 +37,15 @@ or cancellation; automatic hands-free barge-in during progress is not supported.
 MaintainX writes always require explicit machine repeat-back after complete readback playback, even
 when both hearings agree. Short/quiet/clipped confirmation audio and conflicting or missing evidence
 cannot supply approval. This is not speaker authentication or proven noisy-floor reliability.
+Optional `LIVE_CUSTOM_VOCABULARY=true` adds bounded approved equipment/part vocabulary with
+verbatim transcription. `RNNOISE_CANDIDATE_ENABLED=true` exposes a separate **Advanced** opt-in
+RNNoise 0.2 capture candidate; it is off by default, requires 48 kHz capture processing and retains
+original audio for safety checks. Neither option authenticates a speaker or proves factory-floor safety.
+Native fixture/noise evaluation runs against an isolated SQLite CMMS, not vendor records.
+Audio replies require utterance-bound native wording and a separate hearing of the complete captured clip.
+Both are vetoes, not independent authorization; missing/conflicting evidence cannot confirm shortened tool text.
+See [native noise evaluation](docs/MAINTAINX.md#native-voice-reliability-round)
+for commands, observed outcomes and remaining physical-device limitations.
 English, Hindi, Marathi, Bengali, Tamil and Telugu reply languages are detected automatically per turn,
 including switches within one conversation; there is no language dropdown.
 Reviewed common Hindi operational replies use typed local templates with freshly fetched CMMS data,
@@ -127,6 +136,7 @@ Do not reuse those databases, identities or document approvals for a plant pilot
 | `src/executor.ts`, `audit.ts`, `db.ts`, `seed.ts` | idempotent writes, audit trace, SQLite mock CMMS, synthetic plant data |
 | `src/liveBridge.ts` | Gemini Live session: tool declarations, VAD settings, audio in and out |
 | `src/operationalReply.ts` | typed local operational-language templates, with guarded dynamic translation fallback |
+| `src/vocabulary.ts`, `src/modelUsage.ts` | bounded approved vocabulary, model-call/usage observations and route/metadata-qualified source-dated list-price observations; missing billing remains explicitly unpriced |
 | `src/server.ts`, `src/main.ts`, `client/index.html` | HTTP + WebSocket gateway, entry point, browser client with a live latency readout |
 | `src/genai.ts` | which route reaches Google: an AI Studio key, or Vertex AI signed in with ADC |
 | `src/admin/routes.ts` | the Admin API under `/api/v1` (the engineer's side; owned by the second stream) |

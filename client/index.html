@@ -100,6 +100,7 @@
     <button id="progress-interrupt" class="secondary" hidden>Interrupt update and speak</button>
   </div>
   <div class="card" id="receipts" hidden aria-label="Request receipts"></div>
+  <div class="card" id="cmms-reads" hidden aria-label="CMMS read results"></div>
   <div class="card" id="knowledge" hidden aria-live="polite">
     <div class="source-panel"><div id="knowledge-answer" class="muted" role="status">Plant answers use approved sources. Answers do not authorise maintenance.</div><div id="knowledge-sources"></div></div>
   </div>
@@ -162,7 +163,9 @@
     <label><input type="checkbox" id="aec" checked> echo cancel</label>
     <label><input type="checkbox" id="ns" checked> noise suppression</label>
     <label><input type="checkbox" id="agc" checked> auto gain</label>
+    <label><input type="checkbox" id="rnnoise" disabled> RNNoise 0.2 candidate (off by default)</label>
   </div>
+  <p class="muted" id="capture-settings">Capture settings are available after microphone permission. Automatic interruption during updates remains off; use Interrupt update and speak, then repeat.</p>
   <div class="card">
     <div class="muted">Speech end &rarr; first audio from Chaukas (what the worker feels)</div>
     <div class="big" id="lat">-</div>
@@ -508,6 +511,7 @@ async function initLocalApp() {
   const config = await api("/config");
   weatherLocationEnabled = config.weatherLocationEnabled === true;
   voiceEnabled = config.voiceEnabled === true;
+  $("rnnoise").disabled = config.denoisingCandidateEnabled !== true;
   for (const choice of config.voiceChoices || []) {
     const option = document.createElement("option"); option.value = choice.name; option.textContent = choice.label; $("live-voice").append(option);
   }
@@ -656,8 +660,12 @@ async function start(retry = false) {
       channelCount: 1, echoCancellation: $("aec").checked, noiseSuppression: $("ns").checked, autoGainControl: $("agc").checked } });
     if (generation !== voiceGeneration || !voiceWanted) { capture.getTracks().forEach(t => t.stop()); return; }
     stream = capture;
-    const input = new AudioContext({ sampleRate: TARGET_RATE });
+    const denoising = $("rnnoise").checked && !$("rnnoise").disabled;
+    const input = new AudioContext({ sampleRate: denoising ? 48000 : TARGET_RATE });
     micCtx = input;
+    if (denoising && input.sampleRate !== 48000) throw new Error("RNNoise candidate requires an actual 48 kHz AudioContext. Pause voice and disable the candidate.");
+    const captureSettings = capture.getAudioTracks()[0]?.getSettings() || {};
+    $("capture-settings").textContent = `Actual capture: ${JSON.stringify(captureSettings)}; audio context: ${input.sampleRate} Hz; RNNoise: ${denoising ? "candidate" : "off"}. Browser echo cancellation is not speaker authentication.`;
     await resumeAudio(input);
     if (generation !== voiceGeneration) return;
     await connectLive();
@@ -666,30 +674,38 @@ async function start(retry = false) {
     const src = input.createMediaStreamSource(capture);
     const code = `class P extends AudioWorkletProcessor { process(inputs){ const c = inputs[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } }
                   registerProcessor("pcm-tap", P);`;
-    const moduleUrl = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
+    const moduleUrl = denoising ? "/audio/rnnoise-worklet.js" : URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
     try { await input.audioWorklet.addModule(moduleUrl); }
-    finally { URL.revokeObjectURL(moduleUrl); }
+    finally { if (!denoising) URL.revokeObjectURL(moduleUrl); }
     if (generation !== voiceGeneration) return;
-    const tap = new AudioWorkletNode(input, "pcm-tap");
+    const tap = new AudioWorkletNode(input, denoising ? "rnnoise-capture" : "pcm-tap");
     node = tap;
-    let buf = [], buffered = 0;
+    tap.onprocessorerror = () => { stop(); setVoiceState("error", "Microphone processor failed. Voice is paused; disable the candidate before retrying."); };
+    let buf = [], rawBuf = [], buffered = 0, processedFrames = 0;
     tap.port.onmessage = e => {
       if (generation !== voiceGeneration || !voiceWanted || !liveReady || ws?.readyState !== WebSocket.OPEN) return;
-      if (progressSources.size || performance.now() < progressQuietUntil) { buf = []; buffered = 0; return; }
-      const f = downsample(e.data, input.sampleRate);
-      let sum = 0; for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
-      const level = Math.sqrt(sum / f.length), time = performance.now();
+      if (progressSources.size || performance.now() < progressQuietUntil) { buf = []; rawBuf = []; buffered = 0; return; }
+      const f = downsample(denoising ? e.data.selected : e.data, input.sampleRate);
+      const raw = denoising ? downsample(e.data.raw, input.sampleRate) : f;
+      if (denoising && ++processedFrames % 50 === 0) $("capture-settings").textContent =
+        `Actual capture: ${JSON.stringify(captureSettings)}; RNNoise candidate: 48 kHz / 480 samples, 10 ms frame buffering + ${e.data.processing_ms} ms processing (coarse clock). Physical echo/barge-in unverified; explicit interrupt and repeat required.`;
+      let sum = 0; for (let i = 0; i < raw.length; i++) sum += raw[i] * raw[i];
+      const level = Math.sqrt(sum / raw.length), time = performance.now();
       $("voice-orb").style.transform = `scale(${1 + Math.min(level * 8, 1) * .18})`;
       if (level > .02) {
         lastVoice = lastSpeechAt = time;
         if (["listening", "thinking"].includes(voiceState)) setVoiceState("hearing");
       } else if (voiceState === "hearing" && time - lastSpeechAt > 650) setVoiceState("thinking");
       // Send silence as well as speech: Gemini's activity detection owns turn boundaries.
-      buf.push(f); buffered += f.length;
+      buf.push(f); rawBuf.push(raw); buffered += f.length;
       if (buffered >= 320) {
-        const all = new Float32Array(buffered); let o = 0; for (const b of buf) { all.set(b, o); o += b.length; }
-        buf = []; buffered = 0;
-        ws.send(toInt16(all).buffer);
+        const all = new Float32Array(buffered), original = new Float32Array(buffered);
+        let o = 0; for (let i = 0; i < buf.length; i++) { all.set(buf[i], o); original.set(rawBuf[i], o); o += buf[i].length; }
+        buf = []; rawBuf = []; buffered = 0;
+        if (denoising) {
+          const encode = value => { let binary = ""; for (const byte of new Uint8Array(toInt16(value).buffer)) binary += String.fromCharCode(byte); return btoa(binary); };
+          ws.send(JSON.stringify({ type: "audio_frame", selected: encode(all), raw: encode(original) }));
+        } else ws.send(toInt16(all).buffer);
       }
     };
     const silent = input.createGain(); silent.gain.value = 0;
@@ -713,7 +729,7 @@ function stop() {
   turnDone = false;
   stopPlayback();
   showOrder(null);
-  if (node) node.port.onmessage = null;
+  if (node) { node.port.postMessage("close"); node.port.onmessage = null; }
   if (stream) stream.getTracks().forEach(t => t.stop());
   const socket = ws;
   if (!keepReceipt) { ws = undefined; if (socket) socket.close(); }
@@ -853,6 +869,19 @@ function onServer(e) {
       + ` ${m.timestamp} · Trace ${m.turn_id}`;
     el.append(entry);
     while (el.children.length > 6) el.firstChild.remove();
+  }
+  else if (m.type === "cmms_read") {
+    const panel = $("cmms-reads"); panel.hidden = false;
+    const entry = document.createElement("div");
+    const result = m.result;
+    entry.textContent = result.kind === "stock"
+      ? `${result.label}${result.recordId ? ` · CMMS part ID ${result.recordId}` : ""} · Available stock: ${result.quantity}`
+      : `${result.machine}: ${result.orders.length} open work orders\n`
+        + result.orders.map(order => `${order.id} · ${order.status || ""} · ${order.issue || ""}`).join("\n");
+    entry.style.whiteSpace = "pre-wrap";
+    entry.append(document.createTextNode(`\n${m.provider} · ${m.observed_at} · Trace ${m.turn_id}`));
+    panel.prepend(entry);
+    while (panel.children.length > 6) panel.lastChild.remove();
   }
   else if (m.type === "order") showOrder(m.card);
   else if (m.type === "submission_state") {

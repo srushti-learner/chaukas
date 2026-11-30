@@ -14,25 +14,28 @@
  *   - Per-turn timings are pushed to the client as events and aggregated in /stats.
  */
 import {
-  EndSensitivity, type GoogleGenAI, type LiveConnectConfig, type LiveServerMessage, Modality, StartSensitivity,
+  AudioTranscriptionConfigMode, EndSensitivity, type GoogleGenAI, type LiveConnectConfig, type LiveServerMessage, Modality, StartSensitivity,
 } from "@google/genai";
 import type { Config } from "./config.js";
 import { makeClient } from "./genai.js";
-import { Cancelled, type Chaukas, type Out, type Session, newId } from "./pipeline.js";
+import { Cancelled, type Chaukas, type NativeReplyEvidence, type Out, type Session, newId } from "./pipeline.js";
 import { TurnTrace, now } from "./timing.js";
 import { UtteranceBuffer } from "./vad.js";
 import { LANGUAGES, LANGUAGE_NAMES, TRANSLATION_ERROR, parseLanguage, unsafeKnowledgeText, type Language } from "./language.js";
 import { replyTranslator, type TranslateReply } from "./replyTranslation.js";
 import { spokenDigits } from "./readback.js";
+import { normalize } from "./normalize.js";
 import { answerer, generalProvider, needsBrowserWeatherLocation, validateWeatherLocation, WEATHER_LOCATION_MAX_AGE_MS, type Answerer, type WeatherLocation } from "./answers.js";
 import { operationalSpeechLabels, renderOperationalReply } from "./operationalReply.js";
 import { WorkStatus, receipt, progressText, SLOW_PROGRESS_MS, PROGRESS_COOLDOWN_MS, type WorkItem, type WorkStage } from "./workStatus.js";
 import { nativeProgressAudio } from "./progressAudio.js";
+import { approvedVocabulary } from "./vocabulary.js";
+import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 
 export const SYSTEM_INSTRUCTION = `You are Chaukas, a voice assistant for plant technicians. The worker may speak ${Object.values(LANGUAGE_NAMES).join(", ")} or mixed-language speech, in a noisy place.
 
 Rules:
-1. For every request, call the matching tool. Pass the machine and part names EXACTLY as the worker said them. Never invent or guess IDs, and never fix a name yourself.
+1. For every request, call the matching tool. Pass the machine and part names EXACTLY as the worker said them. Never invent or guess IDs, and never fix a name yourself. An intent to register a breakdown is report_breakdown even when both machine and fault are missing: pass empty strings for the missing fields and let the gateway ask one missing field at a time. Never ask your own clarification or use converse for an incomplete action.
 2. You never confirm or perform an action yourself. After a tool returns, say its \`say\` text word for word and nothing else. If \`say\` is empty, stay silent.
 3. If the tool result has an \`instruction\`, follow it.
 4. When the worker answers a read-back (yes, no, a number, a name, or a correction), call user_reply with their words.
@@ -46,7 +49,8 @@ Rules:
 12. Current weekday, date or time uses get_current_datetime, not general knowledge or weather. Examples: "aaj konta vaar aahe", "आज कोणता वार आहे?", "आज कौन सा दिन है?", "what day is it today?". The gateway uses its clock with the browser's time zone; no GPS is needed. General web search is not configured: do not claim you searched the internet. For unsupported public/current questions such as news, prices or web search, still call ask_general_question with the actual question: the gateway returns an honest capability limit. Never give a direct answer or refusal without a tool.
 13. When the gateway asks for a missing field, keep that action's context. A short machine name, number or fault description answers that question: call clarify_request with the exact words. Do not turn Compressor 12 into a spare part named Compressor with quantity 12. Cancellation cancels; a clearly new intent uses its own tool.
 14. Questions asking what you heard, to repeat the readback or for pending-request status use user_reply, not a new or corrected breakdown. Never invent a fault from a number alone.
-15. Speak authorised text exactly, at a normal conversational pace with short pauses between clauses. Avoid a singsong or exaggerated announcer voice. Keep identifiers and quantities clear. Safety and approval warnings stay professional and are never softened.`;
+15. Speak authorised text exactly, at a normal conversational pace with short pauses between clauses. Avoid a singsong or exaggerated announcer voice. Keep identifiers and quantities clear. Safety and approval warnings stay professional and are never softened.
+16. Preserve negation and explicit cancellation exactly. A correction invalidates the previous readback; never submit the old details. On a machine-only correction retain the previously reported fault unless the worker changes it, then obtain a fresh complete readback and machine repeat-back. A short reply to a missing-field question fills only that field. Never turn a denied fault into a positive breakdown or add components to the issue.`;
 
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required });
 const S = { type: "string" };
@@ -65,12 +69,13 @@ export const TOOLS: [string, string, Record<string, unknown>][] = [
     obj({ question: S }, ["question"])],
   ["get_weather", "Current OUTDOOR temperature only. Pass only a city explicitly requested by the worker. Omit location for here/my location: the gateway automatically requests browser-permissioned coordinates when needed, then completes this question. Never invent GPS coordinates. Not indoor readings or forecasts.",
     obj({ question: S, location: S }, ["question"])],
-  ["converse", "Greeting, assistant capabilities or language preference ONLY, with no substantive question. Never use merely because a question switched language. No factual answers or actions.",
+  ["converse", "Greeting, assistant capabilities or language preference ONLY, with no substantive question. Never use merely because a question switched language, or for an incomplete breakdown/action request. No factual answers or actions.",
     obj({}, [])],
-  ["report_breakdown", "Worker reports a machine problem. Optionally includes spare parts needed.",
-    obj({ machine: S, issue: S, parts: PARTS }, ["machine", "issue"])],
+  ["report_breakdown", "Start or report a breakdown, including an intent to register one with no machine or fault supplied yet. Pass empty strings for missing machine/issue; the gateway asks missing fields in the worker's language. Do not use converse or speak your own clarification. Optionally includes spare parts needed.",
+    obj({ machine: { type: "string", description: "Exact worker-provided machine name, or an empty string if not supplied." },
+      issue: { type: "string", description: "Only the worker's actual fault description, with exact negation; an empty string if not supplied. Do not infer a fault/component from a machine name, number, or background conversation." }, parts: PARTS }, ["machine", "issue"])],
   ["request_part", "Worker asks for a spare part.", obj({ part: S, quantity: { type: "integer" }, machine: S }, ["part", "quantity"])],
-  ["check_stock", "Worker asks how much stock of a part there is.", obj({ part: S }, ["part"])],
+  ["check_stock", "Worker asks to look up a spare part, its CMMS part ID or current stock. Pass the actual part name or exact spoken record ID, not a guessed model number. The gateway resolves scoped IDs and reads fresh CMMS stock.", obj({ part: S }, ["part"])],
   ["list_work_orders", "Worker asks what work orders are open on a machine.", obj({ machine: S }, ["machine"])],
   ["request_lockout", "Worker wants a lockout or other safety-critical step on a machine.", obj({ machine: S }, ["machine"])],
   ["user_reply", "Worker's spoken reply to a read-back: yes, no or a correction. Pass their words.", obj({ text: S }, ["text"])],
@@ -91,7 +96,7 @@ export type ToClient = (kind: "audio" | "event", payload: Buffer | Record<string
 /** What the server needs from a bridge. Tests use a fake one. */
 export interface Bridge {
   start(): Promise<void>;
-  sendAudio(chunk: Buffer): void;
+  sendAudio(chunk: Buffer, raw?: Buffer): void;
   sendText?(text: string): void;
   setWeatherLocation?(value: unknown, requestId?: string): void;
   onPlaybackDone?(): void;
@@ -120,6 +125,10 @@ export class LiveBridge implements Bridge {
   private chain: Promise<void> = Promise.resolve();
   private closed = false;
   private userText = "";
+  private nativeInput?: { text: string; clipSeq?: number; used: boolean; disputed: boolean; complete?: boolean };
+  private readSpeech?: { turnId: string; started: number; rawAudio: number; forwardedAudio: number;
+    rawText: number; forwardedText: number; expected: string; heard: string; truncated: boolean; timer?: ReturnType<typeof setTimeout> };
+  private pricingLocation?: string;
   private awaitingReadbackAudio = false;
   private readbackAudioStarted = false;
   private replySourceReady = false;
@@ -159,14 +168,16 @@ export class LiveBridge implements Bridge {
     progressSpeaker?: (text: string, signal: AbortSignal) => Promise<Buffer>,
   ) {
     this.client = client === undefined ? makeClient(cfg) : client; // AI Studio key or Vertex sign-in
+    this.pricingLocation = client === undefined && cfg.useVertex ? cfg.vertexLocation : undefined;
     const translationClient = client === undefined && cfg.useVertex
       ? makeClient({ ...cfg, vertexLocation: cfg.replyTranslationLocation }) : this.client;
-    this.translateReply = translateReply ?? (translationClient ? replyTranslator(translationClient, cfg.replyTranslationModel) : undefined);
-    this.answerQuestion = questions ?? answerer(chaukas.index, translationClient ? generalProvider(translationClient, cfg.generalAnswerModel) : undefined);
+    const translationLocation = client === undefined && cfg.useVertex ? cfg.replyTranslationLocation : undefined;
+    this.translateReply = translateReply ?? (translationClient ? replyTranslator(translationClient, cfg.replyTranslationModel, translationLocation) : undefined);
+    this.answerQuestion = questions ?? answerer(chaukas.index, translationClient ? generalProvider(translationClient, cfg.generalAnswerModel, translationLocation) : undefined);
     this.vad = new UtteranceBuffer(cfg);
     this.work = new WorkStatus(session.id, event => this.toClient("event", { ...event }));
     const progressClient = this.client;
-    this.progressSpeaker = progressSpeaker ?? (progressClient ? (text, signal) => nativeProgressAudio(progressClient, this.cfg, text, signal) : undefined);
+    this.progressSpeaker = progressSpeaker ?? (progressClient ? (text, signal) => nativeProgressAudio(progressClient, this.cfg, text, signal, this.pricingLocation) : undefined);
     this.workHeartbeat = setInterval(() => {
       if (this.work.active) this.work.update(this.work.active, this.work.active.stage);
     }, 1000);
@@ -181,6 +192,7 @@ export class LiveBridge implements Bridge {
     if (this.progressPlayback) {
       this.toClient("event", { type: "progress_cancel", request_id: this.progressPlayback });
       this.vad = new UtteranceBuffer(this.cfg);
+      if (this.nativeInput?.clipSeq === undefined) this.nativeInput = undefined;
     }
     this.progressPlayback = undefined;
   }
@@ -231,7 +243,9 @@ export class LiveBridge implements Bridge {
       const text = progressText(stage, this.session.language);
       const key = this.progressKey(this.session.language);
       const cached = this.progressCache.get(key);
-      const audio = cached ? Promise.resolve(cached) : this.progressWarm.get(key)?.promise
+      const warming = this.progressWarm.get(key)?.promise;
+      const generationSource = cached ? "cached" : warming ? "warming" : "fresh";
+      const audio = cached ? Promise.resolve(cached) : warming
         ?? this.progressSpeaker(text, controller.signal);
       void audio.then(audio => {
         if (controller.signal.aborted || this.closed || this.work.active !== item || !PROGRESS_STAGES.has(item.stage)
@@ -239,7 +253,7 @@ export class LiveBridge implements Bridge {
         this.progressCache.set(key, audio);
         this.progressPlayback = item.requestId;
         this.toClient("event", { type: "progress_audio", request_id: item.requestId, text,
-          stage: item.stage, data: audio.toString("base64"), elapsed_ms: Date.now() - item.started });
+          stage: item.stage, data: audio.toString("base64"), elapsed_ms: Date.now() - item.started, generation_source: generationSource });
         this.progressDrainTimer = setTimeout(() => this.onProgressDone(item.requestId), audio.length / 48 + 1500);
       }).catch(() => {
         if (!controller.signal.aborted && this.work.active === item && !this.closed) {
@@ -273,7 +287,8 @@ export class LiveBridge implements Bridge {
           silenceDurationMs: this.cfg.vadSilenceMs,
         },
       },
-      inputAudioTranscription: {},
+      inputAudioTranscription: { mode: AudioTranscriptionConfigMode.VERBATIM,
+        ...(this.cfg.liveVocabularyEnabled ? { customVocabulary: approvedVocabulary(this.chaukas.conn, this.chaukas.index) } : {}) },
       outputAudioTranscription: {},
       contextWindowCompression: { slidingWindow: {} }, // lets audio sessions run past the default limit
     };
@@ -284,7 +299,7 @@ export class LiveBridge implements Bridge {
   // ------------------------------------------------------------------ run
   async start(): Promise<void> {
     if (!this.client) throw new Error("No Gemini client");
-    const session = await this.client.live.connect({
+    const session = await connectLive(this.client, {
       model: this.cfg.liveModel,
       config: this.liveConfig(),
       callbacks: {
@@ -306,28 +321,33 @@ export class LiveBridge implements Bridge {
           this.live = null;
         },
       },
-    });
+    }, this.cfg.voiceAudition ? "voice_sample" : "primary_live", undefined, this.pricingLocation);
     if (this.closed) {
       session.close();
       return;
     }
     this.live = session;
+    if (!this.cfg.liveVocabularyEnabled) this.toClient("event", {
+      type: "voice_capability", capability: "custom_vocabulary", status: "disabled", phrase_count: 0 });
     this.toClient("event", { type: "ready", model: this.cfg.liveModel });
     this.warmProgress(this.session.language);
     for (const c of this.queued) this.forward(c);
     this.queued = [];
   }
 
-  sendAudio(chunk: Buffer): void {
+  sendAudio(chunk: Buffer, raw = chunk): void {
     if (this.closed || this.progressPlayback) return;
     this.session.requireAudioEvidence = true;
     const t = now();
     this.tLastAudioIn = t;
     this.session.lastAudioIn = t;
-    const utt = this.vad.feed(chunk);
+    const generation = this.vad.generation;
+    const utt = this.vad.feedPaired(chunk, raw);
+    if (this.vad.generation !== generation) this.nativeInput = { text: "", used: false, disputed: false };
     if (utt) {
       // The clip is all speech since the last finished request, so a pause mid-sentence does not cut it.
-      const clip = this.session.addUtterance(utt, this.cfg.maxClipS);
+      const clip = this.session.addUtterance(utt.pcm, this.cfg.maxClipS, utt.rawPcm);
+      if (this.nativeInput) this.nativeInput.clipSeq = clip.lastSeq;
       // Speculate only on what can be a request: not while a read-back waits for its answer ("haan", a number),
       // and not on a clip too short to hold one. Either way the second listen still runs at the tool call if needed.
       if (this.chaukas.speculativeOk() && !this.session.pending && clip.quality?.usable !== false
@@ -419,7 +439,39 @@ export class LiveBridge implements Bridge {
     this.live!.sendRealtimeInput({ audio: { data: chunk.toString("base64"), mimeType: "audio/pcm;rate=16000" } });
   }
 
+  private finishReadSpeech(outcome: "complete" | "incomplete" | "superseded"): void {
+    const read = this.readSpeech;
+    if (!read) return;
+    clearTimeout(read.timer);
+    this.chaukas.audit.log(read.turnId, "voice_read_speech", { outcome, elapsed_ms: Date.now() - read.started,
+      received_audio_bytes: read.rawAudio, forwarded_audio_bytes: read.forwardedAudio,
+      received_transcript_fragments: read.rawText, forwarded_transcript_fragments: read.forwardedText,
+      approved_words_match: !read.truncated && normalize(read.heard) === normalize(read.expected),
+      source_ready: this.replySourceReady, transcript_ready: this.replyTranscriptReady });
+    this.readSpeech = undefined;
+  }
+
+  private failReadSpeech(): void {
+    this.finishReadSpeech("incomplete");
+    this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
+    this.sourceRetryAttempted = true;
+    this.toClient("event", { type: "error", operation_status: "answer", reply_status: "incomplete",
+      message: "The CMMS read succeeded, but its voice output did not finish correctly. The verified result is on the screen. No action was submitted." });
+  }
+
+  private armReadSpeech(): void {
+    const read = this.readSpeech;
+    if (!read) return;
+    clearTimeout(read.timer);
+    read.timer = setTimeout(() => {
+      if (this.readSpeech !== read) return;
+      this.failReadSpeech();
+    }, Math.max(0, Math.min(20000, 90000 - (Date.now() - read.started))));
+    read.timer.unref();
+  }
+
   close(): void {
+    this.finishReadSpeech("incomplete");
     this.closed = true;
     this.cancelProgress();
     for (const warm of this.progressWarm.values()) warm.abort.abort();
@@ -439,7 +491,12 @@ export class LiveBridge implements Bridge {
 
   // ------------------------------------------------------------------ messages from Live
   async onMessage(msg: LiveServerMessage): Promise<void> {
+    let callTranscript = this.userText;
     if (this.closed) return;
+    if (msg.setupComplete && this.cfg.liveVocabularyEnabled) this.toClient("event", {
+      type: "voice_capability", capability: "custom_vocabulary", status: "setup_accepted",
+      phrase_count: approvedVocabulary(this.chaukas.conn, this.chaukas.index).length,
+      limitation: "Observed setup acceptance is not proof of improved ASR or speaker authentication." });
     const sc = msg.serverContent;
     if (sc) {
       if (sc.interrupted) {
@@ -455,23 +512,45 @@ export class LiveBridge implements Bridge {
       if (sc.inputTranscription?.text) {
         this.cancelProgress(); this.cancelWeatherCalls(); this.sourceRetryAttempted = false;
       }
+      if (this.nativeInput && sc.inputTranscription?.finished !== undefined) this.nativeInput.complete = sc.inputTranscription.finished;
       if (sc.inputTranscription?.text && !this.replySourceReady) {
         this.replyTranscriptReady = false;
         this.unverifiedOutput = false;
       }
       for (const part of sc.modelTurn?.parts ?? []) {
         const data = part.inlineData?.data;
-        if (data) this.onAudio(Buffer.from(data, "base64"));
+        if (data) {
+          const audio = Buffer.from(data, "base64");
+          if (this.readSpeech) { this.readSpeech.rawAudio += audio.length; this.armReadSpeech(); }
+          this.onAudio(audio);
+        }
       }
       if (sc.inputTranscription?.text) {
         this.userText += sc.inputTranscription.text;
+        if (this.nativeInput) {
+          if (this.nativeInput.used) this.nativeInput.disputed = true;
+          else this.nativeInput.text += sc.inputTranscription.text;
+        }
         this.toClient("event", { type: "user_text", text: sc.inputTranscription.text });
       }
+      callTranscript = this.userText;
       if (sc.outputTranscription?.text) {
-        if (this.replyTranscriptReady) this.toClient("event", { type: "assistant_text", text: sc.outputTranscription.text });
+        if (this.readSpeech) {
+          this.readSpeech.rawText++;
+          this.readSpeech.truncated ||= this.readSpeech.heard.length + sc.outputTranscription.text.length > 8192;
+          this.readSpeech.heard = (this.readSpeech.heard + sc.outputTranscription.text).slice(0, 8192);
+          this.armReadSpeech();
+        }
+        if (this.replyTranscriptReady) {
+          if (this.readSpeech) this.readSpeech.forwardedText++;
+          this.toClient("event", { type: "assistant_text", text: sc.outputTranscription.text });
+        }
         else this.unverifiedOutput = true;
       }
       if (sc.turnComplete) {
+        if (this.readSpeech && (!this.replyAudioStarted || !this.replyTranscriptReady || this.readSpeech.truncated
+          || normalize(this.readSpeech.heard) !== normalize(this.readSpeech.expected))) this.failReadSpeech();
+        else this.finishReadSpeech("complete");
         if (this.replyAudioStarted) {
           this.replySourceReady = this.replyAudioStarted = false;
           this.toClient("event", { type: "turn_complete" });
@@ -491,7 +570,7 @@ export class LiveBridge implements Bridge {
         this.userText = "";
       }
     }
-    for (const fc of msg.toolCall?.functionCalls ?? []) this.startCall(fc.id ?? newId(), fc.name ?? "", fc.args ?? {});
+    for (const fc of msg.toolCall?.functionCalls ?? []) this.startCall(fc.id ?? newId(), fc.name ?? "", fc.args ?? {}, callTranscript);
     const cancelled = msg.toolCallCancellation?.ids ?? [];
     if (cancelled.length) {
       for (const id of cancelled) {
@@ -529,27 +608,47 @@ export class LiveBridge implements Bridge {
       this.toClient("event", { type: "latency", name: "tool_response_to_first_audio", ms: Math.round(ms * 10) / 10 });
     }
     this.toClient("audio", data);
+    if (this.readSpeech) this.readSpeech.forwardedAudio += data.length;
   }
 
-  private startCall(id: string, name: string, args: Record<string, unknown>): void {
+  private startCall(id: string, name: string, args: Record<string, unknown>, transcript: string): void {
+    this.finishReadSpeech("superseded");
     this.cancelProgress();
     this.pendingWeatherLocation?.finish(undefined, true);
     const abort = new AbortController();
-    const done = this.handleCall(id, name, args, abort.signal).finally(() => {
+    const input = this.nativeInput;
+    const consumed = input?.used === true;
+    const available = !!input && !consumed && input.clipSeq !== undefined;
+    const reasons = () => [
+      consumed ? "native_source_consumed" : null,
+      input?.clipSeq === undefined ? "native_clip_unbound" : null,
+      !input?.text.trim() ? "native_transcript_empty" : null,
+      this.nativeInput !== input ? "native_audio_generation_changed" : null,
+      input?.disputed ? "native_transcript_changed" : null,
+      input?.complete === false ? "native_transcript_partial" : null,
+    ].filter((reason): reason is string => reason !== null);
+    const source: NativeReplyEvidence | undefined = name === "user_reply" && input
+      ? { clipSeq: input.clipSeq, text: input.text,
+        isCurrent: () => available && this.nativeInput === input && !input.disputed && input.complete !== false,
+        failureReasons: reasons } : undefined;
+    if (name === "user_reply" && input) input.used = true;
+    const done = withModelUsageContext({ session_id: this.session.id, tool_call_id: id },
+      () => this.handleCall(id, name, args, abort.signal, transcript, source)).finally(() => {
       if (this.calls.get(id)?.abort === abort) this.calls.delete(id);
     });
     this.calls.set(id, { name, abort, done });
   }
 
-  private async handleCall(id: string, name: string, args: Record<string, unknown>, parentSignal: AbortSignal): Promise<void> {
+  private async handleCall(id: string, name: string, args: Record<string, unknown>, parentSignal: AbortSignal, transcript: string, source?: NativeReplyEvidence): Promise<void> {
     let browserLocation: WeatherLocation | undefined;
     let signal = parentSignal;
     const tRecv = now();
     const trace = new TurnTrace(newId(), name);
     const item = this.work.begin(trace.turnId, name);
+    bindModelRequest(trace.turnId, item?.requestId);
     trace.onStage = stage => {
       const mapped: WorkStage = stage === "resolve" ? "resolving"
-        : stage === "second_listen_wait" || stage === "vote" ? "verifying_speech"
+        : stage === "second_listen_wait" || stage === "confirmation_second_listen" || stage === "vote" ? "verifying_speech"
         : ["answer", "get_weather", "weather_at_location"].includes(stage) ? "fetching_live_data"
         : stage === "browser_location" ? "needs_input" : stage === "knowledge" ? "retrieving_documents"
         : stage === "submit" || stage === "execute" ? "submitting"
@@ -594,7 +693,8 @@ export class LiveBridge implements Bridge {
         : name === "clarify_request"
         ? await this.chaukas.handleClarification(this.session, (typeof args.text === "string" && args.text) || this.userText, trace, signal)
         : name === "user_reply"
-        ? await this.chaukas.handleReply(this.session, (typeof args.text === "string" && args.text) || this.userText, trace)
+        ? await this.chaukas.handleReply(this.session, this.session.requireAudioEvidence
+          ? typeof args.text === "string" ? args.text : "" : (typeof args.text === "string" && args.text) || transcript, trace, source)
         : await this.chaukas.propose(this.session, name, args, trace, signal);
     } catch (e) {
       if (e instanceof Cancelled || signal.aborted) {
@@ -666,8 +766,13 @@ export class LiveBridge implements Bridge {
         translationFailed = true;
         this.chaukas.invalidate(this.session, "reply_translation_failed");
         this.awaitingReadbackAudio = this.readbackAudioStarted = false;
+        this.chaukas.audit.log(trace.turnId, "reply_translation_failed", {
+          language, operation_status: out.status, failure: modelFailure(e),
+        });
         this.toClient("event", { type: "error", message: `Reply translation failed: ${errText(e)}`, operation_status: out.status });
-        response.status = "error";
+        response.status = out.result ? out.status : "error";
+        response.operation_status = out.status;
+        response.reply_status = "unavailable";
         response.say = TRANSLATION_ERROR[language];
         response.instruction = "The reply could not be translated safely. Do not repeat or execute any action. The original operation result is in the panel; ask the worker to inspect it before retrying.";
       } finally {
@@ -693,6 +798,15 @@ export class LiveBridge implements Bridge {
     this.tToolResponse = now();
     this.replySourceReady = this.replyTranscriptReady = typeof response.say === "string" && !!response.say;
     this.replyAudioStarted = this.unverifiedOutput = false;
+    if (out.operation?.kind === "stock" || out.operation?.kind === "orders") {
+      this.toClient("event", { type: "cmms_read", result: out.operation, provider: this.cfg.cmmsProvider,
+        turn_id: trace.turnId, observed_at: new Date().toISOString() });
+      if (!translationFailed && this.replySourceReady) {
+        this.readSpeech = { turnId: trace.turnId, started: Date.now(), rawAudio: 0, forwardedAudio: 0, rawText: 0,
+          forwardedText: 0, expected: String(response.say), heard: "", truncated: false };
+        this.armReadSpeech();
+      }
+    }
     this.live.sendToolResponse({ functionResponses: [{ id, name, response }] });
     this.toClient("event", { type: "trace", call: name, status: out.status, say: out.say, trace: out.trace,
       ...(out.result ? { result: out.result } : {}) });

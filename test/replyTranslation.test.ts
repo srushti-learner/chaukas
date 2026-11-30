@@ -3,7 +3,7 @@ import { protectReply } from "../src/replyTranslation.js";
 import { parseLanguage, unsafeKnowledgeText } from "../src/language.js";
 import { operationalSpeechLabels, renderOperationalReply, type OperationalReply } from "../src/operationalReply.js";
 import { newAction } from "../src/actions.js";
-import { spokenWorkOrderId } from "../src/readback.js";
+import { spokenDigits, spokenWorkOrderId } from "../src/readback.js";
 
 test("translation keeps tags, units, source titles and native spoken readback digits", () => {
   const reply = protectReply("Press one four: MOTOR-14 used 280 kWh over 50 hours. Source: Training dossier.", "mr",
@@ -47,7 +47,7 @@ test("local Hindi clarification repeats the retained fault, while dynamic prose 
   expect(renderOperationalReply({ kind: "clarification", field: "machine", choices: [], heardIssue: "तेल लीक हो रहा है" }, "hi"))
     .toContain("तेल लीक हो रहा है");
   expect(renderOperationalReply({ kind: "clarification", field: "machine", choices: [], heardIssue: "Error code 2" }, "hi")).toBeNull();
-  expect(renderOperationalReply({ kind: "stock", label: "Bearing 6205", quantity: 0 }, "mr")).toBeNull();
+  expect(renderOperationalReply({ kind: "stock", label: "Bearing 6205", quantity: 0 }, "mr")).toContain("साठ्यात नाही");
 });
 
 test("Hindi order states use whole-number IDs and unknown states do not become successful local translations", () => {
@@ -58,13 +58,11 @@ test("Hindi order states use whole-number IDs and unknown states do not become s
     result: { ok: false, kind: "unknown", created: false, id: null, say: "Uncertain submission." } }, "hi")).toContain("अनिश्चित");
 });
 
-test("Hindi work-order lists and verified creation receipts speak each complete long ID without changing it", () => {
+test("Hindi order summaries and verified creation receipts speak the complete selected long ID without changing records", () => {
   const orders = [131340072, 131336991, 131336582].map(id => ({ id, issue: null, status: "OPEN" }));
   expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", orders }, "hi")).toBe(
     "कंप्रेसर बारह के तीन खुले कार्य आदेश हैं। "
-    + "आदेश तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर: खुला है। "
-    + "आदेश तेरह करोड़ तेरह लाख छत्तीस हज़ार नौ सौ इक्यानवे: खुला है। "
-    + "आदेश तेरह करोड़ तेरह लाख छत्तीस हज़ार पाँच सौ बयासी: खुला है।");
+    + "पहला आदेश तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर: खुला है। पूरी सूची स्क्रीन पर है।");
   expect(orders.map(order => order.id)).toEqual([131340072, 131336991, 131336582]);
   expect(renderOperationalReply({ kind: "outcome", machine: "Compressor 12", partCount: 0,
     result: { ok: true, kind: "work_order", created: true, id: 131340072, say: "Created.", externalStatus: "OPEN" } }, "hi"))
@@ -96,6 +94,17 @@ test("a short work-order ID override cannot rewrite digits inside a protected pa
   expect(reply.restore(`नोंद: ${reply.masked}`)).toBe("नोंद: Work order बारह is open. MOTOR-012B and BRG-12 are part codes.");
 });
 
+test.each(["hi", "mr"] as const)("order speech is explicitly concise in %s without dropping the full structured result", language => {
+  const reply = { kind: "orders" as const, machine: "Compressor 12", orders: [
+    { id: 131381767, issue: "Test", status: "OPEN" }, { id: 131340072, issue: "Earlier", status: "OPEN" },
+  ] };
+  const text = renderOperationalReply(reply, language);
+  expect(text).toContain(spokenWorkOrderId(String(reply.orders[0].id), language));
+  expect(text).not.toContain(spokenWorkOrderId(String(reply.orders[1].id), language));
+  expect(text).toContain(language === "hi" ? "पूरी सूची स्क्रीन" : "संपूर्ण यादी स्क्रीन");
+  expect(reply.orders).toHaveLength(2);
+});
+
 test("Hindi reads use natural machine/count speech, but action readback retains every code and explicit quantity digit", () => {
   const action = newAction("report_breakdown", { machineId: "MX-A-12", machineLabel: "Compressor 12",
     issue: "आवाज आ रही है", parts: [{ partId: "BRG-012B", partLabel: "BRG-012B", qty: 12 }] });
@@ -124,6 +133,49 @@ test("protected dynamic translation gets verified whole-number/digit labels with
   expect(output).toContain("Error code 2 is displayed");
   expect(output).toContain("BRG-शून्य एक दोनB");
   expect(() => reply.restore(`नोंद: ${reply.masked} तेरा`)).toThrow("spoken number");
+});
+
+test("Marathi readback preserves literal faults, codes, safety digits and approval gates without translation", () => {
+  const action = newAction("report_breakdown", { machineId: "MX-12", machineLabel: "Compressor 12",
+    issue: "No oil leak; Error code 2 is displayed", parts: [{ partId: "BRG-012B", partLabel: "BRG-012B", qty: 12 }] });
+  const operation: OperationalReply = { kind: "readback", action, step: 0, confirmWord: "haan",
+    challenge: { kind: "machine", expect: "MX-12", prompt: "machine number", step: 0 } };
+  const text = renderOperationalReply(operation, "mr");
+  expect(text).toContain('समस्या मूळ शब्दांत: "No oil leak; Error code दोन is displayed"');
+  expect(text).toContain("कंप्रेसर बारा—अंक एक, दोन");
+  expect(text).toContain("BRG-शून्य एक दोनB, प्रमाण बारा—अंक एक, दोन");
+  expect(text).toContain("पुष्टीसाठी");
+  expect(action.issue).toBe("No oil leak; Error code 2 is displayed");
+  const approval = newAction("request_lockout", { machineLabel: "Compressor 12" });
+  expect(renderOperationalReply({ ...operation, action: approval }, "mr")).toContain("मंजुरीपूर्वी काम करू नका");
+});
+
+test("Marathi unknown states and submission uncertainty do not invent success or retry permission", () => {
+  expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12",
+    orders: [{ id: 123, issue: null, status: "FUTURE_VENDOR_STATE" }] }, "mr")).toContain("मूळ स्थिती स्क्रीनवर पाहा");
+  expect(renderOperationalReply({ kind: "outcome", machine: "Compressor 12", partCount: 0,
+    result: { ok: false, kind: "unknown", created: false, id: null, say: "Uncertain." } }, "mr"))
+    .toContain("पुन्हा पाठवू नका");
+  expect(renderOperationalReply({ kind: "outcome", machine: "Compressor 12", partCount: 0,
+    result: { ok: true, kind: "work_order", created: false, id: 123, say: "Already created.", externalStatus: "OPEN" } }, "mr"))
+    .toContain("आधीपासून आहे");
+  expect(renderOperationalReply({ kind: "confirmation", challenge: null, confirmWord: "haan", denial: "service" }, "mr"))
+    .toBe("पुष्टीची सेवा सध्या उपलब्ध नाही. विनंती पाठवलेली नाही. थोड्या वेळाने पुन्हा प्रयत्न करा किंवा नाही म्हणून रद्द करा.");
+});
+
+test.each(["hi", "mr"] as const)("CMMS zero-stock answers retain the found record ID in %s without a missing-part claim", language => {
+  const text = renderOperationalReply({ kind: "stock", label: "Bearing 6205", recordId: "21004210", quantity: 0 }, language);
+  expect(text).toContain(spokenDigits("21004210", language));
+  expect(text).toContain(language === "hi" ? "मिला" : "सापडला");
+  expect(text).not.toContain(language === "hi" ? "स्टॉक में नहीं है" : "साठ्यात नाही");
+});
+
+test.each(["hi", "mr"] as const)("source-binding recovery in %s does not misreport a name mismatch or demand the same name again", language => {
+  const text = renderOperationalReply({ kind: "confirmation", challenge: null, confirmWord: "haan",
+    denial: "source", expectedMachine: "Compressor 12" }, language)!;
+  expect(text).not.toContain("कंप्रेसर");
+  expect(text).toContain("कीबोर्ड");
+  expect(text).toContain(language === "hi" ? "एक पल" : "एक क्षण");
 });
 
 test.each([

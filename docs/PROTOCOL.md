@@ -27,6 +27,65 @@ tool's `reply_language` metadata (`en`, `hi`, `mr`, `bn`, `ta`, `te`, or `und` t
 language). English is the initial default. Language changes do not reconnect
 or confirm an action. Binary frames are audio; text frames are JSON.
 
+For a language mismatch, preserve the browser transcript before reloading. Compare
+`user_text`, the `language` event, `localized_reply` (approved wording), and
+`assistant_text` (generated output transcription). An English operational `say` in
+the database audit is not proof that English was spoken: localization happens later.
+Full conversation transcripts are not retained by the backend. An incomplete
+breakdown intent must still call `report_breakdown`, using empty strings for
+missing machine/fault fields. The gateway retains that action and asks one missing
+field at a time in the worker's language; `converse` and free model clarification
+are not substitutes. Required tool fields do not require inventing their values.
+
+Reviewed Marathi operational templates cover clarification, fresh reads, complete readback,
+confirmation/cancellation, errors and receipts without a translation-provider call. Verified fault
+words stay unchanged; different-script faults are labelled as original wording, not guessed translations.
+An exact registered equipment name alone cannot fill the fault field. Dynamic untemplated replies
+still use guarded translation. If presentation fails after dispatch, the tool retains the actual
+operation `status` and adds `operation_status` plus `reply_status: "unavailable"`; the panel receipt
+remains authoritative. No mutation is retried. Before readback, translation failure invalidates pending
+confirmation and returns an error. Audit/model diagnostics record bounded failure name/code/HTTP
+status without raw provider bodies or additional transcripts.
+
+Confirmation evidence failures share the normal unclear-reply budget. With the
+default two retries, the third failed attempt cancels the unconfirmed request;
+no submission occurs and a fresh complete readback is required to start again.
+Recovery names the expected registered machine and its separate safety digits,
+not an unapproved abbreviation. Reviewed `bara` and `barah` both mean twelve;
+`bada`/`बड़ा` (big) and arbitrary prefixes such as `compress` are not number/name
+aliases. Whole-word identity, negation and both-hearing checks still apply.
+Privacy-preserving confirmation-denial audit records expose failure categories
+(audio, native source, second-listen status/confidence, capture change, identity
+or wording mismatch), retry count and playback state, without adding transcripts.
+Continuing PCM is not itself authorization or a new intent. A new acoustic
+capture can veto in-flight confirmation; energy alone cannot distinguish noise
+from superseding speech, so that veto remains conservative.
+The existing **Accessibility: keyboard alternative** can start a new request
+when microphone input remains unreliable. It still requires the complete
+readback and explicit identity confirmation; it is not an automatic-submit path.
+Laptop/external-speaker echo has not been qualified: browser AEC settings and two
+Gemini hearings do not establish speaker identity or removal of local playback.
+
+An explicit synthetic native Hindi/English/Hindi diagnostic uses isolated SQLite,
+never a vendor executor, and does not change the default noise evaluation scenarios:
+
+```bash
+node --import tsx scripts/noise-eval.ts --fixtures .cache/language-sample greeting_hi,greeting_en
+LIVE_CUSTOM_VOCABULARY=true node --import tsx scripts/noise-eval.ts --live .cache/language-sample language_switch
+```
+
+Generate `missing_breakdown` in the same directory and select
+`missing_breakdown,language_switch` to also test a Hindi breakdown request with
+both details omitted. These explicit diagnostics fail on incorrect action routing,
+lost clarification context, mismatched approved/generated wording or language, or
+any record creation. `native_output_transcriptions` includes raw model text that
+may have been rejected by the source gate; only `output_transcriptions` describes
+text forwarded as sourced output.
+
+Its output includes per-turn localized replies and generated output transcriptions,
+in addition to the actual tool arguments. Synthetic success is separate evidence
+from a reported human microphone incident; Roman-script input is not necessarily English.
+
 ### The client sends
 
 The browser connects to `/ws?user=raju&time_zone=Asia%2FKolkata` using its
@@ -41,6 +100,7 @@ are refused. Samples have their own language setting; normal conversation langua
 | Frame | Meaning |
 |-------|---------|
 | binary | PCM16, mono, 16 kHz, little-endian. Send as it is captured, roughly 20 ms per frame |
+| `{"type":"audio_frame","selected":"<base64 PCM16>","raw":"<base64 PCM16>"}` | Optional RNNoise candidate: selected and original PCM16 mono16kHz, aligned equal lengths. Requires `RNNOISE_CANDIDATE_ENABLED=true`; never accepted by audition sessions. Both forms are bounded to 6400 bytes and require whole samples. Invalid/disabled frames emit an error, never fall back silently |
 | `{"type":"text_input","text":"..."}` | A typed user turn to the connected Gemini Live session, without microphone capture. Nonempty text, at most 3000 characters. Uses the same tools and action gates; invalid/unsupported input emits `error` |
 | `{"type":"weather_location","request_id":"...","location":{"latitude":0,"longitude":0,"accuracy":100,"observedAt":0}}` | Illustrative shape only: respond to an active location request with a browser-permissioned fix and actual epoch-ms timestamp. Matching request ID is required; late/unknown IDs are rejected. Finite coordinates, accuracy 0-10000 m, age at most five minutes and clock skew at most one minute; rounded to three decimals. Gateway/weather-only context, never a Gemini tool argument |
 | `{"type":"weather_location","request_id":"...","location":null}` | Acquisition denied, unavailable, timed out or disabled; resume the same weather call with honest city clarification |
@@ -60,6 +120,7 @@ finished, because a worker cannot have agreed to something they have not heard.
 |-------|---------|
 | binary | PCM16, mono, **24 kHz** audio to play. Note the rate differs from the input |
 | `{"type":"ready","model":"..."}` | The Live session is open |
+| `{"type":"voice_capability","capability":"custom_vocabulary","status":"setup_accepted","phrase_count":12}` | Optional approved vocabulary setup was actually acknowledged by `setupComplete`; not an ASR-accuracy or speaker-authentication claim. Default status is `disabled` |
 | `{"type":"order","card":{...}\|null}` | The pending order, or `null` when nothing is pending. See below |
 | `{"type":"user_text","text":"..."}` | Transcript of the worker, as it arrives |
 | `{"type":"assistant_text","text":"..."}` | Transcript of what Chaukas is saying |
@@ -75,6 +136,7 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"latency","name":"...","ms":12.3}` | A single measurement |
 | `{"type":"work_status","request_id":"CH-...","turn_id":"...","sequence":1,"stage":"resolving","elapsed_ms":12,"timestamp":"..."}` | Actual backend stage and monotonically increasing connection sequence. Ignore stale events; submitting/reconciling pins the request |
 | `{"type":"receipt","request_id":"CH-...","turn_id":"...","kind":"query","state":"answered","provider":"Chaukas","operation":"check_stock","timestamp":"..."}` | Query/request trace proof, not a CMMS ticket. Verified MaintainX work orders instead include `kind:"work_order"`, `state:"confirmed"`, `record_id`, `vendor_status`, `machine` and `correlation_id` |
+| `{"type":"cmms_read","provider":"maintainx","turn_id":"...","observed_at":"...","result":{"kind":"stock","label":"Bearing 6205","recordId":"21004210","quantity":0}}` | Verified read-result panel, separate from spoken completion. Stock identifies the found record even when quantity is zero. `kind:"orders"` instead carries machine and every returned order ID/issue/status; concise speech reports the count and first returned order, explicitly referring to this full panel |
 | `{"type":"progress_availability","language":"hi","status":"warming"}` | Fixed native audio warmup is `warming`, `ready` or `error`; not plant work or an operation outcome |
 | `{"type":"progress_audio","request_id":"CH-...","stage":"fetching_live_data","text":"...","data":"..."}` | Base64 PCM16 mono24kHz approved progress, separate from normal binary/readback audio. Does not contribute to answer latency or playback completion |
 | `{"type":"progress_cancel","request_id":"CH-..."}` | Stop only this request's progress playback immediately |
@@ -147,12 +209,72 @@ This does not expand recognised input number vocabulary or weaken active confirm
 MaintainX now always uses active machine repeat-back, even with slot agreement. All expected numbers must
 match exactly; unrelated background prose, another equipment family and extra numbers do not satisfy it.
 Measured PCM shorter than 300ms, RMS below150, or clipped fraction at least10% cannot corroborate a request
-or confirm a write. Audio-origin confirmations also need current measured evidence; typed input remains
+or confirm a write. At least300ms of nonquiet 20ms energy frames are also required, so VAD preroll/trailing
+silence cannot make a200ms fragment usable. Nonquiet background padding/noise-only audio CAN pass
+this energy heuristic; semantic/readback gates remain essential. It is not measured speech or speaker identity.
+Audio-origin confirmations also need current measured evidence; typed input remains
 explicitly separate. These vetoes are not a speech/noise classifier or speaker authentication.
+For audio `user_reply`, native wording is bound to the gateway capture generation and saved clip
+sequence, not a global last transcript. It is a semantic-loss/negation veto, never a replacement
+positive authorization. A separate second-listener call transcribes the whole corresponding saved
+clip, including discussion/negation. Missing, partial, stale, late-changing or contradictory
+evidence yields clarification and consumes that attempted clip; late text cannot rescue it.
+Tool text still passes the existing exact challenge, full playback and fingerprint gates.
+Status/correction/cancellation must also agree with corresponding evidence; native wording
+alone cannot authorize or cancel a different turn. Setup acknowledgement is not proof of
+transcript completion: the observed endpoint omitted `finished`, so complete captured audio is
+checked separately rather than inventing that marker. Shared ASR/model errors remain possible.
+Denial diagnostics distinguish unbound/consumed clips, empty/partial/changed native
+transcripts and a changed acoustic generation. An acoustic generation can change before
+a new complete clip exists; background or own-playback energy can therefore cause safe
+abstention, not proof of a new speaker or intent. Source-only invalidation no longer
+blames a correctly matched equipment name: Hindi/Marathi recovery asks for a whole
+new answer after speech ends, explains the separate keyboard/new-request option,
+and retains cancellation and the same bounded retry limit. These diagnostics do
+not reconstruct the original recording or relax any source/capture/negation gate.
 Actual second-listener results include intent and bounded numeric confidence; missing/invalid metadata,
 confidence below0.5, errors and unregistered IDs abstain. High confidence never overrides disagreement.
 The underlying request has an abort budget of at least15s (or configured remaining-wait duration if longer);
 the existing five-second default remaining wait is unchanged. No retry follows request-budget cancellation.
+
+Fault evidence includes original-language `issue` words. A bounded English/Hindi/Roman-Hindi
+fault/component/polarity comparison asks for clarification on supported contradictions, including
+oil versus water, an added valve and `nahi`/`no`. It is not complete semantic verification for all
+faults or languages; unknown/shared model errors still require the full worker readback.
+Corrections keep the original action and unaffected slots but invalidate old confirmation.
+Explicit numbered cancellation cancels rather than treating the equipment number as approval.
+
+`LIVE_CUSTOM_VOCABULARY` defaults off. When opted in, setup uses typed
+`AudioTranscriptionConfig.customVocabulary` with `VERBATIM`, at most 64 approved registry/alias
+phrases, each at most 120 characters and 5000 aggregate characters. Vocabulary is a connection
+snapshot, not a live stock cache. Setup acceptance does not establish ASR improvement.
+
+`RNNOISE_CANDIDATE_ENABLED` also defaults off. It only exposes an explicit capture checkbox;
+the actual synchronous RNNoise 0.2 worklet processes 480 samples at 48 kHz, then the client
+resamples both selected/original frames to 16 kHz. Live and second listen receive the same selected
+PCM. Acoustic vetoes are computed on original browser-captured PCM before RNNoise (after whichever
+AEC/noise-suppression/AGC the browser applied), so the candidate cannot erase clipping/quiet/short
+evidence. Actual browser settings and processing observations are visible in Advanced. Unsupported
+rates/processor failures stop capture explicitly, without silently reverting to another stream.
+Progress still pauses both channels and discards partial buffers; use the explicit interrupt control,
+wait for echo-tail suppression, then repeat. Automatic progress interruption remains off.
+See [third-party notices](THIRD_PARTY_NOTICES.md) before redistributing the WASM candidate.
+
+`/stats.model_usage` tracks bounded recent model calls plus process-lifetime counts by purpose,
+reported token events and available request/turn context, including progress warmups and retries.
+Missing usage is labelled unavailable and `cost_usd` is null/unpriced, not zero-cost billing.
+Recent calls retain up to 16 metadata observations with individually qualified list-price
+estimates using the [official Google table](https://cloud.google.com/model-garden/pricing),
+verified on 29 November 2026. Supported routes are Vertex Gemini 3.8 Live non-global and
+Gemini 3.5 Flash global/non-global. Estimates require reconciled token totals and applicable
+modality/cache counts; unknown routes/models or missing counts remain unpriced.
+Reasoning, reported context and tool-input tokens count at their applicable rates.
+These observations are not invoices or full cost totals: Live delta/cumulative semantics,
+discounts, taxes, external tools, vendor/app infrastructure and cancelled-call billing are not reconciled.
+Prompt tokens include the provider-reported context, not just the new clip. Live event sums are
+observations, not verified cumulative/delta semantics or reconciled per-request invoices. An observed audio thinking-budget
+compatibility rejection is remembered by that second-listener instance; only that exact rejection
+permits one model-default retry. Quota, transport and aborted requests are not compatibility retries.
 
 Progress detection is six seconds after backend tool receipt, once per operation, with a thirty-second
 connection cooldown. A separate no-microphone native session generates only fixed approved wording,
@@ -160,6 +282,8 @@ using one final tool response, never streaming operational partial results. Its 
 before buffered audio is usable; generation is bounded to12s/480000bytes.
 Up to six voice/style/language entries per connection are cached in memory; at most two background
 warmups run together. No facts, stock, IDs, results, user speech or confirmation state are cached.
+Progress events report `generation_source` as `cached`, `warming` or `fresh`, distinguishing
+selection of already generated audio from awaiting a warmup or starting a new model call.
 Warmup does not delay ready/fast requests. Cold audio may arrive later or fail visibly.
 Final results/corrections/disconnect cancel queued progress without waiting for it. Disconnect during
 dispatch is not proof of vendor cancellation: an unresolved outcome remains unknown.

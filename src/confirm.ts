@@ -29,6 +29,11 @@ export function classifyReply(text: string): ReplyKind {
   const toks = asciiDigits(text ?? "").normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}0-9]+/gu) ?? [];
   if (!toks.length) return "unclear";
   const phrase = toks.join(" ");
+  if (/\b(?:not|never)\s+(?:a\s+)?confirm(?:ed|ation)?\b|\bno\s+confirmation\b/.test(phrase)
+    || /(?:पुष्टि|पुष्टी)\s+(?:नहीं|नही|नाही)|(?:pushti|confirmation)\s+(?:nahi|nahin)\b/u.test(phrase)) return "reject";
+  if (toks.some(token => ["cancel", "रद्द", "বাতিল", "ரத்து", "రద్దు"].includes(token))
+    && toks.some(token => ["request", "order", "report", "अनुरोध", "विनंती", "आदेश", "ऑर्डर", "रिपोर्ट"].includes(token))
+    && !toks.some(token => ["but", "instead", "rather", "लेकिन", "बल्कि", "पण", "त्याऐवजी"].includes(token))) return "reject";
   if (/^(?:no )?(?:please )?cancel (?:(?:the|this|my) )?(?:request|report|order|action)(?: please)?$/.test(phrase)
     || /^(?:नहीं )?(?:कृपया )?(?:यह )?(?:अनुरोध|रिपोर्ट|आदेश|ऑर्डर) रद्द (?:कर|करो|करें)(?: (?:दो|दीजिए|दें))?$/.test(phrase)) return "reject";
   const hasNumber = toks.some((t) => isDigits(t) || NUMBER_WORDS.has(t));

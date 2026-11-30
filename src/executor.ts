@@ -20,6 +20,7 @@ export interface ExecResult {
 
 export interface OperationalExecutor {
   stock(partId: string): number | Promise<number>;
+  partRecordId?(partId: string): string;
   openWorkOrders(machineId: string): { id: number; issue: string | null; status?: string }[] | Promise<{ id: number; issue: string | null; status?: string }[]>;
   openDuplicatePartRequest(partId: string, machineId: string | null): number | null | Promise<number | null>;
   execute(action: Action, opts: { idemKey: string; user: string; tier: Tier; onStage?: (name: string) => void }): ExecResult | Promise<ExecResult>;

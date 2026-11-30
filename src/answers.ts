@@ -2,6 +2,7 @@ import { ThinkingLevel, type GoogleGenAI } from "@google/genai";
 import { LANGUAGE_NAMES, LANGUAGE_LOCALES, hasLanguageScript, unsafeKnowledgeText, type Language } from "./language.js";
 import { normalize } from "./normalize.js";
 import type { AliasIndex } from "./resolve.js";
+import { generateContent } from "./modelUsage.js";
 
 type AnswerKind = "answer" | "plant" | "live" | "safety" | "clarify";
 type AnswerStatus = "answer" | "clarify" | "blocked" | "redirect";
@@ -73,9 +74,9 @@ function result(workflow: "general" | "weather" | "clock", status: RoutedAnswer[
   return { status, say, answerSource: { workflow, status, text: say, ...source } };
 }
 
-export function generalProvider(client: GoogleGenAI, model: string): GeneralProvider {
+export function generalProvider(client: GoogleGenAI, model: string, location?: string): GeneralProvider {
   return async (question, language, signal) => {
-    const response = await client.models.generateContent({
+    const response = await generateContent(client, {
       model,
       contents: JSON.stringify({ question, language: LANGUAGE_NAMES[language] }),
       config: {
@@ -97,7 +98,7 @@ Safe conceptual definitions without site-specific values or operational steps ar
         },
         thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL }, maxOutputTokens: 4096, temperature: 0,
       },
-    });
+    }, "general_answer", location);
     const body = object(JSON.parse(response.text ?? ""));
     const kind = body.kind;
     if (kind !== "answer" && kind !== "plant" && kind !== "live" && kind !== "safety" && kind !== "clarify") throw new Error("General answer returned an invalid classification.");

@@ -63,13 +63,15 @@ test("percentiles and trace stages", () => {
 class FakeBridge implements Bridge {
   static last: FakeBridge;
   playback = 0;
+  received: { pcm: Buffer; raw?: Buffer }[] = [];
   constructor(private toClient: ToClient) {
     FakeBridge.last = this;
   }
   async start() {
     this.toClient("event", { type: "ready" });
   }
-  sendAudio(chunk: Buffer) {
+  sendAudio(chunk: Buffer, raw?: Buffer) {
+    this.received.push({ pcm: chunk, raw });
     this.toClient("audio", Buffer.from(chunk).reverse());
   }
   onPlaybackDone() {
@@ -152,6 +154,36 @@ test("a bridge setup error (like no API key) reaches the browser, not a silent d
       if (v !== undefined) process.env[k] = v;
     }
   }
+});
+
+test.each([false, true])("RNNoise assets and aligned original evidence are explicitly gated: enabled=%s", async enabled => {
+  const host = await serve(createApp({ cfg: defaultConfig({ denoisingCandidateEnabled: enabled }),
+    bridgeFactory: (_c, _x, _s, toClient) => new FakeBridge(toClient), secondListener: null, conn: connect(":memory:") }));
+  expect((await fetch(`http://${host}/audio/rnnoise-worklet.js`)).status).toBe(enabled ? 200 : 404);
+  expect((await fetch(`http://${host}/audio/rnnoise-sync.js`)).status).toBe(enabled ? 200 : 404);
+  expect((await fetch(`http://${host}/audio/rnnoise-license`)).status).toBe(enabled ? 200 : 404);
+  expect((await fetch(`http://${host}/audio/package.json`)).status).toBe(404);
+  const { ws, next } = await wsClient(`ws://${host}/ws`);
+  await next();
+  ws.send(JSON.stringify({ type: "audio_frame", selected: "AQIDBA==", raw: "BQYHCA==" }));
+  const response = await next();
+  if (enabled) {
+    expect(response.binary).toBe(true);
+    expect(FakeBridge.last.received).toEqual([{ pcm: Buffer.from([1, 2, 3, 4]), raw: Buffer.from([5, 6, 7, 8]) }]);
+  } else expect(JSON.parse(String(response.data))).toMatchObject({ type: "error" });
+  const before = FakeBridge.last.received.length;
+  for (const invalid of ["null", "[]", "{invalid"]) {
+    ws.send(invalid);
+    expect(JSON.parse(String((await next()).data)).type).toBe("error");
+  }
+  for (const selected of ["AQID", "!invalid!", "AQIDBA==".repeat(2000)]) {
+    ws.send(JSON.stringify({ type: "audio_frame", selected, raw: "BQYHCA==" }));
+    expect(JSON.parse(String((await next()).data)).type).toBe("error");
+  }
+  ws.send(Buffer.from([1]));
+  expect(JSON.parse(String((await next()).data)).type).toBe("error");
+  expect(FakeBridge.last.received).toHaveLength(before);
+  ws.close();
 });
 
 test("the default bridge refuses to start without a key and says how to fix it", async () => {

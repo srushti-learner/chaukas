@@ -1,5 +1,6 @@
 import { ThinkingLevel, type GoogleGenAI } from "@google/genai";
 import { DIGIT_NAMES, LANGUAGE_NAMES, NATIVE_DIGITS, NATIVE_NUMBERS, hasLanguageScript, type Language } from "./language.js";
+import { generateContent } from "./modelUsage.js";
 
 export interface SpeechLabel { source: string; spoken: string }
 export type TranslateReply = (text: string, language: Language, signal: AbortSignal, labels: string[], speech?: readonly SpeechLabel[]) => Promise<string>;
@@ -60,11 +61,11 @@ export function protectReply(text: string, language: Language, labels: string[] 
   };
 }
 
-export function replyTranslator(client: GoogleGenAI, model: string): TranslateReply {
+export function replyTranslator(client: GoogleGenAI, model: string, location?: string): TranslateReply {
   return async (text, language, signal, labels, speech) => {
     if (language === "en" || !text) return text;
     const protectedReply = protectReply(text, language, labels, speech);
-    const result = await client.models.generateContent({
+    const result = await generateContent(client, {
       model,
       contents: JSON.stringify({ language: LANGUAGE_NAMES[language], text: protectedReply.masked }),
       config: {
@@ -76,7 +77,7 @@ export function replyTranslator(client: GoogleGenAI, model: string): TranslateRe
         thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         maxOutputTokens: 4096,
       },
-    });
+    }, "reply_translation", location);
     const output: unknown = JSON.parse(result.text ?? "");
     if (!output || typeof output !== "object" || !("text" in output) || typeof output.text !== "string") {
       throw new Error("Translation returned an invalid response.");
