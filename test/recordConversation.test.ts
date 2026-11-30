@@ -1,0 +1,619 @@
+import { expect, test, vi } from "vitest";
+import { connect, bumpDataVersion } from "../src/db.js";
+import { defaultConfig } from "../src/config.js";
+import { Chaukas, Session } from "../src/pipeline.js";
+import { MaintainXClient, MaintainXExecutor, syncMaintainX } from "../src/maintainx.js";
+import { AliasIndex } from "../src/resolve.js";
+import { MockSecondListener, result } from "../src/secondListen.js";
+import { renderOperationalReply } from "../src/operationalReply.js";
+import { RECORD_CHUNK_CHARS, recordChunks, cmmsConversationalSpeech } from "../src/recordConversation.js";
+import { DEFAULT_NUMBER_SPEECH } from "../src/numberSpeech.js";
+import { LiveBridge } from "../src/liveBridge.js";
+import { LiveServerMessage } from "@google/genai";
+import { receipt } from "../src/workStatus.js";
+
+async function setup(realisticMotors = false) {
+  const db = connect();
+  const names = ["Compressor 2", "Compressor 12", "Demo Pump 1", "Demo Pump 12", "Demo Motor 1",
+    "Demo Motor 12", "Demo Conveyor 1", "Demo Conveyor 2", "Demo Fan 1", "Demo Pump 2"];
+  if (realisticMotors) { names[4] = "Drive Motor 3"; names[5] = "Drive Motor 13"; }
+  const assets = names.map((name, i) => ({ id: 101 + i, name, locationId: 77 }));
+  const tickets = [
+    { id: 131467606, title: "Synthetic seal leak report", description: "Oil leak reported near seal. No repair completion recorded.",
+      status: "OPEN", priority: "HIGH", assetId: 103, organizationId: 55, locationId: 77,
+      updatedAt: "2026-11-30T00:00:00Z", createdAt: "2026-11-29T04:05:06Z", parts: [] },
+    { id: 131467439, title: "Synthetic vibration report", description: "Operator reports intermittent vibration.",
+      status: "ON_HOLD", priority: "LOW", assetId: 103, organizationId: 55, locationId: 77,
+      updatedAt: "2026-11-30T00:00:00Z", createdAt: "2026-11-29T04:05:06Z", parts: [] },
+  ];
+  const notes = [{ id: 456, content: "Demo observation: check request recorded, not performed work." }];
+  const gets: string[] = [], writes: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const url = new URL(String(input)), path = url.pathname.replace("/v1", "");
+    if (init?.method && init.method !== "GET") { writes.push(path); throw new Error("No mutation permitted"); }
+    gets.push(path);
+    const page = (key: string, rows: unknown[]) => ({ [key]: rows, nextCursor: null });
+    const asset = assets.find(a => path === `/assets/${a.id}`);
+    const ticket = tickets.find(t => path === `/workorders/${t.id}`);
+    const data = path === "/organizations" ? page("organizations", [{ id: 55 }])
+      : path === "/locations" ? page("locations", [{ id: 77, organizationId: 55 }])
+      : path === "/assets" ? page("assets", assets) : path === "/parts" ? page("parts", [])
+      : asset ? { asset } : ticket ? { workOrder: ticket }
+      : path === "/workorders" ? page("workOrders", tickets.filter(t => String(t.assetId) === url.searchParams.get("assets"))
+        .map(t => ({ ...t, asset: { id: t.assetId } })))
+      : /^\/workorders\/\d+\/comments$/.test(path) ? page("comments", notes) : null;
+    return new Response(JSON.stringify(data ?? {}), { status: data ? 200 : 404 });
+  };
+  const client = new MaintainXClient({ apiKey: "test-only", organizationId: 55, fetch: fetcher });
+  await syncMaintainX(db, client, 55, 77, true);
+  const executor = new MaintainXExecutor(db, client, 55, 77, true);
+  const listener = new MockSecondListener({ fn: () => result({ machineId: "MX-A-109", confidence: .99, intent: "report_breakdown",
+    transcript: "Demo Fan one has a synthetic rattling report." }) });
+  const c = new Chaukas(defaultConfig({ cmmsProvider: "maintainx" }), db, AliasIndex.fromDb(db), listener, undefined, undefined, executor);
+  const s = new Session({ language: "hi" });
+  const list = (name = "read_cmms", extra = {}) => c.propose(s, name,
+    { operation: "find_tickets", machine: "Demo Pump 1", ...extra });
+  const follow = (action: string, extra = {}) => c.propose(s, "read_record", { action, ...extra });
+  const text = (out: Awaited<ReturnType<typeof follow>>) => renderOperationalReply(out.operation, s.language, s.numberSpeech) ?? out.say;
+  return { db, assets, tickets, notes, gets, writes, executor, c, s, list, follow, text };
+}
+
+test.each(["how many motors are there in the plant", "प्लांट में कितनी मोटर हैं", "plant mein kitne motors hain"])(
+  "asset counts match registered names only, not the first browse page: %s", async question => {
+    const f = await setup(true);
+    try {
+      await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "Synthetic rattling" });
+      const out = await f.c.propose(f.s, "read_cmms", {
+        operation: "asset_details", machine: "Compressor 2", spoken_question: question,
+      });
+      expect(f.text(out)).toContain("two पंजीकृत नाम");
+      expect(f.text(out)).toContain("Drive Motor three");
+      expect(f.text(out)).toContain("Drive Motor thirteen");
+      expect(f.text(out)).toContain("पूरे प्लांट की वास्तविक गिनती नहीं");
+      expect(f.text(out)).not.toContain("Compressor");
+      expect(f.gets).not.toContain("/assets/101");
+      expect(f.s.clarification).toMatchObject({ field: "machine", args: { machine: "", issue: "Synthetic rattling" } });
+      expect(f.s.pending).toBeNull();
+      const audit = f.db.prepare("SELECT payload FROM audit WHERE kind='asset_query_route' ORDER BY rowid DESC LIMIT 1").get();
+      expect(JSON.parse(String(audit?.payload))).toMatchObject({
+        tool: "query_assets", requested_tool: "read_cmms", source: "scoped_registry", intent: "category", category: "motor", status: "answer",
+      });
+      expect(String(audit?.payload)).not.toContain(question);
+      expect(f.writes).toEqual([]);
+    } finally { f.db.close(); }
+  });
+
+test("unknown equipment, relevant ambiguity, unknown categories and zero name matches are distinct", async () => {
+  const f = await setup(true);
+  f.s.language = "en";
+  const query = (question: string) => f.c.propose(f.s, "query_assets", { question });
+  try {
+    await f.list();
+    const unknown = await query("find Unregistered Furnace 999");
+    expect(unknown.status).toBe("clarify");
+    expect(f.text(unknown)).toContain("does not mean the machine is physically absent");
+    expect(f.text(unknown)).not.toContain("Compressor");
+    expect((await f.follow("details")).status).toBe("clarify");
+    expect(f.s.lastRead).toBeUndefined();
+    const namedUnknown = await query("find Laser Cutter");
+    expect(f.text(namedUnknown)).toContain("No matching equipment record");
+    const ambiguous = await query("tell me about Compressor");
+    expect(f.text(ambiguous)).toContain("More than one");
+    expect(f.text(ambiguous)).toContain("Compressor two");
+    expect(f.text(ambiguous)).toContain("Compressor twelve");
+    expect(f.text(ambiguous)).not.toContain("Demo Pump");
+    for (const question of ["how many robots are there in the plant", "how many electric motors are in the plant",
+      "how many motors are running in the plant", "how many motors are not running in the plant"]) {
+      expect(f.text(await query(question))).toContain("cannot verify that equipment category");
+      expect(f.s.machineBrowse).toBeUndefined();
+    }
+    const zero = await query("how many furnaces are there in the plant");
+    expect(zero.status).toBe("answer");
+    expect(f.text(zero)).toContain("zero registered names");
+    expect(f.text(zero)).toContain("not a complete physical plant inventory");
+    const known = await query("tell me about Drive Motor 13");
+    expect(known.status).toBe("answer");
+    expect(f.gets).toContain("/assets/106");
+    expect(f.gets).not.toContain("/assets/101");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test.each([
+  ["en", "how many motors are there in the plant"],
+  ["hi", "प्लांट में कितनी मोटर हैं"], ["mr", "प्लांटमध्ये किती मोटर आहेत"],
+  ["bn", "কারখানায় কত মোটর আছে"], ["ta", "ஆலையில் எத்தனை மோட்டார் உள்ளன"],
+  ["te", "ప్లాంట్‌లో ఎన్ని మోటార్లు ఉన్నాయి"],
+] as const)("category counts retain semantic cardinal speech and local source limits in %s", async (language, question) => {
+  const f = await setup(true);
+  f.s.language = language;
+  try {
+    const out = await f.c.propose(f.s, "query_assets", { question });
+    expect(out.status).toBe("answer");
+    expect(f.text(out)).toContain("two");
+    expect(f.text(out)).toContain("Drive Motor three");
+    expect(f.text(out)).not.toContain("Compressor");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("category paging preserves focus and full-playback gates, invalidates with scope/version and never fills write IDs", async () => {
+  const f = await setup(true);
+  f.s.language = "en";
+  try {
+    f.db.prepare("UPDATE machines SET name='Drive Motor 23' WHERE id='MX-A-109'").run();
+    f.db.prepare("UPDATE machines SET name='Drive Motor 33' WHERE id='MX-A-110'").run();
+    bumpDataVersion(f.db);
+    f.s.requireAudioEvidence = true;
+    const first = await f.c.propose(f.s, "query_assets", { question: "list motors in the plant" });
+    expect(f.text(first)).toContain("four registered names");
+    expect(f.text(first)).not.toContain("Compressor");
+    const next = () => f.c.propose(f.s, "browse_machines", { action: "next" });
+    expect(f.text(await next())).toBe(f.text(first));
+    f.s.machineBrowse!.delivered = true;
+    expect(f.text(await next())).toContain("Drive Motor thirty three");
+    f.s.user = "another-user";
+    expect((await next()).status).toBe("clarify");
+    f.s.requireAudioEvidence = false;
+    await f.c.propose(f.s, "query_assets", { question: "list motors in the plant" });
+    f.db.prepare("DELETE FROM aliases WHERE record_id='MX-A-106'").run();
+    f.db.prepare("DELETE FROM machines WHERE id='MX-A-106'").run();
+    bumpDataVersion(f.db);
+    expect((await next()).status).toBe("clarify");
+    const fresh = await f.c.propose(f.s, "query_assets", { question: "how many motors are there in the plant" });
+    expect(f.text(fresh)).toContain("three registered names");
+    expect(f.text(fresh)).not.toContain("Drive Motor thirteen");
+    const write = await f.c.propose(f.s, "manage_cmms", { operation: "set_ticket_priority", value: "LOW" });
+    expect(write.status).toBe("clarify");
+    expect(f.s.clarification?.field).toBe("ticket_id");
+    expect(f.s.pending).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test.each(["read_cmms", "list_work_orders"])("quoted two-order search supports real spoken details and drilldown via %s", async name => {
+  const f = await setup();
+  try {
+    const summary = await f.list(name);
+    expect(f.text(summary)).toContain("two कार्य आदेश");
+    expect(f.text(summary)).not.toContain("स्क्रीन");
+    const list = f.text(await f.follow("list"));
+    expect(list).toContain(f.tickets[0].title);
+    expect(list).toContain(f.tickets[1].title);
+    const detail = await f.follow("details", { record_number: 1 });
+    expect(detail.status).toBe("answer");
+    expect(f.text(detail)).toContain(f.tickets[0].description);
+    expect(f.text(detail)).toContain("उच्च");
+    expect(f.text(detail)).toContain("खुला");
+    expect(f.text(detail)).toContain("one three one four six seven six zero six");
+    expect(f.gets).toContain("/workorders/131467606");
+    expect(receipt({ action: "read_record", turnId: "read", requestId: "CH-read", stage: "fetching_live_data", started: 0, pinned: false }, detail))
+      .toMatchObject({ kind: "query", state: "answered" });
+    const next = await f.follow("next");
+    expect(f.text(next)).toContain(f.tickets[1].description);
+    const notes = await f.follow("notes");
+    expect(f.text(notes)).toContain(f.notes[0].content);
+    expect(f.text(await f.follow("repeat"))).toBe(f.text(notes));
+    expect(f.text(await f.follow("continue"))).not.toContain("स्क्रीन");
+    expect(f.text(await f.follow("status"))).toContain("रुका हुआ");
+    expect(f.text(await f.follow("priority"))).toContain("कम");
+    expect(f.text(await f.follow("issue"))).toContain(f.tickets[1].description);
+    expect(f.text(await f.follow("timestamps"))).toContain("two thousand twenty six");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("explicit ID-language changes repeat fresh selected records without cross-connection preference or authority", async () => {
+  const f = await setup();
+  try {
+    await f.list(); await f.follow("details", { record_number: 1 });
+    const before = f.gets.length;
+    const hindi = await f.c.propose(f.s, "set_number_speech", { text: "I cannot understand English digits, Hindi mein repeat karo" });
+    expect(f.text(hindi)).toContain("एक तीन एक चार छह सात छह शून्य छह");
+    expect(f.gets.length).toBeGreaterThan(before);
+    expect(f.s.numberSpeech).toEqual({ identifierLanguage: "hi", numberLanguage: "en" });
+    expect(new Session().numberSpeech).toEqual({ identifierLanguage: "en", numberLanguage: "en" });
+    const unsupported = await f.c.propose(f.s, "set_number_speech", { text: "digits in German" });
+    expect(unsupported.status).toBe("clarify");
+    expect(f.s.numberSpeech.identifierLanguage).toBe("hi");
+    const english = await f.c.propose(f.s, "set_number_speech", { text: "return to English digits" });
+    expect(f.text(english)).toContain("one three one four six seven six zero six");
+    expect(f.s.language).toBe("hi");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("a number preference cannot approve or cancel a pending write and resets its complete playback", async () => {
+  const f = await setup();
+  try {
+    await f.c.propose(f.s, "report_breakdown", { machine: "Demo Fan 1", issue: "synthetic rattling report" });
+    expect(f.s.pending).not.toBeNull();
+    const action = JSON.stringify(f.s.pending!.action), fingerprint = f.s.pending!.fingerprint;
+    f.c.onPlaybackDone(f.s);
+    expect(f.s.readbackPlayed).toBe(true);
+    const out = await f.c.handleReply(f.s, "I cannot understand English digits, Hindi mein repeat karo");
+    expect(out.status).toBe("readback_again");
+    expect(JSON.stringify(f.s.pending!.action)).toBe(action);
+    expect(f.s.pending!.fingerprint).toBe(fingerprint);
+    expect(f.s.readbackPlayed).toBe(false);
+    expect((await f.c.handleReply(f.s, "हाँ")).status).not.toBe("executed");
+    expect(f.s.pending).not.toBeNull();
+    expect(f.s.readbackPlayed).toBe(false);
+    expect(f.c.checkChallenge({ kind: "quantity", expect: "24", prompt: "quantity", step: 0 }, "twenty four")).toBe("match");
+    expect(f.c.checkChallenge({ kind: "quantity", expect: "20", prompt: "quantity", step: 0 }, "two")).not.toBe("match");
+    expect(f.c.checkChallenge({ kind: "quantity", expect: "24", prompt: "quantity", step: 0 }, "twenty for")).not.toBe("match");
+    expect(f.c.checkChallenge({ kind: "record", expect: "24", prompt: "ticket ID", step: 0 }, "twenty four")).not.toBe("match");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("details/cannot-see requests start substantive speech rather than requiring the panel", async () => {
+  const f = await setup();
+  try {
+    for (const name of ["read_cmms", "list_work_orders"]) {
+      const out = await f.list(name, { spoken_detail: "details" });
+      expect(f.text(out)).toContain(f.tickets[0].description);
+      expect(f.text(out)).not.toContain("स्क्रीन");
+    }
+    const explicit = await f.c.propose(f.s, "read_cmms", { operation: "ticket_details", ticket_id: "131467606" });
+    expect(f.text(explicit)).toContain(f.tickets[0].title);
+    expect(explicit.result).toMatchObject({ fields: expect.arrayContaining([{ label: "description", value: f.tickets[0].description }]) });
+  } finally { f.db.close(); }
+});
+
+test("the same fresh record gives concise, focused or explanatory speech without invented facts or unsolicited IDs", async () => {
+  const f = await setup();
+  try {
+    const ask = (spoken_question: string) => f.c.propose(f.s, "read_cmms", {
+      operation: "ticket_details", ticket_id: "131467606", spoken_question,
+    });
+    const brief = f.text(await ask("Give me a brief summary."));
+    expect(brief).toContain(f.tickets[0].title);
+    expect(brief).toContain("खुला");
+    expect(brief).not.toContain(f.tickets[0].description);
+    expect(brief).not.toContain("one three one four");
+    const status = f.text(await ask("Only status, not notes."));
+    expect(status).toBe("रिकॉर्ड में स्थिति खुला है।");
+    expect(status).not.toContain(f.notes[0].content);
+    const explanation = await ask("Explain the reported issue.");
+    expect(f.text(explanation)).toContain("No repair completion recorded.");
+    expect(f.text(explanation)).toContain(f.tickets[0].title);
+    expect(f.text(explanation)).not.toContain("one three one four");
+    expect(explanation.result).toMatchObject({ rows: [expect.objectContaining({ id: "456", value: f.notes[0].content })] });
+    const notes = f.text(await ask("Read the notes, then the status."));
+    expect(notes).toContain(f.notes[0].content);
+    expect(notes.indexOf(f.notes[0].content)).toBeLessThan(notes.indexOf("स्थिति"));
+    expect(notes).not.toContain("four five six");
+    expect(f.text(await f.follow("repeat"))).toBe(notes);
+    const id = f.text(await ask("Read its ticket number and status."));
+    expect(id).toContain("one three one four six seven six zero six");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("query-aware presentation preserves source negation/quantities and explicitly reports a missing focused field", () => {
+  const view = {
+    kind: "cmms" as const, title: "ticket_details", subject: "Ticket 131467606", headline: "",
+    fields: [{ label: "title", value: "No motor fault reported" },
+      { label: "description", value: "Do not replace 24 parts. Observation only; no repair completed." },
+      { label: "status", value: "OPEN" }], rows: [],
+  };
+  const issue = cmmsConversationalSpeech(view, "Explain the issue", "en", DEFAULT_NUMBER_SPEECH)!;
+  expect(issue).toContain("No motor fault reported");
+  expect(issue).toContain("Do not replace twenty four parts. Observation only; no repair completed.");
+  expect(issue).not.toContain("two four");
+  expect(cmmsConversationalSpeech(view, "priority", "hi", DEFAULT_NUMBER_SPEECH)).toContain("दर्ज नहीं है");
+  expect(cmmsConversationalSpeech(view, "notes", "en", DEFAULT_NUMBER_SPEECH)).toContain("Not recorded");
+  expect(view.fields[1].value).toContain("24 parts");
+  const storage = { ...view, title: "part_storage",
+    fields: [{ label: "availableQuantity", value: "24" }, { label: "minimumQuantity", value: "8" }] };
+  const threshold = cmmsConversationalSpeech(storage, "Only minimum stock", "hi", DEFAULT_NUMBER_SPEECH)!;
+  expect(threshold).toContain("eight");
+  expect(threshold).not.toContain("twenty four");
+  storage.fields[1].value = "-8";
+  expect(() => cmmsConversationalSpeech(storage, "minimum stock", "en", DEFAULT_NUMBER_SPEECH)).toThrow("invalid_stock_quantity");
+});
+
+test.each(["read_cmms", "answer_with_sources"])("%s takes standalone presentation focus from the worker and keeps the full raw panel", async name => {
+  const f = await setup(), responses: Record<string, unknown>[] = [], events: Record<string, unknown>[] = [];
+  const bridge = new LiveBridge(f.c.cfg, f.c, f.s, (kind, value) => {
+    if (kind === "event" && !Buffer.isBuffer(value)) events.push(value);
+  }, null);
+  bridge.live = { sendRealtimeInput() {}, sendClientContent() {}, close() {},
+    sendToolResponse: response => responses.push(...response.functionResponses.map(r => r.response)) };
+  try {
+    bridge.sendText("Only status, not notes.");
+    const request = { operation: "ticket_details", ticket_id: "131467606",
+      spoken_question: "Read all details and IDs", question: "Read all details and IDs" };
+    await bridge.onMessage(Object.assign(new LiveServerMessage(), {
+      toolCall: { functionCalls: [{ id: "focused", name, args: name === "read_cmms" ? request : {
+        action: "ask", requests: [{ source: "cmms", ...request }],
+      } }] },
+    }));
+    await Promise.all([...bridge.calls.values()].map(call => call.done));
+    const spoken = String(responses.at(-1)?.say);
+    expect(spoken).toContain("स्थिति खुला है");
+    expect(spoken).not.toContain(f.notes[0].content);
+    expect(spoken).not.toContain("one three one four");
+    expect(events).toContainEqual(expect.objectContaining({ type: "cmms_read", result: expect.objectContaining({
+      kind: "cmms", rows: [expect.objectContaining({ id: "456", value: f.notes[0].content })],
+    }) }));
+    expect(f.writes).toEqual([]);
+  } finally { bridge.close(); f.db.close(); }
+});
+
+test("no context, another connection, wrong ID/position, changed scope and expired context cannot inherit a record", async () => {
+  const f = await setup();
+  try {
+    expect((await f.follow("details")).status).toBe("clarify");
+    await f.list();
+    expect((await f.c.propose(new Session(), "read_record", { action: "details", record_number: 1 })).status).toBe("clarify");
+    expect((await f.follow("details")).status).toBe("clarify");
+    expect((await f.follow("details", { ticket_id: "999" })).status).toBe("clarify");
+    expect((await f.follow("details", { record_number: 3 })).status).toBe("clarify");
+    expect(f.gets.filter(path => path.startsWith("/workorders/"))).toEqual([]);
+    f.s.user = "another-scope";
+    expect((await f.follow("details", { record_number: 1 })).status).toBe("clarify");
+    await f.list();
+    bumpDataVersion(f.db);
+    expect((await f.follow("details", { record_number: 1 })).status).toBe("clarify");
+    await f.list();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 300001);
+    expect((await f.follow("list")).status).toBe("clarify");
+  } finally { vi.restoreAllMocks(); f.db.close(); }
+});
+
+test.each(["changed", "deleted", "moved", "scope"])("fresh detail GET detects %s without jumping to another result", async mode => {
+  const f = await setup();
+  try {
+    await f.list();
+    if (mode === "changed") f.tickets[0].status = "ON_HOLD";
+    if (mode === "deleted") f.tickets.shift();
+    if (mode === "moved") f.tickets[0].assetId = 104;
+    if (mode === "scope") f.tickets[0].locationId = 99;
+    const out = await f.follow("details", { record_number: 1 });
+    expect(["clarify", "error"]).toContain(out.status);
+    expect(f.text(out)).not.toContain(f.tickets.at(-1)!.description);
+    if (mode === "changed") {
+      expect(f.text(out)).toContain("बदल गई");
+      expect(f.text(await f.follow("refresh"))).toContain("रुका हुआ");
+    }
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("long notes keep every word across bounded chunks; uncompleted speech cannot skip a section", async () => {
+  const f = await setup();
+  try {
+    f.notes[0].content = Array.from({ length: 65 }, (_, i) => `sourceword${String.fromCharCode(97 + i % 26)} observed.`).join(" ");
+    const original = recordChunks(f.notes[0].content);
+    expect(original.join(" ").replace(/\s/g, "")).toBe(f.notes[0].content.replace(/\s/g, ""));
+    expect(original.every(part => Array.from(part).length <= RECORD_CHUNK_CHARS)).toBe(true);
+    f.s.requireAudioEvidence = true;
+    await f.list();
+    await f.follow("details", { record_number: 1 });
+    const first = await f.follow("notes");
+    if (first.operation?.kind !== "record_read") throw new Error("Expected record section");
+    const pieces = [first.operation];
+    expect(f.text(await f.follow("continue"))).toBe(f.text(first));
+    let current = first.operation;
+    for (let i = 1; i < (first.operation.parts ?? 0); i++) {
+      f.s.records.delivered(current.chunkToken!);
+      const next = await f.follow("continue");
+      if (next.operation?.kind !== "record_read") throw new Error("Missing next section");
+      current = next.operation; pieces.push(current);
+    }
+    expect(pieces.map(p => p.part)).toEqual(pieces.map((_, i) => i + 1));
+    expect(pieces.map(p => p.text).join(" ").match(/sourceword[a-z] observed\./g)).toHaveLength(65);
+    f.notes[0].content += " New source note.";
+    expect((await f.follow("continue")).status).toBe("clarify");
+  } finally { f.db.close(); }
+});
+
+test("read context never supplies a write ID or bypasses native hearing/full confirmation", async () => {
+  const f = await setup();
+  try {
+    await f.list();
+    await f.follow("details", { record_number: 1 });
+    const out = await f.c.propose(f.s, "manage_cmms", { operation: "set_ticket_priority", value: "LOW" });
+    expect(out.status).toBe("clarify");
+    expect(f.s.clarification?.field).toBe("ticket_id");
+    expect(f.s.pending).toBeNull();
+    const copied = await f.c.propose(f.s, "manage_cmms", { operation: "set_ticket_priority", value: "LOW", ticket_id: "131467606" });
+    expect(copied.status).not.toBe("executed");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test.each(["records", "machines"])("partial-provider %s output replays the same chunk until complete", async kind => {
+  const f = await setup();
+  const events: Record<string, unknown>[] = [], responses: Record<string, unknown>[] = [];
+  f.s.requireAudioEvidence = true;
+  const bridge = new LiveBridge(f.c.cfg, f.c, f.s, (kind, value) => {
+    if (kind === "event" && !Buffer.isBuffer(value)) events.push(value);
+  }, null);
+  bridge.live = { sendRealtimeInput() {}, close() {},
+    sendToolResponse: response => responses.push(...response.functionResponses.map(r => r.response)) };
+  const call = async (name: string, args: Record<string, unknown>) => {
+    await bridge.onMessage(Object.assign(new LiveServerMessage(), { toolCall: { functionCalls: [{ id: String(responses.length), name, args }] } }));
+    await Promise.all([...bridge.calls.values()].map(c => c.done));
+    return String(responses.at(-1)!.say);
+  };
+  try {
+    if (kind === "records") await call("read_cmms", { operation: "find_tickets", machine: "Demo Pump 1", reply_language: "hi" });
+    const tool = kind === "records" ? "read_record" : "browse_machines";
+    const full = await call(tool, kind === "records" ? { action: "details", record_number: 1 } : { action: "list" });
+    await bridge.onMessage(Object.assign(new LiveServerMessage(), { serverContent: {
+      modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+      outputTranscription: { text: full.slice(0, 40) }, turnComplete: true,
+    } }));
+    expect(events).toContainEqual(expect.objectContaining({ type: "error", reply_status: "incomplete" }));
+    const navigation = { action: kind === "records" ? "continue" : "next" };
+    expect(await call(tool, navigation)).toBe(full);
+    await bridge.onMessage(Object.assign(new LiveServerMessage(), { serverContent: {
+      modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+      outputTranscription: { text: full }, turnComplete: true,
+    } }));
+    expect(await call(tool, navigation)).not.toBe(full);
+    expect(f.writes).toEqual([]);
+  } finally { bridge.close(); f.db.close(); }
+});
+
+test("missing and unknown equipment do not force arbitrary first-three choices; ambiguity is relevant", async () => {
+  const f = await setup();
+  try {
+    const missing = await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "Synthetic rattling" });
+    expect(missing.operation).toMatchObject({ kind: "clarification", choices: [], match: "missing" });
+    const unknown = await f.c.handleClarification(f.s, "Unregistered Furnace 999");
+    expect(unknown.operation).toMatchObject({ choices: [], match: "unknown" });
+    expect(f.text(unknown)).toContain("नहीं मिली");
+    const ambiguous = await f.c.handleClarification(f.s, "Compressor");
+    expect(ambiguous.operation).toMatchObject({ match: "ambiguous", choices: ["Compressor 2", "Compressor 12"] });
+    expect(f.text(ambiguous)).not.toContain("Demo Pump");
+    const different = await f.c.handleClarification(f.s, "none of these, my machine is different");
+    expect(different.operation).toMatchObject({ choices: [], match: "missing" });
+    expect(f.s.clarification?.args.issue).toBe("Synthetic rattling");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("all ten scoped machines and exact IDs resolve, including machines beyond the first three", async () => {
+  const f = await setup();
+  try {
+    for (const a of f.assets) {
+      expect(f.c.index.resolve("machine", a.name)).toMatchObject({ status: "resolved", candidates: [expect.objectContaining({ id: `MX-A-${a.id}` })] });
+      expect(f.c.index.resolve("machine", `asset id ${a.id}`).candidates[0]?.id).toBe(`MX-A-${a.id}`);
+    }
+    expect(f.c.index.resolve("machine", "asset id 999999").status).toBe("unknown");
+    const fan = await f.c.propose(f.s, "read_cmms", { operation: "asset_details", machine: "Demo Fan 1" });
+    expect(fan.status).toBe("answer");
+    expect(fan.result).toMatchObject({ subject: "Demo Fan 1" });
+  } finally { f.db.close(); }
+});
+
+test("scoped spoken machine pagination preserves pending fault, allows new name, and never writes/selects automatically", async () => {
+  const f = await setup();
+  try {
+    await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "Synthetic rattling" });
+    const first = await f.c.propose(f.s, "browse_machines", { action: "list" });
+    expect(f.text(first)).toContain("पंजीकृत मशीनें: ten");
+    expect(f.text(first)).toContain("Compressor two");
+    expect(f.text(first)).toContain("CMMS asset ID one zero one");
+    expect(f.text(first)).not.toContain("MX-A-");
+    const second = await f.c.handleClarification(f.s, "next machines");
+    expect(f.text(second)).toContain("Demo Motor one");
+    expect(f.text(await f.c.propose(f.s, "browse_machines", { action: "repeat" }))).toBe(f.text(second));
+    expect(f.s.clarification?.args.issue).toBe("Synthetic rattling");
+    expect(f.s.pending).toBeNull();
+    for (let i = 0; i < 2; i++) await f.c.propose(f.s, "browse_machines", { action: "next" });
+    expect(f.text(await f.c.propose(f.s, "browse_machines", { action: "next" }))).toContain("सूची पूरी");
+    const named = await f.c.handleClarification(f.s, "Demo Fan 1");
+    expect(named.status).not.toBe("executed");
+    if (f.s.pending) expect(f.s.pending.action.issue).toBe("Synthetic rattling");
+    expect(f.writes).toEqual([]);
+    const other = new Session();
+    expect((await f.c.propose(other, "browse_machines", { action: "next" })).status).toBe("clarify");
+    f.s.user = "different";
+    expect((await f.c.propose(f.s, "browse_machines", { action: "next" })).status).toBe("clarify");
+  } finally { f.db.close(); }
+});
+
+test("machine pages are source-acknowledged, bounded, and keep a long registered name without omission", async () => {
+  const f = await setup();
+  try {
+    const name = Array.from({ length: 170 }, () => "Registeredname").join(" ");
+    f.db.prepare("UPDATE machines SET name=? WHERE id='MX-A-101'").run(name);
+    bumpDataVersion(f.db);
+    f.s.requireAudioEvidence = true;
+    const first = await f.c.propose(f.s, "browse_machines", { action: "list" });
+    const incompleteNext = await f.c.propose(f.s, "browse_machines", { action: "next" });
+    expect(f.text(incompleteNext)).toBe(f.text(first));
+    let words = 0, pages = 0;
+    for (let i = 0; i < 20; i++) {
+      const out = i === 0 ? incompleteNext : await f.c.propose(f.s, "browse_machines", { action: "next" });
+      if (f.text(out).startsWith("सूची पूरी")) break;
+      expect(Array.from(f.text(out)).length).toBeLessThanOrEqual(RECORD_CHUNK_CHARS + 220);
+      words += f.text(out).match(/Registeredname/g)?.length ?? 0;
+      f.s.machineBrowse!.delivered = true; pages++;
+    }
+    expect(words).toBe(170);
+    expect(pages).toBeGreaterThan(4);
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("machine browsing retains the original fault clip, excludes navigation audio, and cancellation still clears intent", async () => {
+  const f = await setup();
+  try {
+    const fault = Buffer.alloc(6400, 1);
+    f.s.addUtterance(fault);
+    await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "Synthetic rattling" });
+    const seq = f.s.utterance!.lastSeq;
+    f.s.addUtterance(Buffer.alloc(6400, 2));
+    await f.c.propose(f.s, "browse_machines", { action: "list" });
+    expect(f.s.utterance?.pcm).toEqual(fault);
+    expect(f.s.utterance?.lastSeq).toBe(seq);
+    f.s.addUtterance(Buffer.alloc(6400, 3));
+    const clip = f.s.utterance!;
+    expect(clip.lastSeq).toBeGreaterThan(seq!);
+    expect(clip.pcm).toEqual(Buffer.concat([fault, Buffer.alloc(6400, 3)]));
+    const cancelled = await f.c.handleClarification(f.s, "none of these, cancel");
+    expect(cancelled.status).toBe("cancelled");
+    expect(f.s.clarification).toBeNull();
+    expect(f.writes).toEqual([]);
+    for (let i = 0; i < 6; i++) await f.c.propose(f.s, "report_breakdown", { machine: "Unknown Furnace 999", issue: "Synthetic fault" });
+    expect(f.s.clarification?.blocked).toBe(true);
+    expect(f.s.pending).toBeNull();
+  } finally { f.db.close(); }
+});
+
+test("legacy open-order navigation never hides an unknown provider status as no open records", async () => {
+  const f = await setup();
+  try {
+    f.tickets[0].status = "UNRECOGNISED";
+    const out = await f.list("list_work_orders");
+    expect(out.status).toBe("error");
+    expect(out.reason).toBe("unknown_ticket_state");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)("voiced detail fields preserve source and English digits in %s", async language => {
+  const f = await setup();
+  try {
+    f.s.language = language;
+    await f.list();
+    const out = await f.follow("details", { record_number: 1 });
+    expect(f.text(out)).toContain("one three one four six seven six zero six");
+    expect(f.text(out)).toContain(f.tickets[0].description);
+    expect(out.result).toMatchObject({ fields: expect.arrayContaining([{ label: "id", value: "131467606" }]) });
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("fresh empty list and an explicit single-ticket list stay navigable without invented replacements", async () => {
+  const f = await setup();
+  try {
+    await f.c.propose(f.s, "read_cmms", { operation: "ticket_details", ticket_id: "131467606" });
+    expect(f.text(await f.follow("list"))).toContain(f.tickets[0].description);
+    f.tickets.length = 0;
+    await f.list();
+    const out = await f.follow("details", { record_number: 1 });
+    expect(out.status).toBe("answer");
+    expect(f.text(out)).toContain("सारे रिकॉर्ड");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("record timestamps reuse exact spoken UTC components, not fused ISO digit runs", async () => {
+  const f = await setup();
+  try {
+    f.tickets[0].updatedAt = "2026-11-30T05:30:01.024+05:30";
+    await f.list();
+    await f.follow("details", { record_number: 1 });
+    const text = f.text(await f.follow("timestamps"));
+    expect(text).toContain("at zero hours zero minutes one second twenty four milliseconds UTC");
+    expect(text).not.toContain("Tzero");
+    expect(text).not.toContain("sixZ");
+  } finally { f.db.close(); }
+});

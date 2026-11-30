@@ -8,14 +8,17 @@
  *
  * Two implementations: GeminiSecondListener (real) and MockSecondListener (tests, benchmarks, offline work).
  */
-import { type GoogleGenAI, Type } from "@google/genai";
+import { type GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
 import type { Config } from "./config.js";
 import { makeClient } from "./genai.js";
 import { LANGUAGE_NAMES } from "./language.js";
 import { now } from "./timing.js";
+import { generateContent } from "./modelUsage.js";
 
 export interface SecondListenResult {
   intent?: string | null; // Separate semantic reading, not statistically independent or speaker authentication.
+  issue?: string | null;
+  transcript?: string | null;
   machineId: string | null; // null = did not hear a machine (an abstention, not a disagreement)
   parts: [string, number | null][];
   confidence: number | null;
@@ -29,6 +32,7 @@ export interface SecondListenResult {
 export const NONE = "none";
 
 export interface Hint {
+  confirmation?: boolean;
   machineId?: string | null;
   parts?: [string, number][];
 }
@@ -109,9 +113,13 @@ ${machines.map(([i, n]) => `${i}: ${n}`).join("\n")}
 PARTS:
 ${parts.map(([i, n]) => `${i}: ${n}`).join("\n")}
 
-Also identify the actual requested intent: report_breakdown, request_part, request_lockout, check_stock,
+Also identify the actual requested intent: report_breakdown, request_part, request_lockout, add_ticket_note, set_ticket_status, set_ticket_priority, assign_technician, update_pm_schedule, reserve_parts, consume_parts, check_stock,
 list_work_orders, or "${NONE}". Background discussion or an unclear request is "${NONE}", never a guessed write.
-Return JSON: {"intent": the intent, "machine_id": an ID or "${NONE}", "parts": [{"part_id": an ID or "${NONE}", "quantity": integer or null}], "confidence": number between 0 and 1}`;
+For report_breakdown, return issue as the actual fault words in the original language, retaining negation.
+Never add a component, fault, or interpretation. For other intents use null. add_ticket_note means an explicit request to append a reported note to an exact ticket ID, never a request NOT to add it or merely a discussion of notes.
+Return transcript as the verbatim words of the WHOLE clip in the original language, including negation,
+cancellation, background discussion and status questions. Never shorten it to just a machine name.
+Return JSON: {"intent": the intent, "issue": fault words or null, "transcript": whole clip words or null, "machine_id": an ID or "${NONE}", "parts": [{"part_id": an ID or "${NONE}", "quantity": integer or null}], "confidence": number between 0 and 1}`;
 
 /**
  * The response schema lists the real IDs as an enum, so the model cannot answer with a record that does not
@@ -121,7 +129,9 @@ export function responseSchema(machines: Options, parts: Options) {
   return {
     type: Type.OBJECT,
     properties: {
-      intent: { type: Type.STRING, enum: ["report_breakdown", "request_part", "request_lockout", "check_stock", "list_work_orders", NONE] },
+      intent: { type: Type.STRING, enum: ["report_breakdown", "request_part", "request_lockout", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts", "check_stock", "list_work_orders", NONE] },
+      issue: { type: Type.STRING, nullable: true },
+      transcript: { type: Type.STRING, nullable: true },
       machine_id: { type: Type.STRING, enum: [...machines.map(([i]) => i), NONE] },
       parts: {
         type: Type.ARRAY,
@@ -136,11 +146,11 @@ export function responseSchema(machines: Options, parts: Options) {
       },
       confidence: { type: Type.NUMBER, nullable: true },
     },
-    required: ["intent", "machine_id", "parts", "confidence"],
+    required: ["intent", "issue", "transcript", "machine_id", "parts", "confidence"],
   };
 }
 
-type RawAnswer = { intent?: string | null; machine_id?: string | null; parts?: { part_id?: string | null; quantity?: number | null }[]; confidence?: number | null };
+type RawAnswer = { intent?: string | null; issue?: string | null; transcript?: string | null; machine_id?: string | null; parts?: { part_id?: string | null; quantity?: number | null }[]; confidence?: number | null };
 
 /** Keep only real IDs. Anything else (including "none") becomes an abstention, never a value. */
 export function parseAnswer(raw: string, machines: Options, parts: Options): Omit<SecondListenResult, "latencyMs" | "error"> {
@@ -161,21 +171,42 @@ export function parseAnswer(raw: string, machines: Options, parts: Options): Omi
     const id = keep(p.part_id, pOk);
     if (id) ps.push([id, typeof p.quantity === "number" && Number.isSafeInteger(p.quantity) && p.quantity > 0 ? p.quantity : null]);
   }
-  const intents = ["report_breakdown", "request_part", "request_lockout", "check_stock", "list_work_orders"];
+  const intents = ["report_breakdown", "request_part", "request_lockout", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts", "check_stock", "list_work_orders"];
   const intent = typeof out.intent === "string" && intents.includes(out.intent) ? out.intent : null;
   const confidence = typeof out.confidence === "number" && Number.isFinite(out.confidence) && out.confidence >= 0 && out.confidence <= 1 ? out.confidence : null;
-  return { intent, machineId, parts: ps, confidence, raw, ...(dropped.length ? { dropped } : {}) };
+  const issue = typeof out.issue === "string" && out.issue.trim() && out.issue.length <= 1000 ? out.issue.trim() : null;
+  const transcript = typeof out.transcript === "string" && out.transcript.trim() && out.transcript.length <= 3000 ? out.transcript.trim() : null;
+  return { intent, issue, transcript, machineId, parts: ps, confidence, raw, ...(dropped.length ? { dropped } : {}) };
+}
+
+export function faultMismatch(first: string, second: string | null): boolean {
+  if (!second) return true;
+  const negative = (value: string) => /(?:^|[\s,.;!?।])(?:no|not|never|nahi|nahin|नहीं|नही|नाही|ना)(?=[\s,.;!?।]|$)/iu.test(value);
+  const tags = (value: string) => [
+    /leak|लीक|रिसाव|गळ/iu, /noise|sound|आवाज|आवाज़|शोर/iu,
+    /overheat|hot|heat|गरम|गर्म/iu, /vibrat|कंपन/iu,
+    /stopp|not working|not running|बंद|काम नहीं/iu,
+  ].flatMap((pattern, index) => pattern.test(value) ? [index] : []);
+  const components = (value: string) => [
+    /\bvalve\b|वाल्व|वल्व/iu, /\bbearing\b|बेयरिंग/iu, /\bmotor\b|मोटर/iu,
+    /\bpump\b|पंप/iu, /\boil\b|\btel\b|तेल/iu, /\bwater\b|\b(?:pani|paani)\b|पानी|पाणी/iu,
+  ].flatMap((pattern, index) => pattern.test(value) ? [index] : []);
+  return negative(first) !== negative(second) || tags(first).join(",") !== tags(second).join(",")
+    || components(first).join(",") !== components(second).join(",");
 }
 
 export class GeminiSecondListener implements SecondListener {
   private client: GoogleGenAI;
+  private audioThinkingBudgetRejected = false;
+  private pricingLocation?: string;
 
   constructor(private cfg: Config, client?: GoogleGenAI) {
     // AI Studio key from the environment, or Vertex AI with a sign-in. See src/genai.ts.
     this.client = client ?? makeClient(cfg.useVertex ? { ...cfg, vertexLocation: cfg.secondListenLocation } : cfg);
+    this.pricingLocation = client ? undefined : cfg.secondListenLocation;
   }
 
-  async listen(pcm16k: Buffer, machines: Options, parts: Options): Promise<SecondListenResult> {
+  async listen(pcm16k: Buffer, machines: Options, parts: Options, hint: Hint = {}): Promise<SecondListenResult> {
     const t = now();
     const abortSignal = AbortSignal.timeout(Math.max(15000, this.cfg.secondListenTimeoutS * 1000));
     try {
@@ -183,22 +214,27 @@ export class GeminiSecondListener implements SecondListener {
         role: "user",
         parts: [
           { inlineData: { data: pcmToWav(pcm16k).toString("base64"), mimeType: "audio/wav" } },
-          { text: PROMPT(machines, parts) },
+          { text: PROMPT(machines, parts) + (hint.confirmation
+            ? "\nThis is a reply after readback, not a new request. Transcribe every word, including negation and other speakers. Do not infer approval from equipment mention, background discussion or overlapping speech." : "") },
         ],
       }];
       const base = { responseMimeType: "application/json", responseSchema: responseSchema(machines, parts), temperature: 0, abortSignal };
-      const budget = this.cfg.secondListenThinkingBudget;
+      const fallback = this.cfg.secondListenModel === "gemini-3.5-flash"
+        ? { ...base, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : base;
+      const budget = this.audioThinkingBudgetRejected ? null : this.cfg.secondListenThinkingBudget;
       let resp;
       try {
-        resp = await this.client.models.generateContent({
+        resp = await generateContent(this.client, {
           model: this.cfg.secondListenModel,
           contents,
-          config: budget === null ? base : { ...base, thinkingConfig: { thinkingBudget: budget } },
-        });
+          config: budget === null ? (this.audioThinkingBudgetRejected ? fallback : base)
+            : { ...base, thinkingConfig: { thinkingBudget: budget } },
+        }, hint.confirmation ? "confirmation_second_listen" : "second_listen", this.pricingLocation);
       } catch (e) {
-        if (budget === null || abortSignal.aborted) throw e;
-        // some models reject a thinking budget: retry once with the model default
-        resp = await this.client.models.generateContent({ model: this.cfg.secondListenModel, contents, config: base });
+        if (budget === null || abortSignal.aborted || !/thinking[ _]?budget is not supported/iu.test(errText(e))) throw e;
+        this.audioThinkingBudgetRejected = true;
+        // Cache only an observed compatibility rejection, never retry quota/network failures.
+        resp = await generateContent(this.client, { model: this.cfg.secondListenModel, contents, config: fallback }, "second_listen_retry", this.pricingLocation);
       }
       return result({ ...parseAnswer(resp.text ?? "", machines, parts), latencyMs: now() - t });
     } catch (e) {

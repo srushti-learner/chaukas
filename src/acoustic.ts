@@ -1,5 +1,5 @@
 export interface AcousticEvidence {
-  durationMs: number; rms: number; clippedFraction: number; usable: boolean;
+  durationMs: number; energeticMs: number; rms: number; clippedFraction: number; usable: boolean;
 }
 
 /** Conservative vetoes, not a speech/noise classifier or a speaker-authentication score. */
@@ -11,11 +11,18 @@ export function acousticEvidence(pcm: Buffer): AcousticEvidence {
     energy += value * value;
     if (Math.abs(value) >= 32000) clipped++;
   }
+  let energeticSamples = 0;
+  for (let start = 0; start < samples; start += 320) {
+    const end = Math.min(start + 320, samples);
+    let frameEnergy = 0;
+    for (let i = start; i < end; i++) frameEnergy += pcm.readInt16LE(i * 2) ** 2;
+    if (Math.sqrt(frameEnergy / (end - start)) >= 150) energeticSamples += end - start;
+  }
 
-  const durationMs = samples / 16, rms = samples ? Math.sqrt(energy / samples) : 0;
+  const durationMs = samples / 16, energeticMs = energeticSamples / 16, rms = samples ? Math.sqrt(energy / samples) : 0;
   const clippedFraction = samples ? clipped / samples : 0;
-  return { durationMs, rms, clippedFraction,
-    usable: durationMs >= 300 && rms >= 150 && clippedFraction < 0.1 };
+  return { durationMs, energeticMs, rms, clippedFraction,
+    usable: durationMs >= 300 && energeticMs >= 300 && rms >= 150 && clippedFraction < 0.1 };
 }
 
 export function seededNoise(pcm: Buffer, snrDb: number, seed = 42): Buffer {

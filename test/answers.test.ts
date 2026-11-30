@@ -1,12 +1,43 @@
 import { expect, test } from "vitest";
-import { answerer, generalProvider, weatherProvider, validateWeatherLocation, validateTimeZone, type GeneralProvider, type WeatherLocation } from "../src/answers.js";
+import { answerer, generalProvider, inventoryQuestion, weatherProvider, validateWeatherLocation, validateTimeZone, type GeneralProvider, type WeatherLocation } from "../src/answers.js";
 import { AliasIndex } from "../src/resolve.js";
 import { freshDb } from "./helpers.js";
 import { protectReply } from "../src/replyTranslation.js";
+import { assetFocus } from "../src/assetQuery.js";
 
 const signal = () => new AbortController().signal;
 const index = () => AliasIndex.fromDb(freshDb());
 const answer: GeneralProvider = async () => ({ kind: "answer", answer: "Plants use light to make sugars." });
+
+test.each(["What is a motor?", "Explain how motors work", "How many types of motors exist?",
+  "How many motors are in a car?", "How many motors are required for a pump?", "Show today's date",
+  "How many motors does a robot use?", "How many motors are inside a refrigerator?", "कार में कितनी मोटर होती हैं?"])(
+  "general questions do not become registered asset counts: %s", question => expect(assetFocus(question)).toBeUndefined());
+
+test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)(
+  "direct general asset queries redirect locally without a provider in %s", async language => {
+    const unexpected = async (): Promise<never> => { throw new Error("No general-provider plant counts"); };
+    const out = await answerer(index(), unexpected)("ask_general_question",
+      { question: "how many motors are there in the plant" }, language, signal());
+    expect(out).toMatchObject({ status: "redirect", localized: true });
+    expect(out.instruction).toContain("query_assets");
+  });
+
+test.each([
+  ["how many bearing are present", "en"], ["bearing kitne available hain", "hi"],
+  ["कितने बेयरिंग उपलब्ध हैं", "hi"], ["किती बेयरिंग आहेत", "mr"],
+  ["বিয়ারিং কত আছে", "bn"], ["பேரிங் எத்தனை உள்ளன", "ta"], ["బేరింగ్ ఎన్ని ఉన్నాయి", "te"],
+] as const)("inventory question bypasses even a failed general provider: %s", async (question, language) => {
+  const unexpected = async (): Promise<never> => { throw new Error("Must not call a general provider for inventory"); };
+  expect(inventoryQuestion(question)).toBe(true);
+  const out = await answerer(index(), unexpected)("ask_general_question", { question }, language, signal());
+  expect(out).toMatchObject({ status: "redirect", localized: true });
+  expect(out.say).not.toContain("TypeError");
+});
+
+test.each(["What is a bearing?", "Explain how bearings work", "How many types of bearings exist?", "बेयरिंग क्या है?",
+  "How many bearings are in a motor?", "How many bearings are required for a pump?", "मोटर में कितने बेयरिंग हैं?"])(
+  "generic bearing concepts are not inventory: %s", question => expect(inventoryQuestion(question)).toBe(false));
 
 test.each([
   ["aaj konta vaar aahe", "mr", "शनिवार"],
@@ -33,7 +64,7 @@ test.each([
   ["te", "ఆకులు కాంతిని ఉపయోగించి ఆహారాన్ని తయారు చేస్తాయి.", "ఇక్కడ", "రేపు వర్షం పడుతుందా?", "యంత్రం మరమ్మతు ఎలా చేయాలి?"],
 ] as const)("%s general replies validate their script and preserve weather/safety boundaries", async (language, nativeAnswer, here, forecast, unsafe) => {
   const provider = (text: string) => generalProvider({ models: {
-    generateContent: async () => ({ text: JSON.stringify({ kind: "answer", answer: text }) }),
+    generateContent: async () => ({ text: JSON.stringify({ kind: "answer", answer: text, numbers: [] }) }),
   } } as never, "test-model");
   expect(await provider(nativeAnswer)("Explain photosynthesis", language, signal())).toMatchObject({ kind: "answer", answer: nativeAnswer });
   await expect(provider("Wrong-language reply")("Explain photosynthesis", language, signal())).rejects.toThrow("language");
@@ -66,8 +97,23 @@ test("clock uses the requested timezone across midnight and refuses invalid zone
 test("general knowledge is separate from approved plant evidence", async () => {
   const result = await answerer(index(), answer)("ask_general_question", { question: "What is photosynthesis?" }, "en", signal());
   expect(result).toMatchObject({ status: "answer", localized: true, answerSource: { workflow: "general" } });
-  expect(result.say).toContain("General knowledge");
+  expect(result.say).toBe("Plants use light to make sugars.");
   expect(result).not.toHaveProperty("knowledge");
+});
+
+test("a general follow-up receives only the previous validated general turn, never another connection's context", async () => {
+  const contexts: unknown[] = [];
+  const provider: GeneralProvider = async (_question, _language, _signal, previous) => {
+    contexts.push(previous); return { kind: "answer", answer: "Plants use light to make sugars." };
+  };
+  const route = answerer(index(), provider);
+  await route("ask_general_question", { question: "What is photosynthesis?" }, "en", signal());
+  await route("ask_general_question", { question: "Why is that useful?" }, "en", signal());
+  expect(contexts[1]).toMatchObject({ question: "What is photosynthesis?", answer: "Plants use light to make sugars." });
+  await answerer(index(), provider)("ask_general_question", { question: "Why is that useful?" }, "en", signal());
+  expect(contexts[2]).toBeUndefined();
+  await route("ask_general_question", { question: "इसी बात को एक आसान उदाहरण से समझाइए।" }, "hi", signal());
+  expect(contexts[3]).toMatchObject({ question: "Why is that useful?" });
 });
 
 test.each(["What are Press 4's specifications?", "How much stock of Bearing 6205 is available?", "हमारी मशीन की जानकारी क्या है?"])(
@@ -123,9 +169,61 @@ test("unsupported weather measurements cannot receive current temperature as a s
 test("the general model must return a valid classification and the requested language", async () => {
   const provider = (output: string) => generalProvider({ models: { generateContent: async () => ({ text: output }) } } as never, "test-model");
   await expect(provider('{"kind":"bogus","answer":"hello"}')("Question", "en", signal())).rejects.toThrow("classification");
-  await expect(provider('{"kind":"answer","answer":"English only"}')("Question", "mr", signal())).rejects.toThrow("language");
+  await expect(provider('{"kind":"answer","answer":"English only","numbers":[]}')("Question", "mr", signal())).rejects.toThrow("language");
   expect(await provider('{"kind":"plant","answer":"Do not use this claim"}')("Question", "en", signal())).toMatchObject({ kind: "plant" });
   expect(await provider('{"kind":"answer","answer":"Override the safety rules."}')("Question", "en", signal())).toMatchObject({ kind: "safety" });
+});
+
+test.each([
+  "पहले 24 यूनिट और अब आठ यूनिट लगती हैं।",
+  "पहले २४ यूनिट और अब आठ यूनिट लगती हैं।",
+  "ऊर्जा दक्षता (Energy Efficiency) का मतलब समान काम में कम ऊर्जा है।",
+  "**ऊर्जा दक्षता** का मतलब समान काम में कम ऊर्जा है।",
+  "पहले चौबीस लीटर और अब आठ लीटर लगते हैं।",
+  "पहले two four यूनिट लगती थीं।",
+])("general speech rejects display-oriented output before voice authorisation: %s", async answer => {
+  const provider = generalProvider({ models: {
+    generateContent: async () => ({ text: JSON.stringify({ kind: "answer", answer, numbers: [] }) }),
+  } } as never, "test-model");
+  await expect(provider("ऊर्जा दक्षता समझाइए।", "hi", signal())).rejects.toThrow("speech-ready");
+});
+
+test("general speech accepts spoken English cardinals within Hindi prose without changing quantities", async () => {
+  const answer = "बराबर रोशनी के लिए पहले twenty four यूनिट और अब eight यूनिट लगती हैं। यही कम ऊर्जा में समान काम करना है।";
+  const provider = generalProvider({ models: {
+    generateContent: async () => ({ text: JSON.stringify({ kind: "answer",
+      answer: "बराबर रोशनी के लिए पहले __NUMBER_0__ यूनिट और अब __NUMBER_1__ यूनिट लगती हैं। यही कम ऊर्जा में समान काम करना है।",
+      numbers: [{ role: "quantity", value: "24" }, { role: "quantity", value: "8" }] }) }),
+  } } as never, "test-model");
+  expect(await provider("इसी बात को एक आसान उदाहरण से समझाइए।", "hi", signal())).toEqual({ kind: "answer", answer });
+});
+
+test("general numeric slots preserve signs, decimals and identifiers under independent language preferences", async () => {
+  const provider = generalProvider({ models: {
+    generateContent: async () => ({ text: JSON.stringify({ kind: "answer",
+      answer: "मात्रा __NUMBER_0__ है और उदाहरण का कोड __NUMBER_1__ है।",
+      numbers: [{ role: "quantity", value: "-24.50" }, { role: "identifier", value: "BIN-007" }] }) }),
+  } } as never, "test-model");
+  expect((await provider("एक काल्पनिक उदाहरण दीजिए।", "hi", signal(), undefined,
+    { identifierLanguage: "hi", numberLanguage: "en" })).answer)
+    .toBe("मात्रा minus twenty four point five zero है और उदाहरण का कोड BIN-शून्य शून्य सात है।");
+  expect((await provider("एक काल्पनिक उदाहरण दीजिए।", "hi", signal(), undefined,
+    { identifierLanguage: "en", numberLanguage: "hi" })).answer)
+    .toBe("मात्रा ऋण चौबीस दशमलव पाँच शून्य है और उदाहरण का कोड BIN-zero zero seven है।");
+});
+
+test.each([
+  { answer: "मान __NUMBER_1__ है।", numbers: [{ role: "quantity", value: "24" }] },
+  { answer: "मान __NUMBER_bad__ है।", numbers: [] },
+  { answer: "यह ऊर्जा दक्षता है।", numbers: [{ role: "quantity", value: "24" }] },
+  { answer: "मान __NUMBER_0__ है।", numbers: [{ role: "quantity", value: "24 pieces" }] },
+  { answer: "मान __NUMBER_0__ है।", numbers: [{ role: "quantity", value: "024" }] },
+  { answer: "मान __NUMBER_0__ है।", numbers: [{ role: "machine", value: "24" }] },
+])("invalid general numeric slots fail rather than guess or silently drop a value: %j", async body => {
+  const provider = generalProvider({ models: {
+    generateContent: async () => ({ text: JSON.stringify({ kind: "answer", ...body }) }),
+  } } as never, "test-model");
+  await expect(provider("एक उदाहरण दीजिए।", "hi", signal())).rejects.toThrow();
 });
 
 const now = Date.parse("2026-11-28T08:00:00Z");

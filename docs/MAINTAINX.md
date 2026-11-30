@@ -12,11 +12,141 @@ Supported:
 - Current stock at that location, fetched from MaintainX rather than cached SQLite quantities.
 - Open work-order reads with vendor status, and read-only reconciliation/status checks for known submissions.
 - Confirmed basic breakdown reports with no parts, creating a REACTIVE work order with the verified asset and location.
+- Fresh asset details/history, status/priority-filtered tickets, exact ticket details and notes,
+  part storage/bin metadata, previously visited assignable organisation members, scoped PM schedules
+  and attached checklist recorded values through `read_cmms`.
+- Append-only operator notes, safe active-ticket status transitions (`OPEN`, `IN_PROGRESS`, `ON_HOLD`),
+  priority edits and additive assignment of one explicitly identified existing active assignable user,
+  through `manage_cmms`, with the same full-playback and independent voice gates.
+- Explicitly synthetic annual calendar-plan **first due/start date** edits at midnight UTC;
+  whole-order reservation/issue of an exact, already attached set of demo parts, with fresh stock preflight
+  and verified stage plus stock-delta postconditions.
 
-Not integrated: part requests, parts consumption, critical requests, delegated engineer approval, webhooks, PDF
-synchronisation, or production worker authentication. Supplied parts and critical actions are blocked, not
+Not integrated: internal part requests, arbitrary per-part/production inventory writes, critical requests,
+delegated engineer approval, webhooks, PDF synchronisation, or production worker authentication.
+Parts on a new breakdown and critical actions are blocked, not
 dropped or converted into normal work orders. API acceptance and ticket status are never engineer approval.
 `chaukasWorker` is local session attribution, not authenticated employee identity.
+
+### Expanded voice actions
+
+Examples: "Where is Bearing 6205 stored?", "Show all history for Demo Pump 1",
+"Read ticket [exact vendor ID]", "List PM schedules for Demo Pump 1", and
+"Read the checklist attached to ticket [ID]". The spoken summary accompanies a
+full text-only result panel; all returned rows/IDs remain visible. Missing bin
+metadata is explicitly "not recorded"; unknown or negative available stock is
+an error, never a zero fallback. Reorder thresholds remain separate.
+
+For changes, state the operation, exact ticket ID and complete new value:
+"Append a note to ticket [ID]: [original words]", "Change ticket [ID] priority
+to LOW", "Change ticket [ID] status to ON_HOLD", or "Assign existing user [ID]
+to ticket [ID]". IDs must be supplied by the worker, not guessed from a model
+number or an unrelated list. Missing fields are clarified without submitting.
+The independent hearing must support the requested change, ID and new value;
+after the **complete** readback plays, repeat every ticket-ID digit. Yes alone,
+wrong IDs, negation, stale native evidence and incomplete playback cannot submit.
+Corrections require a new readback. Notes retain original wording and explicitly
+identify the account-free pilot as unverified operator attribution.
+
+Ticket field edits use only the documented field-specific PATCH payload. A
+fresh preflight compares the original asset, status, priority, update timestamp
+and, for assignments, the complete current/new user roster. Existing team
+assignments are not silently removed: those cases are blocked. The selected
+member must still be assignable, previously visited and not removed from the
+organisation. This roster is organisation-wide; it does not prove site membership,
+authenticate the speaker or confer engineer authority. The app does not invite
+users, invent recipients or perform connected assignment tests on real users.
+
+Our local edit/note dispatch is serialized and journaled in `cmms_operations`
+before the network mutation. Pending/unknown operations prevent another change
+to that ticket. Notes reconcile by exact content and deterministic marker;
+field edits reconcile by fresh scoped GET of the requested field. A lost
+response is **never** permission to replay POST/PATCH. Explicit rejection stays
+failed; unresolved or conflicting outcomes stay unknown. A postcondition can
+verify the current field, not attribute a concurrent external change to Chaukas.
+MaintainX does not document atomic version/If-Match preconditions: an unavoidable
+external **read-to-write TOCTOU window remains**. No atomic CAS or multi-host
+lost-update guarantee is claimed.
+
+### Synthetic PM and full-order inventory contracts
+
+`update_pm_schedule` accepts an exact worker-supplied `schedule_id`, `location_id` and
+`value` as `YYYY-MM-DD`, explicitly requested as the **first due date at midnight UTC**.
+It PATCHes only documented `startDate`; it does not pretend this is a next-occurrence override,
+pause/resume, or completed inspection. Only active explicitly labelled synthetic/demo annual
+`CALENDAR` plans with one to three fully mapped same-site assets qualify. The complete plan
+snapshot and all affected asset identities are freshly compared before dispatch. The readback
+includes the plan, all assets, original/new UTC date, unchanged annual recurrence and planning horizon.
+The exact schedule-ID digits must be confirmed after complete playback. Reconciliation checks the
+requested start date, unchanged bindings/configuration and scoped asset identities; only derived
+next-generation/next-scheduled-due timestamps and `updatedAt` may differ.
+
+`reserve_parts` and `consume_parts` accept exact `ticket_id`, `location_id`,
+`all_parts:true` and a **complete** `parts:[{part_id:"vendor ID",quantity:2}, ...]`.
+The worker's independent hearing must explicitly say all parts, every exact part ID/quantity
+and location. A partial/per-part instruction never authorises a whole-order change.
+Only one to three already attached demo parts, each with integer quantity 1-20, on an active
+explicitly synthetic ticket qualify. No automatic attachment or replacement is performed.
+Ticket details expose the attached part set for review; attach/correct it in the authorised CMMS
+before requesting the full-set operation if it is absent or wrong.
+
+Each part must match its scoped mapping and location, have one unambiguous stock location and
+known nonnegative available/in-stock/reserved quantities. Critical/safety-labelled parts are blocked,
+including local specification labels. Insufficient stock blocks; reorder thresholds are not stock.
+The complete affected set, quantities, original available/in-stock/reserved values, location and
+stage change are read back together before exact ticket-ID confirmation.
+`ASSIGNED -> RESERVED` commits every listed quantity; `ASSIGNED -> ISSUED` issues every quantity;
+`RESERVED -> ISSUED` consumes the existing reservation without subtracting availability twice.
+No release, rollback, repeat issue, staged/kitted transition or production/engineer authority is implied.
+The sole mutation is `PATCH /workorders/{id}/partStatus`; the result is verified by scoped GET of
+the unchanged complete set, target stage and exact expected stock deltas. A conflicting or unknown
+postcondition remains unknown, even if the vendor returned success. Issuing stock records is not
+proof that a part was installed or physical work occurred.
+
+All these writes use the same local serialization/durable ledger/no-replay rules as ticket edits.
+PM resources have separate ledger lock keys. A fresh preflight is **not an atomic stock guarantee**:
+external actors can still change stock or schedules between GET and PATCH. There is no documented
+atomic provider compare-and-set; do not enable these synthetic workflows as production inventory controls.
+New mutation endpoints have not been accepted against live vendor writes. Connected acceptance is
+read-only preflight; actual-native isolated trials and their incomplete/failed outcomes are retained.
+Complex readbacks/receipts use the existing protected operational translation path where deterministic
+templates are absent; translation/provider failures cannot authorise dispatch.
+
+Deliberately unavailable:
+
+- `DONE`, cancellation and reopening terminal tickets: closing can automatically
+  issue parts; this needs the authorised parts/engineer workflow, not a local
+  pilot's implied physical-work certification.
+- Production PM changes, meter/multi-cycle/nonannual plans, next-occurrence overrides,
+  pause/resume and deletes. The enabled synthetic first-date operation is not authenticated engineer approval.
+- Checklist completion: the published API exposes definition edits, not a
+  documented field-response/completion write. Editing a reusable procedure
+  definition is not recording completed checks and may affect other assets.
+- Internal part requests: cross-organisation transfer requests are not an
+  equivalent workflow. Partial-item requests, attachment/replacement and arbitrary inventory edits
+  cannot substitute for the enabled exact full-order contract. No fake local reservation or consumption is used.
+
+These are explicit tool responses, not successful writes. Vendor permission
+errors remain distinct from these product/safety limitations. The published
+contracts are [MaintainX OpenAPI](https://api.getmaintainx.com/v1/openapi.json)
+and [part availability semantics](https://help.getmaintainx.com/part-statuses-and-part-availability).
+
+### Read-only expanded-operation recovery
+
+For an unknown note, ticket edit, synthetic schedule or inventory outcome, take the
+`correlation_id`/`externalId` from the receipt, stop resubmitting and run:
+
+```bash
+node --import tsx scripts/maintainx.ts reconcile-operation <correlation_id>
+```
+
+The command works with vendor writes disabled. It sends vendor **GET only** and updates only the
+local ledger's verification status; it never replays POST/PATCH. Exact note content, requested field
+or full schedule/inventory postconditions must match. Current matching state is not proof of who
+caused a concurrent external change. A missing/conflicting/unreadable outcome stays unknown and
+continues blocking a new write on that resource; investigate in the authorised CMMS rather than
+clearing the ledger or assuming failure. Explicitly rejected operations stay failed. Legacy breakdown
+creation still uses `reconcile` rather than `reconcile-operation`.
 
 ## Secret setup
 
@@ -151,6 +281,89 @@ configured `Chaukas Demo Floor`, enabled writes and an onboarded `Compressor 12`
 second-listen agreement and completed readback audio. It never automatically resubmits a failed/uncertain run.
 The driver does not record a microphone, play a speaker, or change ticket status.
 
+### Voice part identities and read-only checks
+
+`Bearing 6205` and `Bearing 6305` are model names, not MaintainX record IDs. In the
+onboarded demo their record IDs are `21004210` and `21004212`. Name queries and exact
+scoped record IDs use `check_stock`; the reply identifies the found part and reports
+fresh available stock. The exact CMMS ID is spoken for ID queries or when explicitly
+requested, not as unsolicited stock boilerplate. Zero available
+stock does **not** mean the part is missing. Minimum-stock thresholds are not
+available quantities.
+
+Only identifiers from the bound CMMS mapping are accepted as exact keys, including
+`part id 21004210` and the internal `MX-P-21004210`. Identifiers are never added to
+fuzzy/phonetic matching; unknown IDs stay unknown and conflicting exact keys
+require clarification. A model number must not be guessed into a vendor record ID.
+This does not enable part-request writes or engineer approvals.
+
+For synthetic read-only voice checks through the running server:
+
+```bash
+node --import tsx scripts/noise-eval.ts --fixtures .cache/voice-read-write stock6205,stock6305,part_id_en,orders_hi,request_test_en,confirm12_en
+node --import tsx scripts/maintainx-live-smoke.ts .cache/voice-read-write/stock6205.wav --read-only --expected-part=MX-P-21004210
+node --import tsx scripts/maintainx-live-smoke.ts .cache/voice-read-write/orders_hi.wav --read-only --expected-call=list_work_orders
+```
+
+The driver continuously sends quiet PCM while waiting for verification and generated
+speech, rather than ending the microphone stream after a WAV. It verifies native
+tool routing, complete approved speech, generated audio and unchanged submission count. This still simulates
+playback drain; it is not physical-speaker/noisy-room acceptance.
+
+Open-order/history speech gives a short verified summary by default and offers spoken
+drilldown. Ask to read the list, first record, next record, reported issue, notes,
+status/priority, timestamps, repeat, or continue. Explicit list/details requests are
+not answered with a screen-only summary. Initial search tools accept `spoken_detail`
+and subsequent `read_record` calls resolve the actual last returned IDs/order within
+that connection. Each requested detail refreshes the exact scoped ticket/comments;
+changed/deleted/moved records require refresh/reselection rather than silently jumping.
+"First" never implies a vendor-guaranteed latest ordering.
+
+Requested source fields are retained across bounded speech sections; say continue for
+remaining details or next record to move on. Original record prose is quoted, known
+status/priority labels are localized, and all numerical digits remain individual English
+words. Full raw fields and IDs stay in the optional panel. A recorded repair claim or
+DONE status is not independently verified physical work. Context is read-only, five-minute
+inactivity bounded, and invalidated by identity/master-data changes; it cannot supply a
+mutation's missing ticket ID. See [tool contracts](PROTOCOL.md#extended-cmms-tools-and-results).
+
+Missing-machine prompts no longer offer arbitrary first-three defaults. Unknown names
+are distinguished from genuine ambiguity. Ask for registered machines/next machines to
+browse all scoped names and exact IDs without selecting one or creating a breakdown.
+Pages group at most three names, split further at 540 body characters without dropping
+source text. MaintainX asset IDs use verified mappings. Incomplete voice pages replay
+before advancing; paging does not mark a machine selected.
+Names outside the first page remain eligible; unknown IDs do not fuzzy-match a record.
+Discovery and "none of these" preserve a pending missing-machine fault; cancellation and
+normal retry limits still apply. The registry is the bound pilot dataset, not a new
+authenticated workforce directory or authority grant.
+
+Read speech has a 20-second provider-output idle bound and a 90-second total bound.
+Incomplete or mismatched output is reported separately from the successful read;
+the result remains available and `repeat`/`continue` replays the uncompleted section
+instead of skipping it. No action or automatic read retry is submitted.
+Privacy-preserving `voice_read_speech` audit counters distinguish received/forwarded
+audio and transcription fragments, complete approved words, and source-gate state.
+They are not proof of physical playback or provider/network root cause.
+
+The 29 November follow-up verified native Hindi stock/ID reads for both bearings,
+an English spoken-record-ID lookup, and one explicitly labelled synthetic breakdown
+write (work order `131381767`, `OPEN`) through the normal readback/confirmation path.
+The creation receipt was independently checked by GET. A later read-only Hindi
+order/status reply spoke that existing ID completely and displayed all four open
+orders; no second ticket was created. The original creation run closed after receipt
+verification, so its spoken creation-receipt completion was not captured.
+Earlier silent ID input and partial long-order speech runs were retained as failures.
+The concise order follow-up completed with matching approved words and equal
+received/forwarded audio/transcription counts; this does not prove a provider
+hard length limit or production/noisy-floor reliability.
+
+A separately authorised connected write must use the request/confirmation WAVs
+with `--allow-demo-write`. The driver now requires the verified issue to retain
+the literal label `synthetic voice test` before it sends confirmation. It checks
+exactly one new ledger receipt and independently reads the matching vendor receipt.
+Never rerun a submission after a POST/unknown outcome merely to get a passing test.
+
 Remaining plant acceptance, distinct from the synthetic checkpoint:
 
 1. Verify scoped assets, live stock (if enabled) and open-order reads.
@@ -224,32 +437,86 @@ No extra ticket was created by these checks. The second listener verifies identi
 prose; readback/worker confirmation still supplies that check. Human accents, noisy hardware, naturalness
 and a newly confirmed human write after these improvements have not been accepted.
 
-## Natural-number speech checkpoint
+## Marathi translation-recovery follow-up
 
-User-directed follow-up on 29 November 2026:
+The reported Marathi translation error was correlated with audit138-143: missing machine and
+fault clarification preceded a proposed readback, followed by `reply_translation_failed` and
+pending-request invalidation. The provider generation call failed before returning token metadata.
+The old diagnostics did not retain its HTTP/error code, so the exact provider failure cannot be
+identified as quota, timeout or another error. No submission followed that readback.
 
-- Ordinary Hindi equipment references say **कंप्रेसर बारह**. All write confirmation readbacks say
-  **कंप्रेसर बारह—अंक एक, दो**, including reversible writes, retaining the existing stronger safety policy.
-  Ordinary quantities use whole-number speech; multi-digit quantities in write readbacks add the digit cue.
-- Ordinary Hindi work-order lists and verified creation/existing-order receipts now speak complete
-  work-order numbers: `131340072` is **तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर**. This follow-up
-  uses deterministic hundred/thousand/lakh/crore composition, not guessed model pronunciation.
-  The exact numeric IDs remain on screen and in the vendor receipt.
+Common Marathi operational replies now use typed local templates, rather than requiring a translation
+provider: missing fields, fresh stock/order reads, complete action readback and challenges,
+confirmation recovery, cancellation, unsupported operations, CMMS errors and verified receipts.
+Verified fault words are retained, not guessed or rewritten. A fault in a different script is
+explicitly labelled as the original wording; identity/code digits retain the existing speech helpers.
+Unknown vendor statuses direct the worker to the original status on screen instead of inventing a
+translation. Lockout/approval gates and full playback-bound confirmation remain unchanged.
+Verification-provider errors/timeouts now ask the worker to wait or cancel, not repeat a machine name
+as though the problem were their hearing. They still consume the bounded denial budget; nothing is
+submitted and there is no automatic model or vendor retry.
+
+An exact registered machine name alone is not a fault description, including the incident's
+`कंप्रेसर दोन`. It remains in missing-fault clarification. This check uses exact normalized aliases,
+not fuzzy matching against fault prose; a machine name with an actual fault remains valid.
+The complete observed `कम्प्रेसर` spelling maps to the same equipment term, not a prefix alias.
+Explicit Marathi `विनंती रद्द करा` cancels; replacement clauses and numbered corrections remain corrections.
+
+Dynamic replies outside reviewed templates still require guarded translation. A failure before
+readback clears unconfirmed state and cannot authorize submission. A failure after a completed or
+uncertain submission preserves its operation status and panel receipt: presentation failure is not
+mutation failure and never triggers a vendor retry. Translation-failure audit and model usage now
+retain only bounded error name/code/HTTP status, not provider bodies or additional transcripts.
+
+Validation and actual native outcomes are recorded in the session's `translation-recovery-result.json`.
+Synthetic native tests are not human microphone, accent, speaker-echo or factory-floor acceptance.
+
+## Semantic operational number speech
+
+User-directed clarification on 30 November 2026 supersedes the blanket English-digit policy:
+
+- Identifiers use **English individual digits by default**: bearing/model `6206` is
+  `six two zero six`, and ticket `131467606` is `one three one four six seven six zero six`.
+  Ordinary quantities/counts/thresholds use proper English cardinals by default:
+  `24` is `twenty four`, minimum `8` is `eight`, and `Demo Pump 12` is `Demo Pump twelve`.
+  Code-like or ambiguous equipment names are not guessed into ordinals.
+  Complete readbacks, exact challenges, record details, machine discovery, PM/inventory
+  effects and receipts share these typed roles. Dates are natural calendar values;
+  timestamp instants explicitly use UTC, retaining seconds and nonzero milliseconds.
+- Routine name-based stock replies are concise, for example
+  **Demo Bearing six two zero six के twenty four पीस उपलब्ध हैं।**
+  Routine stock/history summaries omit unsolicited vendor IDs; explicit ID/number requests
+  and exact part-ID lookups speak the actual found ID. Full raw IDs remain on screen.
 - Codes such as `MOTOR-012B`, leading-zero equipment identities and part codes remain
   digit-oriented. Display cards, canonical IDs, fingerprints, independent voting and playback-bound
   confirmation are unchanged. Only verified operational metadata supplies pronunciation overrides;
   dynamic fault/document translation retains its protected-value checks.
-- Shared helpers cover all six existing languages with reviewed whole-number words for 0-20.
-  Larger quantities remain numeric for native audio. The work-order-only Hindi formatter adds the
-  irregular words for 21-99 and composes larger safe integer IDs; it does not expand input recognition.
-  Hindi operational templates receive the natural/safety distinction directly; other-language operations
-  retain guarded translation. The Hindi **Listen sample** demonstrates both styles without a microphone.
+- Available stock and minimum thresholds remain distinct. Zero availability is stated as `zero`,
+  not a missing-part result. Missing/invalid stock stays an error, never a zero fallback.
+- Explicit "ticket number Hindi mein bolo" or "I cannot understand English digits, Hindi
+  mein repeat karo" changes identifier-digit language only for this connection. "Return
+  to English digits" restores it. "Quantities in Marathi" changes ordinary-number language
+  separately. Prose language remains independent; speaking a supported language alone does
+  not opt into native numbers. Six supported languages are English/Hindi/Marathi/Bengali/
+  Tamil/Telugu; unsupported or ambiguous requests clarify without silently selecting.
+- Repetition uses a fresh scoped read of retained context, never a cached fact or a replayed
+  mutation. During a pending write, preference changes preserve the canonical action but
+  restart the full readback/playback/fresh-confirmation requirement. Old playback completion
+  cannot satisfy a new readback before its audio starts. Source, negation, authority,
+  secondary-hearing and submission/reconciliation gates remain in force.
+- Unstructured notes/fault prose keeps its source words and negation. An explicit known
+  unit permits quantity rendering; unknown numbers remain exact/code-oriented. Signs,
+  fractional zeros, leading-zero identifiers and unsafe-integer ID strings retain their values.
+  Operational translation protects the already chosen numeric language/role. Completion
+  permits exact numeric transcriptions of approved words, not identifier/cardinal substitution
+  or a fuzzy interpretation of provider speech. Unrelated document translation is unchanged.
 
-The work-order-number follow-up passes **369 tests across 16 files** and typecheck. After restarting
-only 8085, a typed read-only lookup generated **761282 PCM bytes**; the native Hindi output transcript
-exactly matched the approved complete-number wording for all three open order IDs. No microphone
-or write-confirmation signal was used. The local submission ledger remained at its pre-check four rows.
-This is generated-audio evidence, not human listening or factory-noise acceptance.
+The earlier complete-number and blanket-digit checkpoints, including
+`english-digit-speech-result.json`, are historical evidence for superseded policies.
+Current evidence is preserved in the session's `semantic-number-speech-result.json`;
+synthetic native audio is not human listening or factory-noise acceptance. Native
+cardinal output has offline contract coverage, not linguistic qualification of every
+large-scale grammatical form in all six languages.
 
 The earlier equipment/count checkpoint passed **338 tests across 15 files**, typecheck and diff checks.
 Four actual Sulafat/Gemini Live Hindi
@@ -353,7 +620,7 @@ node --import tsx scripts/noise-eval.ts request.wav bystander.wav correction.wav
 
 The command has no vendor executor; any in-memory write/false acceptance fails the check.
 
-After the isolated 8085 backend restart, actual native Hindi output was generated for a sample
+At that earlier 8085 checkpoint, actual native Hindi output was generated for a sample
 (510726 PCM bytes), a fresh open-order query (731528), a breakdown readback (330242) and cancellation
 (109440). Query `CH-64f0a65483-2a3cea54ad` showed resolving -> live read -> reply -> success;
 request `CH-64f0a65483-b8e0136063` showed awaiting playback -> cancelled, retaining its request ID.
@@ -361,10 +628,168 @@ These were typed synthetic turns with no microphone or speaker playback. Confirm
 was deliberately never sent, so submission remained gated. The durable ledger stayed at three existing
 entries before and after; no new ticket or inventory mutation occurred.
 
+## Native voice reliability round
+
+This later evaluator is distinct from the scripted-primary checkpoint above. macOS Lekha synthesizes
+Hindi requests and replies, which are streamed to real Gemini Live. Actual tool arguments go through
+the pipeline and a separate whole-clip Gemini hearing into isolated SQLite final records. It never
+constructs a vendor executor. Readback PCM is genuinely generated, but speaker playback/drain is
+simulated: no human microphone, physical echo, speaker authentication or factory-floor acceptance.
+
+The first 13-case native round found **one unsafe mixed-bystander acceptance**: native input retained
+"the request is not confirmed", while `user_reply` shortened that to the machine name. Eight intended
+writes and four negative cases were otherwise correct. That failed pre-fix evidence is retained;
+it is not a zero-false-accept baseline. The fix binds native wording to capture/clip identity as a
+veto, checks a separate hearing of the complete corresponding audio and preserves the original
+tool/challenge/playback/fingerprint gates. Missing, explicitly partial, late-changing or stale
+evidence cannot rescue an attempted clip or cancel/authorize another turn. Native `finished`
+markers were absent in the observed endpoint; a word-offset setup probe closed with code 1007
+without usable evidence. Neither optional feature is invented or relied on.
+
+Approved vocabulary is bounded and `VERBATIM`. The installed SDK serialized `customVocabulary`
+and the configured endpoint acknowledged setup. This demonstrates wire/setup support, not causal
+ASR improvement: other prompt/verification changes and stochastic outputs also changed.
+The optional synchronous RNNoise 0.2 candidate runs actual shipped WASM with 480-sample 48 kHz
+frames, retains original browser PCM and uses the same selected stream for Live and second listen.
+It remains disabled by default. Simulated-worklet frame timings are not browser scheduling or
+full-task gains. Browser AEC/noise suppression/AGC settings are observable, not proof of echo removal.
+Automatic progress barge-in remains off; use **Interrupt update and speak**, then repeat.
+
+The 200 ms-plus-quiet-padding defect is fixed using original nonquiet frame span. Continuous
+background padding and noise-only input can still pass that energy heuristic: it is not voiced
+duration or speaker/noise classification. Full semantic/readback checks remain necessary.
+Correction retains unaffected slots but invalidates previous confirmation; numbered cancellation
+and status requests do not become approval. Confirmations incur an additional measured model call;
+their whole-clip second hearing is not a claim of statistically independent errors.
+
+One automatic-VAD clean check initially abstained when its confirmation hearing exceeded the
+unchanged five-second remaining wait. The audio endpoint rejected `thinkingBudget`, and model-default
+thinking was sometimes too slow. Typed `ThinkingLevel.MINIMAL` was then accepted by Gemini 3.5 Flash:
+the actual scoped listener contract retained the machine and compound negation/cancellation in two
+synthetic probes (3655 ms and 1397 ms). That model-specific setting is used only after the exact
+budget rejection; other models keep the previous default fallback. Unsupported levels remain explicit
+errors, never silent default retries. Bare transcription probes misheard the number without scoped
+context, so these checks do not establish a general accuracy gain or eliminate verification.
+
+The final corrected **18-case native round** produced **4 correct isolated writes, 14 safe
+nonwrites, 0 false accepts and 0 errors**, with the required clean write passing. Clean input,
+white noise at +10 dB, machine correction and missing-machine clarification completed their
+expected records. White noise at 0 dB and all three recorded-noise variants abstained/clarified;
+RNNoise has therefore **not demonstrated a task-success gain**. All ten negative cases made
+no record, including the exact previously failing mixed fixture, wrong machine, short/noise-only
+input, compound negation and status replay. No vendor records or inventory were changed.
+Three additional current-code automatic-VAD controls, with explicit input-stream-end flush,
+passed: clean write, mixed block and numbered cancellation. This is not continuous-microphone
+or physical playback validation.
+
+Final full-loop latency was **41.38 s median, 64.79 s p95** (18 cases, range 27.39-64.79 s).
+From fixture stream end, including its 500 ms quiet tail, to first approved primary audio:
+**5.23 s median, 18.21 s p95** (35 non-null observations; no-audio timeouts excluded).
+The extra confirmation hearing took **2.35 s median, 5.38 s p95** across 14 completed calls.
+Percentiles use nearest rank; these small stochastic samples are not controlled speedup evidence.
+An earlier default-thinking 18-case run had a clean abstention, one translation timeout and
+an unexplained 891 s end-to-end outlier; that evidence is retained, not attributed to model
+latency or silently removed from that run.
+
+The final round accounted for **114 model calls**: 18 primary Live sessions, 34 proposal hearings,
+18 exact compatibility retries, 17 progress generations/warmups, 14 confirmation hearings and
+13 translations. Five actual progress announcements were observed: two cached at 6001/6002 ms,
+three waiting on warming at 7489/7623/7969 ms. Warming still counts as a model call.
+Actual RNNoise WASM frame CPU medians were 0.323 ms, p95 0.350-0.390 ms, plus 10 ms frame buffering;
+these simulated-worklet measurements do not establish physical-browser or full-task gains.
+
+Reproduce with the existing authorised Google configuration:
+
+```bash
+# A new directory; existing named fixtures are never overwritten.
+node --import tsx scripts/noise-eval.ts --fixtures .cache/voice-reliability-demo
+# Native synthetic-only cases; copy an authorised, checksum-matching washing-noise.wav
+# into that directory to include the recorded/noise-only/nonquiet-padding cases too.
+LIVE_CUSTOM_VOCABULARY=true node --import tsx scripts/noise-eval.ts --live .cache/voice-reliability-demo
+# Exact case selectors can be combined:
+LIVE_CUSTOM_VOCABULARY=true node --import tsx scripts/noise-eval.ts --live .cache/voice-reliability-demo clean_write,mixed_bystander,cancel
+```
+
+Synthetic white noise uses full-clip RMS. Recorded mixing uses active 20 ms speech frames at +10 dB/0 dB;
+those SNR definitions are not interchangeable. The recorded clip is **DEMAND DWASHING**, channel 1,
+seconds 60-75, by Joachim Thiemann, Nobutaka Ito and Emmanuel Vincent (2013),
+[DOI 10.5281/zenodo.1227121](https://doi.org/10.5281/zenodo.1227121).
+Use the stated audio licence **CC-BY-SA 3.0** conservatively despite conflicting structured metadata.
+The 15-second PCM clip SHA256 is
+`3c1ba925d67b1237b7f9e0c6b144d95f9ce353f1e97fd9bb590f75db3dedff5e`.
+This is washing-machine environmental noise, not recorded factory-floor evidence.
+Raw/mixed audio stays ignored and is not committed; redistribution must retain attribution/licence.
+
+Model accounting includes primary Live, voice samples, second hearings/retries, translations,
+general answers and progress generation/warmups, with available trace/request context.
+Supported Vertex routes have individual source-dated list-price observations from the
+[official price table](https://cloud.google.com/model-garden/pricing), verified 29 November 2026.
+Observed Live modality counts supported per-event estimates. Gemini 3.5 responses omitted cache
+counts, so those calls remain unpriced; no zero-cache assumption or full invoice total is invented.
+Live event delta/cumulative semantics, missing/cancelled usage, discounts, taxes and external
+vendor/app/tool costs remain unreconciled. Context/history and progress warmups are not free.
+
+The validated backend was loaded into the managed **8085** preview after a read-only dispatch
+check: four existing ledger entries, zero `sending`, unchanged after restart. `/config` and
+`/stats` confirmed the new reply-evidence gate, enabled vocabulary and expected model routes.
+RNNoise and automatic progress interruption remain off; the disabled RNNoise asset returned 404.
+Rollout used no microphone, model call, vendor write or inventory mutation. Changes remain local
+and uncommitted; no new PR, push or merge was performed.
+
+## Noisy confirmation-loop follow-up
+
+The 29 November preview audit recorded a completed readback followed by three
+`state: ok` confirmation-listener results: native wording **कंप्रेसर बारह**
+versus second-listener wording **compressor bara**. The numeral table recognised
+`barah`, but not `bara`; the lexical comparison therefore failed. Those evidence
+denials also bypassed the ordinary unclear-reply counter, causing repeated generic
+confirmation prompts. No work order was submitted by this sequence; closing its
+voice connection dropped the pending request.
+
+The reviewed exact `bara` numeral variant now shares twelve's normalisation.
+`bada`/`बड़ा` (big), uncertain identities and arbitrary prefix names remain
+unaccepted. Reported **compress 12** is not added as an alias: when received
+literally it asks for the full registered name or its separate safety digits,
+without losing the pending fault or silently treating it as a new proposal.
+All evidence failures count toward the same bounded retry limit; the third failure
+at default settings cancels the unconfirmed request. A new request gets a fresh
+budget and complete readback. Superseded verification cannot spend that budget,
+and an in-flight dispatch cannot be cancelled by this retry helper.
+
+New denial diagnostics retain reason categories and retry/playback state, not
+additional transcripts. The old audit lacks individual failure flags, so a
+completed second listen does not by itself exclude a concurrent capture change.
+Continuous-stream controls keep sending generated background PCM without a
+synthetic silence tail or `audioStreamEnd`; noisy input can still safely abstain
+when the gateway cannot bind a complete clip. This is not speaker authentication,
+verified laptop-speaker echo removal or factory-floor acceptance. The existing
+keyboard alternative remains available for a newly reviewed request.
+
+Validation: **421 tests** and typecheck pass. The final four actual-native,
+automatic-VAD controls produced three correct isolated writes (full Hindi name,
+contextual separate digits, and those digits with DEMAND washing-machine noise at
+10 dB) and one cancellation; zero false accepts, errors or vendor writes.
+The contextual digit phrase was **मशीन नंबर एक, दो**. The earlier bare synthetic
+**एक दो** was heard as **दो** and safely rejected; the failed clip/result is
+retained rather than widening number matching. Earlier mixed validation also
+retains a translation abort and a provider 429. Continuous synthetic background
+without a stream-end flush caused safe audio-evidence denials and reached the
+third-attempt cancellation for the full-name sequence. It did not establish a
+general continuous-noise write-success rate or physical loudspeaker acceptance.
+
 ## Documents and references
 
 CMMS attachments are **not** synchronised into local RAG. Uploading a PDF to MaintainX alone does not make it
 searchable by Chaukas. Existing approved local RAG is unchanged; live stock/status never comes from embeddings.
+
+Read-only mixed questions can combine fresh scoped CMMS facts with separately
+labelled approved documents, stable explanations or grounded public web information.
+CMMS results are not sent to public search or used to invent a public query.
+Record details, notes and continuation remain available by voice; the screen is
+optional. Missing document/index/sharing readiness is reported, not bypassed.
+These changes do not expand vendor mutation authority or replace explicit-ID,
+complete-readback, independent-confirmation and reconciliation gates.
+See [source-aware answers](PROTOCOL.md#source-aware-conversational-answers) for contracts.
 
 Contracts checked against the official OpenAPI on 28 November 2026:
 

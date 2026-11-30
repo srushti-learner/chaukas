@@ -28,10 +28,10 @@ try {
       if (command === "sync") {
         console.log(await syncMaintainX(conn, client, cfg.maintainxOrganizationId, cfg.maintainxLocationId,
           process.argv.includes("--parts")));
-      } else if (command === "reconcile" && process.argv[3]) {
+      } else if ((command === "reconcile" || command === "reconcile-operation") && process.argv[3]) {
         const executor = new MaintainXExecutor(conn, client, cfg.maintainxOrganizationId, cfg.maintainxLocationId);
-        console.log(await executor.reconcile(process.argv[3]));
-      } else throw new CmmsError("use_inspect_sync_or_reconcile");
+        console.log(command === "reconcile-operation" ? await executor.reconcileOperation(process.argv[3]) : await executor.reconcile(process.argv[3]));
+      } else throw new CmmsError("use_inspect_sync_reconcile_or_reconcile_operation");
     } finally { conn.close(); }
   }
 } catch (error) {

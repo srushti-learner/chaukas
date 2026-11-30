@@ -80,5 +80,5 @@ test("a running session picks up a newly approved alias on its next request", as
 
   const out = await c.propose(s, "report_breakdown", { machine: "bada press", issue: "leak" });
   expect(out.status).toBe("readback");
-  expect(out.say).toContain("Hydraulic Press one four");
+  expect(out.say).toContain("Hydraulic Press fourteen");
 });

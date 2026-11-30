@@ -3,6 +3,7 @@ import { type Db, bumpDataVersion } from "./db.js";
 import type { ExecResult, OperationalExecutor } from "./executor.js";
 import { Tier } from "./risk.js";
 import { sha256Hex } from "./readback.js";
+import { CmmsOperations, type CmmsQuery, type TicketEdit } from "./cmmsOperations.js";
 
 type RecordValue = Record<string, unknown>;
 export class CmmsError extends Error {
@@ -182,20 +183,29 @@ interface Submission {
 }
 
 export class MaintainXExecutor implements OperationalExecutor {
+  private operations: CmmsOperations;
   constructor(private conn: Db, readonly client: MaintainXClient, readonly organizationId: number,
     readonly locationId: number, private writesEnabled = false) {
     if (client.organizationId !== organizationId) throw new CmmsError("client_scope_mismatch");
     bindMaintainX(conn, organizationId, locationId);
+    this.operations = new CmmsOperations(conn, client, organizationId, locationId);
   }
 
   unsupported(action: Action, tier: Tier): string | null {
     if (tier === Tier.READ) return null;
     if (tier === Tier.CRITICAL) return "MaintainX engineer approval is not integrated. This critical request is blocked.";
-    if (action.name !== "report_breakdown" || action.parts.length) {
+    if (!["report_breakdown", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts"].includes(action.name) || action.parts.length) {
       return "MaintainX part-request submission is not integrated. No request has been submitted; report the breakdown without parts or use the authorised CMMS workflow.";
     }
+
     return this.writesEnabled ? null : "MaintainX submissions are disabled. Enable writes only after validating read-only access and the demo scope.";
   }
+
+  cmmsRead(query: CmmsQuery) { return this.operations.read(query); }
+  prepareNote(ticketId: number, note: string) { return this.operations.prepareNote(ticketId, note); }
+  prepareEdit(operation: TicketEdit["operation"], ticketId: number, value: string) { return this.operations.prepareEdit(operation, ticketId, value); }
+  prepareEffect(request: import("./cmmsOperations.js").EffectRequest) { return this.operations.prepareEffect(request); }
+  reconcileOperation(marker: string) { return this.operations.reconcileOperation(marker); }
 
   private mapping(kind: string, localId: string): { external_id: number; name: string } {
     const row = this.conn.prepare("SELECT external_id,name FROM cmms_entities WHERE kind=? AND local_id=?").get(kind, localId);
@@ -216,6 +226,14 @@ export class MaintainXExecutor implements OperationalExecutor {
     const part = object((await this.client.request(`/parts/${mapped.external_id}`)).part);
     if (id(part.id) !== mapped.external_id || text(part.name) !== mapped.name) throw new CmmsError("part_changed_sync");
     return stockAt(part, this.locationId);
+  }
+
+  partRecordId(partId: string): string {
+    return String(this.mapping("part", partId).external_id);
+  }
+
+  machineRecordId(machineId: string): string {
+    return String(this.mapping("machine", machineId).external_id);
   }
 
   async openWorkOrders(machineId: string): Promise<{ id: number; issue: string | null; status: string }[]> {
@@ -273,6 +291,18 @@ export class MaintainXExecutor implements OperationalExecutor {
   async execute(action: Action, opts: { idemKey: string; user: string; tier: Tier; onStage?: (name: string) => void }): Promise<ExecResult> {
     const blocked = this.unsupported(action, opts.tier);
     if (blocked) return { ok: false, created: false, kind: "unsupported", id: null, say: blocked };
+    if (["update_pm_schedule", "reserve_parts", "consume_parts"].includes(action.name)) {
+      if (!action.effect || opts.tier !== Tier.WRITE) throw new CmmsError("invalid_effect_action");
+      return this.operations.executeEffect(action, opts.idemKey, opts.onStage);
+    }
+    if (action.name === "add_ticket_note") {
+      if (opts.tier !== Tier.WRITE) throw new CmmsError("invalid_note_action");
+      return this.operations.executeNote(action, opts.idemKey, opts.onStage);
+    }
+    if (["set_ticket_status", "set_ticket_priority", "assign_technician"].includes(action.name)) {
+      if (!action.edit || opts.tier !== Tier.WRITE) throw new CmmsError("invalid_edit_action");
+      return this.operations.executeEdit(action, opts.idemKey, opts.onStage);
+    }
     text(action.issue); text(opts.idemKey); text(opts.user);
     const requestId = `chaukas-${sha256Hex(`${this.organizationId}:${this.locationId}:${opts.idemKey}`)}`;
     const payload = JSON.stringify(canonical(action));

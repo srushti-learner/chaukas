@@ -110,8 +110,8 @@ test("one order line per read-back step, and the challenge sits on the step that
   expect(ch).toMatchObject({ kind: "quantity", expect: "30", step: 1 });
   const steps = readbackSteps(a, { challenge: ch });
   expect(steps.map((s) => s.text)).toEqual([
-    "Hydraulic Press one four, leak. BRG-six two zero five, quantity two. Haan?",
-    "Also BRG-six three zero five, quantity three zero. To confirm, say the quantity.",
+    "Hydraulic Press fourteen, leak. BRG-six two zero five, quantity two. Haan?",
+    "Also BRG-six three zero five, quantity thirty. To confirm, say the quantity.",
   ]);
   expect(challengeFor(newAction("request_lockout", { machineId: "MCH-022", machineLabel: "Conveyor B" }), 20))
     .toMatchObject({ kind: "machine", prompt: "machine name" });
@@ -192,7 +192,7 @@ test("a large quantity is confirmed by saying the quantity", async () => {
   const { c, s } = make();
   const out = await c.propose(s, "request_part", { part: "bearing 6205", quantity: 50 });
   expect(out.tier).toBe("safety_critical");
-  expect(out.say).toBe("Bearing six two zero five, quantity five zero. To confirm, say the quantity.");
+  expect(out.say).toBe("Bearing six two zero five, quantity fifty. To confirm, say the quantity.");
   c.onPlaybackDone(s);
   expect((await c.handleReply(s, "paanch")).status).toBe("correction");
   await c.propose(s, "request_part", { part: "bearing 6205", quantity: 50 });

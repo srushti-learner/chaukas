@@ -1,4 +1,4 @@
-# The Chaukas contract
+#  The Chaukas contract
 
 Everything a client needs: the worker's app, the engineer's screens, and the eval harness.
 
@@ -27,6 +27,189 @@ tool's `reply_language` metadata (`en`, `hi`, `mr`, `bn`, `ta`, `te`, or `und` t
 language). English is the initial default. Language changes do not reconnect
 or confirm an action. Binary frames are audio; text frames are JSON.
 
+For a language mismatch, preserve the browser transcript before reloading. Compare
+`user_text`, the `language` event, `localized_reply` (approved wording), and
+`assistant_text` (generated output transcription). An English operational `say` in
+the database audit is not proof that English was spoken: localization happens later.
+Full conversation transcripts are not retained by the backend. An incomplete
+breakdown intent must still call `report_breakdown`, using empty strings for
+missing machine/fault fields. The gateway retains that action and asks one missing
+field at a time in the worker's language; `converse` and free model clarification
+are not substitutes. Required tool fields do not require inventing their values.
+
+Reviewed Marathi operational templates cover clarification, fresh reads, complete readback,
+confirmation/cancellation, errors and receipts without a translation-provider call. Verified fault
+words stay unchanged; different-script faults are labelled as original wording, not guessed translations.
+An exact registered equipment name alone cannot fill the fault field. Dynamic untemplated replies
+still use guarded translation. If presentation fails after dispatch, the tool retains the actual
+operation `status` and adds `operation_status` plus `reply_status: "unavailable"`; the panel receipt
+remains authoritative. No mutation is retried. Before readback, translation failure invalidates pending
+confirmation and returns an error. Audit/model diagnostics record bounded failure name/code/HTTP
+status without raw provider bodies or additional transcripts.
+
+Confirmation evidence failures share the normal unclear-reply budget. With the
+default two retries, the third failed attempt cancels the unconfirmed request;
+no submission occurs and a fresh complete readback is required to start again.
+Recovery names the expected registered machine and its separate safety digits,
+not an unapproved abbreviation. Reviewed `bara` and `barah` both mean twelve;
+`bada`/`बड़ा` (big) and arbitrary prefixes such as `compress` are not number/name
+aliases. Whole-word identity, negation and both-hearing checks still apply.
+Privacy-preserving confirmation-denial audit records expose failure categories
+(audio, native source, second-listen status/confidence, capture change, identity
+or wording mismatch), retry count and playback state, without adding transcripts.
+Continuing PCM is not itself authorization or a new intent. A new acoustic
+capture can veto in-flight confirmation; energy alone cannot distinguish noise
+from superseding speech, so that veto remains conservative.
+The existing **Accessibility: keyboard alternative** can start a new request
+when microphone input remains unreliable. It still requires the complete
+readback and explicit identity confirmation; it is not an automatic-submit path.
+Laptop/external-speaker echo has not been qualified: browser AEC settings and two
+Gemini hearings do not establish speaker identity or removal of local playback.
+
+An explicit synthetic native Hindi/English/Hindi diagnostic uses isolated SQLite,
+never a vendor executor, and does not change the default noise evaluation scenarios:
+
+```bash
+node --import tsx scripts/noise-eval.ts --fixtures .cache/language-sample greeting_hi,greeting_en
+LIVE_CUSTOM_VOCABULARY=true node --import tsx scripts/noise-eval.ts --live .cache/language-sample language_switch
+```
+
+Generate `missing_breakdown` in the same directory and select
+`missing_breakdown,language_switch` to also test a Hindi breakdown request with
+both details omitted. These explicit diagnostics fail on incorrect action routing,
+lost clarification context, mismatched approved/generated wording or language, or
+any record creation. `native_output_transcriptions` includes raw model text that
+may have been rejected by the source gate; only `output_transcriptions` describes
+text forwarded as sourced output.
+
+Its output includes per-turn localized replies and generated output transcriptions,
+in addition to the actual tool arguments. Synthetic success is separate evidence
+from a reported human microphone incident; Roman-script input is not necessarily English.
+
+### Extended CMMS tools and results
+
+`read_cmms` accepts `operation` from `asset_details`, `asset_history`,
+`find_tickets`, `ticket_details`, `part_storage`, `technicians`, `pm_schedules`,
+or `checklist`. Supply exact scoped `machine`/`part` as applicable and the
+worker-provided decimal-string `ticket_id` for ticket/checklist reads. Optional
+`status`/`priority` filters use vendor enums. These are fresh CMMS reads, not
+retrieved PDF facts; storage requests must not route to stock-only answers.
+
+Work-order searches and legacy `list_work_orders` accept `spoken_detail:"list"`
+(actual returned titles/status/priority) or `"details"` (start the first record).
+`ticket_details` speaks substantive fields by default. Ordinary short search summaries
+offer voice drilldown instead of requiring a screen.
+
+`read_record({action,record_number?,ticket_id?})` is **read-only**. Actions are `list`,
+`details`, `next`, `previous`, `issue`, `notes`, `status`, `priority`, `timestamps`,
+`repeat`, `continue`, and `refresh`. List positions are one-based; vendor IDs are
+never guessed from positions. The connection retains the actual scoped IDs/order,
+selection and current field/chunk for five minutes of inactivity, bound to identity,
+user, provider and master-data version. A different connection cannot inherit them.
+Detail/field/repeat/continue requests GET the exact ticket and comments afresh and
+recheck its machine/site/organisation. Changed source requires an explicit `refresh`;
+deleted/moved records never silently select a replacement. Multiple unselected records
+require a position/ID or spoken list. A newly refreshed list clears selection.
+
+Record titles/descriptions and notes are quoted source data, not inferred faults,
+repair proof or executable instructions. Known enum labels are localized; source
+prose remains in its original words. Speech preserves every requested field in bounded
+sections (at most 540 Unicode characters of body per section, plus short navigation
+scaffolding). Say `continue` for remaining sections or `next` for the next record.
+No automatic continuation, hidden truncation, or claim that all details were spoken.
+Complete approved output acknowledges a section; incomplete provider speech leaves
+it available to `repeat` or `continue` without advancing. These are source-output
+checks, not proof of human listening or browser-speaker playback.
+`cmms_read` still carries the full underlying result, optionally with `spoken_section`
+metadata; the panel is a companion, not required for navigation.
+Inherited read IDs are never used to fill a write. Mutations still require explicit
+worker record IDs/values, full readback and all existing audio/confirmation gates.
+
+`manage_cmms` supports `add_ticket_note` (`ticket_id`, original `note`),
+`set_ticket_status` (`ticket_id`, `value` in OPEN/IN_PROGRESS/ON_HOLD),
+`set_ticket_priority` (`ticket_id`, `value` in NONE/LOW/MEDIUM/HIGH), and
+`assign_technician` (`ticket_id`, exact existing `technician_id`),
+`update_pm_schedule` (`schedule_id`, `location_id`, `value` as first due date
+`YYYY-MM-DD` explicitly at midnight UTC), and full-order `reserve_parts`/`consume_parts`
+(`ticket_id`, `location_id`, `all_parts:true`, complete `parts` array with exact string
+`part_id` and integer `quantity` for every already attached item). PM and inventory
+writes are limited to explicitly synthetic demo records, not production authority.
+It also recognizes unsupported checklist completion/internal request operations so their actual limits
+are explained instead of fabricated successes. See [MaintainX boundaries](MAINTAINX.md).
+Enabled mutations require a full readback and fresh native/secondary evidence
+for the exact ticket or schedule ID. Record-ID confirmations use only exact digits/digit
+words, never fuzzy numeral normalization. A field change also carries the
+expected old value and fresh preflight snapshot; this is not external atomic CAS.
+Schedule readback retains all affected assets, dates/UTC and unchanged recurrence; inventory
+readback retains the full item/quantity/location set, original stock and whole-order stage effect.
+Partial-item instructions cannot authorise a full-set transition. Stale stock, critical items,
+unknown quantities and conflicting postconditions block or remain unknown, never fall back to zero.
+
+Extended reads emit the existing `cmms_read` event with:
+
+```json
+{"kind":"cmms","title":"part_storage","subject":"registered part name","headline":"short sourced summary","fields":[{"label":"storage","value":"R1/BIN-01"}],"rows":[{"id":"123","label":"record label","value":"recorded detail"}]}
+```
+
+The browser renders every field/row as text, never source HTML. Short summaries
+use structured `speech` facts. Requested record details read the actual stored title,
+description, notes and available timestamps in bounded sections, with recorded-state
+labels and voice navigation; they do not invent procedure prose or require the panel.
+Number speech has explicit semantic roles, independently of the surrounding prose language.
+Identifiers (ticket/vendor IDs, bearing/model codes, bin codes and leading-zero identities)
+default to **individual English digits**: `6206` is `six two zero six`.
+Quantities, counts, thresholds and recognised trailing machine ordinals use proper
+English cardinals by default: `24` is `twenty four`, and `Demo Pump 12` is `Demo Pump twelve`.
+An unknown/code-like equipment label stays an exact identifier, not a guessed ordinal.
+The same typed helpers cover legacy stock/open-order replies, record navigation,
+machine browsing, complete write readbacks, challenges and receipts. Exact calendar dates
+use month/day/year speech; timestamp instants explicitly use UTC hours/minutes/seconds,
+including nonzero milliseconds. Signs, fractional zeros and code separators are retained;
+raw IDs never pass through numeric coercion.
+Routine name-based stock/history replies omit unsolicited vendor IDs; set optional
+`include_record_id:true` on `check_stock`, `list_work_orders` or `read_cmms` when the
+worker explicitly asks for IDs/numbers. Exact part-ID queries also speak the found ID.
+The current native utterance preserves explicit ID requests even if the model omits
+the read flag, and supplies number-preference text instead of a model paraphrase.
+Required write-confirmation IDs and full affected quantities are never omitted.
+Full raw IDs, labels, fields and recorded-history caveats remain
+in the panel; a recorded status is never evidence that physical work was performed.
+Read-result completion accepts only the approved number words or an exact numeric
+transcription of those words at the same position. Identifier `two four` cannot become
+cardinal `twenty four`, or vice versa; changed values, signs, status words, extra claims,
+missing leading zeros and omissions still fail. Unstructured fault/note prose is not
+reinterpreted: only numbers with explicit known quantity units become cardinals; ambiguous
+numbers remain identifier-oriented and the source's wording/negation is retained.
+Mutation readbacks retain full semantic detail, exact record-ID challenges and unchanged
+confirmation authority. Quantity challenges additionally accept the exact generated cardinal
+for their expected value, not a fuzzy parse of arbitrary number prose.
+
+`set_number_speech({text})` processes explicit requests such as "ticket number Hindi mein
+bolo", "I cannot understand English digits, Hindi mein repeat karo", or "return to English
+digits". It changes only this connection's identifier-digit language. Explicit "quantities
+in Marathi" changes ordinary-number language separately. Supported choices are English,
+Hindi, Marathi, Bengali, Tamil and Telugu; unsupported or ambiguous choices ask for
+clarification. Speaking Hindi alone changes neither preference. A number-language request
+never changes surrounding prose language. A fresh scoped read repeats the retained read
+context; missing/expired context asks for the record instead of replaying stale facts.
+During a pending write the same canonical action/fingerprint is retained, but all readback
+steps and playback/confirmation freshness restart. Preference/repeat is never approval.
+Protected operational translation retains the already chosen digit/cardinal language;
+worker input languages and unrelated document translation remain unchanged.
+
+Receipts distinguish `kind:"note"` (comment ID plus
+`ticket_id`), `kind:"ticket_update"` (ticket ID), `kind:"schedule_update"` (schedule
+record ID) and `kind:"inventory_update"` (ticket ID) from newly created work orders.
+None proves physical repair, authenticated speaker identity or engineer approval.
+Read-only recovery for all expanded operations is
+`node --import tsx scripts/maintainx.ts reconcile-operation <correlation_id>`;
+it may update the local ledger but never sends a vendor mutation.
+
+An empty native `turnComplete` after a tool call is not completed read speech.
+The read watchdog remains armed until actual response audio/text arrives; it
+still fails on 20 seconds of silence, 90 seconds total, or mismatched/incomplete
+approved words. It neither retries a mutation nor marks a readback as played.
+
 ### The client sends
 
 The browser connects to `/ws?user=raju&time_zone=Asia%2FKolkata` using its
@@ -41,6 +224,7 @@ are refused. Samples have their own language setting; normal conversation langua
 | Frame | Meaning |
 |-------|---------|
 | binary | PCM16, mono, 16 kHz, little-endian. Send as it is captured, roughly 20 ms per frame |
+| `{"type":"audio_frame","selected":"<base64 PCM16>","raw":"<base64 PCM16>"}` | Optional RNNoise candidate: selected and original PCM16 mono16kHz, aligned equal lengths. Requires `RNNOISE_CANDIDATE_ENABLED=true`; never accepted by audition sessions. Both forms are bounded to 6400 bytes and require whole samples. Invalid/disabled frames emit an error, never fall back silently |
 | `{"type":"text_input","text":"..."}` | A typed user turn to the connected Gemini Live session, without microphone capture. Nonempty text, at most 3000 characters. Uses the same tools and action gates; invalid/unsupported input emits `error` |
 | `{"type":"weather_location","request_id":"...","location":{"latitude":0,"longitude":0,"accuracy":100,"observedAt":0}}` | Illustrative shape only: respond to an active location request with a browser-permissioned fix and actual epoch-ms timestamp. Matching request ID is required; late/unknown IDs are rejected. Finite coordinates, accuracy 0-10000 m, age at most five minutes and clock skew at most one minute; rounded to three decimals. Gateway/weather-only context, never a Gemini tool argument |
 | `{"type":"weather_location","request_id":"...","location":null}` | Acquisition denied, unavailable, timed out or disabled; resume the same weather call with honest city clarification |
@@ -60,6 +244,7 @@ finished, because a worker cannot have agreed to something they have not heard.
 |-------|---------|
 | binary | PCM16, mono, **24 kHz** audio to play. Note the rate differs from the input |
 | `{"type":"ready","model":"..."}` | The Live session is open |
+| `{"type":"voice_capability","capability":"custom_vocabulary","status":"setup_accepted","phrase_count":12}` | Optional approved vocabulary setup was actually acknowledged by `setupComplete`; not an ASR-accuracy or speaker-authentication claim. Default status is `disabled` |
 | `{"type":"order","card":{...}\|null}` | The pending order, or `null` when nothing is pending. See below |
 | `{"type":"user_text","text":"..."}` | Transcript of the worker, as it arrives |
 | `{"type":"assistant_text","text":"..."}` | Transcript of what Chaukas is saying |
@@ -75,6 +260,7 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"latency","name":"...","ms":12.3}` | A single measurement |
 | `{"type":"work_status","request_id":"CH-...","turn_id":"...","sequence":1,"stage":"resolving","elapsed_ms":12,"timestamp":"..."}` | Actual backend stage and monotonically increasing connection sequence. Ignore stale events; submitting/reconciling pins the request |
 | `{"type":"receipt","request_id":"CH-...","turn_id":"...","kind":"query","state":"answered","provider":"Chaukas","operation":"check_stock","timestamp":"..."}` | Query/request trace proof, not a CMMS ticket. Verified MaintainX work orders instead include `kind:"work_order"`, `state:"confirmed"`, `record_id`, `vendor_status`, `machine` and `correlation_id` |
+| `{"type":"cmms_read","provider":"maintainx","turn_id":"...","observed_at":"...","result":{"kind":"stock","label":"Bearing 6205","recordId":"21004210","quantity":0}}` | Verified read-result panel, separate from spoken completion. Stock identifies the found record even when quantity is zero. `kind:"orders"` carries machine and every returned order ID/issue/status; concise speech offers voiced drilldown, while requested details are read in bounded sections. The panel is optional, not a prerequisite |
 | `{"type":"progress_availability","language":"hi","status":"warming"}` | Fixed native audio warmup is `warming`, `ready` or `error`; not plant work or an operation outcome |
 | `{"type":"progress_audio","request_id":"CH-...","stage":"fetching_live_data","text":"...","data":"..."}` | Base64 PCM16 mono24kHz approved progress, separate from normal binary/readback audio. Does not contribute to answer latency or playback completion |
 | `{"type":"progress_cancel","request_id":"CH-..."}` | Stop only this request's progress playback immediately |
@@ -128,31 +314,87 @@ without one is suppressed and produces an `answer_source` error with
 not forwarded as playback completion; `turn_complete` follows the actual
 authorised audio turn, so a readback cannot complete on an early tool marker.
 
-Number pronunciation is presentation-only. Ordinary Hindi equipment references use whole numbers
-(`कंप्रेसर बारह`); all write confirmation readbacks add explicit multi-digit breakdowns
-(`कंप्रेसर बारह—अंक एक, दो`). Ordinary quantities use whole-number speech, with the same
-digit cue in write readbacks. Verified operational metadata supplies protected pronunciation overrides
-for translation; arbitrary fault/document text is not reinterpreted as equipment or quantity.
+Number pronunciation is presentation-only. Identifiers default to English individual digits;
+ordinary values default to English cardinals (`कंप्रेसर twelve`, quantity `twenty four`).
+Verified operational metadata supplies protected pronunciation overrides for translation;
+arbitrary fault/document text is not reinterpreted as equipment or quantity.
 Canonical action IDs, order-card values, fingerprints and listener/confirmation checks are unchanged.
 The `localized_reply` event contains the final authorised speech text, which can differ from canonical
-audit/readback text. Leading-zero identities and alphanumeric part/model codes keep digit-only rendering.
-Shared language helpers use reviewed words for 0-20; larger whole numbers remain numeric for native audio.
-Ordinary Hindi work-order numbers are the exception: lists and verified work-order outcome replies
-compose the complete number with hundred/thousand/lakh/crore units (for example, `131340072` becomes
-`तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर`). This uses only verified work-order IDs, including protected
-translation overrides; approval/part-request IDs, codes, readback rules and visible numeric receipts
-are unchanged.
-This does not expand recognised input number vocabulary or weaken active confirmation.
+audit/readback text. Leading-zero identities and alphanumeric part/model codes keep exact digit order.
+Ticket IDs remain digit-oriented even when quantities use cardinals. Explicit connection-local
+number-language preferences preserve that distinction. Full raw receipts remain on screen.
+Exact expected quantity-cardinal spellings are accepted without weakening record-ID challenges,
+independent source verification or active confirmation.
 
 MaintainX now always uses active machine repeat-back, even with slot agreement. All expected numbers must
 match exactly; unrelated background prose, another equipment family and extra numbers do not satisfy it.
 Measured PCM shorter than 300ms, RMS below150, or clipped fraction at least10% cannot corroborate a request
-or confirm a write. Audio-origin confirmations also need current measured evidence; typed input remains
+or confirm a write. At least300ms of nonquiet 20ms energy frames are also required, so VAD preroll/trailing
+silence cannot make a200ms fragment usable. Nonquiet background padding/noise-only audio CAN pass
+this energy heuristic; semantic/readback gates remain essential. It is not measured speech or speaker identity.
+Audio-origin confirmations also need current measured evidence; typed input remains
 explicitly separate. These vetoes are not a speech/noise classifier or speaker authentication.
+For audio `user_reply`, native wording is bound to the gateway capture generation and saved clip
+sequence, not a global last transcript. It is a semantic-loss/negation veto, never a replacement
+positive authorization. A separate second-listener call transcribes the whole corresponding saved
+clip, including discussion/negation. Missing, partial, stale, late-changing or contradictory
+evidence yields clarification and consumes that attempted clip; late text cannot rescue it.
+Tool text still passes the existing exact challenge, full playback and fingerprint gates.
+Status/correction/cancellation must also agree with corresponding evidence; native wording
+alone cannot authorize or cancel a different turn. Setup acknowledgement is not proof of
+transcript completion: the observed endpoint omitted `finished`, so complete captured audio is
+checked separately rather than inventing that marker. Shared ASR/model errors remain possible.
+Denial diagnostics distinguish unbound/consumed clips, empty/partial/changed native
+transcripts and a changed acoustic generation. An acoustic generation can change before
+a new complete clip exists; background or own-playback energy can therefore cause safe
+abstention, not proof of a new speaker or intent. Source-only invalidation no longer
+blames a correctly matched equipment name: Hindi/Marathi recovery asks for a whole
+new answer after speech ends, explains the separate keyboard/new-request option,
+and retains cancellation and the same bounded retry limit. These diagnostics do
+not reconstruct the original recording or relax any source/capture/negation gate.
 Actual second-listener results include intent and bounded numeric confidence; missing/invalid metadata,
 confidence below0.5, errors and unregistered IDs abstain. High confidence never overrides disagreement.
 The underlying request has an abort budget of at least15s (or configured remaining-wait duration if longer);
 the existing five-second default remaining wait is unchanged. No retry follows request-budget cancellation.
+
+Fault evidence includes original-language `issue` words. A bounded English/Hindi/Roman-Hindi
+fault/component/polarity comparison asks for clarification on supported contradictions, including
+oil versus water, an added valve and `nahi`/`no`. It is not complete semantic verification for all
+faults or languages; unknown/shared model errors still require the full worker readback.
+Corrections keep the original action and unaffected slots but invalidate old confirmation.
+Explicit numbered cancellation cancels rather than treating the equipment number as approval.
+
+`LIVE_CUSTOM_VOCABULARY` defaults off. When opted in, setup uses typed
+`AudioTranscriptionConfig.customVocabulary` with `VERBATIM`, at most 64 approved registry/alias
+phrases, each at most 120 characters and 5000 aggregate characters. Vocabulary is a connection
+snapshot, not a live stock cache. Setup acceptance does not establish ASR improvement.
+
+`RNNOISE_CANDIDATE_ENABLED` also defaults off. It only exposes an explicit capture checkbox;
+the actual synchronous RNNoise 0.2 worklet processes 480 samples at 48 kHz, then the client
+resamples both selected/original frames to 16 kHz. Live and second listen receive the same selected
+PCM. Acoustic vetoes are computed on original browser-captured PCM before RNNoise (after whichever
+AEC/noise-suppression/AGC the browser applied), so the candidate cannot erase clipping/quiet/short
+evidence. Actual browser settings and processing observations are visible in Advanced. Unsupported
+rates/processor failures stop capture explicitly, without silently reverting to another stream.
+Progress still pauses both channels and discards partial buffers; use the explicit interrupt control,
+wait for echo-tail suppression, then repeat. Automatic progress interruption remains off.
+See [third-party notices](THIRD_PARTY_NOTICES.md) before redistributing the WASM candidate.
+
+`/stats.model_usage` tracks bounded recent model calls plus process-lifetime counts by purpose,
+reported token events and available request/turn context, including progress warmups and retries.
+Missing usage is labelled unavailable and `cost_usd` is null/unpriced, not zero-cost billing.
+Recent calls retain up to 16 metadata observations with individually qualified list-price
+estimates using the [official Google table](https://cloud.google.com/model-garden/pricing),
+verified on 29 November 2026. Supported routes are Vertex Gemini 3.8 Live non-global and
+Gemini 3.5 Flash global/non-global. Estimates require reconciled token totals and applicable
+modality/cache counts; unknown routes/models or missing counts remain unpriced.
+Reasoning, reported context and tool-input tokens count at their applicable rates.
+These observations are not invoices or full cost totals: Live delta/cumulative semantics,
+discounts, taxes, external tools, vendor/app infrastructure and cancelled-call billing are not reconciled.
+Prompt tokens include the provider-reported context, not just the new clip. Live event sums are
+observations, not verified cumulative/delta semantics or reconciled per-request invoices. An observed audio thinking-budget
+compatibility rejection is remembered by that second-listener instance; only that exact rejection
+permits one model-default retry. Quota, transport and aborted requests are not compatibility retries.
 
 Progress detection is six seconds after backend tool receipt, once per operation, with a thirty-second
 connection cooldown. A separate no-microphone native session generates only fixed approved wording,
@@ -160,6 +402,8 @@ using one final tool response, never streaming operational partial results. Its 
 before buffered audio is usable; generation is bounded to12s/480000bytes.
 Up to six voice/style/language entries per connection are cached in memory; at most two background
 warmups run together. No facts, stock, IDs, results, user speech or confirmation state are cached.
+Progress events report `generation_source` as `cached`, `warming` or `fresh`, distinguishing
+selection of already generated audio from awaiting a warmup or starting a new model call.
 Warmup does not delay ready/fast requests. Cold audio may arrive later or fail visibly.
 Final results/corrections/disconnect cancel queued progress without waiting for it. Disconnect during
 dispatch is not proof of vendor cancellation: an unresolved outcome remains unknown.
@@ -177,7 +421,20 @@ awaits confirmation its `say` is empty. Confirmation remains `user_reply`.
 `clarify_request({text, reply_language})` fills only an explicit session-local missing-field context.
 In MaintainX mode a bare number can select a uniquely matching scoped identity in that context,
 never a part quantity inferred from a machine number. Unknowns and machine vote splits preserve
-the original fault, offer scoped choices and stop repeated failed recovery. No local approval/write fallback.
+the original fault and stop repeated failed recovery. Missing machine names prompt
+open-endedly, named unknown equipment is explicitly not found, and ambiguous names
+offer only relevant matching candidates, never the first three arbitrary registry entries.
+Choices are not exhaustive or mandatory. `none of these/my machine is different`
+keeps the original fault and asks for another full name/ID; it does not cancel or
+substitute a machine. `browse_machines({action:"list"|"next"|"repeat"})` reads the
+actual scoped registered names and exact IDs without selecting one. A page groups at most
+three names, split further at 540 body characters when needed; no name text is discarded.
+MaintainX IDs come from verified mappings, not inferred prefixes. In voice mode an incomplete
+page is repeated before navigation advances. Pages expire after five minutes and are
+invalidated by identity/master-data changes.
+Discovery preserves missing-machine context and its original fault audio, excluding
+unrelated navigation clips. Complete names and exact scoped asset IDs work beyond
+the first page; unknown IDs are not fuzzy aliases. No local approval/write fallback.
 `user_reply` treats readback/status questions as questions, not corrections: it repeats the same action
 and resets playback completion. An interrupted action cannot be confirmed by stale yes; only an explicit
 repeat question can restore its readback, still requiring completed playback. New intent, cancellation
@@ -188,8 +445,109 @@ translation. Template timing is `reply_template`, not `reply_translation`. Secon
 elapsed time before the tool, readiness, model duration when available and the remaining wait.
 These stages overlap and must not be added to estimate total latency.
 
-`ask_general_question({question, reply_language})` returns labelled, stable
-general knowledge, never a fallback for missing plant evidence.
+### Source-aware conversational answers
+
+`ask_general_question({question, reply_language})` returns answer-first, stable
+general knowledge, never a fallback for missing plant evidence. Provenance stays
+in metadata instead of a repeated spoken classification. Explicit follow-ups
+can use the connection's previous validated general answer for five minutes.
+The general provider prepares a short plain paragraph with typed numeric slots:
+`__NUMBER_0__` refers to `numbers[0] = {role:"quantity",value:"24"}`.
+The gateway renders exact string values with the shared quantity/identifier
+formatter and independently selected role languages before voice authorisation.
+Unknown/unused slots, invalid values, unformatted numeric phrases, raw numerals,
+parenthetical display text, Markdown and symbolic formulas fail explicitly rather
+than leaving pronunciation to Live. Ordinary indefinite articles may remain prose.
+
+Inventory questions such as "how many bearing are present" are valid CMMS requests,
+not general-knowledge failures. Stock dispatch and mistakenly selected
+`ask_general_question` calls use the actual worker utterance: exact approved part
+mentions select a fresh scoped read, otherwise a localized name/model clarification
+is retained for the next turn. No arbitrary candidate or aggregate is substituted.
+An explicit reference to the last part can trigger a fresh GET only within the
+same authorised scope and five-minute context; cached quantities are never reused.
+Counts of part types are distinguished from units of a named part; an unavailable
+verified aggregate is explained, not calculated from a partial registry.
+Generic definitions such as "what is a bearing" remain general questions.
+
+Equipment counts/lists and exact named lookups use `query_assets({question})`.
+Actual worker wording overrides guessed equipment or an unfiltered
+`browse_machines`, `read_cmms` or general call. For example, "how many motors
+are there in the plant" reports only exact category-word matches in accessible
+registered names. The spoken reply explicitly labels this as a name-based registry
+result, not a complete physical plant inventory or an authoritative asset classification.
+Qualified/unsupported categories clarify instead of inventing metadata; zero name
+matches does not establish physical absence. Exact lookup accepts approved aliases
+or exact IDs only, never fuzzy substitution. Unknown names request the full registered
+name/model/ID; ambiguous aliases offer only actual matching records.
+All-machine browsing still pages the complete scoped registry three at a time.
+Category next/repeat pages retain the filter and full-output playback gate;
+scope/version changes and five-minute expiry invalidate navigation.
+These reads do not populate write fields or inherit equipment from previous answers.
+`asset_query_route` audits retain bounded tool/source/intent/status/category and
+registry version, not questions or transcripts. Registry results have no invented
+sync timestamp; current stock/status/details still require existing fresh CMMS reads.
+
+Source-provider failures return local six-language recovery speech without another
+general/translation request. Developer `tool_source_failed` diagnostics retain tool,
+status and bounded error class/status/code, including a transport cause when available,
+but no error messages, URLs, credentials, PCM or added transcript capture. No automatic
+retry or mutation replay was introduced.
+
+`answer_with_sources({action,requests?,reply_language})` combines at most four
+**read-only** components, one each of `general`, `web`, `documents`, `cmms`.
+`action` is `ask`, `repeat`, `continue` or `refresh`. Each request has `source`
+and `question`; CMMS additionally requires an existing `read_cmms` `operation`
+and applicable `machine`, `part` or decimal-string `ticket_id`. No write names
+or inferred write IDs are accepted.
+
+Web search is a separate stateless Google `generateContent` request containing
+only the short public question and `googleSearch`; function declarations and
+private CMMS/document outputs are never included. A standalone web question uses
+the actual worker utterance, not a model translation; a mixed question's public
+phrase must occur verbatim in that utterance. Both pass plant-identity/private-data screening
+before **any** component is dispatched. Only returned grounding-supported segments
+with HTTPS citations are used. Missing grounding or required Google Search
+Suggestions fails explicitly. `WEB_ANSWERS_ENABLED` and `WEB_ANSWER_MODEL` configure
+this additional billed request on `REPLY_TRANSLATION_LOCATION`. This uses the
+Vertex/Gemini SDK, not a Gemini Enterprise product integration.
+
+CMMS remains authoritative for fresh stock/status; applicable approved local
+documents retain procedural evidence authority. Web is labelled public background,
+not substitute plant authority. A missing/failed/blocked component stays explicit;
+`partial` means other components answered, not that the missing source succeeded.
+Disabled RAG explains registration/approval/indexing needs. Enabling document
+voice sharing remains a separate explicit decision; neither source composition nor
+web search approves documents or changes sharing settings. Shared document quotes
+remain in their source language with localized title/revision/page cues.
+
+Source plans expire after five minutes and are identity/site/data-version bound.
+Private components are re-read for repeat/continue; changed content requires
+`refresh`. Public/general repeat reuses the supported result without another paid
+lookup. Long answers use bounded voiced sections and explicit continuation,
+advancing only after approved complete output in audio-required sessions.
+Number-language changes rerender the latest source answer without authorising
+a pending write; pending write readbacks are regenerated by the existing gate.
+Source text is untrusted data, never tool instructions. Output-completion checking
+does not retroactively validate already-streamed speech or prove human listening.
+Ticket reads/follow-ups and CMMS source components use a bounded, query-aware
+presentation planner before speech: concise summary, requested status/priority,
+issue, notes, timestamps, full detail or explanation of the recorded text.
+It selects/orders only returned fields, keeps original issue/note quotations and
+negation, separates available quantity from minimum stock, omits unsolicited IDs,
+and reports missing focused fields rather than guessing them. Standalone focus
+comes from the actual worker utterance, not a model-supplied presentation override.
+The full raw companion panel is unchanged. Record focus persists through bounded
+repeat/continue with the existing fresh-read, scope and complete-playback checks.
+This is actual sentence/field planning, not free-form model paraphrasing or a
+new diagnosis. General explanations are generated before authorisation; Live still
+speaks the authorised text exactly. Read-only completion matching has not been relaxed.
+
+`answer_source` web/mixed events include `components` with source, status,
+`retrieved_at`, optional citation title/URL, original structured CMMS `record`,
+and web `search_suggestions`. The client renders citations as links and Suggestions
+inside a script-disabled sandbox/CSP iframe, not parent-page source HTML.
+
 `get_weather({question, location?, reply_language})` retrieves current outdoor
 temperature only. An explicit city takes precedence over private browser context.
 An omitted/current-location reference uses a fresh, consented browser fix if

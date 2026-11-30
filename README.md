@@ -37,14 +37,25 @@ or cancellation; automatic hands-free barge-in during progress is not supported.
 MaintainX writes always require explicit machine repeat-back after complete readback playback, even
 when both hearings agree. Short/quiet/clipped confirmation audio and conflicting or missing evidence
 cannot supply approval. This is not speaker authentication or proven noisy-floor reliability.
+Optional `LIVE_CUSTOM_VOCABULARY=true` adds bounded approved equipment/part vocabulary with
+verbatim transcription. `RNNOISE_CANDIDATE_ENABLED=true` exposes a separate **Advanced** opt-in
+RNNoise 0.2 capture candidate; it is off by default, requires 48 kHz capture processing and retains
+original audio for safety checks. Neither option authenticates a speaker or proves factory-floor safety.
+Native fixture/noise evaluation runs against an isolated SQLite CMMS, not vendor records.
+Audio replies require utterance-bound native wording and a separate hearing of the complete captured clip.
+Both are vetoes, not independent authorization; missing/conflicting evidence cannot confirm shortened tool text.
+See [native noise evaluation](docs/MAINTAINX.md#native-voice-reliability-round)
+for commands, observed outcomes and remaining physical-device limitations.
 English, Hindi, Marathi, Bengali, Tamil and Telugu reply languages are detected automatically per turn,
 including switches within one conversation; there is no language dropdown.
 Reviewed common Hindi operational replies use typed local templates with freshly fetched CMMS data,
 avoiding a translation-model round trip. Dynamic fault/document prose and other-language operations
 retain the protected translation fallback. Greetings are concise in all six languages.
-Ordinary Hindi says **कंप्रेसर बारह**; write confirmation readbacks say
-**कंप्रेसर बारह—अंक एक, दो**. Quantities follow the same ordinary/safety distinction.
-Part codes, leading zeros and displayed IDs stay unchanged.
+Numbers follow semantic roles: model/ticket/bin identifiers use English individual digits,
+while quantities, counts and machine ordinals use proper numbers. For example,
+**Demo Bearing six two zero six के twenty four पीस उपलब्ध हैं।**
+Explicit identifier/quantity language preferences are connection-local; raw IDs stay unchanged.
+Writes retain their full exact-identity readback and independent confirmation requirements.
 In **Advanced**, pause voice to compare **Aoede**, **Charon** and **Sulafat** with **Listen sample**.
 Its language selector applies only to the sample; it never captures a microphone or submits a request.
 Changing voice opens a fresh connection and discards pending confirmation. Selection is blocked during
@@ -52,14 +63,22 @@ a CMMS submission; pausing then stops capture but keeps the receipt connection w
 Questions route automatically to approved plant evidence, labelled Gemini
 general knowledge/logical reasoning, or live current date/time and outdoor temperature.
 Weekday/date/time use the server clock with the automatically supplied browser
-timezone; no GPS or language dropdown is needed. General internet search is not yet connected.
+timezone; no GPS or language dropdown is needed. Public web questions use a separate
+backend Google Search-grounded request, with source links and Google Search Suggestions.
+Mixed questions retain separate source-backed components; missing plant evidence is
+never replaced with web/general knowledge. Public searches reject known plant identities,
+private-data patterns and wording not present in the worker's actual current question.
 Weather without a city
 automatically requests one browser-permissioned GPS/Wi-Fi fix; there is no setup
 button. Native permission is still required; fixes expire in five minutes.
 Chaukas does not persist coordinates or send them to Gemini.
 Stock and work-order requests keep their existing structured tools and action gates.
-Non-English replies to English documents add a guarded Gemini text-translation call;
-citations and source evidence stay in their original language. See the
+Document voice answers retain the approved source quote's language, with localized
+source/revision/page cues, rather than inventing a freer paraphrase. Excerpt sharing
+must be approved separately; disabled/unready documents produce actionable limits.
+The default voice is Sulafat, with a less aggressive end-of-turn detector
+(`LOW`, 650 ms silence, 150 ms prefix); human/noisy-plant listening remains unqualified.
+See the
 [multilingual flow and limits](docs/RAG.md#english-documents-multilingual-indian-language-conversations).
 
 Stack: **Node.js + TypeScript** (`node:http` + `ws`, `@google/genai`, built-in `node:sqlite`), plain HTML/JS client.
@@ -127,6 +146,7 @@ Do not reuse those databases, identities or document approvals for a plant pilot
 | `src/executor.ts`, `audit.ts`, `db.ts`, `seed.ts` | idempotent writes, audit trace, SQLite mock CMMS, synthetic plant data |
 | `src/liveBridge.ts` | Gemini Live session: tool declarations, VAD settings, audio in and out |
 | `src/operationalReply.ts` | typed local operational-language templates, with guarded dynamic translation fallback |
+| `src/vocabulary.ts`, `src/modelUsage.ts` | bounded approved vocabulary, model-call/usage observations and route/metadata-qualified source-dated list-price observations; missing billing remains explicitly unpriced |
 | `src/server.ts`, `src/main.ts`, `client/index.html` | HTTP + WebSocket gateway, entry point, browser client with a live latency readout |
 | `src/genai.ts` | which route reaches Google: an AI Studio key, or Vertex AI signed in with ADC |
 | `src/admin/routes.ts` | the Admin API under `/api/v1` (the engineer's side; owned by the second stream) |

@@ -165,9 +165,9 @@ test("knowledge invalidates pending writes but cannot confirm them; live stock i
   expect(await c.handleReply(s, "haan")).toMatchObject({ status: "nothing_pending" });
   expect(count(conn, "work_orders")).toBe(0);
   conn.prepare("UPDATE parts SET stock=17 WHERE id='BRG-6205'").run();
-  expect((await c.propose(s, "check_stock", { part: "bearing 6205" })).say).toContain("17 in stock");
+  expect((await c.propose(s, "check_stock", { part: "bearing 6205" })).say).toContain("seventeen pieces available");
   conn.prepare("UPDATE parts SET stock=9 WHERE id='BRG-6205'").run();
-  expect((await c.propose(s, "check_stock", { part: "bearing 6205" })).say).toContain("9 in stock");
+  expect((await c.propose(s, "check_stock", { part: "bearing 6205" })).say).toContain("nine pieces available");
   await c.propose(s, "request_lockout", { machine: "press 4" });
   expect(await c.handleReply(s, "four")).toMatchObject({ status: "ignored_early" });
   c.onPlaybackDone(s);

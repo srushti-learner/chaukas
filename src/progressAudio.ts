@@ -1,8 +1,9 @@
 import { Modality, type GoogleGenAI } from "@google/genai";
 import type { Config } from "./config.js";
+import { connectLive } from "./modelUsage.js";
 
 /** Separate no-microphone session: one approved tool response, never a partial operational result. */
-export async function nativeProgressAudio(client: GoogleGenAI, cfg: Config, text: string, signal: AbortSignal): Promise<Buffer> {
+export async function nativeProgressAudio(client: GoogleGenAI, cfg: Config, text: string, signal: AbortSignal, location?: string): Promise<Buffer> {
   signal.throwIfAborted();
   const abort = AbortSignal.any([signal, AbortSignal.timeout(12000)]);
   let live: Awaited<ReturnType<typeof client.live.connect>> | undefined;
@@ -16,7 +17,7 @@ export async function nativeProgressAudio(client: GoogleGenAI, cfg: Config, text
   const fail = () => { failed = true; reject(new Error("Native progress audio was cancelled or unavailable.")); };
   abort.addEventListener("abort", fail, { once: true });
   try {
-    const connecting = client.live.connect({
+    const connecting = connectLive(client, {
       model: cfg.liveModel,
       config: { responseModalities: [Modality.AUDIO], outputAudioTranscription: {},
         systemInstruction: `This is a server-authored progress announcement, not worker speech. Call announce_progress once. Say only its approved say text exactly. No plant actions, questions, confirmation or other tools exist here. Delivery: ${cfg.voiceStyle === "steady" ? "calm and even" : "calm and conversational"}, normal pace.`,
@@ -50,7 +51,7 @@ export async function nativeProgressAudio(client: GoogleGenAI, cfg: Config, text
         onerror: fail,
         onclose: () => { if (!complete) fail(); },
       },
-    });
+    }, "progress_audio", abort, location);
     void connecting.then(session => { if (abort.aborted || failed) session.close(); }, () => {});
     live = await Promise.race([connecting, result.then((): never => { throw new Error("Unexpected progress before connection."); })]);
     abort.throwIfAborted();

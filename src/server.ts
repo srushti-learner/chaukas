@@ -33,6 +33,7 @@ import { LocalPlant, checkLocalRequest } from "./localPlant.js";
 import { handleKnowledge } from "./knowledgeRoutes.js";
 import { MaintainXClient, MaintainXExecutor } from "./maintainx.js";
 import { parseLanguage } from "./language.js";
+import { modelUsage } from "./modelUsage.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
 
@@ -129,7 +130,14 @@ export function createApp(opts: AppOptions = {}): App {
         geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
           && (!opts.localDemo || !!opts.localDemoLive),
         weatherLocationEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
-        voice: cfg.voice, voiceStyle: cfg.voiceStyle, voiceChoices: VOICE_CHOICES });
+        generalAnswersEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        webAnswersEnabled: cfg.webAnswersEnabled && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        documentVoiceSharingApproved: cfg.ragTransferApproved,
+        voice: cfg.voice, voiceStyle: cfg.voiceStyle, voiceChoices: VOICE_CHOICES,
+        turnDetection: { startSensitivity: cfg.vadStartSensitivity, endSensitivity: cfg.vadEndSensitivity,
+          silenceMs: cfg.vadSilenceMs, prefixMs: cfg.vadPrefixMs },
+        liveCustomVocabularyEnabled: cfg.liveVocabularyEnabled, audioReplyEvidenceRequired: true,
+        denoisingCandidateEnabled: cfg.denoisingCandidateEnabled, automaticProgressInterruption: false });
       return;
     }
     if (knowledge && url.pathname.startsWith("/api/v1/knowledge/")) {
@@ -149,9 +157,20 @@ export function createApp(opts: AppOptions = {}): App {
       );
       return;
     }
+    if (cfg.denoisingCandidateEnabled && ["/audio/rnnoise-worklet.js", "/audio/rnnoise-sync.js", "/audio/rnnoise-license"].includes(url.pathname)) {
+      const file = url.pathname === "/audio/rnnoise-worklet.js" ? path.join(CLIENT_DIR, "rnnoise-worklet.js")
+        : path.join(CLIENT_DIR, "../node_modules/@jitsi/rnnoise-wasm",
+          url.pathname === "/audio/rnnoise-license" ? "LICENSE" : "dist/rnnoise-sync.js");
+      readFile(file).then(data => res.writeHead(200, {
+        "content-type": url.pathname.endsWith("license") ? "text/plain; charset=utf-8" : "text/javascript; charset=utf-8",
+        "cache-control": "no-store",
+      }).end(data), () => res.writeHead(500).end("The selected RNNoise candidate asset is unavailable."));
+      return;
+    }
     if (url.pathname === "/stats") {
       json(res, {
         stages: stats.report(),
+        model_usage: modelUsage.report(),
         config: {
           live_model: cfg.liveModel, auth: describeRoute(cfg), second_listen: cfg.secondListenEnabled && sl !== null,
           second_listen_model: cfg.secondListenModel,
@@ -231,16 +250,39 @@ export function createApp(opts: AppOptions = {}): App {
           toClient("event", { type: "error", message: "Voice samples do not accept microphone audio." });
           return;
         }
-        bridge.sendAudio(Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer));
+        const pcm = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+        if (!pcm.length || pcm.length % 2 || pcm.length > 6400) {
+          toClient("event", { type: "error", message: "Expected bounded PCM16 microphone frames." });
+          return;
+        }
+        bridge.sendAudio(pcm);
         return;
       }
-      let ctrl: { type?: string; ms?: number; text?: unknown; location?: unknown; request_id?: unknown; language?: unknown };
+      let ctrl: { type?: string; ms?: number; text?: unknown; location?: unknown; request_id?: unknown; language?: unknown;
+        selected?: unknown; raw?: unknown };
       try {
         ctrl = JSON.parse(String(data));
+        if (!ctrl || typeof ctrl !== "object" || Array.isArray(ctrl)) throw new Error("Expected a control object.");
       } catch {
+        toClient("event", { type: "error", message: "Expected a valid microphone/control JSON object." });
         return;
       }
-      if (ctrl.type === "prepare_voice_change") {
+      if (ctrl.type === "audio_frame") {
+        if (!cfg.denoisingCandidateEnabled || voiceCfg.voiceAudition) {
+          toClient("event", { type: "error", message: "Paired denoised microphone audio is not enabled for this session." });
+          return;
+        }
+        const decode = (value: unknown) => typeof value === "string" && value.length <= 8600
+          && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
+          ? Buffer.from(value, "base64") : null;
+        const selected = decode(ctrl.selected), raw = decode(ctrl.raw);
+        if (!selected?.length || !raw || selected.length !== raw.length || selected.length % 2 || selected.length > 6400) {
+          toClient("event", { type: "error", message: "Expected bounded, aligned selected/raw PCM16 microphone frames." });
+          return;
+        }
+        bridge.sendAudio(selected, raw);
+      }
+      else if (ctrl.type === "prepare_voice_change") {
         if (session.executing) {
           toClient("event", { type: "voice_change_rejected", message: "A CMMS submission is in flight. Wait for its result before changing voice." });
           return;

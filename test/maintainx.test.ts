@@ -68,6 +68,54 @@ test("onboarding imports scoped vendor IDs/names and stock reads never use anoth
   expect(() => new MaintainXExecutor(f.conn, f.client, ORG, 88)).toThrow("database_scope_mismatch");
 });
 
+test("CMMS part record IDs resolve exactly, remain distinct from bearing models and cannot fuzzy-match another ID", async () => {
+  const f = fixture(); await f.ready();
+  const ix = AliasIndex.fromDb(f.conn);
+  for (const query of ["25", "part id two five", "bearing id 25", "MX-P-25"]) {
+    expect(ix.resolve("part", query)).toMatchObject({ status: "resolved", candidates: [{ id: "MX-P-25", label: "Bearing 6205" }] });
+  }
+  for (const query of ["26", "part id 26", "part id 6205", "MX-P-26"]) {
+    expect(ix.resolve("part", query)).toMatchObject({ status: "unknown", candidates: [] });
+  }
+  expect(ix.resolve("part", "Bearing 6205").status).toBe("resolved");
+  expect(ix.resolve("machine", "25").status).not.toBe("resolved");
+  f.conn.prepare("INSERT INTO parts(id,name,stock) VALUES('other','25',0)").run();
+  f.conn.prepare("INSERT INTO aliases(kind,record_id,alias,source,status) VALUES('part','other','25','test','approved')").run();
+  ix.load(f.conn);
+  expect(ix.resolve("part", "25").status).toBe("ambiguous");
+  f.conn.close();
+});
+
+test("a scoped CMMS part ID lookup returns its record identity and fresh zero stock, not a missing-part claim", async () => {
+  const f = fixture(); await f.ready();
+  f.fetcher.mockResolvedValueOnce(response({ part: { ...part, locations: [{ locationId: LOCATION, availableQuantity: 0 }] } }));
+  const c = new Chaukas(defaultConfig({ cmmsProvider: "maintainx" }), f.conn, AliasIndex.fromDb(f.conn), null,
+    undefined, undefined, f.executor);
+  const out = await c.propose(new Session(), "check_stock", { part: "part id two five" });
+  expect(out).toMatchObject({ status: "answer", result: { partId: "MX-P-25", cmmsPartId: "25", quantity: 0 },
+    operation: { kind: "stock", recordId: "25", quantity: 0, includeRecordId: true } });
+  expect(out.say).toContain("Bearing six two zero five");
+  expect(out.say).toContain("zero pieces available");
+  expect(out.say).toContain("CMMS part ID two five");
+  expect(f.posts).toHaveLength(0);
+  f.conn.close();
+});
+
+test("name-based stock omits unsolicited vendor ID; explicit-ID and exact-ID queries keep it", async () => {
+  const f = fixture(); await f.ready();
+  const c = new Chaukas(defaultConfig({ cmmsProvider: "maintainx" }), f.conn, AliasIndex.fromDb(f.conn), null,
+    undefined, undefined, f.executor);
+  for (const [partName, explicit, include] of [
+    ["Bearing 6205", false, false], ["Bearing 6205", true, true], ["25", false, true], ["bearing id 25", false, true], ["MX-P-25", false, true],
+  ] as const) {
+    const out = await c.propose(new Session(), "check_stock", { part: partName, include_record_id: explicit });
+    expect(out.operation).toMatchObject({ kind: "stock", includeRecordId: include });
+    expect(out.result).toMatchObject({ cmmsPartId: "25", quantity: 10, label: "Bearing 6205" });
+    expect(renderOperationalReply(out.operation, "hi")?.includes("आईडी")).toBe(include);
+  }
+  expect(f.posts).toHaveLength(0); f.conn.close();
+});
+
 test("mapped breakdown creates one real-shaped vendor request, stores receipt and resolves retries by externalId", async () => {
   const f = fixture(); await f.ready();
   const out = await f.executor.execute(f.action, f.opts);
@@ -230,7 +278,7 @@ test("natural and broken Hindi confirmations stay bound to asset 12, unchanged f
   const s = new Session();
   const propose = () => c.propose(s, "report_breakdown", { machine: "Compressor 12", issue: "असामान्य आवाज" });
   const first = await propose(), fingerprint = s.pending!.fingerprint;
-  expect(renderOperationalReply(first.operation, "hi")).toContain("कंप्रेसर बारह—अंक एक, दो");
+  expect(renderOperationalReply(first.operation, "hi")).toContain("कंप्रेसर twelve");
   expect(s.pending!.fingerprint).toBe(fingerprint);
   expect(c.card(s)?.lines[0].value).toBe("Compressor 12");
   expect((await c.handleReply(s, "बारह")).status).toBe("ignored_early");

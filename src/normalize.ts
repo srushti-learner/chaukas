@@ -24,7 +24,7 @@ export const DIGIT_WORDS: Record<string, number> = {
 
 export const TEEN_WORDS: Record<string, number> = {
   ...NATIVE_NUMBERS,
-  das: 10, ten: 10, gyarah: 11, eleven: 11, barah: 12, twelve: 12,
+  das: 10, ten: 10, gyarah: 11, eleven: 11, barah: 12, bara: 12, twelve: 12,
   terah: 13, thirteen: 13, chaudah: 14, fourteen: 14, pandrah: 15, fifteen: 15,
   solah: 16, sixteen: 16, satrah: 17, seventeen: 17, atharah: 18, eighteen: 18,
   unnis: 19, nineteen: 19, bees: 20, twenty: 20, pachaas: 50, fifty: 50,

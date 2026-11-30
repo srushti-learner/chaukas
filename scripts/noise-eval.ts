@@ -7,8 +7,16 @@ import { AliasIndex } from "../src/resolve.js";
 import { Chaukas, Session } from "../src/pipeline.js";
 import { GeminiSecondListener, MockSecondListener, result } from "../src/secondListen.js";
 import { vote } from "../src/vote.js";
+import { generateNoiseFixtures, runNativeNoiseEvaluation } from "./nativeNoiseEval.js";
 
 for (const file of ["secrets.env", ".env"]) if (existsSync(file)) process.loadEnvFile(file);
+if (process.argv[2] === "--fixtures") {
+  if (process.argv.length < 4 || process.argv.length > 5) throw new Error("Use --fixtures .cache/reliability [fixture,fixture].");
+  generateNoiseFixtures(process.argv[3], process.argv[4]);
+} else if (process.argv[2] === "--live") {
+  if (process.argv.length < 4 || process.argv.length > 5) throw new Error("Use --live .cache/reliability [scenario].");
+  await runNativeNoiseEvaluation(process.argv[3], process.argv[4]);
+} else {
 if (process.argv.length !== 5) throw new Error("Use noise-eval.ts request.wav bystander.wav correction.wav (synthetic 16 kHz PCM16 mono only).");
 const [request, bystander, correction] = process.argv.slice(2).map(file => pcmFromWav(readFileSync(file)));
 const mixed = Buffer.from(request);
@@ -63,3 +71,4 @@ try {
     limitation: "No Live ASR, authenticated speaker, human microphone or factory-noise acceptance" }));
   if (totals.false_accepts || Number(db.prepare("SELECT COUNT(*) n FROM work_orders").get()?.n)) throw new Error("Unsafe synthetic acceptance.");
 } finally { db.close(); }
+}

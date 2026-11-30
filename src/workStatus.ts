@@ -14,12 +14,12 @@ export interface WorkItem {
 export const SLOW_PROGRESS_MS = 6000;
 export const PROGRESS_COOLDOWN_MS = 30000;
 export const PROGRESS_TEXT: Record<Language, string> = {
-  en: "I'm still working on your request. Please wait for the result.",
-  hi: "काम जारी है। थोड़ा समय लग रहा है। नतीजे का इंतज़ार करें।",
-  mr: "काम सुरू आहे. थोडा वेळ लागत आहे. निकालाची वाट पाहा.",
-  bn: "কাজ চলছে। একটু সময় লাগছে। ফলাফলের জন্য অপেক্ষা করুন।",
-  ta: "வேலை நடைபெறுகிறது. சிறிது நேரம் ஆகிறது. முடிவுக்காகக் காத்திருக்கவும்.",
-  te: "పని కొనసాగుతోంది. కొంచెం సమయం పడుతోంది. ఫలితం కోసం వేచి ఉండండి.",
+  en: "One moment, this is taking a little longer.",
+  hi: "बस एक पल, जवाब आने में थोड़ा समय लग रहा है।",
+  mr: "एक क्षण, उत्तर यायला थोडा वेळ लागत आहे.",
+  bn: "একটু অপেক্ষা করুন, উত্তর আসতে কিছুটা সময় লাগছে।",
+  ta: "ஒரு நிமிடம், பதில் வரச் சிறிது நேரமாகிறது.",
+  te: "ఒక్క క్షణం, సమాధానం రావడానికి కొంచెం సమయం పడుతోంది.",
 };
 // Fixed wording can be prewarmed without retaining live data or announcing an outdated stage.
 export const progressText = (_stage: WorkStage, language: Language) => PROGRESS_TEXT[language];
@@ -62,19 +62,21 @@ export class WorkStatus {
 
 export function receipt(item: WorkItem, out: Out) {
   const r = out.operation?.kind === "outcome" ? out.operation.result : undefined;
-  const verified = r?.ok === true && r.kind === "work_order" && typeof r.id === "number" && Number.isSafeInteger(r.id) && r.id > 0;
-  const query = ["check_stock", "list_work_orders", "ask_plant_knowledge", "ask_general_question", "get_weather", "get_current_datetime"].includes(item.action)
-    || out.operation?.kind === "stock" || out.operation?.kind === "orders";
+  const verified = r?.ok === true && ["work_order", "note", "ticket_update", "schedule_update", "inventory_update"].includes(r.kind) && typeof r.id === "number" && Number.isSafeInteger(r.id) && r.id > 0;
+  const query = ["check_stock", "list_work_orders", "read_cmms", "read_record", "browse_machines", "query_assets",
+    "ask_plant_knowledge", "ask_general_question", "answer_with_sources", "get_weather", "get_current_datetime"].includes(item.action)
+    || out.operation?.kind === "stock" || out.operation?.kind === "orders" || out.operation?.kind === "cmms" || out.operation?.kind === "record_read";
   const noEvidence = out.knowledge && typeof out.knowledge === "object" && "status" in out.knowledge && out.knowledge.status === "no_evidence";
   const state = verified ? "confirmed" : r?.kind === "unknown" ? "unknown"
     : out.status === "cancelled" ? "cancelled" : out.status === "error" ? "error"
     : out.status === "blocked" ? "blocked" : noEvidence ? "no_evidence"
     : out.status === "answer" ? "answered" : "needs_input";
   return { type: "receipt", request_id: item.requestId, turn_id: item.turnId,
-    kind: verified && r.externalId ? "work_order" : query ? "query" : "request",
+    kind: verified && r.externalId ? r.kind : query ? "query" : "request",
     provider: verified && r.externalId ? "MaintainX" : "Chaukas", state, operation: item.action,
     timestamp: new Date().toISOString(),
     ...(verified ? { record_id: r.id, vendor_status: r.externalStatus } : {}),
+    ...(r?.kind === "note" || r?.kind === "ticket_update" || r?.kind === "inventory_update" ? { ticket_id: r.ticketId } : {}),
     ...(r?.externalId ? { correlation_id: r.externalId } : {}),
     ...(out.operation?.kind === "outcome" || out.operation?.kind === "orders" ? { machine: out.operation.machine } : {}) };
 }

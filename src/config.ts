@@ -31,10 +31,14 @@ export interface Config {
   secondListenLocation: string;
   replyTranslationModel: string;
   generalAnswerModel: string;
+  webAnswerModel: string;
+  webAnswersEnabled: boolean;
   replyTranslationLocation: string;
   voice: string; // empty = model default
   voiceStyle: "conversational" | "steady";
   voiceAudition?: boolean; // read-only, session-scoped browser audition; not an environment setting
+  liveVocabularyEnabled: boolean;
+  denoisingCandidateEnabled: boolean;
 
   // --- how to reach Google. See src/genai.ts.
   // false: an AI Studio API key from the environment. true: Vertex AI on Google Cloud, signed in with
@@ -106,16 +110,20 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     secondListenLocation: "global",
     replyTranslationModel: "gemini-3.5-flash",
     generalAnswerModel: "gemini-3.5-flash",
+    webAnswerModel: "gemini-3.5-flash",
+    webAnswersEnabled: true,
     replyTranslationLocation: "global",
-    voice: "",
+    voice: "Sulafat",
     voiceStyle: "conversational",
+    liveVocabularyEnabled: false,
+    denoisingCandidateEnabled: false,
     useVertex: false,
     vertexProject: "",
     vertexLocation: "",
     vadStartSensitivity: "HIGH",
-    vadEndSensitivity: "HIGH",
-    vadSilenceMs: 400,
-    vadPrefixMs: 20,
+    vadEndSensitivity: "LOW",
+    vadSilenceMs: 650,
+    vadPrefixMs: 150,
     secondListenEnabled: true,
     speculativeSecondListen: true,
     secondListenTimeoutS: 5,
@@ -169,9 +177,13 @@ export function configFromEnv(): Config {
   d.secondListenLocation = s("SECOND_LISTEN_LOCATION", d.secondListenLocation);
   d.replyTranslationModel = s("REPLY_TRANSLATION_MODEL", d.replyTranslationModel);
   d.generalAnswerModel = s("GENERAL_ANSWER_MODEL", d.generalAnswerModel);
+  d.webAnswerModel = s("WEB_ANSWER_MODEL", d.webAnswerModel);
+  d.webAnswersEnabled = b("WEB_ANSWERS_ENABLED", d.webAnswersEnabled);
   d.replyTranslationLocation = s("REPLY_TRANSLATION_LOCATION", d.replyTranslationLocation);
   d.voice = validateVoice(s("LIVE_VOICE", d.voice));
   d.voiceStyle = validateVoiceStyle(s("LIVE_VOICE_STYLE", d.voiceStyle));
+  d.liveVocabularyEnabled = b("LIVE_CUSTOM_VOCABULARY", d.liveVocabularyEnabled);
+  d.denoisingCandidateEnabled = b("RNNOISE_CANDIDATE_ENABLED", d.denoisingCandidateEnabled);
   // GOOGLE_GENAI_USE_VERTEXAI is the library's own variable; USE_VERTEX is the short form for secrets.env.
   d.useVertex = b("USE_VERTEX", b("GOOGLE_GENAI_USE_VERTEXAI", d.useVertex));
   d.vertexProject = s("GOOGLE_CLOUD_PROJECT", d.vertexProject);

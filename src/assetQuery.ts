@@ -1,0 +1,107 @@
+import type { Language } from "./language.js";
+
+const categories = {
+  motor: ["motor", "motors", "मोटर", "मोटर्स", "মোটর", "மோட்டார்", "మోటార్", "మోటార్లు"],
+  pump: ["pump", "pumps", "पंप", "पम्प", "পাম্প", "பம்ப்", "పంపు", "పంపులు"],
+  compressor: ["compressor", "compressors", "कंप्रेसर", "कम्प्रेसर", "কম্প্রেসর", "கம்ப்ரசர்", "కంప్రెసర్"],
+  conveyor: ["conveyor", "conveyors", "कन्वेयर", "কনভেয়র", "கன்வேயர்", "కన్వేయర్"],
+  fan: ["fan", "fans", "पंखे", "पंखा", "ফ্যান", "விசிறி", "ఫ్యాన్"],
+  press: ["press", "presses", "प्रेस"],
+  furnace: ["furnace", "furnaces", "भट्टी"],
+} as const;
+export type AssetCategory = keyof typeof categories;
+export type AssetFocus = { kind: "category"; category?: AssetCategory }
+  | { kind: "all"; count: boolean } | { kind: "lookup"; name: string };
+const words = (value: string) => value.toLocaleLowerCase().replace(/[?.!।,]/gu, "").trim().split(/\s+/u);
+const generic = /^(?:machines?|assets?|equipment|मशीनें?|मशीनों|यंत्र|মেশিন|இயந்திரங்கள்|యంత్రాలు)$/iu;
+
+export function assetFocus(question: string, equipmentContext = false): AssetFocus | undefined {
+  const text = question.trim();
+  if (!text || /\b(?:what is|what are|define|definition|explain|how.*work|used|required|needed)\b|क्या है|म्हणजे काय|কী|என்றால்|అంటే/u.test(text.toLowerCase())) return;
+  if (/\b(?:tickets?|work orders?|parts?|bearings?|stock|inventory|repair|fault|breakdown)\b|कार्य आदेश|टिकट|बेयरिंग|स्टॉक/iu.test(text)) return;
+  const collection = /\b(?:how many|count|list|show|kitne|kitni|kitna|kiti)\b|कितन|किती|सूची|कত|কত|তালিকা|எத்தனை|பட்டியல்|ఎన్ని|జాబితా/iu.test(text);
+  const count = /\b(?:how many|count|kitne|kitni|kitna|kiti)\b|कितन|किती|কত|எத்தனை|ఎన్ని/iu.test(text);
+  const plant = /\b(?:plant|factory|site|registered|machines?|assets?|equipment)\b|प्लांट|कारखान|मशीन|नोंदणीकृत|কারখানা|மெஷின்|ஆலை|ప్లాంట్/iu.test(text);
+  if (!plant && (/\b(?:types?|kinds?) of\b.*\b(?:exist|are there)\b/iu.test(text)
+    || /\b(?:in|inside|for) an?\s+\p{L}/iu.test(text)
+    || /\b(?:in|inside|for) the (?:car|motor|pump|engine|robot)\b/iu.test(text)
+    || /\b(?:does|do) (?:an?|the)\s+.+\b(?:use|have|need|contain)\b/iu.test(text)
+    || /(?:कार|गाड़ी|रोबोट|इंजन|पंप)\s+में/u.test(text))) return;
+  const tokenSet = new Set(words(text));
+  const matching = (Object.keys(categories) as AssetCategory[]).filter(key => categories[key].some(alias => tokenSet.has(alias)));
+  if (collection) {
+    if ((plant || matching.length) && /\b(?:not|except|excluding|running|working|broken|active|inactive|operational|electric|hydraulic)\b|चालू|बंद|बन्द|खराब|छोड़कर|वगळून|চালু|নষ্ট|இயங்கும்|பழுதான|నడుస్తున్న|పాడైన/iu.test(text))
+      return { kind: "category" };
+    let subject = text.match(/\b(?:how many|kitne|kitni|kitna|kiti)\s+(.+?)(?:\s+(?:are|is|do|does|in|at|hai|hain|aahet|ahet|available|present|registered)\b|[?.!]|$)/iu)?.[1]
+      ?? text.match(/\b(?:list|show|count)(?:\s+(?:me|all|the|registered|available|our))*\s+(.+?)(?:\s+(?:in|at|from|registered|available)\b|[?.!]|$)/iu)?.[1]
+      ?? text.match(/कितन[ेीा]\s+(.+?)(?:\s+(?:हैं|है|आहेत|मौजूद|उपलब्ध)|[?।]|$)/u)?.[1];
+    if (subject) subject = subject.replace(/^(?:(?:all|the|registered|available|our)\s+)+/iu, "").trim();
+    if (subject && /\p{N}/u.test(subject)) return { kind: "lookup", name: subject };
+    if (subject && generic.test(subject)) return { kind: "all", count };
+    if (matching.length === 1) {
+      if (subject && !categories[matching[0]].some(alias => alias === subject!.toLowerCase())) return { kind: "category" };
+      return { kind: "category", category: matching[0] };
+    }
+    if (plant && tokenSet.has("मशीनों") && !matching.length
+      && /^(?:पंजीकृत |सभी |कुल )?मशीनों की सूची(?: बताओ| दिखाओ)?[।?]?$/u.test(text)) return { kind: "all", count };
+    if (plant) return { kind: "category" };
+  }
+  const lookup = text.match(/^(?:please\s+)?(?:tell me about|find|look up|show(?: me)?(?: details (?:of|for))?|where is|is there|do we have)\s+(.+?)(?:\s+(?:in|at) (?:the |our )?(?:plant|factory|site))?[?.!]*$/iu)?.[1]
+    ?? text.match(/(?:मशीन|एसेट)\s+(.+?)\s*(?:की जानकारी|कहाँ है|कहां है|है क्या|मौजूद है)[?।]*$/u)?.[1];
+  if (lookup && (equipmentContext || plant || matching.length || /\p{N}/u.test(lookup))) {
+    return { kind: "lookup", name: lookup.replace(/^(?:an?|the)\s+/iu, "").trim() };
+  }
+  return;
+}
+
+export function categoryNameMatches(category: AssetCategory, label: string): boolean {
+  return words(label).some(word => categories[category].some(alias => alias === word));
+}
+
+export function assetNotice(kind: "unknown" | "ambiguous" | "unsupported" | "registry", language: Language): string {
+  return {
+    registry: {
+      en: "That needs the accessible registered equipment records, not general knowledge. I have not guessed a plant count.",
+      hi: "इसके लिए पहुँच वाले पंजीकृत मशीन रिकॉर्ड चाहिए, सामान्य ज्ञान नहीं। मैंने प्लांट की गिनती का अनुमान नहीं लगाया है।",
+      mr: "यासाठी उपलब्ध नोंदणीकृत मशीनच्या नोंदी हव्यात, सामान्य ज्ञान नाही. प्लांटच्या संख्येचा अंदाज लावलेला नाही.",
+      bn: "এর জন্য অনুমতিপ্রাপ্ত যন্ত্রের রেকর্ড দরকার, সাধারণ জ্ঞান নয়। প্ল্যান্টের সংখ্যা অনুমান করিনি।",
+      ta: "இதற்கு அணுக அனுமதித்த சாதனப் பதிவுகள் தேவை, பொது அறிவு அல்ல. ஆலை எண்ணிக்கையை ஊகிக்கவில்லை.",
+      te: "దీనికి అందుబాటులోని నమోదిత యంత్ర రికార్డులు అవసరం, సాధారణ జ్ఞానం కాదు. ప్లాంట్ సంఖ్యను ఊహించలేదు.",
+    },
+    unknown: {
+      en: "No matching equipment record was found in the accessible registered plant records. Give its full registered name, model or exact asset ID; this does not mean the machine is physically absent.",
+      hi: "पहुँच वाले पंजीकृत प्लांट रिकॉर्ड में यह मशीन नहीं मिली। पूरा पंजीकृत नाम, मॉडल या सटीक एसेट आईडी बताइए। इसका मतलब मशीन का वास्तव में न होना नहीं है।",
+      mr: "उपलब्ध नोंदणीकृत प्लांट नोंदीत ही मशीन सापडली नाही. पूर्ण नोंदणीकृत नाव, मॉडेल किंवा अचूक आयडी सांगा. याचा अर्थ मशीन प्रत्यक्षात नाही असा नाही.",
+      bn: "অনুমতিপ্রাপ্ত নথিভুক্ত প্ল্যান্ট রেকর্ডে মেলানো যন্ত্র পাইনি। পুরো নাম, মডেল বা সঠিক অ্যাসেট আইডি বলুন। এর অর্থ যন্ত্রটি বাস্তবে নেই নয়।",
+      ta: "அணுக அனுமதித்த ஆலைப் பதிவுகளில் பொருந்தும் சாதனம் இல்லை. முழுப் பதிவு பெயர், மாடல் அல்லது சரியான அடையாளத்தைக் கூறுங்கள். சாதனம் உண்மையில் இல்லை என்று இதன் பொருள் அல்ல.",
+      te: "అందుబాటులోని నమోదిత ప్లాంట్ రికార్డుల్లో సరిపోలే యంత్రం దొరకలేదు. పూర్తి పేరు, మోడల్ లేదా ఖచ్చితమైన ఆస్తి ఐడీ చెప్పండి. యంత్రం భౌతికంగా లేదని దీని అర్థం కాదు.",
+    },
+    ambiguous: {
+      en: "More than one registered record matches. Which full registered name or exact asset ID do you mean?",
+      hi: "एक से अधिक पंजीकृत रिकॉर्ड मेल खाते हैं। किस पूरे पंजीकृत नाम या सटीक एसेट आईडी की बात है?",
+      mr: "एकापेक्षा जास्त नोंदी जुळतात. पूर्ण नोंदणीकृत नाव किंवा अचूक आयडी सांगा.",
+      bn: "একাধিক নথিভুক্ত রেকর্ড মিলছে। পুরো নাম বা সঠিক অ্যাসেট আইডি বলুন।",
+      ta: "ஒன்றுக்கு மேற்பட்ட பதிவுகள் பொருந்துகின்றன. முழுப் பெயர் அல்லது சரியான அடையாளத்தைக் கூறுங்கள்.",
+      te: "ఒకటి కంటే ఎక్కువ నమోదిత రికార్డులు సరిపోతున్నాయి. పూర్తి పేరు లేదా ఖచ్చితమైన ఐడీ చెప్పండి.",
+    },
+    unsupported: {
+      en: "I cannot verify that equipment category from these registered names. Give a supported category such as motors, or an exact registered name or asset ID. I have not substituted other machines.",
+      hi: "इन पंजीकृत नामों से उस मशीन श्रेणी की पुष्टि नहीं हो रही। मोटर जैसी स्पष्ट श्रेणी, पूरा पंजीकृत नाम या एसेट आईडी बताइए। मैंने दूसरी मशीनें नहीं चुनी हैं।",
+      mr: "या नोंदणीकृत नावांवरून ती मशीन श्रेणी पडताळता येत नाही. मोटरसारखी स्पष्ट श्रेणी, पूर्ण नाव किंवा आयडी सांगा. दुसरी मशीन निवडलेली नाही.",
+      bn: "এই নথিভুক্ত নাম থেকে ওই যন্ত্রশ্রেণি যাচাই করতে পারছি না। মোটরের মতো স্পষ্ট শ্রেণি, পুরো নাম বা আইডি বলুন। অন্য যন্ত্র বেছে নিইনি।",
+      ta: "இந்தப் பதிவு பெயர்களிலிருந்து அந்தச் சாதன வகையை உறுதிப்படுத்த முடியவில்லை. மோட்டார் போன்ற தெளிவான வகை, முழுப் பெயர் அல்லது அடையாளத்தைக் கூறுங்கள். வேறு சாதனத்தைத் தேர்ந்தெடுக்கவில்லை.",
+      te: "ఈ నమోదిత పేర్ల నుండి ఆ యంత్ర వర్గాన్ని నిర్ధారించలేను. మోటార్ వంటి స్పష్టమైన వర్గం, పూర్తి పేరు లేదా ఐడీ చెప్పండి. వేరే యంత్రాన్ని ఎంచుకోలేదు.",
+    },
+  }[kind][language];
+}
+
+export function categoryRegistrySpeech(language: Language, count: string, names: string): string {
+  return {
+    en: `${count} registered names match that category. ${names} This is a name-based registry result, not a complete physical plant inventory.`,
+    hi: `उस श्रेणी के ${count} पंजीकृत नाम मिले। ${names} यह पंजीकृत नामों के आधार पर है, पूरे प्लांट की वास्तविक गिनती नहीं।`,
+    mr: `त्या श्रेणीची ${count} नोंदणीकृत नावे जुळली. ${names} हे नावांवर आधारित नोंदीचे उत्तर आहे, प्रत्यक्ष संपूर्ण प्लांटची मोजणी नाही.`,
+    bn: `ওই শ্রেণিতে ${count} নথিভুক্ত নাম মিলেছে। ${names} এটি নামভিত্তিক রেজিস্ট্রির ফল, পুরো প্ল্যান্টের বাস্তব গণনা নয়।`,
+    ta: `அந்த வகையில் ${count} பதிவு பெயர்கள் பொருந்துகின்றன. ${names} இது பெயர் அடிப்படையிலான பதிவின் முடிவு, முழு ஆலையின் உண்மையான கணக்கெடுப்பு அல்ல.`,
+    te: `ఆ వర్గంలో ${count} నమోదిత పేర్లు సరిపోలాయి. ${names} ఇది పేర్ల ఆధారిత రిజిస్ట్రీ ఫలితం, మొత్తం ప్లాంట్ భౌతిక లెక్క కాదు.`,
+  }[language];
+}

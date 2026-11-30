@@ -123,18 +123,26 @@ test("extra numbers, another equipment family and background sentences cannot sa
   expect(c.checkChallenge(ch, "press fourteen")).toBe("match");
 });
 
-test("MaintainX-mode casual/bystander yes and short confirmations never execute; explicit fresh challenge can", async () => {
-  const env = setup(); const { c, s } = env.make(undefined, { cmmsProvider: "maintainx" });
+test("MaintainX-mode casual/short confirmations hit the retry cap; a fresh full readback can recover", async () => {
+  const env = setup(); const { c, s } = env.make(new MockSecondListener({ fn: () =>
+    result({ machineId: "MCH-014", transcript: "press 14", confidence: .99 }) }), { cmmsProvider: "maintainx" });
   const args = { machine: "press 14", issue: "hydraulic leak" };
   await c.propose(s, "report_breakdown", args); c.onPlaybackDone(s);
   expect((await c.handleReply(s, "yes")).status).toBe("unclear");
   s.requireAudioEvidence = true;
   expect((await c.handleReply(s, "14")).status).toBe("unclear");
   s.addUtterance(pcm(0.1, 0.3));
-  expect((await c.handleReply(s, "14")).status).toBe("unclear");
+  expect((await c.handleReply(s, "14")).status).toBe("cancelled");
+  expect(s.pending).toBeNull();
   expect(env.conn.prepare("SELECT COUNT(*) n FROM work_orders").get()?.n).toBe(0);
-  s.addUtterance(pcm(0.5, 0.3));
-  expect((await c.handleReply(s, "press 14")).status).toBe("executed");
+  s.requireAudioEvidence = false;
+  await c.propose(s, "report_breakdown", args);
+  c.onPlaybackDone(s);
+  s.requireAudioEvidence = true;
+  const clip = s.addUtterance(pcm(0.5, 0.3));
+  if (clip.lastSeq === undefined) throw new Error("Missing synthetic clip sequence.");
+  expect((await c.handleReply(s, "press 14", undefined,
+    { clipSeq: clip.lastSeq, text: "press 14", isCurrent: () => s.utterance === clip })).status).toBe("executed");
 });
 
 test("slow progress audio uses its own channel, never counts as playback and is cancelled before final audio", async () => {
@@ -199,7 +207,7 @@ test("warmed fixed Hindi audio starts at six seconds for an eight-second operati
     await vi.advanceTimersByTimeAsync(6000);
     expect(events.filter(e => e.type === "progress_audio")).toHaveLength(2);
     expect(speaker).toHaveBeenCalledTimes(1);
-    expect(speaker.mock.calls[0][0]).toBe("काम जारी है। थोड़ा समय लग रहा है। नतीजे का इंतज़ार करें।");
+    expect(speaker.mock.calls[0][0]).toBe("बस एक पल, जवाब आने में थोड़ा समय लग रहा है।");
     await vi.advanceTimersByTimeAsync(2000);
     expect(replies).toHaveLength(2);
   } finally { b.close(); vi.useRealTimers(); }

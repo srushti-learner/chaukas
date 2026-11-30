@@ -19,12 +19,16 @@ export function rms(frame: Buffer): number {
 }
 
 export class UtteranceBuffer {
+  generation = 0;
   private frameBytes: number;
   private frameMs: number;
   private rem: Buffer = Buffer.alloc(0);
+  private rawRem: Buffer = Buffer.alloc(0);
   private pre: Buffer[] = [];
+  private rawPre: Buffer[] = [];
   private preMax: number;
   private frames: Buffer[] = [];
+  private rawFrames: Buffer[] = [];
   private inSpeech = false;
   private speechMs = 0;
   private silenceMs = 0;
@@ -39,26 +43,38 @@ export class UtteranceBuffer {
 
   /** Feed PCM16 mono audio. Returns the finished utterance (PCM16) when its end is detected. */
   feed(pcm: Buffer): Buffer | null {
+    return this.feedPaired(pcm, pcm)?.pcm ?? null;
+  }
+
+  feedPaired(pcm: Buffer, raw: Buffer): { pcm: Buffer; rawPcm: Buffer } | null {
+    if (pcm.length !== raw.length || pcm.length % 2) throw new Error("Expected aligned selected/raw PCM16 frames.");
     const data = this.rem.length ? Buffer.concat([this.rem, pcm]) : pcm;
+    const rawData = this.rawRem.length ? Buffer.concat([this.rawRem, raw]) : raw;
     const n = Math.floor(data.length / this.frameBytes);
     this.rem = Buffer.from(data.subarray(n * this.frameBytes));
-    let finished: Buffer | null = null;
+    this.rawRem = Buffer.from(rawData.subarray(n * this.frameBytes));
+    let finished: { pcm: Buffer; rawPcm: Buffer } | null = null;
     for (let i = 0; i < n; i++) {
       const f = data.subarray(i * this.frameBytes, (i + 1) * this.frameBytes);
+      const rawFrame = rawData.subarray(i * this.frameBytes, (i + 1) * this.frameBytes);
       const voiced = rms(f) >= this.cfg.gwVadThreshold;
       if (!this.inSpeech) {
         if (voiced) {
+          this.generation++;
           this.inSpeech = true;
           this.frames = [...this.pre, f];
+          this.rawFrames = [...this.rawPre, rawFrame];
           this.speechMs = this.frameMs;
           this.silenceMs = 0;
         } else {
           this.pre.push(f);
-          if (this.pre.length > this.preMax) this.pre.shift();
+          this.rawPre.push(rawFrame);
+          if (this.pre.length > this.preMax) { this.pre.shift(); this.rawPre.shift(); }
         }
         continue;
       }
       this.frames.push(f);
+      this.rawFrames.push(rawFrame);
       if (voiced) {
         this.speechMs += this.frameMs;
         this.silenceMs = 0;
@@ -67,10 +83,12 @@ export class UtteranceBuffer {
       }
       const ended = this.silenceMs >= this.cfg.gwVadEndSilenceMs || this.frames.length >= this.maxFrames;
       if (ended) {
-        if (this.speechMs >= this.cfg.gwVadMinSpeechMs) finished = Buffer.concat(this.frames);
+        if (this.speechMs >= this.cfg.gwVadMinSpeechMs) finished = { pcm: Buffer.concat(this.frames), rawPcm: Buffer.concat(this.rawFrames) };
         this.inSpeech = false;
         this.frames = [];
+        this.rawFrames = [];
         this.pre = [];
+        this.rawPre = [];
       }
     }
     return finished;

@@ -72,15 +72,17 @@ shows its transcript and the original document/page citation. **Pause voice** cl
 the connection and microphone, not the stored document index. Errors are visible;
 a failed Gemini connection does not silently fall back to a local answer.
 
-### Three automatically routed answer sources
+### Automatically routed, separate answer sources
 
 Workers do not choose a workflow. Gemini routes the actual question:
 
 | Request | Source and boundaries |
 |---|---|
 | Plant-specific facts | `ask_plant_knowledge` retrieves approved local documents and retains citations. Missing evidence abstains; it never invokes general knowledge as a fallback. |
-| Stable, benign general knowledge | `ask_general_question` uses Gemini, without document retrieval. For example, a photosynthesis explanation needs no plant PDF. Answers are explicitly labelled general knowledge, not verified plant facts. |
+| Stable, benign general knowledge | `ask_general_question` uses Gemini, without document retrieval. Answers are natural and answer-first; the panel identifies general knowledge, not verified plant facts. Explicit follow-ups retain only the previous validated general turn for five minutes. |
 | Current outdoor temperature | `get_weather` uses live Open-Meteo data. An explicitly requested city uses GeoNames geocoding; otherwise it uses an optional browser-consented fix or asks for city/country. Ambiguous city matches clarify; location is never inferred from the worker's IP or plant identity. |
+| Current public information | `answer_with_sources` uses a separate Google Search-grounded backend request. Only supported returned claims, citations and Google Search Suggestions are accepted; private CMMS/document outputs never enter that search request. |
+| Mixed questions | The same read-only source tool keeps fresh scoped CMMS records, approved documents, stable explanations and public background separate. Missing/failed plant evidence stays explicit, never filled from the web. |
 
 Stock, work orders and physical actions continue through their existing
 structured tools, readbacks and engineer approvals. General/current questions
@@ -101,7 +103,7 @@ as document evidence or general knowledge. This does not relax action confirmati
 the same text endpoint as reply translation (`REPLY_TRANSLATION_LOCATION`).
 It adds a billed text call, generates directly in the worker's inferred
 language, and does not translate that answer a second time. It sends only
-the general question, not the plant corpus. A provider timeout, capacity error
+the general question and optional previous validated general turn, not the plant corpus. A provider timeout, capacity error
 or malformed response produces an explicit error, never a success-shaped fallback.
 
 The weather path sends only the supplied city query or consented, rounded
@@ -110,9 +112,9 @@ coordinates to fixed HTTPS Open-Meteo endpoints, not the full question or plant 
 sensor reading. The panel shows the provider, location, Celsius value and
 UTC data time. Data older than 45 minutes or more than five minutes in the
 future is rejected. Each request has a ten-second timeout; redirects are rejected.
-Beyond the clock and current outdoor temperature, other live information,
-forecasts, daily maximum/minimum, humidity and wind
-are not yet connected and are not answered using the current-temperature value.
+Forecasts, daily maximum/minimum, humidity and wind are not supplied by this
+weather adapter and are never inferred from its current-temperature value.
+Other public questions require the separate grounded-web path, not model memory.
 
 Current weekday/date/time uses `get_current_datetime` and the server clock,
 formatted directly in English, Hindi, Marathi, Bengali, Tamil or Telugu. The browser automatically
@@ -195,23 +197,25 @@ wording for English reference documents, preserving question intent, values and
 the original machine argument. Reply language still follows the original worker
 turn. Direct native-language API queries retain normal evidence thresholds and
 may abstain on weak cross-language matches; no threshold is lowered to force an
-answer. After document-sharing
-checks, a separate Gemini text call translates the selected reply, then Gemini
-Live speaks that text. Original English quotes and document/page citations remain
-in the panel. Equipment references such as `PRESS 14`, tags, numeric values,
-units and source titles are protected against translation changes; machine
-names must not become instructions to press a button.
+answer. After document-sharing checks, Live speaks the approved quote in its
+original language with localized source/revision/page cues. This deliberately
+does not generate a freer translated plant explanation: original wording,
+negation, numbers and procedural authority must remain source-grounded.
+Original quotes and document/page citations remain in the panel even when
+voice sharing is disabled. A genuinely translated document explanation still
+requires additional semantic qualification; multilingual query routing alone
+is not proof of translated-answer quality.
 
 `REPLY_TRANSLATION_MODEL=gemini-3.5-flash` and
 `REPLY_TRANSLATION_LOCATION=global` configure the text call. The global Vertex
 text route was verified on the configured project; the Live voice route stays
 in `us-central1`. This is an additional billed translation call for non-English
-document, weather and canned replies; general answers are generated directly
+dynamic operational, weather and canned replies; general answers are generated directly
 in the requested language. Extra translation latency is reported as
 `reply_translation`, with a 30-second
 request timeout. It is not Gemini Enterprise integration or Google-managed RAG.
-When excerpt sharing is disabled, only the neutral sharing-disabled message is
-translated, never the private excerpt. PDFs and embeddings still stay local.
+When excerpt sharing is disabled, a local-language sharing-limit template is
+spoken, never the private excerpt. PDFs and embeddings still stay local.
 
 Malformed translations, changed protected values, newly introduced recognised
 number words and unsupported safety content produce an explicit error rather
