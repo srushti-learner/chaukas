@@ -130,7 +130,12 @@ export function createApp(opts: AppOptions = {}): App {
         geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
           && (!opts.localDemo || !!opts.localDemoLive),
         weatherLocationEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        generalAnswersEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        webAnswersEnabled: cfg.webAnswersEnabled && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        documentVoiceSharingApproved: cfg.ragTransferApproved,
         voice: cfg.voice, voiceStyle: cfg.voiceStyle, voiceChoices: VOICE_CHOICES,
+        turnDetection: { startSensitivity: cfg.vadStartSensitivity, endSensitivity: cfg.vadEndSensitivity,
+          silenceMs: cfg.vadSilenceMs, prefixMs: cfg.vadPrefixMs },
         liveCustomVocabularyEnabled: cfg.liveVocabularyEnabled, audioReplyEvidenceRequired: true,
         denoisingCandidateEnabled: cfg.denoisingCandidateEnabled, automaticProgressInterruption: false });
       return;

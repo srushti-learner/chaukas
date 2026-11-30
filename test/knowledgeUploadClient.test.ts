@@ -109,7 +109,7 @@ function geminiClient(fail = false, geolocation?: Locator) {
     document: { getElementById: element, createElement: () => new Element(),
       createTextNode: (text: string) => { const node = new Element(); node.textContent = text; return node; }, head: { append() {} } },
     location: { protocol: "http:", host: "127.0.0.1:8083" },
-    WebSocket: FakeSocket, AudioContext: FakeAudio, URLSearchParams, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
+    WebSocket: FakeSocket, AudioContext: FakeAudio, URL, URLSearchParams, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
     navigator: { geolocation, mediaDevices: { getUserMedia: async () => { microphoneRequests++; throw new Error("Unexpected microphone request."); } } },
     fetch: async (route: string) => {
       routes.push(route);
@@ -123,6 +123,26 @@ function geminiClient(fail = false, geolocation?: Locator) {
   return { context, element, sockets, audio, playback, routes, microphoneRequests: () => microphoneRequests,
     failConnections: () => { fail = true; } };
 }
+
+test("mixed source panels retain local document evidence and isolate public Search Suggestions", () => {
+  const client = geminiClient();
+  const result = { workflow: "mixed", status: "partial", components: [
+    { source: "documents", status: "blocked", record: { status: "success", evidence: [
+      { title: "Approved reference", revision: "2", page_start: 1, source: "authorised",
+        source_ref: "/api/v1/knowledge/pdfs/reference-1#page=1", quote: "Private approved source quote <not HTML>." },
+    ] } },
+    { source: "web", status: "answer", citations: [{ title: "Public reference", url: "https://example.org/reference" }],
+      search_suggestions: "<div>Google Search Suggestions</div>" },
+  ] };
+  vm.runInContext(`showAnswerSource(${JSON.stringify(result)});`, client.context);
+  expect(client.element("knowledge-sources").textContent).toContain("Private approved source quote <not HTML>.");
+  expect(client.element("knowledge-sources").textContent).toContain("revision 2, page 1");
+  expect(client.element("knowledge-sources").textContent).toContain("Public reference");
+  const frame = vm.runInContext('document.getElementById("knowledge-sources").lastChild;', client.context);
+  expect(frame.srcdoc).toContain("default-src 'none'");
+  expect(frame.srcdoc).toContain("Google Search Suggestions");
+  expect(frame.sandbox).not.toContain("allow-scripts");
+});
 
 function syntheticMicrophone(client: ReturnType<typeof geminiClient>) {
   let requests = 0, stopped = 0, time = 1000;
@@ -159,6 +179,12 @@ test("CMMS read panels retain all verified order IDs and zero-stock identity wit
   expect(panel.textContent).toContain("<img src=x onerror=alert(1)>");
   send({ kind: "stock", label: "Bearing 6205", recordId: "21004210", quantity: 0 });
   expect(panel.textContent).toContain("Bearing 6205 · CMMS part ID 21004210 · Available stock: 0");
+  send({ kind: "cmms", title: "asset_history", subject: "Demo Pump 1", headline: "2 matching tickets",
+    fields: [{ label: "storage", value: "<script>unsafe()</script>" }],
+    rows: [{ id: "123", label: "Synthetic only", value: "OPEN" }, { id: "124", label: "Earlier record", value: "DONE" }] });
+  expect(panel.textContent).toContain("123 · Synthetic only · OPEN");
+  expect(panel.textContent).toContain("124 · Earlier record · DONE");
+  expect(panel.textContent).toContain("storage: <script>unsafe()</script>");
   for (let i = 0; i < 8; i++) send({ kind: "stock", label: "Bearing 6205", recordId: "21004210", quantity: 0 });
   expect(panel.children).toHaveLength(6);
   expect(client.sockets).toHaveLength(0);

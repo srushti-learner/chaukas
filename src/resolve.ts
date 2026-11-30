@@ -47,6 +47,7 @@ class Bucket {
 export class AliasIndex {
   private b: Record<Kind, Bucket> = { machine: new Bucket(), part: new Bucket() };
   private cmmsPartIds = false;
+  private cmmsMachineIds = false;
   /** The master-data version this index was built from. "" when it was built by hand (tests). */
   version = "";
 
@@ -78,8 +79,10 @@ export class AliasIndex {
   load(conn: Db): void {
     this.b = { machine: new Bucket(), part: new Bucket() };
     this.cmmsPartIds = false;
+    this.cmmsMachineIds = false;
     for (const r of conn.prepare("SELECT id,name FROM machines").all() as { id: string; name: string }[]) {
       this.setLabel("machine", r.id, r.name);
+      this.b.machine.exact.set(normalize(r.id), new Set([r.id]));
     }
     for (const r of conn.prepare("SELECT id,name FROM parts").all() as { id: string; name: string }[]) {
       this.setLabel("part", r.id, r.name);
@@ -90,6 +93,16 @@ export class AliasIndex {
     for (const r of rows) this.addAlias(r.kind, r.record_id, r.alias);
     // Scoped CMMS identifiers are exact keys, never fuzzy/phonetic aliases.
     if (conn.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cmms_entities'").get()) {
+      for (const r of conn.prepare(`SELECT m.id,e.external_id FROM machines m
+        JOIN cmms_entities e ON e.kind='machine' AND e.local_id=m.id
+        JOIN cmms_scope s ON s.singleton=1`).all() as { id: string; external_id: number }[]) {
+        this.cmmsMachineIds = true;
+        for (const key of [String(r.external_id), `asset id ${r.external_id}`, `machine id ${r.external_id}`, `id ${r.external_id}`]) {
+          const q = normalize(key), exact = this.b.machine.exact;
+          if (!exact.has(q)) exact.set(q, new Set());
+          exact.get(q)!.add(r.id);
+        }
+      }
       for (const r of conn.prepare(`SELECT p.id,e.external_id FROM parts p
         JOIN cmms_entities e ON e.kind='part' AND e.local_id=p.id
         JOIN cmms_scope s ON s.singleton=1`).all() as { id: string; external_id: number }[]) {
@@ -126,6 +139,15 @@ export class AliasIndex {
     return [...this.b[kind].labels.entries()].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
   }
 
+  exactMentions(kind: Kind, text: string): string[] {
+    const query = ` ${normalize(text)} `, found = new Set<string>();
+    for (const [alias, ids] of this.b[kind].exact) {
+      if (!alias || /^\d+$/.test(alias) || /^(?:bearings?|parts?|brg|बेयरिंग|बियरिंग|पार्ट|বিয়ারিং|பேரிங்|బేరింగ్)$/u.test(alias)) continue;
+      if (query.includes(` ${alias} `)) for (const id of ids) found.add(id);
+    }
+    return [...found];
+  }
+
   private scored(kind: Kind, q: string): Candidate[] {
     const b = this.b[kind];
     if (!b.norms.length) return [];
@@ -156,6 +178,14 @@ export class AliasIndex {
     }
     if (kind === "part" && this.cmmsPartIds && /^(?:(?:part id|bearing id|id) )?\d+$|^mx p \d+$/.test(q)) {
       return { status: "unknown", query: q, candidates: [] };
+    }
+    if (kind === "machine" && this.cmmsMachineIds && /^(?:(?:asset id|machine id|id) )?\d+$|^mx a \d+$/.test(q)) {
+      return { status: "unknown", query: q, candidates: [] };
+    }
+    if (kind === "machine") {
+      const family = this.options(kind).filter(([, label]) => normalize(label).replace(/\d+/g, " ").trim().replace(/\s+/g, " ") === q);
+      if (family.length) return { status: "ambiguous", query: q,
+        candidates: family.map(([id, label]) => ({ kind, id, label, score: 1, alias: q })) };
     }
     const scored = this.scored(kind, q);
     if (!scored.length) return { status: "unknown", query: q, candidates: [] };

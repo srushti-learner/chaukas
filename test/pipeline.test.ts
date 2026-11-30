@@ -25,7 +25,7 @@ test("a write needs the full read-back before the confirm counts", async () => {
   const { c, s } = make();
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out.status).toBe("readback");
-  expect(out.say).toBe("Hydraulic Press one four, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
+  expect(out.say).toBe("Hydraulic Press fourteen, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
   // an early "haan", before the read-back finished playing, does nothing
   const early = await c.handleReply(s, "haan");
   expect(early.status).toBe("ignored_early");
@@ -46,7 +46,7 @@ test("a second-listen disagreement asks and writes nothing", async () => {
   const { c, s } = make(wrong);
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out.status).toBe("clarify");
-  expect(out.say).toBe("Hydraulic Press one four or Hydraulic Press four?");
+  expect(out.say).toBe("Hydraulic Press fourteen or Hydraulic Press four?");
   expect(out.candidates).toEqual(["MCH-014", "MCH-004"]);
   expect(s.pending).toBeNull();
   expect(count(conn, "work_orders")).toBe(0);
@@ -136,7 +136,7 @@ test("reads skip the second listen and the read-back", async () => {
   const { c, s } = make(sl);
   let out = await c.propose(s, "check_stock", { part: "bearing 6205" });
   expect(out.status).toBe("answer");
-  expect(out.say).toContain("in stock");
+  expect(out.say).toContain("pieces available");
   out = await c.propose(s, "list_work_orders", { machine: "press 14" });
   expect(out.status).toBe("answer");
   expect(sl.calls).toBe(0);

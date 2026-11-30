@@ -12,11 +12,141 @@ Supported:
 - Current stock at that location, fetched from MaintainX rather than cached SQLite quantities.
 - Open work-order reads with vendor status, and read-only reconciliation/status checks for known submissions.
 - Confirmed basic breakdown reports with no parts, creating a REACTIVE work order with the verified asset and location.
+- Fresh asset details/history, status/priority-filtered tickets, exact ticket details and notes,
+  part storage/bin metadata, previously visited assignable organisation members, scoped PM schedules
+  and attached checklist recorded values through `read_cmms`.
+- Append-only operator notes, safe active-ticket status transitions (`OPEN`, `IN_PROGRESS`, `ON_HOLD`),
+  priority edits and additive assignment of one explicitly identified existing active assignable user,
+  through `manage_cmms`, with the same full-playback and independent voice gates.
+- Explicitly synthetic annual calendar-plan **first due/start date** edits at midnight UTC;
+  whole-order reservation/issue of an exact, already attached set of demo parts, with fresh stock preflight
+  and verified stage plus stock-delta postconditions.
 
-Not integrated: part requests, parts consumption, critical requests, delegated engineer approval, webhooks, PDF
-synchronisation, or production worker authentication. Supplied parts and critical actions are blocked, not
+Not integrated: internal part requests, arbitrary per-part/production inventory writes, critical requests,
+delegated engineer approval, webhooks, PDF synchronisation, or production worker authentication.
+Parts on a new breakdown and critical actions are blocked, not
 dropped or converted into normal work orders. API acceptance and ticket status are never engineer approval.
 `chaukasWorker` is local session attribution, not authenticated employee identity.
+
+### Expanded voice actions
+
+Examples: "Where is Bearing 6205 stored?", "Show all history for Demo Pump 1",
+"Read ticket [exact vendor ID]", "List PM schedules for Demo Pump 1", and
+"Read the checklist attached to ticket [ID]". The spoken summary accompanies a
+full text-only result panel; all returned rows/IDs remain visible. Missing bin
+metadata is explicitly "not recorded"; unknown or negative available stock is
+an error, never a zero fallback. Reorder thresholds remain separate.
+
+For changes, state the operation, exact ticket ID and complete new value:
+"Append a note to ticket [ID]: [original words]", "Change ticket [ID] priority
+to LOW", "Change ticket [ID] status to ON_HOLD", or "Assign existing user [ID]
+to ticket [ID]". IDs must be supplied by the worker, not guessed from a model
+number or an unrelated list. Missing fields are clarified without submitting.
+The independent hearing must support the requested change, ID and new value;
+after the **complete** readback plays, repeat every ticket-ID digit. Yes alone,
+wrong IDs, negation, stale native evidence and incomplete playback cannot submit.
+Corrections require a new readback. Notes retain original wording and explicitly
+identify the account-free pilot as unverified operator attribution.
+
+Ticket field edits use only the documented field-specific PATCH payload. A
+fresh preflight compares the original asset, status, priority, update timestamp
+and, for assignments, the complete current/new user roster. Existing team
+assignments are not silently removed: those cases are blocked. The selected
+member must still be assignable, previously visited and not removed from the
+organisation. This roster is organisation-wide; it does not prove site membership,
+authenticate the speaker or confer engineer authority. The app does not invite
+users, invent recipients or perform connected assignment tests on real users.
+
+Our local edit/note dispatch is serialized and journaled in `cmms_operations`
+before the network mutation. Pending/unknown operations prevent another change
+to that ticket. Notes reconcile by exact content and deterministic marker;
+field edits reconcile by fresh scoped GET of the requested field. A lost
+response is **never** permission to replay POST/PATCH. Explicit rejection stays
+failed; unresolved or conflicting outcomes stay unknown. A postcondition can
+verify the current field, not attribute a concurrent external change to Chaukas.
+MaintainX does not document atomic version/If-Match preconditions: an unavoidable
+external **read-to-write TOCTOU window remains**. No atomic CAS or multi-host
+lost-update guarantee is claimed.
+
+### Synthetic PM and full-order inventory contracts
+
+`update_pm_schedule` accepts an exact worker-supplied `schedule_id`, `location_id` and
+`value` as `YYYY-MM-DD`, explicitly requested as the **first due date at midnight UTC**.
+It PATCHes only documented `startDate`; it does not pretend this is a next-occurrence override,
+pause/resume, or completed inspection. Only active explicitly labelled synthetic/demo annual
+`CALENDAR` plans with one to three fully mapped same-site assets qualify. The complete plan
+snapshot and all affected asset identities are freshly compared before dispatch. The readback
+includes the plan, all assets, original/new UTC date, unchanged annual recurrence and planning horizon.
+The exact schedule-ID digits must be confirmed after complete playback. Reconciliation checks the
+requested start date, unchanged bindings/configuration and scoped asset identities; only derived
+next-generation/next-scheduled-due timestamps and `updatedAt` may differ.
+
+`reserve_parts` and `consume_parts` accept exact `ticket_id`, `location_id`,
+`all_parts:true` and a **complete** `parts:[{part_id:"vendor ID",quantity:2}, ...]`.
+The worker's independent hearing must explicitly say all parts, every exact part ID/quantity
+and location. A partial/per-part instruction never authorises a whole-order change.
+Only one to three already attached demo parts, each with integer quantity 1-20, on an active
+explicitly synthetic ticket qualify. No automatic attachment or replacement is performed.
+Ticket details expose the attached part set for review; attach/correct it in the authorised CMMS
+before requesting the full-set operation if it is absent or wrong.
+
+Each part must match its scoped mapping and location, have one unambiguous stock location and
+known nonnegative available/in-stock/reserved quantities. Critical/safety-labelled parts are blocked,
+including local specification labels. Insufficient stock blocks; reorder thresholds are not stock.
+The complete affected set, quantities, original available/in-stock/reserved values, location and
+stage change are read back together before exact ticket-ID confirmation.
+`ASSIGNED -> RESERVED` commits every listed quantity; `ASSIGNED -> ISSUED` issues every quantity;
+`RESERVED -> ISSUED` consumes the existing reservation without subtracting availability twice.
+No release, rollback, repeat issue, staged/kitted transition or production/engineer authority is implied.
+The sole mutation is `PATCH /workorders/{id}/partStatus`; the result is verified by scoped GET of
+the unchanged complete set, target stage and exact expected stock deltas. A conflicting or unknown
+postcondition remains unknown, even if the vendor returned success. Issuing stock records is not
+proof that a part was installed or physical work occurred.
+
+All these writes use the same local serialization/durable ledger/no-replay rules as ticket edits.
+PM resources have separate ledger lock keys. A fresh preflight is **not an atomic stock guarantee**:
+external actors can still change stock or schedules between GET and PATCH. There is no documented
+atomic provider compare-and-set; do not enable these synthetic workflows as production inventory controls.
+New mutation endpoints have not been accepted against live vendor writes. Connected acceptance is
+read-only preflight; actual-native isolated trials and their incomplete/failed outcomes are retained.
+Complex readbacks/receipts use the existing protected operational translation path where deterministic
+templates are absent; translation/provider failures cannot authorise dispatch.
+
+Deliberately unavailable:
+
+- `DONE`, cancellation and reopening terminal tickets: closing can automatically
+  issue parts; this needs the authorised parts/engineer workflow, not a local
+  pilot's implied physical-work certification.
+- Production PM changes, meter/multi-cycle/nonannual plans, next-occurrence overrides,
+  pause/resume and deletes. The enabled synthetic first-date operation is not authenticated engineer approval.
+- Checklist completion: the published API exposes definition edits, not a
+  documented field-response/completion write. Editing a reusable procedure
+  definition is not recording completed checks and may affect other assets.
+- Internal part requests: cross-organisation transfer requests are not an
+  equivalent workflow. Partial-item requests, attachment/replacement and arbitrary inventory edits
+  cannot substitute for the enabled exact full-order contract. No fake local reservation or consumption is used.
+
+These are explicit tool responses, not successful writes. Vendor permission
+errors remain distinct from these product/safety limitations. The published
+contracts are [MaintainX OpenAPI](https://api.getmaintainx.com/v1/openapi.json)
+and [part availability semantics](https://help.getmaintainx.com/part-statuses-and-part-availability).
+
+### Read-only expanded-operation recovery
+
+For an unknown note, ticket edit, synthetic schedule or inventory outcome, take the
+`correlation_id`/`externalId` from the receipt, stop resubmitting and run:
+
+```bash
+node --import tsx scripts/maintainx.ts reconcile-operation <correlation_id>
+```
+
+The command works with vendor writes disabled. It sends vendor **GET only** and updates only the
+local ledger's verification status; it never replays POST/PATCH. Exact note content, requested field
+or full schedule/inventory postconditions must match. Current matching state is not proof of who
+caused a concurrent external change. A missing/conflicting/unreadable outcome stays unknown and
+continues blocking a new write on that resource; investigate in the authorised CMMS rather than
+clearing the ledger or assuming failure. Explicitly rejected operations stay failed. Legacy breakdown
+creation still uses `reconcile` rather than `reconcile-operation`.
 
 ## Secret setup
 
@@ -155,8 +285,9 @@ The driver does not record a microphone, play a speaker, or change ticket status
 
 `Bearing 6205` and `Bearing 6305` are model names, not MaintainX record IDs. In the
 onboarded demo their record IDs are `21004210` and `21004212`. Name queries and exact
-scoped record IDs use `check_stock`; the reply identifies the found part, reads its
-CMMS record ID digit by digit, and reports fresh available stock. Zero available
+scoped record IDs use `check_stock`; the reply identifies the found part and reports
+fresh available stock. The exact CMMS ID is spoken for ID queries or when explicitly
+requested, not as unsolicited stock boilerplate. Zero available
 stock does **not** mean the part is missing. Minimum-stock thresholds are not
 available quantities.
 
@@ -179,15 +310,38 @@ speech, rather than ending the microphone stream after a WAV. It verifies native
 tool routing, complete approved speech, generated audio and unchanged submission count. This still simulates
 playback drain; it is not physical-speaker/noisy-room acceptance.
 
-Open-order speech gives the verified count and first returned order, explicitly
-directing the worker to the full list in the CMMS read-result panel. The panel
-retains every returned ID, issue and status; "first" does not imply a vendor-guaranteed
-latest ordering. Stock results show the canonical part/model, record ID and current
-quantity separately. This keeps long ID lists out of an unbounded spoken response.
+Open-order/history speech gives a short verified summary by default and offers spoken
+drilldown. Ask to read the list, first record, next record, reported issue, notes,
+status/priority, timestamps, repeat, or continue. Explicit list/details requests are
+not answered with a screen-only summary. Initial search tools accept `spoken_detail`
+and subsequent `read_record` calls resolve the actual last returned IDs/order within
+that connection. Each requested detail refreshes the exact scoped ticket/comments;
+changed/deleted/moved records require refresh/reselection rather than silently jumping.
+"First" never implies a vendor-guaranteed latest ordering.
+
+Requested source fields are retained across bounded speech sections; say continue for
+remaining details or next record to move on. Original record prose is quoted, known
+status/priority labels are localized, and all numerical digits remain individual English
+words. Full raw fields and IDs stay in the optional panel. A recorded repair claim or
+DONE status is not independently verified physical work. Context is read-only, five-minute
+inactivity bounded, and invalidated by identity/master-data changes; it cannot supply a
+mutation's missing ticket ID. See [tool contracts](PROTOCOL.md#extended-cmms-tools-and-results).
+
+Missing-machine prompts no longer offer arbitrary first-three defaults. Unknown names
+are distinguished from genuine ambiguity. Ask for registered machines/next machines to
+browse all scoped names and exact IDs without selecting one or creating a breakdown.
+Pages group at most three names, split further at 540 body characters without dropping
+source text. MaintainX asset IDs use verified mappings. Incomplete voice pages replay
+before advancing; paging does not mark a machine selected.
+Names outside the first page remain eligible; unknown IDs do not fuzzy-match a record.
+Discovery and "none of these" preserve a pending missing-machine fault; cancellation and
+normal retry limits still apply. The registry is the bound pilot dataset, not a new
+authenticated workforce directory or authority grant.
 
 Read speech has a 20-second provider-output idle bound and a 90-second total bound.
 Incomplete or mismatched output is reported separately from the successful read;
-the result remains visible and no action or automatic read retry is submitted.
+the result remains available and `repeat`/`continue` replays the uncompleted section
+instead of skipping it. No action or automatic read retry is submitted.
 Privacy-preserving `voice_read_speech` audit counters distinguish received/forwarded
 audio and transcription fragments, complete approved words, and source-gate state.
 They are not proof of physical playback or provider/network root cause.
@@ -317,32 +471,52 @@ retain only bounded error name/code/HTTP status, not provider bodies or addition
 Validation and actual native outcomes are recorded in the session's `translation-recovery-result.json`.
 Synthetic native tests are not human microphone, accent, speaker-echo or factory-floor acceptance.
 
-## Natural-number speech checkpoint
+## Semantic operational number speech
 
-User-directed follow-up on 29 November 2026:
+User-directed clarification on 30 November 2026 supersedes the blanket English-digit policy:
 
-- Ordinary Hindi equipment references say **कंप्रेसर बारह**. All write confirmation readbacks say
-  **कंप्रेसर बारह—अंक एक, दो**, including reversible writes, retaining the existing stronger safety policy.
-  Ordinary quantities use whole-number speech; multi-digit quantities in write readbacks add the digit cue.
-- Ordinary Hindi work-order lists and verified creation/existing-order receipts now speak complete
-  work-order numbers: `131340072` is **तेरह करोड़ तेरह लाख चालीस हज़ार बहत्तर**. This follow-up
-  uses deterministic hundred/thousand/lakh/crore composition, not guessed model pronunciation.
-  The exact numeric IDs remain on screen and in the vendor receipt.
+- Identifiers use **English individual digits by default**: bearing/model `6206` is
+  `six two zero six`, and ticket `131467606` is `one three one four six seven six zero six`.
+  Ordinary quantities/counts/thresholds use proper English cardinals by default:
+  `24` is `twenty four`, minimum `8` is `eight`, and `Demo Pump 12` is `Demo Pump twelve`.
+  Code-like or ambiguous equipment names are not guessed into ordinals.
+  Complete readbacks, exact challenges, record details, machine discovery, PM/inventory
+  effects and receipts share these typed roles. Dates are natural calendar values;
+  timestamp instants explicitly use UTC, retaining seconds and nonzero milliseconds.
+- Routine name-based stock replies are concise, for example
+  **Demo Bearing six two zero six के twenty four पीस उपलब्ध हैं।**
+  Routine stock/history summaries omit unsolicited vendor IDs; explicit ID/number requests
+  and exact part-ID lookups speak the actual found ID. Full raw IDs remain on screen.
 - Codes such as `MOTOR-012B`, leading-zero equipment identities and part codes remain
   digit-oriented. Display cards, canonical IDs, fingerprints, independent voting and playback-bound
   confirmation are unchanged. Only verified operational metadata supplies pronunciation overrides;
   dynamic fault/document translation retains its protected-value checks.
-- Shared helpers cover all six existing languages with reviewed whole-number words for 0-20.
-  Larger quantities remain numeric for native audio. The work-order-only Hindi formatter adds the
-  irregular words for 21-99 and composes larger safe integer IDs; it does not expand input recognition.
-  Hindi operational templates receive the natural/safety distinction directly; other-language operations
-  retain guarded translation. The Hindi **Listen sample** demonstrates both styles without a microphone.
+- Available stock and minimum thresholds remain distinct. Zero availability is stated as `zero`,
+  not a missing-part result. Missing/invalid stock stays an error, never a zero fallback.
+- Explicit "ticket number Hindi mein bolo" or "I cannot understand English digits, Hindi
+  mein repeat karo" changes identifier-digit language only for this connection. "Return
+  to English digits" restores it. "Quantities in Marathi" changes ordinary-number language
+  separately. Prose language remains independent; speaking a supported language alone does
+  not opt into native numbers. Six supported languages are English/Hindi/Marathi/Bengali/
+  Tamil/Telugu; unsupported or ambiguous requests clarify without silently selecting.
+- Repetition uses a fresh scoped read of retained context, never a cached fact or a replayed
+  mutation. During a pending write, preference changes preserve the canonical action but
+  restart the full readback/playback/fresh-confirmation requirement. Old playback completion
+  cannot satisfy a new readback before its audio starts. Source, negation, authority,
+  secondary-hearing and submission/reconciliation gates remain in force.
+- Unstructured notes/fault prose keeps its source words and negation. An explicit known
+  unit permits quantity rendering; unknown numbers remain exact/code-oriented. Signs,
+  fractional zeros, leading-zero identifiers and unsafe-integer ID strings retain their values.
+  Operational translation protects the already chosen numeric language/role. Completion
+  permits exact numeric transcriptions of approved words, not identifier/cardinal substitution
+  or a fuzzy interpretation of provider speech. Unrelated document translation is unchanged.
 
-The work-order-number follow-up passes **369 tests across 16 files** and typecheck. After restarting
-only 8085, a typed read-only lookup generated **761282 PCM bytes**; the native Hindi output transcript
-exactly matched the approved complete-number wording for all three open order IDs. No microphone
-or write-confirmation signal was used. The local submission ledger remained at its pre-check four rows.
-This is generated-audio evidence, not human listening or factory-noise acceptance.
+The earlier complete-number and blanket-digit checkpoints, including
+`english-digit-speech-result.json`, are historical evidence for superseded policies.
+Current evidence is preserved in the session's `semantic-number-speech-result.json`;
+synthetic native audio is not human listening or factory-noise acceptance. Native
+cardinal output has offline contract coverage, not linguistic qualification of every
+large-scale grammatical form in all six languages.
 
 The earlier equipment/count checkpoint passed **338 tests across 15 files**, typecheck and diff checks.
 Four actual Sulafat/Gemini Live Hindi
@@ -607,6 +781,15 @@ general continuous-noise write-success rate or physical loudspeaker acceptance.
 
 CMMS attachments are **not** synchronised into local RAG. Uploading a PDF to MaintainX alone does not make it
 searchable by Chaukas. Existing approved local RAG is unchanged; live stock/status never comes from embeddings.
+
+Read-only mixed questions can combine fresh scoped CMMS facts with separately
+labelled approved documents, stable explanations or grounded public web information.
+CMMS results are not sent to public search or used to invent a public query.
+Record details, notes and continuation remain available by voice; the screen is
+optional. Missing document/index/sharing readiness is reported, not bypassed.
+These changes do not expand vendor mutation authority or replace explicit-ID,
+complete-readback, independent-confirmation and reconciliation gates.
+See [source-aware answers](PROTOCOL.md#source-aware-conversational-answers) for contracts.
 
 Contracts checked against the official OpenAPI on 28 November 2026:
 

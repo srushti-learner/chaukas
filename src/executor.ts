@@ -7,24 +7,31 @@
 import { type Action, canonical } from "./actions.js";
 import type { Db } from "./db.js";
 import { Tier } from "./risk.js";
+import type { CmmsQuery, CmmsView } from "./cmmsOperations.js";
 
 export interface ExecResult {
   ok: boolean;
   created: boolean;
-  kind: "approval" | "work_order" | "part_request" | "unsupported" | "error" | "unknown";
+  kind: "approval" | "work_order" | "part_request" | "note" | "ticket_update" | "schedule_update" | "inventory_update" | "unsupported" | "error" | "unknown";
   id: number | number[] | null;
   say: string;
   externalId?: string;
   externalStatus?: string;
+  ticketId?: number;
 }
 
 export interface OperationalExecutor {
   stock(partId: string): number | Promise<number>;
   partRecordId?(partId: string): string;
+  machineRecordId?(machineId: string): string;
   openWorkOrders(machineId: string): { id: number; issue: string | null; status?: string }[] | Promise<{ id: number; issue: string | null; status?: string }[]>;
   openDuplicatePartRequest(partId: string, machineId: string | null): number | null | Promise<number | null>;
   execute(action: Action, opts: { idemKey: string; user: string; tier: Tier; onStage?: (name: string) => void }): ExecResult | Promise<ExecResult>;
   unsupported?(action: Action, tier: Tier): string | null;
+  cmmsRead?(query: CmmsQuery): Promise<CmmsView>;
+  prepareNote?(ticketId: number, note: string): Promise<Action>;
+  prepareEdit?(operation: import("./cmmsOperations.js").TicketEdit["operation"], ticketId: number, value: string): Promise<Action>;
+  prepareEffect?(request: import("./cmmsOperations.js").EffectRequest): Promise<Action>;
 }
 
 const nowS = () => Date.now() / 1000;

@@ -46,7 +46,18 @@ export function listPriceObservation(model: string, route: UsageRoute | undefine
     reason: "Individual reported-event list estimate; event delta/cumulative semantics and billing remain unreconciled." };
 }
 interface UsageContext { session_id: string; tool_call_id?: string; turn_id?: string; request_id?: string }
-export function modelFailure(error: unknown): { name: string; http_status: number | null; code: string | number | null } {
+interface Failure { name: string; http_status: number | null; code: string | number | null; cause?: Failure }
+export function modelFailure(error: unknown): Failure {
+  const failure = failureFields(error);
+  const cause = error && typeof error === "object" && "cause" in error ? error.cause : undefined;
+  if (cause && cause !== error) {
+    const fields = failureFields(cause);
+    if (typeof fields.code === "string" && !/^(?:E[A-Z_]{1,30}|UND_ERR_[A-Z_]{1,50})$/.test(fields.code)) fields.code = null;
+    failure.cause = fields;
+  }
+  return failure;
+}
+function failureFields(error: unknown): Failure {
   const status = error && typeof error === "object" && "status" in error ? error.status : undefined;
   const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
   const http = [status, code].find(value => typeof value === "number" && Number.isInteger(value) && value >= 400 && value <= 599);

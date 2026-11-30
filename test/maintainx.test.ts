@@ -93,11 +93,27 @@ test("a scoped CMMS part ID lookup returns its record identity and fresh zero st
     undefined, undefined, f.executor);
   const out = await c.propose(new Session(), "check_stock", { part: "part id two five" });
   expect(out).toMatchObject({ status: "answer", result: { partId: "MX-P-25", cmmsPartId: "25", quantity: 0 },
-    operation: { kind: "stock", recordId: "25", quantity: 0 } });
-  expect(out.say).toContain("Found Bearing 6205");
-  expect(out.say).toContain("Current stock: 0");
+    operation: { kind: "stock", recordId: "25", quantity: 0, includeRecordId: true } });
+  expect(out.say).toContain("Bearing six two zero five");
+  expect(out.say).toContain("zero pieces available");
+  expect(out.say).toContain("CMMS part ID two five");
   expect(f.posts).toHaveLength(0);
   f.conn.close();
+});
+
+test("name-based stock omits unsolicited vendor ID; explicit-ID and exact-ID queries keep it", async () => {
+  const f = fixture(); await f.ready();
+  const c = new Chaukas(defaultConfig({ cmmsProvider: "maintainx" }), f.conn, AliasIndex.fromDb(f.conn), null,
+    undefined, undefined, f.executor);
+  for (const [partName, explicit, include] of [
+    ["Bearing 6205", false, false], ["Bearing 6205", true, true], ["25", false, true], ["bearing id 25", false, true], ["MX-P-25", false, true],
+  ] as const) {
+    const out = await c.propose(new Session(), "check_stock", { part: partName, include_record_id: explicit });
+    expect(out.operation).toMatchObject({ kind: "stock", includeRecordId: include });
+    expect(out.result).toMatchObject({ cmmsPartId: "25", quantity: 10, label: "Bearing 6205" });
+    expect(renderOperationalReply(out.operation, "hi")?.includes("आईडी")).toBe(include);
+  }
+  expect(f.posts).toHaveLength(0); f.conn.close();
 });
 
 test("mapped breakdown creates one real-shaped vendor request, stores receipt and resolves retries by externalId", async () => {
@@ -262,7 +278,7 @@ test("natural and broken Hindi confirmations stay bound to asset 12, unchanged f
   const s = new Session();
   const propose = () => c.propose(s, "report_breakdown", { machine: "Compressor 12", issue: "असामान्य आवाज" });
   const first = await propose(), fingerprint = s.pending!.fingerprint;
-  expect(renderOperationalReply(first.operation, "hi")).toContain("कंप्रेसर बारह—अंक एक, दो");
+  expect(renderOperationalReply(first.operation, "hi")).toContain("कंप्रेसर twelve");
   expect(s.pending!.fingerprint).toBe(fingerprint);
   expect(c.card(s)?.lines[0].value).toBe("Compressor 12");
   expect((await c.handleReply(s, "बारह")).status).toBe("ignored_early");

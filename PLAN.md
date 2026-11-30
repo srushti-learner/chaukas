@@ -116,6 +116,23 @@ See [progress and noise evidence](docs/MAINTAINX.md#progress-receipts-and-noise-
 Remaining release work includes real microphone/echo/plant-noise trials and authenticated worker access;
 unsupported vendor workflows and the existing project ownership/checkmarks are unchanged.
 
+**30 Nov conversational CMMS follow-up:** the isolated pilot now supports source-bound
+spoken record/list/detail navigation, exact ticket-note/status/priority/assignment contracts,
+and bounded synthetic PM first-date and complete-order inventory contracts. Unsupported
+checklist-completion, internal part-request and engineer-approval writes remain blocked.
+Semantic number preferences supersede the earlier Hindi-only presentation checkpoint:
+identifiers use individual English digits by default; quantities/counts/calendar values
+use proper English numbers independently of prose, with explicit connection-local language changes.
+General explanations and follow-ups, separate grounded public web queries, fresh CMMS reads
+and document-ready source composition retain their own authority/privacy boundaries.
+Local failure recovery clarifies ambiguous stock/equipment rather than inventing answers.
+Category counts are labelled matches in scoped registered names, not physical plant inventory.
+The running 8085 pilot still has document retrieval/sharing disabled. All 690 offline tests
+and typecheck pass; post-native refinements are offline-qualified only. Human/noise acceptance,
+broader vendor acceptance and the external read-to-write CAS gap remain open. See
+[current contracts and limits](docs/MAINTAINX.md) and [voice/source protocol](docs/PROTOCOL.md).
+Existing completion checkmarks and ownership below are unchanged.
+
 ## Decisions already taken
 
 Settled, so we do not re-argue them mid-week:
@@ -129,10 +146,11 @@ Settled, so we do not re-argue them mid-week:
   question to the worker, not a decision. Asking costs seconds; a wrong write costs
   far more.
 - **A listener that heard nothing is "unverified", never "disagrees".**
-- **Ordinary numbered equipment and quantities use natural speech.** Write confirmation readbacks
-  add explicit digit breakdowns for multi-digit numbers (`कंप्रेसर बारह—अंक एक, दो`), one order line
-  per readback. Codes and leading-zero identities remain digit-oriented. This user-directed presentation
-  change does not change resolution, voting or confirmation authority.
+- **Number speech follows semantic roles.** Exact identifiers/codes use individual English digits
+  by default; quantities, counts, machine ordinals and calendar values use proper numbers.
+  Prose language and explicit connection-local number/identifier language preferences are separate.
+  Codes and leading zeros remain exact. Full identity readbacks, independent hearing and fresh
+  confirmation remain mandatory; presentation preferences never grant mutation authority.
 - **Lockouts, large quantities, and anything unverified need active confirmation:**
   the worker says the machine number back, not "haan".
 - **Third voter stays behind a switch** until the noise lab says it earns its cost.

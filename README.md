@@ -51,9 +51,11 @@ including switches within one conversation; there is no language dropdown.
 Reviewed common Hindi operational replies use typed local templates with freshly fetched CMMS data,
 avoiding a translation-model round trip. Dynamic fault/document prose and other-language operations
 retain the protected translation fallback. Greetings are concise in all six languages.
-Ordinary Hindi says **कंप्रेसर बारह**; write confirmation readbacks say
-**कंप्रेसर बारह—अंक एक, दो**. Quantities follow the same ordinary/safety distinction.
-Part codes, leading zeros and displayed IDs stay unchanged.
+Numbers follow semantic roles: model/ticket/bin identifiers use English individual digits,
+while quantities, counts and machine ordinals use proper numbers. For example,
+**Demo Bearing six two zero six के twenty four पीस उपलब्ध हैं।**
+Explicit identifier/quantity language preferences are connection-local; raw IDs stay unchanged.
+Writes retain their full exact-identity readback and independent confirmation requirements.
 In **Advanced**, pause voice to compare **Aoede**, **Charon** and **Sulafat** with **Listen sample**.
 Its language selector applies only to the sample; it never captures a microphone or submits a request.
 Changing voice opens a fresh connection and discards pending confirmation. Selection is blocked during
@@ -61,14 +63,22 @@ a CMMS submission; pausing then stops capture but keeps the receipt connection w
 Questions route automatically to approved plant evidence, labelled Gemini
 general knowledge/logical reasoning, or live current date/time and outdoor temperature.
 Weekday/date/time use the server clock with the automatically supplied browser
-timezone; no GPS or language dropdown is needed. General internet search is not yet connected.
+timezone; no GPS or language dropdown is needed. Public web questions use a separate
+backend Google Search-grounded request, with source links and Google Search Suggestions.
+Mixed questions retain separate source-backed components; missing plant evidence is
+never replaced with web/general knowledge. Public searches reject known plant identities,
+private-data patterns and wording not present in the worker's actual current question.
 Weather without a city
 automatically requests one browser-permissioned GPS/Wi-Fi fix; there is no setup
 button. Native permission is still required; fixes expire in five minutes.
 Chaukas does not persist coordinates or send them to Gemini.
 Stock and work-order requests keep their existing structured tools and action gates.
-Non-English replies to English documents add a guarded Gemini text-translation call;
-citations and source evidence stay in their original language. See the
+Document voice answers retain the approved source quote's language, with localized
+source/revision/page cues, rather than inventing a freer paraphrase. Excerpt sharing
+must be approved separately; disabled/unready documents produce actionable limits.
+The default voice is Sulafat, with a less aggressive end-of-turn detector
+(`LOW`, 650 ms silence, 150 ms prefix); human/noisy-plant listening remains unqualified.
+See the
 [multilingual flow and limits](docs/RAG.md#english-documents-multilingual-indian-language-conversations).
 
 Stack: **Node.js + TypeScript** (`node:http` + `ws`, `@google/genai`, built-in `node:sqlite`), plain HTML/JS client.

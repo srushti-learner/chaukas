@@ -32,25 +32,27 @@ const act = (qty = 2): Action => newAction("report_breakdown", {
   parts: [{ partId: "BRG-6205", partLabel: "Bearing 6205", qty }],
 });
 
-test("ordinary Hindi numbers are whole, while confirmation adds explicit digits without collapsing codes", () => {
-  expect(spokenEquipment("Compressor 12", "hi")).toBe("कंप्रेसर बारह");
-  expect(spokenEquipment("Compressor 12", "hi", true)).toBe("कंप्रेसर बारह—अंक एक, दो");
-  expect(spokenEquipment("Compressor 012", "hi")).toBe("Compressor शून्य एक दो");
-  expect(spokenEquipment("MOTOR-012B", "hi", true)).toBe("MOTOR-शून्य एक दोB");
+test("Hindi scaffolding separates ordinary numbers from exact codes", () => {
+  expect(spokenEquipment("Compressor 12", "hi")).toBe("कंप्रेसर twelve");
+  expect(spokenEquipment("Compressor 12", "hi", true)).toBe("कंप्रेसर twelve");
+  expect(spokenEquipment("Compressor 012", "hi")).toBe("Compressor zero one two");
+  expect(spokenEquipment("MOTOR-012B", "hi", true)).toBe("MOTOR-zero one twoB");
   expect(spokenQuantity("12", "hi")).toBe("बारह");
-  expect(spokenQuantity("12", "hi", true)).toBe("बारह—अंक एक, दो");
-  expect(spokenQuantity("24", "hi")).toBe("24");
+  expect(spokenQuantity("12", "hi", true)).toBe("बारह");
+  expect(spokenQuantity("24", "hi")).toBe("चौबीस");
+  expect(spokenQuantity("-01.20")).toBe("minus zero one point two zero");
+  expect(spokenQuantity("+0.05", "hi")).toBe("धन शून्य दशमलव शून्य पाँच");
 });
 
-test.each([
-  ["en", "twelve"], ["mr", "बारा"], ["bn", "বারো"], ["ta", "பன்னிரண்டு"], ["te", "పన్నెండు"],
-] as const)("whole-number equipment speech in %s preserves its explicit safety breakdown", (language, whole) => {
-  expect(spokenEquipment("Compressor 12", language)).toContain(whole);
-  expect(spokenEquipment("Compressor 12", language, true)).toContain(whole + "—");
+test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)("equipment speech in %s uses default English cardinals independently of prose", language => {
+  expect(spokenEquipment("Compressor 12", language)).toContain("twelve");
+  expect(spokenEquipment("Compressor 12", language, true)).toContain("twelve");
+  expect(spokenQuantity("24")).toBe("twenty four");
+  expect(spokenQuantity("0012")).toBe("zero zero one two");
 });
 
 test("the read-back text comes from the structured action", () => {
-  expect(readbackText(act())).toBe("Hydraulic Press one four, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
+  expect(readbackText(act())).toBe("Hydraulic Press fourteen, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
 });
 
 test("the fingerprint binds the action and the data version", () => {

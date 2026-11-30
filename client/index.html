@@ -345,13 +345,8 @@ async function api(url, body) {
   }
   return value;
 }
-function showKnowledge(m) {
-  $("knowledge").hidden = false;
-  $("knowledge-answer").textContent = `Approved plant sources (${m.status}): ${m.message || ""}`;
-  if (!useGeminiAnswers) say("chaukas", m.answer || m.say || m.message || "No supported answer was found.");
-  if (useGeminiAnswers) { $("gemini-answer").hidden = false; $("gemini-answer").textContent = "Gemini: "; }
-  $("knowledge-sources").textContent = "";
-  for (const c of m.evidence || []) {
+function appendKnowledgeEvidence(evidence) {
+  for (const c of evidence || []) {
     const d = document.createElement("div");
     const link = document.createElement("a");
     link.textContent = `${c.title} - revision ${c.revision}, page ${c.page_start}; source: ${c.source}`;
@@ -362,10 +357,20 @@ function showKnowledge(m) {
     d.append(link, quote); $("knowledge-sources").append(d);
   }
 }
+function showKnowledge(m) {
+  $("knowledge").hidden = false;
+  $("knowledge-answer").textContent = `Approved plant sources (${m.status}): ${m.message || ""}`;
+  if (!useGeminiAnswers) say("chaukas", m.answer || m.say || m.message || "No supported answer was found.");
+  if (useGeminiAnswers) { $("gemini-answer").hidden = false; $("gemini-answer").textContent = "Gemini: "; }
+  $("knowledge-sources").textContent = "";
+  appendKnowledgeEvidence(m.evidence);
+}
 function showAnswerSource(m) {
   $("knowledge").hidden = false;
   const label = m.workflow === "clock" ? "Current date/time - Chaukas clock"
     : m.workflow === "weather" ? "Live outdoor weather"
+    : m.workflow === "web" ? "Grounded public web information - not plant authority"
+    : m.workflow === "mixed" ? "Separate source-backed answers"
     : m.workflow === "general" ? "General knowledge - not verified plant information" : "Answer source not verified";
   $("knowledge-answer").textContent = `${label} (${m.status})`;
   $("knowledge-sources").textContent = "";
@@ -379,6 +384,29 @@ function showAnswerSource(m) {
     link.href = m.source_url; link.target = "_blank"; link.rel = "noopener";
     link.textContent = "Open-Meteo source";
     $("knowledge-sources").append(link);
+  }
+  for (const component of m.components || []) {
+    const heading = document.createElement("p");
+    heading.textContent = `${component.source}: ${component.status}${component.retrieved_at ? "; checked " + component.retrieved_at : ""}`;
+    $("knowledge-sources").append(heading);
+    const localEvidence = component.source === "documents" && component.record?.status === "success" ? component.record.evidence : undefined;
+    if (localEvidence) appendKnowledgeEvidence(localEvidence);
+    for (const citation of localEvidence ? [] : component.citations || []) {
+      try {
+        const url = new URL(citation.url, location.origin);
+        if (url.protocol !== "https:" && !/^\/api\/v1\/knowledge\/pdfs\/[a-z0-9-]+#page=\d+$/i.test(citation.url)) continue;
+        const link = document.createElement("a");
+        link.textContent = citation.title; link.href = citation.url; link.target = "_blank"; link.rel = "noopener";
+        const item = document.createElement("p"); item.append(link); $("knowledge-sources").append(item);
+      } catch { log("Invalid source link was not displayed."); }
+    }
+    if (component.source === "web" && typeof component.search_suggestions === "string") {
+      const frame = document.createElement("iframe");
+      frame.title = "Google Search Suggestions"; frame.sandbox = "allow-popups allow-popups-to-escape-sandbox";
+      frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src https://www.google.com https://www.gstatic.com; font-src https://fonts.gstatic.com; form-action 'none'">` + component.search_suggestions;
+      frame.style.width = "100%";
+      $("knowledge-sources").append(frame);
+    }
   }
   $("gemini-answer").hidden = false; $("gemini-answer").textContent = "Gemini: ";
 }
@@ -863,7 +891,15 @@ function onServer(e) {
     if (currentWork && m.request_id !== currentWork.request_id) return;
     const el = $("receipts"); el.hidden = false;
     const entry = document.createElement("div");
-    entry.textContent = (m.kind === "work_order" && m.state === "confirmed"
+    entry.textContent = (m.kind === "note" && m.state === "confirmed"
+      ? `Verified ${m.provider} note ${m.record_id} on ticket ${m.ticket_id}. Not independently verified physical work or engineer approval.`
+      : m.kind === "ticket_update" && m.state === "confirmed"
+      ? `Verified ${m.provider} metadata change on ticket ${m.ticket_id}. Not physical-work verification or engineer approval.`
+      : m.kind === "schedule_update" && m.state === "confirmed"
+      ? `Verified ${m.provider} synthetic schedule ${m.record_id} metadata change. Not inspection completion or engineer approval.`
+      : m.kind === "inventory_update" && m.state === "confirmed"
+      ? `Verified ${m.provider} full-order inventory update on ticket ${m.ticket_id}. Not proof of installation or engineer approval.`
+      : m.kind === "work_order" && m.state === "confirmed"
       ? `Verified ${m.provider} work order ${m.record_id} (${m.vendor_status || "confirmed"}). ${m.machine || ""}. Not engineer approval.`
       : `${m.kind === "query" ? "Query request" : "Chaukas request"} ${m.request_id}: ${m.state}. Not a CMMS ticket.`)
       + ` ${m.timestamp} · Trace ${m.turn_id}`;
@@ -874,7 +910,11 @@ function onServer(e) {
     const panel = $("cmms-reads"); panel.hidden = false;
     const entry = document.createElement("div");
     const result = m.result;
-    entry.textContent = result.kind === "stock"
+    entry.textContent = result.kind === "cmms"
+      ? `${result.title} · ${result.subject}\n${result.headline}\n`
+        + result.fields.map(field => `${field.label}: ${field.value}`).join("\n") + "\n"
+        + result.rows.map(row => `${row.id} · ${row.label} · ${row.value}${row.recordedAt ? ` · recorded at ${row.recordedAt}` : ""}`).join("\n")
+      : result.kind === "stock"
       ? `${result.label}${result.recordId ? ` · CMMS part ID ${result.recordId}` : ""} · Available stock: ${result.quantity}`
       : `${result.machine}: ${result.orders.length} open work orders\n`
         + result.orders.map(order => `${order.id} · ${order.status || ""} · ${order.issue || ""}`).join("\n");

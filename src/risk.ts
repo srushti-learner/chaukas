@@ -19,6 +19,13 @@ export const POLICY: Record<string, Tier> = {
   check_stock: Tier.READ,
   list_work_orders: Tier.READ,
   report_breakdown: Tier.WRITE,
+  add_ticket_note: Tier.WRITE,
+  set_ticket_status: Tier.WRITE,
+  set_ticket_priority: Tier.WRITE,
+  assign_technician: Tier.WRITE,
+  update_pm_schedule: Tier.WRITE,
+  reserve_parts: Tier.WRITE,
+  consume_parts: Tier.WRITE,
   request_part: Tier.WRITE,
   request_lockout: Tier.CRITICAL,
 };

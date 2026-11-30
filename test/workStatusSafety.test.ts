@@ -207,7 +207,7 @@ test("warmed fixed Hindi audio starts at six seconds for an eight-second operati
     await vi.advanceTimersByTimeAsync(6000);
     expect(events.filter(e => e.type === "progress_audio")).toHaveLength(2);
     expect(speaker).toHaveBeenCalledTimes(1);
-    expect(speaker.mock.calls[0][0]).toBe("काम जारी है। थोड़ा समय लग रहा है। नतीजे का इंतज़ार करें।");
+    expect(speaker.mock.calls[0][0]).toBe("बस एक पल, जवाब आने में थोड़ा समय लग रहा है।");
     await vi.advanceTimersByTimeAsync(2000);
     expect(replies).toHaveLength(2);
   } finally { b.close(); vi.useRealTimers(); }

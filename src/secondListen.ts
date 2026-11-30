@@ -113,10 +113,10 @@ ${machines.map(([i, n]) => `${i}: ${n}`).join("\n")}
 PARTS:
 ${parts.map(([i, n]) => `${i}: ${n}`).join("\n")}
 
-Also identify the actual requested intent: report_breakdown, request_part, request_lockout, check_stock,
+Also identify the actual requested intent: report_breakdown, request_part, request_lockout, add_ticket_note, set_ticket_status, set_ticket_priority, assign_technician, update_pm_schedule, reserve_parts, consume_parts, check_stock,
 list_work_orders, or "${NONE}". Background discussion or an unclear request is "${NONE}", never a guessed write.
 For report_breakdown, return issue as the actual fault words in the original language, retaining negation.
-Never add a component, fault, or interpretation. For other intents use null.
+Never add a component, fault, or interpretation. For other intents use null. add_ticket_note means an explicit request to append a reported note to an exact ticket ID, never a request NOT to add it or merely a discussion of notes.
 Return transcript as the verbatim words of the WHOLE clip in the original language, including negation,
 cancellation, background discussion and status questions. Never shorten it to just a machine name.
 Return JSON: {"intent": the intent, "issue": fault words or null, "transcript": whole clip words or null, "machine_id": an ID or "${NONE}", "parts": [{"part_id": an ID or "${NONE}", "quantity": integer or null}], "confidence": number between 0 and 1}`;
@@ -129,7 +129,7 @@ export function responseSchema(machines: Options, parts: Options) {
   return {
     type: Type.OBJECT,
     properties: {
-      intent: { type: Type.STRING, enum: ["report_breakdown", "request_part", "request_lockout", "check_stock", "list_work_orders", NONE] },
+      intent: { type: Type.STRING, enum: ["report_breakdown", "request_part", "request_lockout", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts", "check_stock", "list_work_orders", NONE] },
       issue: { type: Type.STRING, nullable: true },
       transcript: { type: Type.STRING, nullable: true },
       machine_id: { type: Type.STRING, enum: [...machines.map(([i]) => i), NONE] },
@@ -171,7 +171,7 @@ export function parseAnswer(raw: string, machines: Options, parts: Options): Omi
     const id = keep(p.part_id, pOk);
     if (id) ps.push([id, typeof p.quantity === "number" && Number.isSafeInteger(p.quantity) && p.quantity > 0 ? p.quantity : null]);
   }
-  const intents = ["report_breakdown", "request_part", "request_lockout", "check_stock", "list_work_orders"];
+  const intents = ["report_breakdown", "request_part", "request_lockout", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts", "check_stock", "list_work_orders"];
   const intent = typeof out.intent === "string" && intents.includes(out.intent) ? out.intent : null;
   const confidence = typeof out.confidence === "number" && Number.isFinite(out.confidence) && out.confidence >= 0 && out.confidence <= 1 ? out.confidence : null;
   const issue = typeof out.issue === "string" && out.issue.trim() && out.issue.length <= 1000 ? out.issue.trim() : null;

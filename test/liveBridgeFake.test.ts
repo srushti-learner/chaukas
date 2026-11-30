@@ -4,7 +4,7 @@
  */
 import { LiveServerMessage } from "@google/genai";
 import { expect, test, vi } from "vitest";
-import { count } from "../src/db.js";
+import { count, bumpDataVersion } from "../src/db.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
 import type { Hint, SecondListenResult } from "../src/secondListen.js";
 import { freshDb, pcm, setup, silence, sleep } from "./helpers.js";
@@ -14,6 +14,7 @@ import { protectReply, type TranslateReply } from "../src/replyTranslation.js";
 import { answerer, type Answerer, type WeatherLocation } from "../src/answers.js";
 import { AliasIndex } from "../src/resolve.js";
 import { hasLanguageScript } from "../src/language.js";
+import type { WebProvider } from "../src/sourceAnswers.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -31,11 +32,11 @@ class FakeLive implements LiveLike {
   close() {}
 }
 
-function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0], translate?: TranslateReply, questions?: Answerer) {
+function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0], translate?: TranslateReply, questions?: Answerer, web?: WebProvider) {
   const env = setup();
   const { c, s } = env.make(listener);
   const sent: [string, unknown][] = [];
-  const b = new LiveBridge(c.cfg, c, s, (kind, payload) => sent.push([kind, payload]), null, translate, questions);
+  const b = new LiveBridge(c.cfg, c, s, (kind, payload) => sent.push([kind, payload]), null, translate, questions, undefined, web);
   const live = new FakeLive();
   b.live = live;
   return { b, c, s, sent, live, conn: env.conn };
@@ -47,6 +48,161 @@ const content = (sc: Record<string, unknown>) => ({ serverContent: sc }) as unkn
 const settle = (b: LiveBridge) => Promise.all([...b.calls.values()].map((c) => c.done));
 
 const BREAKDOWN = { machine: "press 14", issue: "hydraulic leak", parts: [{ part: "bearing 6205", quantity: 2 }] };
+
+test.each(["browse_machines", "ask_general_question", "read_cmms", "read_record", "list_work_orders", "check_stock"])(
+  "worker asset focus overrides a model-selected %s and guessed compressor", async tool => {
+    const general = vi.fn(async (): Promise<never> => { throw new Error("No provider count"); });
+    const { b, s, live, conn } = makeBridge(undefined, undefined, general);
+    try {
+      conn.prepare("UPDATE machines SET name='Drive Motor 3' WHERE id=(SELECT id FROM machines ORDER BY id LIMIT 1)").run();
+      conn.prepare("UPDATE machines SET name='Drive Motor 13' WHERE id=(SELECT id FROM machines ORDER BY id LIMIT 1 OFFSET 1)").run();
+      bumpDataVersion(conn);
+      await b.onMessage(content({ inputTranscription: { text: "how many motors are there in the plant" } }));
+      await b.onMessage(call("motors", tool, { action: "list", question: "list all machines",
+        operation: "asset_details", machine: "Compressor 2", reply_language: "en" }));
+      await settle(b);
+      const out = live.toolResponses.at(-1)?.response;
+      expect(out?.status).toBe("answer");
+      expect(out?.say).toContain("two registered names");
+      expect(out?.say).toContain("Drive Motor three");
+      expect(out?.say).toContain("Drive Motor thirteen");
+      expect(out?.say).not.toContain("Compressor");
+      expect(general).not.toHaveBeenCalled();
+      expect(s.pending).toBeNull();
+      await b.onMessage(content({ turnComplete: true }));
+      await b.onMessage(content({ inputTranscription: { text: "find Unknown Motor 999" } }));
+      await b.onMessage(call("unknown", tool, { action: "list", question: "list all machines",
+        operation: "asset_details", machine: "Drive Motor 3" }));
+      await settle(b);
+      expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+      expect(live.toolResponses.at(-1)?.response.say).toContain("No matching equipment record");
+      expect(live.toolResponses.at(-1)?.response.say).not.toContain("Drive Motor three");
+    } finally { b.close(); conn.close(); }
+  });
+
+test("registry transport failure is spoken as failure, never zero matches or physical absence", async () => {
+  const { b, c, live, conn } = makeBridge();
+  try {
+    vi.spyOn(c.index, "refreshIfStale").mockImplementation(() => { throw new TypeError("fetch failed"); });
+    await b.onMessage(content({ inputTranscription: { text: "how many motors are there in the plant" } }));
+    await b.onMessage(call("failure", "query_assets", { question: "ignored", reply_language: "hi" }));
+    await settle(b);
+    const out = live.toolResponses.at(-1)?.response;
+    expect(out?.status).toBe("error");
+    expect(out?.say).not.toMatch(/TypeError|zero|No matching/);
+    expect(hasLanguageScript(String(out?.say), "hi")).toBe(true);
+  } finally { b.close(); conn.close(); }
+});
+
+test("actual inventory utterance overrides mistaken general routing and retains clarification for a fresh part read", async () => {
+  const general = vi.fn(async (): Promise<never> => { throw new TypeError("fetch failed"); });
+  const translation = vi.fn(async (): Promise<never> => { throw new Error("No cloud translation needed"); });
+  const { b, c, s, live, conn } = makeBridge(undefined, translation, general);
+  try {
+    await b.onMessage(content({ inputTranscription: { text: "how many bearing are present" } }));
+    await b.onMessage(call("bearing-question", "ask_general_question", { question: "What is a bearing?", reply_language: "hi" }));
+    await settle(b);
+    expect(s.clarification).toMatchObject({ name: "check_stock", field: "part" });
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "clarify" });
+    expect(live.toolResponses.at(-1)?.response.say).toContain("नाम या मॉडल");
+    expect(general).not.toHaveBeenCalled();
+    expect(translation).not.toHaveBeenCalled();
+    await b.onMessage(content({ turnComplete: true }));
+    conn.prepare("UPDATE parts SET stock=24 WHERE id='BRG-6205'").run();
+    await b.onMessage(content({ inputTranscription: { text: "bearing 6205" } }));
+    await b.onMessage(call("identified", "ask_general_question", { question: "Explain bearings" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("twenty four");
+    expect(live.toolResponses.at(-1)?.response.say).toContain("six two zero five");
+    expect(s.pending).toBeNull();
+    expect(s.clarification).toBeNull();
+    conn.prepare("UPDATE parts SET stock=8 WHERE id='BRG-6205'").run();
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(content({ inputTranscription: { text: "how many of that bearing are left" } }));
+    await b.onMessage(call("fresh", "ask_general_question", { question: "What is stock?" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("eight");
+    expect(live.toolResponses.at(-1)?.response.say).not.toContain("twenty four");
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(content({ inputTranscription: { text: "total available units of bearing 6205" } }));
+    await b.onMessage(call("total-units", "ask_general_question", { question: "ignored" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+    expect(live.toolResponses.at(-1)?.response.say).toContain("eight");
+    expect(c.index.resolve("part", "bearing 6205").status).toBe("resolved");
+    expect(count(conn, "part_requests")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("inventory reads never infer a total or substitute an unmentioned or stale part", async () => {
+  const { b, c, s, live, conn } = makeBridge();
+  try {
+    for (const question of ["how many bearing 6205 and bearing 6305 are available", "how many bearing 62050 are present",
+      "total bearing stock", "how many bearing types do we have"]) {
+      await b.onMessage(content({ turnComplete: true }));
+      await b.onMessage(content({ inputTranscription: { text: question } }));
+      await b.onMessage(call(question, "ask_general_question", { question }));
+      await settle(b);
+      expect(live.toolResponses.at(-1)?.response.status).not.toBe("answer");
+      s.clarification = null;
+    }
+    await c.propose(s, "check_stock", { part: "bearing 6205" });
+    s.lastRead!.expires = Date.now() - 1;
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(content({ inputTranscription: { text: "how many of that bearing are left" } }));
+    await b.onMessage(call("expired", "ask_general_question", { question: "ignored" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    s.clarification = null;
+    await c.propose(s, "check_stock", { part: "bearing 6205" });
+    s.lastRead!.scope = "different-user-or-registry";
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(content({ inputTranscription: { text: "how many of that bearing are left" } }));
+    await b.onMessage(call("scope-changed", "ask_general_question", { question: "ignored" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test("direct stock dispatch cannot guess a part absent from the actual inventory question", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    await b.onMessage(content({ inputTranscription: { text: "how many bearing are present" } }));
+    await b.onMessage(call("guessed-part", "check_stock", { part: "bearing 6205", reply_language: "hi" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(s.clarification).toMatchObject({ name: "check_stock", args: { part: "" } });
+    expect(conn.prepare("SELECT count(*) as n FROM audit WHERE kind='read'").get()?.n).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)(
+  "a fetch failure has local spoken recovery and safe diagnostics, then accepts the next turn in %s", async language => {
+    const cause = Object.assign(new Error("secret host credentials and prompt"), { code: "ECONNRESET" });
+    const questions = vi.fn<Answerer>().mockRejectedValueOnce(new TypeError("fetch failed", { cause }))
+      .mockResolvedValueOnce({ status: "answer", say: "A bearing supports movement.", localized: true,
+        answerSource: { workflow: "general", status: "answer", text: "Fixture general knowledge" } });
+    const translation = vi.fn(async (): Promise<never> => { throw new Error("Recovery must not use translation"); });
+    const { b, live, sent, conn } = makeBridge(undefined, translation, questions);
+    try {
+      await b.onMessage(call("failure", "ask_general_question", { question: "What is a bearing?", reply_language: language }));
+      await settle(b);
+      const failed = live.toolResponses.at(-1)?.response;
+      expect(failed?.status).toBe("error");
+      expect(hasLanguageScript(String(failed?.say), language)).toBe(true);
+      expect(failed?.say).not.toContain("TypeError");
+      expect(translation).not.toHaveBeenCalled();
+      const row = conn.prepare("SELECT payload FROM audit WHERE kind='tool_source_failed'").get();
+      expect(JSON.parse(String(row?.payload))).toMatchObject({ tool: "ask_general_question", status: "error",
+        failure: { name: "TypeError", cause: { code: "ECONNRESET" } } });
+      expect(JSON.stringify(sent)).not.toContain("secret host");
+      expect(String(row?.payload)).not.toContain("secret host");
+      await b.onMessage(call("recover", "ask_general_question", { question: "What is a bearing?" }));
+      await settle(b);
+      expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+    } finally { b.close(); conn.close(); }
+  });
 
 test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)(
   "incomplete breakdowns ask missing fields in %s and retain the action without inventing a fault", async language => {
@@ -325,7 +481,7 @@ test("tool-call round trip and read-back gating", async () => {
   expect(fr.id).toBe("c1");
   expect(fr.name).toBe("report_breakdown");
   expect(fr.response.status).toBe("readback");
-  expect(fr.response.say).toContain("Hydraulic Press fourteen—digits one, four");
+  expect(fr.response.say).toContain("Hydraulic Press fourteen");
   expect(s.pending).not.toBeNull();
   // the browser reports "playback done" BEFORE any read-back audio arrived: must not count
   b.onPlaybackDone();
@@ -348,7 +504,7 @@ test("localized readbacks retain the original action and require completed playb
   s.language = "mr";
   await b.onMessage(call("native", "report_breakdown", { ...BREAKDOWN, machine: "प्रेस चौदा" }));
   await settle(b);
-  expect(live.toolResponses[0].response.say).toContain("Hydraulic Press चौदा—अंक एक, चार");
+  expect(live.toolResponses[0].response.say).toContain("Hydraulic Press fourteen");
   expect(s.pending?.action.machineId).toBe("MCH-014");
   b.onPlaybackDone();
   expect(s.readbackPlayed).toBe(false);
@@ -359,14 +515,59 @@ test("localized readbacks retain the original action and require completed playb
   expect(count(conn, "work_orders")).toBe(1);
 });
 
+test("number-language changes retain the action but reject stale playback completion before new readback audio", async () => {
+  const { b, s, live, conn } = makeBridge();
+  await b.onMessage(call("original-readback", "report_breakdown", { ...BREAKDOWN, reply_language: "mr" }));
+  await settle(b);
+  const action = JSON.stringify(s.pending!.action), fingerprint = s.pending!.fingerprint;
+  await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+  b.onPlaybackDone();
+  expect(s.readbackPlayed).toBe(true);
+  await b.onMessage(content({ inputTranscription: { text: "आईडी के इंग्लिश डिजिट्स समझ नहीं आते। आईडी के अंक हिंदी में दोबारा सुनाइए।", finished: true } }));
+  await b.onMessage(call("new-digit-language", "set_number_speech", { text: "two one zero zero six one nine five", reply_language: "hi" }));
+  await settle(b);
+  expect(live.toolResponses.at(-1)?.response.status).toBe("readback_again");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("छह दो शून्य पाँच");
+  expect(JSON.stringify(s.pending!.action)).toBe(action);
+  expect(s.pending!.fingerprint).toBe(fingerprint);
+  expect(s.language).toBe("mr");
+  b.onPlaybackDone();
+  expect(s.readbackPlayed).toBe(false);
+  expect(count(conn, "work_orders")).toBe(0);
+  expect(count(conn, "part_requests")).toBe(0);
+  b.close();
+});
+
+test.each([
+  ["इसी पार्ट का CMMS पार्ट आईडी और स्टोरेज बिन भी बोलकर बताइए।", true],
+  ["आईडी मत बोलिए, सिर्फ स्टॉक बताइए।", false],
+])("explicit spoken ID requests cannot disappear into omitted model flags: %s", async (text, includeRecordId) => {
+  const { b, c, s, live, conn } = makeBridge();
+  s.language = "hi";
+  const propose = vi.spyOn(c, "propose").mockImplementation(async (_session, _name, args) => ({
+    status: "answer", say: "fixture",
+    operation: { kind: "stock", label: "Demo Bearing 6206", quantity: 24, recordId: "21006195",
+      includeRecordId: args?.include_record_id === true },
+  }));
+  await b.onMessage(content({ inputTranscription: { text, finished: true } }));
+  await b.onMessage(call("source-id-request", "check_stock", { part: "Demo Bearing 6206" }));
+  await settle(b);
+  expect(propose.mock.calls[0][2]?.include_record_id).toBe(includeRecordId);
+  const spoken = String(live.toolResponses.at(-1)?.response.say);
+  expect(spoken.includes("two one zero zero six one nine five")).toBe(includeRecordId);
+  expect(spoken).toContain("twenty four");
+  expect(count(conn, "work_orders")).toBe(0);
+  b.close();
+});
+
 test("common Hindi stock, readbacks, replay, cancellation and receipts use local templates with fresh data", async () => {
   const translate = vi.fn<TranslateReply>(async () => { throw new Error("A template must not call translation."); });
   const { b, s, live, sent, conn } = makeBridge(undefined, translate);
   await b.onMessage(call("stock", "check_stock", { part: "bearing 6205", reply_language: "hi" })); await settle(b);
-  expect(live.toolResponses.at(-1)?.response.say).toContain("Bearing छह दो शून्य पाँच");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("Bearing six two zero five");
   conn.prepare("UPDATE parts SET stock=0 WHERE id='BRG-6205'").run();
   await b.onMessage(call("fresh-stock", "check_stock", { part: "bearing 6205", reply_language: "hi" })); await settle(b);
-  expect(live.toolResponses.at(-1)?.response.say).toContain("स्टॉक में नहीं");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("zero पीस उपलब्ध");
   s.utterance = { pcm: silence(), task: null };
   await b.onMessage(call("fault", "report_breakdown", { machine: "press 14", issue: "तेल लीक हो रहा है", reply_language: "hi" })); await settle(b);
   expect(live.toolResponses.at(-1)?.response.say).toContain("तेल लीक हो रहा है");
@@ -396,10 +597,10 @@ test("Marathi operational requests survive a down translator without accepting a
   const { b, c, s, live, conn } = makeBridge(undefined, translate);
   c.cfg.cmmsProvider = "maintainx";
   await b.onMessage(call("stock-mr", "check_stock", { part: "bearing 6205", reply_language: "mr" })); await settle(b);
-  expect(live.toolResponses.at(-1)?.response.say).toContain("सध्या साठ्यात");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("thirty eight नग उपलब्ध");
   conn.prepare("UPDATE parts SET stock=0 WHERE id='BRG-6205'").run();
   await b.onMessage(call("fresh-mr", "check_stock", { part: "bearing 6205", reply_language: "mr" })); await settle(b);
-  expect(live.toolResponses.at(-1)?.response.say).toContain("साठ्यात नाही");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("zero नग उपलब्ध");
   await b.onMessage(call("missing-mr", "report_breakdown", { machine: "", issue: "", reply_language: "mr" })); await settle(b);
   await b.onMessage(call("machine-mr", "clarify_request", { text: "प्रेस चौदा", reply_language: "mr" })); await settle(b);
   await b.onMessage(call("not-fault-mr", "clarify_request", { text: "प्रेस चौदा", reply_language: "mr" })); await settle(b);
@@ -450,15 +651,16 @@ test("a receipt translation outage preserves the completed operation and never r
   b.close();
 });
 
-test("dynamic fault text retains the protected translation fallback rather than bypassing the provider", async () => {
-  const translate = vi.fn<TranslateReply>(async (text, language, _signal, labels, speech) => {
-    const protectedReply = protectReply(text, language, labels, speech);
+test("dynamic fault text retains protected translation and English digits without changing the action", async () => {
+  const translate = vi.fn<TranslateReply>(async (text, language, _signal, labels, speech, englishDigits) => {
+    expect(englishDigits).toBe(true);
+    const protectedReply = protectReply(text, language, labels, speech, englishDigits);
     return protectedReply.restore("विवरण " + protectedReply.masked);
   });
   const { b, s, live } = makeBridge(undefined, translate);
   await b.onMessage(call("english-fault", "report_breakdown", { machine: "press 14", issue: "Error code 2 is displayed", reply_language: "hi" })); await settle(b);
   expect(translate).toHaveBeenCalledTimes(1);
-  expect(live.toolResponses.at(-1)?.response.say).toContain("Error code 2 is displayed");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("Error code two is displayed");
   expect(s.pending?.action.issue).toBe("Error code 2 is displayed");
   b.close();
 });
@@ -773,9 +975,120 @@ test("the Live config carries the tools and the VAD settings", () => {
   const { b } = makeBridge();
   const cfg = b.liveConfig();
   const names = (cfg.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map((f) => f.name);
-  expect(names).toEqual(["ask_general_question", "get_current_datetime", "get_weather", "converse", "report_breakdown", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply", "clarify_request", "audition_voice"]);
-  expect(cfg.realtimeInputConfig?.automaticActivityDetection?.silenceDurationMs).toBe(400);
+  expect(names).toEqual(["ask_plant_knowledge", "answer_with_sources", "set_number_speech", "read_cmms", "read_record", "browse_machines", "query_assets", "manage_cmms", "ask_general_question", "get_current_datetime", "get_weather", "converse", "report_breakdown", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply", "clarify_request", "audition_voice"]);
+  expect(cfg.realtimeInputConfig?.automaticActivityDetection?.silenceDurationMs).toBe(650);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.startOfSpeechSensitivity).toBe("START_SENSITIVITY_HIGH");
+  expect(cfg.realtimeInputConfig?.automaticActivityDetection?.endOfSpeechSensitivity).toBe("END_SENSITIVITY_LOW");
+  expect(cfg.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe("Sulafat");
+  expect(String(cfg.systemInstruction)).not.toContain("every numeric digit is spoken as its individual ENGLISH");
+});
+
+test("mixed public and disabled-document answers remain separately attributed without a web fallback for missing plant evidence", async () => {
+  const queries: string[] = [];
+  const { b, live, conn, sent } = makeBridge(undefined, undefined, undefined, async query => {
+    queries.push(query);
+    return { source: "web", status: "answer", text: "Public energy research exists.",
+      citations: [{ title: "Public research source", url: "https://example.org/research" }] };
+  });
+  try {
+    b.sendText("Check latest public energy research and the approved Press 4 documents.");
+    await b.onMessage(call("mixed", "answer_with_sources", { action: "ask", requests: [
+      { source: "web", question: "latest public energy research" },
+      { source: "documents", question: "approved document", machine: "Press 4" },
+    ], reply_language: "en" }));
+    await settle(b);
+    const response = live.toolResponses.at(-1)!.response;
+    expect(response.status).toBe("partial");
+    const source = sent.map(([, event]) => event as { type?: string; components?: { source: string; status: string; text: string }[] })
+      .find(event => event.type === "answer_source" && event.components);
+    expect(source?.components?.[1]).toMatchObject({ source: "documents", status: "unavailable" });
+    expect(source?.components?.[1].text).toContain("not ready");
+    expect(queries).toEqual(["latest public energy research"]);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("source composition cannot dispatch a write or send private record facts to public search", async () => {
+  let queries = 0;
+  const { b, live, conn } = makeBridge(undefined, undefined, undefined, async () => {
+    queries++; throw new Error("No private search allowed");
+  });
+  try {
+    for (const requests of [
+      [{ source: "cmms", operation: "set_ticket_status", question: "mark done" }],
+      [{ source: "web", question: "Press 14 hydraulic leak" }],
+    ]) {
+      b.sendText("Press 14 hydraulic leak");
+      await b.onMessage(call(String(queries) + JSON.stringify(requests), "answer_with_sources", { action: "ask", requests, reply_language: "en" }));
+      await settle(b);
+      expect(live.toolResponses.at(-1)!.response.status).toBe("error");
+    }
+    expect(queries).toBe(0);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("standalone public search uses actual native-language words, never the model's translation or private stock question", async () => {
+  const queries: string[] = [];
+  const { b, live, conn } = makeBridge(undefined, undefined, undefined, async question => {
+    queries.push(question); return { source: "web", status: "answer", text: "Public research." };
+  });
+  try {
+    const actual = "वेब पर लेटेस्ट ऑफिशियल एनर्जी मैनेजमेंट स्टैंडर्ड खोजिए।";
+    b.sendText(actual);
+    await b.onMessage(call("public-original", "answer_with_sources", { action: "ask", requests: [
+      { source: "web", question: "latest official energy management standard" },
+    ] }));
+    await settle(b);
+    expect(queries).toEqual([actual]);
+    b.sendText("सीएमएमएस स्टॉक twenty four खोजिए");
+    await b.onMessage(call("private-original", "answer_with_sources", { action: "ask", requests: [
+      { source: "web", question: "latest official energy management standard" },
+    ] }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("error");
+    expect(queries).toEqual([actual]);
+  } finally { b.close(); conn.close(); }
+});
+
+test("source number preferences rerender cached public identifiers without another search and never approve a pending write", async () => {
+  let queries = 0;
+  const { b, s, live, conn } = makeBridge(undefined, undefined, undefined, async () => {
+    queries++;
+    return { source: "web", status: "answer", text: "The public code is X007. It lists 24 units." };
+  });
+  try {
+    b.sendText("latest public energy research");
+    await b.onMessage(call("public", "answer_with_sources", { action: "ask", requests: [
+      { source: "web", question: "latest public energy research" },
+    ] }));
+    await settle(b);
+    await b.onMessage(call("unsupported-digits", "set_number_speech", { text: "identifier digits in French" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    await b.onMessage(call("digits", "set_number_speech", { text: "identifier digits in Hindi" }));
+    await settle(b);
+    expect(queries).toBe(1);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("शून्य शून्य सात");
+    expect(live.toolResponses.at(-1)?.response.say).toContain("twenty four");
+    await b.onMessage(call("pending", "report_breakdown", BREAKDOWN));
+    await settle(b);
+    const fingerprint = s.pending!.fingerprint;
+    await b.onMessage(call("source-during-pending", "answer_with_sources", { action: "submit" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("error");
+    await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+    b.onPlaybackDone();
+    expect(s.readbackPlayed).toBe(false);
+    expect(s.pending!.fingerprint).toBe(fingerprint);
+    await b.onMessage(call("new-digits", "set_number_speech", { text: "identifier digits in English" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("readback_again");
+    expect(s.pending!.fingerprint).toBe(fingerprint);
+    b.onPlaybackDone();
+    expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
 });
 
 test.each([
@@ -796,6 +1109,7 @@ test.each([
   s.language = language;
   const events: Record<string, unknown>[] = [];
   const translationInputs: string[] = [];
+  const publicQueries: string[] = [];
   const b = new LiveBridge(c.cfg, withKnowledge, s, (kind, payload) => {
     if (kind === "event" && !Buffer.isBuffer(payload)) events.push(payload);
   }, null, async (text, locale, _signal, labels, speech) => {
@@ -803,23 +1117,43 @@ test.each([
     const protectedReply = protectReply(text, locale, labels, speech);
     const prefix = { en: "Note", hi: "उत्तर", mr: "नोंद", bn: "নথি", ta: "பதிவு", te: "పత్రం" }[locale];
     return protectedReply.restore(`${prefix} ${protectedReply.masked}`);
+  }, undefined, undefined, async question => {
+    publicQueries.push(question);
+    return { source: "web", status: "answer", text: "Public energy research is available.",
+      citations: [{ title: "Public research", url: "https://example.org/research" }] };
   });
   const live = new FakeLive(); b.live = live;
   const config = b.liveConfig();
   expect(JSON.stringify(config.tools)).toContain("ask_plant_knowledge");
   await b.onMessage(call("knowledge", "ask_plant_knowledge", { machine: "press 4", query: "Where is the label?" }));
   await settle(b);
-  expect(Object.keys(live.toolResponses[0].response).sort()).toEqual(approved ? ["say", "status"] : ["instruction", "say", "status"]);
-  expect(live.toolResponses[0].response.status).toBe("answer");
+  expect(Object.keys(live.toolResponses[0].response).sort()).toEqual(["say", "status"]);
+  expect(live.toolResponses[0].response.status).toBe(approved ? "answer" : "blocked");
   expect(JSON.stringify(live.toolResponses[0].response).includes("blue folder")).toBe(approved);
-  expect(translationInputs.some(text => text.includes("blue folder"))).toBe(approved && language !== "en");
+  expect(translationInputs.some(text => text.includes("blue folder"))).toBe(false);
+  if (approved) {
+    expect(String(live.toolResponses[0].response.say)).toContain("blue folder");
+    const sources = events.filter(e => e.type === "answer_source").at(-1)?.components;
+    expect(JSON.stringify(sources)).toContain("revision 2, page 1");
+  }
   expect(events.find((e) => e.type === "knowledge")).toMatchObject({ status: "success", evidence: [{ revision: "2", page_start: 1 }] });
+  b.sendText("Check the label and latest public energy research");
+  await b.onMessage(call("mixed", "answer_with_sources", { action: "ask", requests: [
+    { source: "documents", machine: "press 4", question: "Where is the label?" },
+    { source: "web", question: "latest public energy research" },
+  ] }));
+  await settle(b);
+  expect(live.toolResponses[1].response.status).toBe(approved ? "answer" : "partial");
+  expect(publicQueries).toEqual(["latest public energy research"]);
+  expect(JSON.stringify(live.toolResponses[1].response).includes("blue folder")).toBe(approved);
   await b.onMessage(call("no-evidence", "ask_plant_knowledge", { machine: "press 4", query: "Missing information?" }));
   await settle(b);
-  expect(String(live.toolResponses[1].response.say)).toContain("sufficient");
-  expect(String(live.toolResponses[1].response.say)).not.toContain("excerpts are available");
+  expect(live.toolResponses[2].response.status).toBe("blocked");
+  expect(String(live.toolResponses[2].response.say)).toContain("sufficient");
+  expect(String(live.toolResponses[2].response.say)).not.toContain("excerpts are available");
   b.onPlaybackDone();
   expect(s.readbackPlayed).toBe(false);
   expect(count(env.conn, "work_orders")).toBe(0);
+  b.close();
   env.conn.close();
 });

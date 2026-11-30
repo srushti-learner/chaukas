@@ -112,6 +112,36 @@ test.each([true, false])("read speech completion requires the full approved tran
   } finally { bridge.close(); env.conn.close(); }
 });
 
+test.each([true, false])("empty tool-turn markers do not finish read speech or disable its watchdog (thenSpeak=%s)", async thenSpeak => {
+  vi.useFakeTimers();
+  const env = setup(), { c, s } = env.make(null);
+  const events: Record<string, unknown>[] = [];
+  const bridge = new LiveBridge(c.cfg, c, s, (kind, value) => { if (kind === "event") events.push(value as Record<string, unknown>); }, null);
+  bridge.live = { sendToolResponse() {}, sendRealtimeInput() {}, close() {} };
+  try {
+    await bridge.onMessage(Object.assign(new LiveServerMessage(), { toolCall: { functionCalls: [
+      { id: "read", name: "check_stock", args: { part: "Bearing 6205", reply_language: "hi" } },
+    ] } }));
+    await Promise.all([...bridge.calls.values()].map(call => call.done));
+    await bridge.onMessage(Object.assign(new LiveServerMessage(), { serverContent: { turnComplete: true } }));
+    expect(events.some(event => event.type === "error" || event.type === "turn_complete")).toBe(false);
+    if (thenSpeak) {
+      const approved = events.find(event => event.type === "localized_reply")?.text;
+      await bridge.onMessage(Object.assign(new LiveServerMessage(), { serverContent: {
+        modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+        outputTranscription: { text: approved }, turnComplete: true,
+      } }));
+      expect(events.some(event => event.type === "turn_complete")).toBe(true);
+      expect(events.some(event => event.reply_status === "incomplete")).toBe(false);
+    } else {
+      await vi.advanceTimersByTimeAsync(20001);
+      expect(events.some(event => event.reply_status === "incomplete")).toBe(true);
+      const audit = env.conn.prepare("SELECT payload FROM audit WHERE kind='voice_read_speech'").get();
+      expect(JSON.parse(String(audit?.payload))).toMatchObject({ outcome: "incomplete", received_audio_bytes: 0 });
+    }
+  } finally { bridge.close(); env.conn.close(); vi.useRealTimers(); }
+});
+
 test("model failure diagnostics retain status without response bodies, raw messages or credentials", () => {
   const failure = modelFailure(Object.assign(new Error("private response and request contents"), { status: 429, code: "RESOURCE_EXHAUSTED" }));
   expect(failure).toEqual({ name: "Error", http_status: 429, code: "RESOURCE_EXHAUSTED" });
@@ -119,6 +149,12 @@ test("model failure diagnostics retain status without response bodies, raw messa
   usage.end(usage.begin("reply_translation", "fixture"), true, failure);
   expect(usage.report().recent_calls[0]).toMatchObject({ status: "failed", failure });
   expect(JSON.stringify(usage.report())).not.toContain("private response");
+  const nested = modelFailure(new TypeError("fetch failed: private URL", {
+    cause: Object.assign(new Error("private DNS host"), { code: "ENOTFOUND" }),
+  }));
+  expect(nested.cause).toEqual({ name: "Error", http_status: null, code: "ENOTFOUND" });
+  expect(JSON.stringify(nested)).not.toContain("private");
+  expect(modelFailure({ cause: { code: "SECRET_TOKEN_VALUE" } }).cause?.code).toBeNull();
 });
 
 test("Marathi explicit request cancellation is rejection, while replacement and number corrections stay corrections", () => {
