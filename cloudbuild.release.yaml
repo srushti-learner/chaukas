@@ -1,0 +1,52 @@
+# Publishing only. A separate, approval-required trusted-main trigger is mandatory.
+substitutions:
+  _REGION: REQUIRED
+  _REPOSITORY: REQUIRED
+steps:
+  - id: require-trusted-main
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    env:
+      - 'RELEASE_BRANCH=$BRANCH_NAME'
+      - 'RELEASE_COMMIT=$COMMIT_SHA'
+      - 'RELEASE_REGION=${_REGION}'
+      - 'RELEASE_REPOSITORY=${_REPOSITORY}'
+    args:
+      - -ceu
+      - |
+        test "$$RELEASE_BRANCH" = main
+        test "$${#RELEASE_COMMIT}" -eq 40
+        case "$$RELEASE_COMMIT" in *[!0-9a-f]*) exit 1 ;; esac
+        case "$$RELEASE_REGION" in ""|*[!a-z0-9-]*) exit 1 ;; esac
+        case "$$RELEASE_REGION" in *-*[0-9]) ;; *) exit 1 ;; esac
+        case "$$RELEASE_REPOSITORY" in ""|[!a-z]*|*[!a-z0-9-]*) exit 1 ;; esac
+  - id: offline-checks
+    name: gcr.io/cloud-builders/docker
+    env: ['DOCKER_BUILDKIT=1']
+    args: ['build', '--target', 'ci', '--tag', 'chaukas-ci:$BUILD_ID', '.']
+  - id: runtime-image
+    name: gcr.io/cloud-builders/docker
+    env: ['DOCKER_BUILDKIT=1']
+    args: ['build', '--target', 'runtime', '--tag', '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/chaukas:$COMMIT_SHA', '.']
+  - id: offline-runtime-smoke
+    name: gcr.io/cloud-builders/docker
+    args:
+      - run
+      - --rm
+      - --network=none
+      - --read-only
+      - --tmpfs=/tmp:rw,noexec,nosuid,size=64m
+      - --cap-drop=ALL
+      - --security-opt=no-new-privileges
+      - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/chaukas:$COMMIT_SHA'
+      - node
+      - --disable-warning=ExperimentalWarning
+      - --import
+      - tsx
+      - scripts/container-smoke.mjs
+images:
+  - '${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/chaukas:$COMMIT_SHA'
+logsBucket: 'gs://chaukas-ci-logs-$PROJECT_NUMBER'
+options:
+  logging: LEGACY
+timeout: 1200s

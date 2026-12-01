@@ -10,6 +10,8 @@ Who is building what, and by when: **[PLAN.md](PLAN.md)**. Two streams, one cont
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
 Document-grounded plant knowledge: **[Plant knowledge and local setup](docs/RAG.md)**.
+Repository-only container/Cloud Build preparation (not hosted deployment):
+**[Google Cloud build foundations](docs/GOOGLE_CLOUD_CI.md)**.
 Optional MaintainX integration: **[Setup, scope and acceptance](docs/MAINTAINX.md)**.
 The adapter supports scoped asset onboarding, live inventory/open-order reads and confirmed basic breakdown
 submissions. Local SQLite remains the default; remote writes are opt-in. A synthesized Hindi confirmation

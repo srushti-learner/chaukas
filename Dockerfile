@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1.3.1@sha256:42399d4635eddd7a9b8a24be879d2f9a930d0ed040a61324cfdf59ef1357b3b2
+
+FROM node:24.18.0-bookworm-slim@sha256:6f7b03f7c2c8e2e784dcf9295400527b9b1270fd37b7e9a7285cf83b6951452d AS base
+WORKDIR /app
+
+FROM base AS dependencies
+# CPU inference uses the binaries in the locked package, not an extra CUDA download.
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund && npm cache clean --force
+
+FROM dependencies AS ci
+COPY tsconfig.json vitest.config.ts ./
+COPY src/ src/
+COPY client/ client/
+COPY scripts/ scripts/
+COPY test/ test/
+RUN --network=none npm run typecheck && npm test
+
+FROM dependencies AS production-dependencies
+RUN --network=none npm prune --omit=dev --ignore-scripts --no-audit --no-fund
+
+FROM base AS runtime
+ENV NODE_ENV=production \
+    HOST=127.0.0.1 \
+    CHAUKAS_ENV=preproduction \
+    CHAUKAS_DB=/data/chaukas-mvp.db \
+    RAG_LOCAL_MODEL=bge-m3 \
+    RAG_LOCAL_MODEL_DIR=/models
+COPY --from=production-dependencies --chown=node:node /app/node_modules/ node_modules/
+COPY --chown=node:node package.json package-lock.json tsconfig.json ./
+COPY --chown=node:node src/ src/
+COPY --chown=node:node client/ client/
+COPY --chown=node:node scripts/container-smoke.mjs scripts/container-smoke.mjs
+RUN mkdir /data /models && chown node:node /data
+USER node
+CMD ["node", "--disable-warning=ExperimentalWarning", "--import", "tsx", "src/main.ts"]
