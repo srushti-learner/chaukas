@@ -11,6 +11,7 @@ import { AliasIndex } from "../src/resolve.js";
 import type { Statement, Storage } from "../src/storage.js";
 import type { Knowledge } from "../src/knowledge.js";
 import type { ToClient } from "../src/liveBridge.js";
+import type { CloudMaintainX } from "../src/cloudMaintainx.js";
 
 const issuer = "https://cloud.google.com/iap";
 const audience = "/projects/453264103690/locations/us-central1/services/chaukas-pilot";
@@ -215,12 +216,12 @@ function fakeStorage(policy = config().cloudIdentityPolicy): Storage & { policy?
   };
   return storage;
 }
-async function serve(cfg = config(), bridgeFactory?: BridgeFactory, storage: Storage = fakeStorage()) {
+async function serve(cfg = config(), bridgeFactory?: BridgeFactory, storage: Storage = fakeStorage(), maintainx?: CloudMaintainX) {
   let authNow: number | undefined;
   const identities = new CloudIdentityService(cfg, storage, { key: keys, now: () => authNow ?? Date.now() });
   const knowledge = { ask: vi.fn(async () => ({ status: "no_answer" })), close: async () => {} } as unknown as Knowledge;
   const app = createApp({ cfg, secondListener: null, bridgeFactory,
-    cloudRuntime: { storage, index: await AliasIndex.fromStorage(storage), knowledge, identities } });
+    cloudRuntime: { storage, index: await AliasIndex.fromStorage(storage), knowledge, identities, maintainx } });
   apps.push(app);
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
@@ -281,6 +282,36 @@ test("IAP alone cannot access the app/data: explicit sign-in grants a revocable 
   expect(fresh).not.toBe(cookie);
   expect((await rawGet("/config", signed, "GET", undefined, { cookie: fresh })).status).toBe(200);
   expect((await rawGet("/config", signed, "GET", undefined, { cookie })).status).toBe(401);
+});
+
+test("cloud MaintainX never falls back to local and binds each connection's executor to its revocable signed-in identity", async () => {
+  const cfg = config({ cmmsProvider: "maintainx", maintainxReadOnly: true, maintainxOrganizationId: 55, maintainxLocationId: 77,
+    maintainxSecretVersion: "projects/project/secrets/synthetic/versions/1", maintainxSecretProjectNumber: "123456" });
+  await expect(serve(cfg)).rejects.toThrow("bootstrap");
+  const bindings: Parameters<CloudMaintainX["executor"]>[0][] = [];
+  const connector: CloudMaintainX = { executor: identity => {
+    bindings.push(identity);
+    return { stock: async () => { await identity(); return 4; },
+      openWorkOrders: async () => [], openDuplicatePartRequest: () => null,
+      execute: async () => { throw new Error("Read-only"); } };
+  } };
+  const factory: BridgeFactory = (_cfg, _processor, _session, send) => ({
+    start: async () => { send("event", { type: "ready" }); }, sendAudio() {}, close() {},
+  });
+  const service = await serve(cfg, factory, fakeStorage(), connector), signed = await token();
+  await expect(bindings[0]()).rejects.toThrow("authenticated connection");
+  const cookie = await service.login(signed);
+  const configResponse = await service.rawGet("/config", signed, "GET", undefined, { cookie });
+  expect(JSON.parse(configResponse.body)).toMatchObject({ cmms: "maintainx", cmmsWritesEnabled: false,
+    onboardingEnabled: false, uploadsEnabled: false, decisionsEnabled: false });
+  const ws = new WebSocket(service.base.replace("http:", "ws:") + "/ws",
+    { headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed } });
+  const ended = new Promise<number>(resolve => ws.once("close", resolve));
+  await new Promise<void>((resolve, reject) => { ws.once("message", () => resolve()); ws.once("error", reject); });
+  expect(await bindings[1]()).toMatchObject({ role: "reader", assets: ["PRESS-1"], parts: [] });
+  expect((await service.rawGet("/auth/logout", signed, "POST", {}, { cookie })).status).toBe(200);
+  expect(await ended).toBe(4401);
+  await expect(bindings[1]()).rejects.toThrow();
 });
 
 test("logout while scoped HTTP work is in flight prevents its result from escaping the final fence", async () => {

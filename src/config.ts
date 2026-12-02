@@ -105,6 +105,9 @@ export interface Config {
   maintainxOrganizationId: number;
   maintainxLocationId: number;
   maintainxWritesEnabled: boolean;
+  maintainxReadOnly: boolean;
+  maintainxSecretVersion: string;
+  maintainxSecretProjectNumber: string;
   plantTenant: string;
   plantSite: string;
   ragEnabled: boolean;
@@ -168,6 +171,9 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     maintainxOrganizationId: 0,
     maintainxLocationId: 0,
     maintainxWritesEnabled: false,
+    maintainxReadOnly: false,
+    maintainxSecretVersion: "",
+    maintainxSecretProjectNumber: "",
     plantTenant: "local-plant",
     plantSite: "local-site",
     ragEnabled: false,
@@ -249,6 +255,9 @@ export function configFromEnv(): Config {
   d.maintainxOrganizationId = n("MAINTAINX_ORGANIZATION_ID", 0);
   d.maintainxLocationId = n("MAINTAINX_LOCATION_ID", 0);
   d.maintainxWritesEnabled = b("MAINTAINX_WRITES_ENABLED", false);
+  d.maintainxReadOnly = b("MAINTAINX_READ_ONLY", false);
+  d.maintainxSecretVersion = s("MAINTAINX_SECRET_VERSION", "");
+  d.maintainxSecretProjectNumber = s("MAINTAINX_SECRET_PROJECT_NUMBER", "");
   if (provider === "maintainx" && [d.maintainxOrganizationId, d.maintainxLocationId].some((x) => !Number.isSafeInteger(x) || x <= 0)) {
     throw new Error("MaintainX requires positive MAINTAINX_ORGANIZATION_ID and MAINTAINX_LOCATION_ID.");
   }
@@ -289,10 +298,21 @@ export function validateDeploymentConfig(cfg: Config): void {
   if (!cfg.useVertex || !cfg.vertexProject) throw new Error("Cloud Run requires Vertex with attached service-account ADC and an explicit project.");
   if (["GOOGLE_APPLICATION_CREDENTIALS", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS_JSON",
     "GOOGLE_CREDENTIALS", "GOOGLE_CREDENTIALS_JSON", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
-    "GOOGLE_AUTH_ACCESS_TOKEN", "MAINTAINX_API_KEY"].some(name => !!process.env[name])) {
+    "GOOGLE_AUTH_ACCESS_TOKEN", "MAINTAINX_API_KEY", "GCE_METADATA_HOST", "GCE_METADATA_IP"].some(name => !!process.env[name])) {
     throw new Error("Credential files, key JSON, API keys and credential overrides are forbidden in Cloud Run.");
   }
-  if (cfg.cmmsProvider !== "local" || cfg.maintainxWritesEnabled) throw new Error("Cloud pilot disables live MaintainX calls and all CMMS writes.");
+  if (cfg.maintainxWritesEnabled) throw new Error("Cloud pilot disables all CMMS writes.");
+  if (cfg.cmmsProvider === "maintainx") {
+    const secret = /^projects\/([^/]+)\/secrets\/[a-zA-Z0-9_-]{1,255}\/versions\/[1-9]\d{0,18}$/.exec(cfg.maintainxSecretVersion);
+    if (!cfg.maintainxReadOnly || secret?.[1] !== cfg.vertexProject || !/^[1-9]\d{0,19}$/.test(cfg.maintainxSecretProjectNumber)
+      || cfg.cloudSqlInstance.split(":")[0] !== cfg.vertexProject
+      || [cfg.maintainxOrganizationId, cfg.maintainxLocationId].some(value => !Number.isSafeInteger(value) || value <= 0 || value > 2147483647)
+      || !cfg.plantTenant.trim() || !cfg.plantSite.trim()) {
+      throw new Error("Cloud MaintainX requires explicit read-only mode, pinned same-project secret version, positive scope IDs and plant scope.");
+    }
+  } else if (cfg.maintainxSecretVersion || cfg.maintainxSecretProjectNumber || cfg.maintainxReadOnly) {
+    throw new Error("Cloud MaintainX settings require CMMS_PROVIDER=maintainx.");
+  }
   if (!cfg.ragEnabled || cfg.ragLocalModel !== "bge-m3" || !cfg.ragLocalModelDirectory.startsWith("/")) {
     throw new Error("Cloud Run requires RAG and an immutable absolute BGE-M3 model artifact directory.");
   }

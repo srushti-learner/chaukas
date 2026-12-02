@@ -35,6 +35,7 @@ import { CloudIdentityService, checkCloudRequest, type CloudPrincipal } from "./
 import type { Storage } from "./storage.js";
 import type { OriginalStore } from "./originalStore.js";
 import { MaintainXClient, MaintainXExecutor } from "./maintainx.js";
+import { createCloudMaintainX, type CloudMaintainX } from "./cloudMaintainx.js";
 import { parseLanguage } from "./language.js";
 import { modelUsage } from "./modelUsage.js";
 import { googleQueryAssistant, type QueryAssistant } from "./queryAssistance.js";
@@ -56,6 +57,7 @@ export interface AppOptions {
   localDemoLive?: boolean;
   cloudRuntime?: {
     storage: Storage; index: AliasIndex; knowledge: Knowledge; identities: CloudIdentityService;
+    maintainx?: CloudMaintainX;
   };
 }
 
@@ -79,12 +81,13 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
   try {
     await checkPostgresSchema(storage);
     const identities = new CloudIdentityService(cfg, storage);
+    const maintainx = cfg.cmmsProvider === "maintainx" ? await createCloudMaintainX(cfg, storage) : undefined;
     const index = await AliasIndex.fromStorage(storage);
     const { GcsOriginalStore } = await import("./originalStore.js");
     const knowledge = new Knowledge(storage, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(storage, {
       model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
     }), 15_000, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
-    const app = createApp({ ...opts, cfg, cloudRuntime: { storage, index, knowledge, identities } });
+    const app = createApp({ ...opts, cfg, cloudRuntime: { storage, index, knowledge, identities, maintainx } });
     const close = app.close;
     app.close = async () => { try { await close(); } finally { if (!opts.storage) await storage.close(); } };
     return app;
@@ -153,6 +156,7 @@ export function createApp(opts: AppOptions = {}): App {
   const cloud = cfg.deploymentMode === "cloud-run";
   validateDeploymentConfig(cfg);
   if (cloud && !opts.cloudRuntime) throw new Error("Cloud Run must use the awaited createCloudApp bootstrap.");
+  if (cloud && cfg.cmmsProvider === "maintainx" && !opts.cloudRuntime?.maintainx) throw new Error("Cloud MaintainX bootstrap is required; local fallback is forbidden.");
   if (!cloud && opts.cloudRuntime) throw new Error("Cloud runtime cannot be used in local mode.");
   const protectedEnvironment = cfg.environment !== "development";
   if (protectedEnvironment && opts.localDemo) throw new Error("Synthetic fixtures are restricted to development test servers.");
@@ -166,7 +170,8 @@ export function createApp(opts: AppOptions = {}): App {
   const localConn = cloud ? undefined : opts.conn ?? dbm.connect(cfg.dbPath);
   const conn = opts.cloudRuntime?.storage ?? localConn!;
   if (!protectedEnvironment && cfg.cmmsProvider === "local") seed(localConn!);
-  const executor = !cloud && cfg.cmmsProvider === "maintainx" ? new MaintainXExecutor(localConn!,
+  const executor = cloud ? opts.cloudRuntime?.maintainx?.executor(async () => { throw new Error("An authenticated connection is required."); })
+    : cfg.cmmsProvider === "maintainx" ? new MaintainXExecutor(localConn!,
     new MaintainXClient({ apiKey: process.env.MAINTAINX_API_KEY ?? "", organizationId: cfg.maintainxOrganizationId }),
     cfg.maintainxOrganizationId, cfg.maintainxLocationId, cfg.maintainxWritesEnabled) : undefined;
   const index = opts.cloudRuntime?.index ?? AliasIndex.fromDb(localConn!);
@@ -363,7 +368,8 @@ export function createApp(opts: AppOptions = {}): App {
 
   wss.on("connection", (ws, req) => {
     const connectionChaukas = cloud
-      ? new Chaukas(cfg, conn, scopedIndices.get(req)!, sl, stats, knowledge, executor)
+      ? new Chaukas(cfg, conn, scopedIndices.get(req)!, sl, stats, knowledge,
+        opts.cloudRuntime!.maintainx?.executor(() => identities!.authorise(principals.get(req)!, "voice")) ?? executor)
       : chaukas;
     processors.add(connectionChaukas);
     if (cloud) ws.once("close", () => {

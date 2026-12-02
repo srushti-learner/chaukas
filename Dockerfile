@@ -34,6 +34,7 @@ COPY --chown=node:node src/ src/
 COPY --chown=node:node client/ client/
 COPY --chown=node:node scripts/container-smoke.mjs scripts/container-smoke.mjs
 COPY --chown=node:node scripts/migrate-postgres.ts scripts/migrate-postgres.ts
+COPY --chown=node:node scripts/import-maintainx.ts scripts/import-maintainx.ts
 COPY --chown=node:node scripts/cloud-model-smoke.ts scripts/cloud-model-smoke.ts
 COPY --chown=node:node scripts/qualify-multilingual-rag.ts scripts/ragFixtures.ts scripts/
 RUN mkdir /data /models && chown node:node /data

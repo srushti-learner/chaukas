@@ -5,7 +5,8 @@ deploy. Default `npm start` and Docker `runtime` remain localhost-only SQLite.
 `DEPLOYMENT_MODE=cloud-run` is an explicit, fail-closed alternate bootstrap:
 signed IAP identity, PostgreSQL 17, private PDF objects and pinned local BGE-M3.
 No existing database, plant record, PDF, recording, credential or cached model
-should be copied into this pilot.
+belongs in the image/source upload. Separately approved credential transfer uses
+only the pinned Secret Manager path described below.
 
 ## Boundary and inputs
 
@@ -24,12 +25,14 @@ signed IAP and live policy checks still apply. Cross-site APIs, assets, mutation
 WebSockets, iframe navigation and other request targets remain rejected;
 legacy requests without fetch metadata retain their existing handling.
 
-The initial pilot is read-only: onboarding, CSV import, document upload/decisions,
-mock CMMS mutations, MaintainX calls and all operational submissions are disabled,
+The default pilot is read-only: onboarding, browser CSV import, document upload/decisions,
+mock CMMS mutations and all operational submissions are disabled,
 including for mapped engineers. An empty database produces honest empty/missing
 results, not seeded plant data or successful-looking mocks. Existing local voice,
 document filtering and action gates remain available in local mode. Enabling
 real data or remote writes is a separate reviewed change, not an environment switch.
+The separately approved synthetic MaintainX read-only connection below is optional;
+`CMMS_PROVIDER=local` makes no vendor calls.
 
 Copy `deployment/cloud-run.env.example.yaml` outside the source/upload context and
 fill the exact canonical HTTPS origin. The template pins the administrator-approved
@@ -124,6 +127,110 @@ may immediately reauthenticate there; it does not force an account chooser or
 create a Chaukas session without explicit Sign in. No new configuration, secret,
 anonymous route or local-mode session requirement is introduced.
 
+### Optional synthetic MaintainX read-only connection
+
+This mode requires separate operator approval for the existing synthetic account,
+selected identity mappings and credential transfer. It is not approval for vendor
+writes, real plant data, document uploads or policy bootstrap. The approved pilot
+uses organization `579788`, location `6460039`, tenant/site `pilot`/`pilot`;
+historical dataset counts are not a live-data assertion.
+
+Set these additional inputs on the reviewed image:
+
+```yaml
+CMMS_PROVIDER: maintainx
+MAINTAINX_READ_ONLY: "true"
+MAINTAINX_WRITES_ENABLED: "false"
+MAINTAINX_ORGANIZATION_ID: "579788"
+MAINTAINX_LOCATION_ID: "6460039"
+PLANT_TENANT: pilot
+PLANT_SITE: pilot
+MAINTAINX_SECRET_VERSION: projects/project-9b338242-e38a-43db-820/secrets/chaukas-pilot-maintainx/versions/1
+MAINTAINX_SECRET_PROJECT_NUMBER: "453264103690"
+```
+
+The secret reference must name an exact positive numeric version in
+`GOOGLE_CLOUD_PROJECT`, also matching the Cloud SQL instance's project.
+Pin `MAINTAINX_SECRET_PROJECT_NUMBER` too: Secret Manager canonicalizes the
+response name to the numeric project even when the request uses its project ID.
+The loader requires that exact numeric project, secret ID and version; a wrong
+number fails closed without another lookup or additional IAM permission.
+`latest`, aliases, cross-project secrets, raw `MAINTAINX_API_KEY`, credential
+files and metadata-host overrides are rejected. Grant the attached **runtime**
+SA `roles/secretmanager.secretAccessor` on this one secret only, not project-wide.
+The attached-identity metadata ADC client performs the Secret Manager GET;
+the key is CRC32C-checked and held only in process memory, never returned to
+the browser, logged, mounted or copied into the image. Secret RPC timeout is
+five seconds with transport retries off. Google auth manages metadata-token
+acquisition separately. Rotate by reviewing a new pinned version and replacing
+instances; disabling a Secret Manager version does not erase a key already in
+memory or revoke it at MaintainX.
+
+Startup verifies the existing SQL organization/location binding and fresh vendor
+scope before serving. Missing/invalid secrets, bindings, vendor scope mismatches
+and vendor errors fail closed, never falling back to the local provider. Each
+authenticated connection gets its own read-only executor. It rechecks current
+app session/policy, tenant/site, exact registered asset/part IDs and returned
+record identities; ticket IDs cannot bypass asset authorization. Fresh stock,
+asset details/history, ticket/checklist details and scoped PM schedules reuse the
+existing adapter. Organization-wide technician roster is unavailable: current
+policy has no site/roster permission. A mixed unauthorized schedule or attached
+part set is refused, not silently presented as complete. Vendor text remains
+untrusted evidence, never action authority.
+
+Vendor transport permits only documented GET paths, no bodies/redirects or
+automatic retries: five seconds per request, a twenty-second vendor-read deadline per operation,
+one MB per response, at most five pages of two hundred rows per list. Incomplete
+pagination fails instead of truncating to a successful answer. Both the executor
+and transport reject mutation attempts, including forged READ tiers. All cloud
+operational changes, onboarding, uploads and decisions stay disabled. Existing
+local env-key behavior and local write gates are unchanged.
+
+#### Operator-only selected identity import
+
+No schema/session migration or additional database grants are needed. Before
+activating this provider, run the shipped `npm run import:maintainx` in a
+separately approved, one-task, zero-retry Cloud Run job using the new image and
+runtime SA/SQL IAM user (not the migrator SA). Reuse the reviewed cloud inputs
+above and set `CHAUKAS_MAINTAINX_IMPORT=apply` plus `MAINTAINX_IMPORT_JSON`:
+
+```json
+{"version":1,"organizationId":579788,"locationId":6460039,"tenant":"pilot","site":"pilot","assets":[{"id":123,"name":"<exact selected synthetic asset name>"}],"parts":[{"id":456,"name":"<exact selected synthetic part name>"}]}
+```
+
+This is a shape example, not real selected IDs. Supply the approved registry's
+exact IDs/names in an operator environment outside the source/upload context;
+do not include a key, SQLite file, document or policy body. Limits are 32 KB,
+50 selected assets and 200 selected parts; unknown fields/duplicate IDs fail.
+The job freshly GET-verifies only those records plus organization/location
+(five-second requests, sixty-second vendor-read deadline), then atomically
+imports the selected SQL registry/mappings/approved vendor-name aliases.
+It never seeds, creates, renames or changes vendor records. Scope, name or
+mapping conflicts roll back; unchanged reimport is a no-op, and unselected
+registry rows are not deleted. A first binding requires otherwise-empty
+operational identity/record tables. It does not read or write policy/session
+tables, run migrations, grant privileges or install documents. Cached part stock
+is only an import snapshot; operational reads always use fresh vendor values.
+Stdout reports counts and `changed` only, not names, payloads or credentials.
+
+After import, activate the qualified MaintainX revision **before** the parent
+CAS-updates the existing reader policy using its current hash, never `absent`.
+Exact policy scopes are `assets = assets.map(x => "MX-A-" + x.id)` and
+`parts = parts.map(x => "MX-P-" + x.id)` from that approved manifest. Preserve
+reader/read+voice and all other policy fields; importing identities grants no
+user authority by itself. Do not route a local-provider revision with newly
+granted MaintainX scopes as a rollback: either use this fail-closed provider or
+first separately revoke those scopes. Existing app-session revocation remains
+required throughout.
+
+Operator acceptance: confirm the import counts, signed-in `/config` reports
+`cmms: maintainx` with writes/onboarding/uploads/decisions false; check one
+authorized asset, fresh zero/nonzero stock, ticket identity/history and an
+unauthorized ID through the existing read/voice flow. Check vendor failure is
+an error, not cached success, then Logout denies API/WS reuse and explicit
+Sign in starts fresh. This source's offline mocks do not qualify real vendor,
+Secret Manager IAM or browser behavior; those checks belong to the operator.
+
 ## Persistence and lifecycle
 
 The async repository contract uses explicit SQLite and PostgreSQL statements,
@@ -203,7 +310,9 @@ vendor data, database daemon or cloud credentials are required. Separate
 `CHAUKAS_TEST_POSTGRES_URL` naming a disposable loopback PostgreSQL 17 database.
 It exercises actual SQL, concurrent migrations/claims, rollback, BYTEA originals,
 index fencing/restart, shared session persistence/revocation and restricted
-runtime privileges (including session UPDATE denial).
+runtime privileges (including session UPDATE denial). Selected MaintainX imports
+and scoped fresh reads are exercised against actual PostgreSQL with synthetic
+offline vendor responses; this does not contact or qualify MaintainX.
 
 `cloudbuild.pilot.yaml` builds `ci` and `cloud-run`, then runs that real PG suite
 against the operator-approved official PostgreSQL 17 digest in isolated

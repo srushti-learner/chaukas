@@ -34,25 +34,39 @@ export interface MaintainXOptions {
   organizationId?: number;
   timeoutMs?: number;
   fetch?: typeof fetch;
+  readOnly?: boolean;
+  signal?: AbortSignal;
+  beforeRead?: (path: string) => Promise<void>;
+  afterRead?: (path: string, value: RecordValue) => Promise<void>;
 }
 
 export class MaintainXClient {
   private readonly fetcher: typeof fetch;
+  readonly readOnly: boolean;
   constructor(private readonly options: MaintainXOptions) {
     if (!options.apiKey.trim()) throw new CmmsError("key_missing");
     if (options.organizationId !== undefined) id(options.organizationId);
     this.fetcher = options.fetch ?? fetch;
+    this.readOnly = options.readOnly === true;
   }
   get organizationId(): number | undefined { return this.options.organizationId; }
 
   async request(path: string, method = "GET", body?: unknown): Promise<RecordValue> {
+    if (this.readOnly && (method !== "GET" || body !== undefined)) throw new CmmsError("read_only");
+    if (this.readOnly && !/^\/(?:organizations|locations|assets\/[1-9]\d*|parts\/[1-9]\d*|workorders(?:\/[1-9]\d*(?:\/comments)?)?|maintenanceplans)(?:\?[^#]*)?$/.test(path)) {
+      throw new CmmsError("read_path_not_allowed");
+    }
+    if (this.options.signal?.aborted) throw new CmmsError("request_deadline");
+    await this.options.beforeRead?.(path);
     const headers: Record<string, string> = { Authorization: `Bearer ${this.options.apiKey}` };
     if (this.options.organizationId !== undefined) headers["x-organization-id"] = String(this.options.organizationId);
     if (body !== undefined) headers["Content-Type"] = "application/json";
     let response: Response;
     try {
       response = await this.fetcher(`https://api.getmaintainx.com/v1${path}`, {
-        method, headers, redirect: "error", signal: AbortSignal.timeout(this.options.timeoutMs ?? 10000),
+        method, headers, redirect: "error", signal: this.options.signal
+          ? AbortSignal.any([this.options.signal, AbortSignal.timeout(this.options.timeoutMs ?? 10000)])
+          : AbortSignal.timeout(this.options.timeoutMs ?? 10000),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
     } catch {
@@ -60,18 +74,39 @@ export class MaintainXClient {
       throw new CmmsError("transport_error");
     }
     if (!response.ok) throw new CmmsError("request_rejected", response.status);
-    try { return object(await response.json()); }
-    catch { throw new CmmsError("invalid_response"); }
+    let value: RecordValue;
+    try {
+      if (this.readOnly) {
+        const reader = response.body?.getReader();
+        if (!reader) throw new CmmsError("invalid_response");
+        const chunks: Uint8Array[] = [];
+        let length = 0;
+        try {
+          for (;;) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            length += chunk.value.byteLength;
+            if (length > 1_000_000) throw new CmmsError("response_too_large");
+            chunks.push(chunk.value);
+          }
+        } finally { await reader.cancel(); reader.releaseLock(); }
+        value = object(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } else value = object(await response.json());
+    } catch (error) { throw error instanceof CmmsError ? error : new CmmsError("invalid_response"); }
+    await this.options.afterRead?.(path, value);
+    return value;
   }
 
   async list(path: string, key: string, params: Record<string, string> = {}): Promise<RecordValue[]> {
     const rows: RecordValue[] = [];
     const seen = new Set<string>();
     let cursor: string | null = null;
-    for (let page = 0; page < 100; page++) {
+    for (let page = 0; page < (this.readOnly ? 5 : 100); page++) {
       const query = new URLSearchParams({ ...params, limit: "200", ...(cursor ? { cursor } : {}) });
       const result = await this.request(`${path}?${query}`);
-      rows.push(...array(result[key]).map(object));
+      const batch = array(result[key]);
+      if (this.readOnly && batch.length > 200) throw new CmmsError("pagination_limit");
+      rows.push(...batch.map(object));
       if (result.nextCursor === null) return rows;
       cursor = text(result.nextCursor);
       if (seen.has(cursor)) throw new CmmsError("pagination_cycle");
@@ -159,13 +194,7 @@ export async function syncMaintainX(conn: Db | Storage, client: MaintainXClient,
   includeParts = false): Promise<{ assets: number; parts: number }> {
   if (client.organizationId !== organizationId) throw new CmmsError("client_scope_mismatch");
   await bindMaintainX(conn, organizationId, locationId);
-  const organizations = await client.list("/organizations", "organizations");
-  if (!organizations.some((x) => x.id === organizationId)) throw new CmmsError("organization_scope_mismatch");
-  const locations = await client.list("/locations", "locations");
-  // Actual location-list replies can omit organizationId despite the published schema.
-  if (!locations.some((x) => x.id === locationId && (x.organizationId === undefined || x.organizationId === organizationId))) {
-    throw new CmmsError("location_scope_mismatch");
-  }
+  await verifyMaintainXScope(client, organizationId, locationId);
   const assets = await client.list("/assets", "assets", { locationId: String(locationId) });
   for (const asset of assets) {
     id(asset.id); text(asset.name);
@@ -223,6 +252,25 @@ export async function syncMaintainX(conn: Db | Storage, client: MaintainXClient,
   return { assets: assets.length, parts: parts.length };
 }
 
+export async function verifyMaintainXScope(client: MaintainXClient, organizationId: number, locationId: number): Promise<void> {
+  if (client.organizationId !== organizationId) throw new CmmsError("client_scope_mismatch");
+  const organizations = await client.list("/organizations", "organizations");
+  if (!organizations.some(x => x.id === organizationId)) throw new CmmsError("organization_scope_mismatch");
+  const locations = await client.list("/locations", "locations");
+  // Actual location-list replies can omit organizationId despite the published schema.
+  if (!locations.some(x => x.id === locationId && (x.organizationId === undefined || x.organizationId === organizationId))) {
+    throw new CmmsError("location_scope_mismatch");
+  }
+}
+
+export async function requireMaintainXScope(conn: Storage, organizationId: number, locationId: number): Promise<void> {
+  const scope = await conn.get<{ organization_id: number; location_id: number }>({
+    sqlite: "SELECT organization_id,location_id FROM cmms_scope WHERE singleton=1",
+    postgres: "SELECT organization_id,location_id FROM cmms_scope WHERE singleton=1",
+  });
+  if (scope?.organization_id !== organizationId || scope.location_id !== locationId) throw new CmmsError("database_scope_mismatch");
+}
+
 interface Submission {
   request_id: string; payload: string; asset_id: number; state: string;
   work_order_id: number | null; status: string | null; error: string | null;
@@ -235,13 +283,16 @@ export class MaintainXExecutor implements OperationalExecutor {
   constructor(conn: Db | Storage, readonly client: MaintainXClient, readonly organizationId: number,
     readonly locationId: number, private writesEnabled = false) {
     if (client.organizationId !== organizationId) throw new CmmsError("client_scope_mismatch");
-    this.initialization = Promise.resolve(bindMaintainX(conn, organizationId, locationId));
     this.conn = asStorage(conn);
+    this.initialization = client.readOnly ? requireMaintainXScope(this.conn, organizationId, locationId)
+      : Promise.resolve(bindMaintainX(conn, organizationId, locationId));
     this.operations = new CmmsOperations(conn, client, organizationId, locationId);
   }
   ready(): Promise<void> { return this.initialization; }
 
   unsupported(action: Action, tier: Tier): string | null {
+    if (this.client.readOnly) return tier === Tier.READ && ["check_stock", "list_work_orders"].includes(action.name)
+      ? null : "MaintainX is read-only. Nothing was changed.";
     if (tier === Tier.READ) return null;
     if (tier === Tier.CRITICAL) return "MaintainX engineer approval is not integrated. This critical request is blocked.";
     if (!["report_breakdown", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts"].includes(action.name) || action.parts.length) {
@@ -352,6 +403,7 @@ export class MaintainXExecutor implements OperationalExecutor {
 
   async execute(action: Action, opts: { idemKey: string; user: string; tier: Tier; onStage?: (name: string) => void }): Promise<ExecResult> {
     await this.ready();
+    if (this.client.readOnly) throw new CmmsError("read_only");
     const blocked = this.unsupported(action, opts.tier);
     if (blocked) return { ok: false, created: false, kind: "unsupported", id: null, say: blocked };
     if (["update_pm_schedule", "reserve_parts", "consume_parts"].includes(action.name)) {

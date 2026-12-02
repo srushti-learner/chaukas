@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { connectLoopbackPostgres, checkPostgresSchema, migratePostgres } from "../src/postgres.js";
 import { claimResources, releaseResources, readDataVersion, bumpStorageVersion } from "../src/storage.js";
 import { grantRuntimeAccess } from "../src/storage/grants.js";
@@ -10,6 +10,10 @@ import { LocalKnowledgeProvider } from "../src/knowledgeLocal.js";
 import { installCloudPolicy } from "../src/storage/cloudPolicy.js";
 import { CloudSessions } from "../src/cloudSessions.js";
 import type http from "node:http";
+import { defaultConfig } from "../src/config.js";
+import { MaintainXClient } from "../src/maintainx.js";
+import { importMaintainXSelection } from "../src/maintainxImport.js";
+import { scopedMaintainXExecutor } from "../src/cloudMaintainx.js";
 import { DemoKnowledgeProvider, demoEngineer, demoReader, syntheticPdf, demoManifest } from "../scripts/ragFixtures.js";
 
 // Separate opt-in runner only. Never provisions a server; accepts only explicit loopback PostgreSQL.
@@ -80,6 +84,45 @@ describe("PostgreSQL storage contract", () => {
       await releaseResources(second, owner2);
       await second.close();
     }
+  });
+
+  test("selected MaintainX import is durable/idempotent and scoped reads never mutate vendor, policy or app sessions", async () => {
+    const first = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
+    const cfg = defaultConfig({ maintainxOrganizationId: 55, maintainxLocationId: 77, plantTenant: "synthetic", plantSite: "synthetic" });
+    const manifest = JSON.stringify({ version: 1, organizationId: 55, locationId: 77, tenant: "synthetic", site: "synthetic",
+      assets: [{ id: 901, name: "Synthetic selected motor" }], parts: [{ id: 902, name: "Synthetic selected bearing" }] });
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      expect(init?.method).toBe("GET");
+      const path = new URL(String(url)).pathname;
+      const body = path === "/v1/organizations" ? { organizations: [{ id: 55 }], nextCursor: null }
+        : path === "/v1/locations" ? { locations: [{ id: 77 }], nextCursor: null }
+        : path === "/v1/assets/901" ? { asset: { id: 901, name: "Synthetic selected motor", locationId: 77 } }
+        : path === "/v1/parts/902" ? { part: { id: 902, name: "Synthetic selected bearing", locations: [{ locationId: 77, availableQuantity: 4 }] } }
+        : undefined;
+      if (!body) throw new Error("Unapproved synthetic request");
+      return new Response(JSON.stringify(body));
+    });
+    const sessions = new CloudSessions(first);
+    const cookie = await sessions.create({ headers: {} } as http.IncomingMessage, "synthetic-import");
+    const request = { headers: { cookie: cookie.split(";")[0] } } as http.IncomingMessage;
+    try {
+      vi.stubGlobal("fetch", fetcher);
+      const client = new MaintainXClient({ apiKey: "synthetic-only-key", organizationId: 55, readOnly: true });
+      const policy = await first.all({ sqlite: "", postgres: "SELECT * FROM cloud_policy" });
+      expect(await importMaintainXSelection(first, client, cfg, manifest)).toMatchObject({ changed: true });
+      const version = await readDataVersion(first);
+      expect(await importMaintainXSelection(second, client, cfg, manifest)).toMatchObject({ changed: false });
+      expect(await readDataVersion(first)).toBe(version);
+      const executor = scopedMaintainXExecutor(cfg, second, "synthetic-only-key", async () => ({
+        subject: "synthetic-import", user: "synthetic-import", tenant: "synthetic", site: "synthetic", role: "reader",
+        assets: ["MX-A-901"], parts: ["MX-P-902"], groups: [],
+      }));
+      expect(await executor.stock("MX-P-902")).toBe(4);
+      expect(await executor.machineRecordId!("MX-A-901")).toBe("901");
+      await expect(executor.stock("MX-P-999")).rejects.toThrow();
+      expect(await first.all({ sqlite: "", postgres: "SELECT * FROM cloud_policy" })).toEqual(policy);
+      expect(await sessions.require(sessions.hash(request), "synthetic-import")).toBeGreaterThan(Date.now());
+    } finally { vi.unstubAllGlobals(); await sessions.revoke(request, "synthetic-import"); await first.close(); await second.close(); }
   });
 
   test("BYTEA originals survive restart and stale indexing owners cannot publish", async () => {
