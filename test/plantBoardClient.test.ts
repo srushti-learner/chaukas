@@ -46,7 +46,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     permissions: { requestsCreate: role === "worker", requestsReview: engineer, documentsUpload: engineer,
       documentsApprove: engineer, peopleManage: role === "admin", cmmsRead: engineer },
     admissionNotice: "Separate operator admission required." };
-  const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true };
+  const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true, weatherLocationEnabled: true };
   const enterpriseStatus = { status: "unconfigured", syntheticOnly: true, draftOnly: true, message: "Enterprise review not configured." };
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
@@ -175,7 +175,7 @@ test("engineer conversation is the same voice layer and navigation never fabrica
   const start = client.element("start"), before = client.calls.length;
   client.run('voiceEnabled = true; boardTab("conversation")');
   expect(client.element("assistant-panel").hidden).toBe(false);
-  expect(client.element("developer-tools").hidden).toBe(false);
+  expect(client.element("developer-tools").hidden).toBe(true);
   expect(client.element("plant-board").hidden).toBe(true);
   expect(client.element("workspace-view").textContent).toBe("Conversation");
   client.run('boardTab("requests")');
@@ -183,6 +183,19 @@ test("engineer conversation is the same voice layer and navigation never fabrica
   expect(client.element("start")).toBe(start);
   expect(client.calls).toHaveLength(before);
   expect(html).not.toMatch(/Atlas Works|DEMO-1042|DOC-DEMO-017|LK-200|data-scenario|data-view=/);
+});
+test.each(["worker", "engineer"] as const)("cloud %s workspace never reveals prototype weather or developer panels", async role => {
+  const client = fixture(role);
+  await client.run("initLocalApp()");
+  expect(client.run("weatherLocationEnabled")).toBe(false);
+  expect(client.element("weather-location-controls").hidden).toBe(true);
+  expect(client.element("developer-tools").hidden).toBe(true);
+  const start = client.element("start");
+  client.run('boardTab("conversation"); updateWeatherLocationControls()');
+  expect(client.element("weather-location-controls").hidden).toBe(true);
+  expect(client.element("developer-tools").hidden).toBe(true);
+  expect(client.element("start")).toBe(start);
+  expect(client.element("start").disabled).toBe(false);
 });
 
 test("Enterprise review sends only a request ID, renders a synthetic-only draft as text and never performs a decision", async () => {
@@ -462,6 +475,9 @@ test("feature disabled keeps legacy local document controls and does not request
   await client.run("initLocalApp()");
   expect(client.calls.some(call => call.url.startsWith("/api/v1/plant/"))).toBe(false);
   expect(client.element("knowledge-admin").hidden).toBe(false);
+  expect(client.element("developer-tools").hidden).toBe(false);
+  expect(client.element("weather-location-controls").hidden).toBe(false);
+  expect(client.run("weatherLocationEnabled")).toBe(true);
   expect(client.run("boardContext")).toBeUndefined();
   await tick();
 });

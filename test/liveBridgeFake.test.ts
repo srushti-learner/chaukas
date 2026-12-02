@@ -42,6 +42,30 @@ function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0], 
   return { b, c, s, sent, live, conn: env.conn };
 }
 
+test("plant voice omits weather tools and blocks legacy weather/location without invoking a source", async () => {
+  const questions = vi.fn<Answerer>(async () => { throw new Error("Weather must not call a source"); });
+  const { b, c, live, sent, conn } = makeBridge(undefined, undefined, questions);
+  c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true;
+  try {
+    const config = b.liveConfig();
+    const names = (config.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map(tool => tool.name);
+    expect(names).not.toContain("get_weather");
+    for (const name of ["ask_plant_knowledge", "check_stock", "read_cmms", "read_request_updates", "user_reply"]) expect(names).toContain(name);
+    expect(config.systemInstruction).toContain("Weather and browser location are disabled");
+    expect(config.systemInstruction).not.toContain("automatically requests browser-permissioned location");
+    expect(() => b.setWeatherLocation({ latitude: 18.52, longitude: 73.857, accuracy: 20, observedAt: Date.now() })).toThrow("disabled");
+    for (const [id, location] of [["here", undefined], ["city", "London"]] as const) {
+      await b.onMessage(call(id, "get_weather", { question: "Current temperature?", location }));
+      await settle(b);
+    }
+    expect(questions).not.toHaveBeenCalled();
+    expect(live.toolResponses).toHaveLength(2);
+    expect(live.toolResponses.every(response => response.response.status === "blocked"
+      && String(response.response.say).includes("disabled"))).toBe(true);
+    expect(sent.some(([, event]) => (event as { type?: string }).type === "weather_location_request")).toBe(false);
+  } finally { b.close(); conn.close(); }
+});
+
 const call = (id: string, name: string, args: Record<string, unknown>) =>
   ({ toolCall: { functionCalls: [{ id, name, args }] } }) as unknown as LiveServerMessage;
 const content = (sc: Record<string, unknown>) => ({ serverContent: sc }) as unknown as LiveServerMessage;

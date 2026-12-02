@@ -213,8 +213,9 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
   const base: OperationalExecutor = { stock: () => 5, openWorkOrders: () => [], openDuplicatePartRequest: () => null,
     execute: async () => { throw new Error("read_only"); }, cmmsRead: read };
   const trigger = vi.fn(async () => { throw new Error("no cloud calls"); });
+  const setWeatherLocation = vi.fn();
   const app = createApp({ cfg, secondListener: null, admissionTrigger: trigger,
-    bridgeFactory: () => ({ start: async () => {}, close() {}, sendAudio() {}, sendText() {}, onPlaybackDone() {} }),
+    bridgeFactory: () => ({ start: async () => {}, close() {}, sendAudio() {}, sendText() {}, onPlaybackDone() {}, setWeatherLocation }),
     cloudRuntime: { storage: db, index, knowledge, identities, maintainx: { executor: () => base } } });
   apps.push(app);
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
@@ -243,7 +244,18 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
   } });
   await new Promise<void>((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
   const socketClosed = new Promise<number>(resolve => socket.once("close", code => resolve(code)));
-  expect((await call("/config", worker, "worker@example.com", "GET", undefined, workerCookie)).body).toMatchObject({ plantDemoEnabled: true, uploadsEnabled: false, cmmsWritesEnabled: false });
+  expect((await call("/config", worker, "worker@example.com", "GET", undefined, workerCookie)).body).toMatchObject({ plantDemoEnabled: true, uploadsEnabled: false, cmmsWritesEnabled: false, weatherLocationEnabled: false });
+  const locationRejected = new Promise<Record<string, unknown>>(resolve => {
+    const listener = (data: WebSocket.RawData) => {
+      const event = JSON.parse(data.toString());
+      if (event.type === "weather_location") { socket.off("message", listener); resolve(event); }
+    };
+    socket.on("message", listener);
+  });
+  socket.send(JSON.stringify({ type: "weather_location", request_id: "legacy-location",
+    location: { latitude: 18.52, longitude: 73.857, accuracy: 20, observedAt: Date.now() } }));
+  expect(await locationRejected).toMatchObject({ status: "error", message: "Weather and browser location are disabled in this plant workspace." });
+  expect(setWeatherLocation).not.toHaveBeenCalled();
   expect((await call("/config", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).body).toMatchObject({ uploadsEnabled: true, decisionsEnabled: true, cmmsWritesEnabled: false });
   expect((await call("/api/v1/plant/people", worker, "worker@example.com", "GET", undefined, workerCookie)).status).toBe(403);
   expect((await call("/api/v1/plant/cmms?operation=asset_details&assetId=A", worker, "worker@example.com", "GET", undefined, workerCookie)).status).toBe(403);

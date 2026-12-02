@@ -790,6 +790,18 @@ plain admins have People only, unless explicitly assigned engineer authority.
 There is no prototype persona/scenario switcher. Review never routes worker or
 engineer voice through the slower StreamAssist operation.
 
+The authenticated plant workspace hides the prototype Weather location privacy
+and Advanced / Developer tools panels, including during Conversation navigation.
+Technical DOM controls remain for existing voice wiring but the developer panel
+is hidden in cloud mode; separate local/developer demos retain their controls.
+Plant `/config` disables weather location, the Live declarations omit
+`get_weather`, and the gateway blocks legacy weather calls (including named-city
+calls) and location WebSocket frames before any weather source or bridge location
+handler runs. Browser acquisition/cached-location sends are disabled there, and
+late GPS callbacks cannot restore a fix after context change. Weather handling
+in separate local demos is unchanged. Normal voice, citations, request gates and
+synthetic-only Enterprise review remain separate and available by role.
+
 Handover is a bounded snapshot of the existing authorized internal-request API
 (up to 200 loaded records), with pending reports separate from internal decisions.
 Its counts are not all-plant metrics, a verified shift report, job completion or

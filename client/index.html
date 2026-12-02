@@ -47,6 +47,7 @@
   .message.user { background: #e0f2f2; margin-left: 32px; }
   .message strong { display: block; font-size: 13px; margin-bottom: 6px; color: #53657b; }
   #chat:empty::before { content: "Ask about your plant, general knowledge, weather or today's date."; color: #53657b; display: block; padding: 20px 0; }
+  body.plant-demo #chat:empty::before { content: "Ask about your plant, general knowledge or today's date."; }
   #knowledge-sources > div { border: 1px solid #dbe4ee; padding: 14px; border-radius: 12px; margin-top: 10px; }
   a { color: #185f9d; }
   .source-panel { border-top: 1px solid #dbe4ee; padding-top: 16px; margin-top: 20px; }
@@ -262,7 +263,7 @@
       <div id="document-status" role="status" class="muted"></div>
       </details>
     </details>
-  <details class="card" id="developer-tools"><summary>Advanced / Developer tools</summary>
+  <details class="card" id="developer-tools" hidden><summary>Advanced / Developer tools</summary>
   <div class="row">
     <label>Voice <select id="live-voice"><option value="">Model default</option></select></label>
     <label>Delivery <select id="voice-style"><option value="conversational">Calm conversational</option><option value="steady">Calm steady</option></select></label>
@@ -386,7 +387,7 @@ function recoverVoice(message) {
   }, Math.min(5000, 1000 * voiceRetries) * (0.75 + Math.random() * 0.5));
 }
 function updateWeatherLocationControls() {
-  $("weather-location-controls").hidden = !weatherLocationEnabled;
+  $("weather-location-controls").hidden = plantDemoEnabled || !weatherLocationEnabled;
 }
 function clearWeatherLocation(message = automaticWeatherLocation
   ? "Location is requested only when weather needs it. You can also name a city."
@@ -397,7 +398,7 @@ function clearWeatherLocation(message = automaticWeatherLocation
   weatherLocation = undefined;
   clearTimeout(weatherLocationTimer);
   weatherLocationTimer = undefined;
-  if (notify && liveReady && ws?.readyState === WebSocket.OPEN) {
+  if (notify && !plantDemoEnabled && liveReady && ws?.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "weather_location", location: null, ...(pending ? { request_id: pending } : {}) }));
   }
   $("clear-weather-location").disabled = true;
@@ -405,7 +406,7 @@ function clearWeatherLocation(message = automaticWeatherLocation
   updateWeatherLocationControls();
 }
 function sendWeatherLocation(requestId) {
-  if (!weatherLocation || !liveReady || ws?.readyState !== WebSocket.OPEN) return false;
+  if (plantDemoEnabled || !weatherLocationEnabled || !weatherLocation || !liveReady || ws?.readyState !== WebSocket.OPEN) return false;
   if (Date.now() - weatherLocation.observedAt > 5 * 60000) {
     clearWeatherLocation("Location expired; it will be refreshed automatically for weather.", false);
     return false;
@@ -414,6 +415,7 @@ function sendWeatherLocation(requestId) {
   return true;
 }
 async function requestWeatherLocation(requestId) {
+  if (plantDemoEnabled) { log("ERROR Weather and browser location are disabled in this plant workspace."); return; }
   if (typeof requestId !== "string" || !/^[a-z0-9-]{1,128}$/i.test(requestId)) { log("ERROR Invalid weather location request."); return; }
   if (!liveReady || ws?.readyState !== WebSocket.OPEN) return;
   const socket = ws;
@@ -430,7 +432,7 @@ async function requestWeatherLocation(requestId) {
     $("clear-weather-location").disabled = false;
     const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject,
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
-    if (request !== weatherLocationRequest || socket !== ws) return;
+    if (plantDemoEnabled || request !== weatherLocationRequest || socket !== ws) return;
     const { latitude, longitude, accuracy } = position.coords;
     if (![latitude, longitude, accuracy, position.timestamp].every(value => typeof value === "number" && Number.isFinite(value))
       || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0 || accuracy > 10000
@@ -737,7 +739,9 @@ async function initLocalApp() {
       if (event.data === "signed_out") { stopForLogout(); location.replace("/"); }
     };
   }
-  weatherLocationEnabled = config.weatherLocationEnabled === true;
+  weatherLocationEnabled = !plantDemoEnabled && config.weatherLocationEnabled === true;
+  if (plantDemoEnabled) clearWeatherLocation("Weather and browser location are disabled in this plant workspace.", false);
+  $("developer-tools").hidden = cloudMode;
   voiceEnabled = config.voiceEnabled === true;
   $("rnnoise").disabled = config.denoisingCandidateEnabled !== true;
   for (const choice of config.voiceChoices || []) {
@@ -906,7 +910,7 @@ function boardTab(name) {
     if (tab.dataset.panel !== "conversation") $("board-" + tab.dataset.panel).hidden = !selected;
   }
   $("assistant-panel").hidden = name !== "conversation";
-  $("developer-tools").hidden = name !== "conversation";
+  $("developer-tools").hidden = cloudMode || name !== "conversation";
   $("plant-board").hidden = name === "conversation";
   $("workspace-view").textContent = active.textContent;
   $("workspace-heading").textContent = name === "requests" && boardEngineer()

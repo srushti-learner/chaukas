@@ -352,6 +352,23 @@ test("weather automatically acquires location on a gateway request, not page loa
   vm.runInContext("stop();", client.context);
 });
 
+test.each([false, true])("plant workspace rejects legacy location requests and stale GPS callbacks (pending=%s)", async pending => {
+  const gps = locationFixture(), client = geminiClient(false, gps.locator);
+  await client.element("knowledge-ask").onclick?.();
+  if (pending) requestLocation(client);
+  vm.runInContext('cloudMode = plantDemoEnabled = true; clearWeatherLocation("Disabled in plant workspace", false);', client.context);
+  if (pending) gps.grant();
+  await flushLocation();
+  requestLocation(client, "legacy-plant-location");
+  await flushLocation();
+  expect(gps.requests).toHaveLength(pending ? 1 : 0);
+  expect(client.element("weather-location-controls").hidden).toBe(true);
+  expect(vm.runInContext("weatherLocation", client.context)).toBeUndefined();
+  expect(client.sockets[0].sent.map(text => JSON.parse(text)).filter(message => message.type === "weather_location")).toHaveLength(0);
+  expect(JSON.parse(client.sockets[0].sent[0])).toMatchObject({ type: "text_input" });
+  vm.runInContext("stop();", client.context);
+});
+
 test.each([1, 2, 3])("location denial/unavailability/timeout stays explicit and city entry still works (%s)", async code => {
   const gps = locationFixture(), client = geminiClient(false, gps.locator);
   await client.element("knowledge-ask").onclick?.();

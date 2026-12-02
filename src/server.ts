@@ -296,7 +296,7 @@ export function createApp(opts: AppOptions = {}): App {
         voiceEnabled: hasCredentials(cfg) && (!cloud || principal!.capabilities.includes("voice")) && (!opts.localDemo || !!opts.localDemoLive),
         geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
           && (!opts.localDemo || !!opts.localDemoLive),
-        weatherLocationEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        weatherLocationEnabled: !memberships && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         generalAnswersEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         webAnswersEnabled: cfg.webAnswersEnabled && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         documentVoiceSharingApproved: cfg.ragTransferApproved,
@@ -603,6 +603,7 @@ export function createApp(opts: AppOptions = {}): App {
       else if (ctrl.type === "client_latency") stats.record("client_speech_end_to_first_audio", Number(ctrl.ms ?? 0));
       else if (ctrl.type === "weather_location") {
         try {
+          if (memberships) throw new Error("Weather and browser location are disabled in this plant workspace.");
           if (!bridge.setWeatherLocation) throw new Error("This voice bridge does not support browser weather location.");
           if ((ctrl.location !== null || ctrl.request_id !== undefined)
             && (typeof ctrl.request_id !== "string" || !/^[a-z0-9-]{1,128}$/i.test(ctrl.request_id))) {
