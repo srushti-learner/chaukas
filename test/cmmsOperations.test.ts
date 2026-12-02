@@ -67,9 +67,10 @@ async function fixture() {
   ] };
   const ticket = { id: 123, organizationId: 55, locationId: 77, assetId: 12, status: "OPEN", priority: "HIGH",
     title: "Synthetic ticket", updatedAt: "2026-11-30T00:00:00Z",
-    assigneeIds: [] as number[], teamIds: [] as number[], partStatus: "ASSIGNED", partsAvailability: "PARTS_AVAILABLE" as string | null,
+    assigneeIds: [] as number[], teamIds: [] as number[], partStatus: "ASSIGNED",
     parts: [] as { id: number; name: string; quantityUsed: number; locationId: number }[],
-    procedure: { id: 9, title: "Software-only checklist", fields: [{ id: 1, label: "Fictional label", type: "TEXT", required: false, value: { text: null } }] } };
+    procedure: { id: 9, title: "Software-only checklist", fields: [{ id: 1, label: "Fictional label", type: "TEXT", required: false, value: { text: null } }] },
+    partsAvailability: "PARTS_AVAILABLE" as string | null };
   const comments: { id: number; content: string }[] = [];
   const writes: unknown[] = [];
   const mode = { lost: false, hidden: false, reject: false, readReject: false, removed: false, noApply: false, stockMismatch: false };
@@ -104,7 +105,7 @@ async function fixture() {
       if (!mode.noApply) {
         const quantity = ticket.parts[0].quantityUsed, wasReserved = ticket.partStatus === "RESERVED";
         ticket.partStatus = body.partStatus;
-        if (body.partStatus === "ISSUED") ticket.partsAvailability = null;
+        if (body.partStatus === "ISSUED") Reflect.deleteProperty(ticket, "partsAvailability");
         if (!mode.stockMismatch) {
           if (body.partStatus === "ISSUED") {
             part.locations[0].availableQuantity -= quantity; part.inStockQuantity -= quantity;
@@ -526,13 +527,14 @@ async function issuedReservationFixture(beforeAvailability = "PARTS_AVAILABLE") 
   return { ...f, entry, restarted };
 }
 
-test("an applied reserved issue reconciles explicit null derived availability read-only without changing its saved payload", async () => {
+test("an applied reserved issue reconciles omitted optional derived availability read-only without changing its saved payload", async () => {
   const f = await issuedReservationFixture();
   try {
     expect(JSON.parse(String(f.entry.payload)).effect).toMatchObject({ before: "RESERVED", after: "ISSUED",
       parts: [{ quantity: 1, available: 23, inStock: 24, reserved: 1,
         stock: { semantics: "location-on-hand-v1", onHand: 24, kitted: 0, staged: 0 } }] });
-    expect(f.ticket).toMatchObject({ partStatus: "ISSUED", partsAvailability: null });
+    expect(f.ticket).toMatchObject({ partStatus: "ISSUED" });
+    expect(Object.hasOwn(f.ticket, "partsAvailability")).toBe(false);
     expect(f.part).toMatchObject({ inStockQuantity: 23,
       locations: [{ availableQuantity: 23, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } }] });
     expect(await f.restarted.reconcileOperation(String(f.entry.marker))).toMatchObject({ ok: true, kind: "inventory_update" });
@@ -545,13 +547,14 @@ test("an applied reserved issue reconciles explicit null derived availability re
   } finally { f.db.close(); }
 });
 
-test.each(["missing-availability", "unexpected-availability", "unexpected-before", "priority", "quantity", "location", "on-hand", "commitments"])(
+test.each(["null-availability", "unexpected-availability", "unexpected-before", "priority", "assignees", "quantity", "location", "on-hand", "commitments"])(
   "derived issue availability does not mask %s drift during read-only reconciliation", async drift => {
-    const f = await issuedReservationFixture(drift === "unexpected-before" ? "PARTS_NOT_AVAILABLE" : "PARTS_AVAILABLE");
+    const f = await issuedReservationFixture(drift === "unexpected-before" ? "PARTS_UNAVAILABLE" : "PARTS_AVAILABLE");
     try {
-      if (drift === "missing-availability") Reflect.deleteProperty(f.ticket, "partsAvailability");
-      if (drift === "unexpected-availability") f.ticket.partsAvailability = "PARTS_NOT_AVAILABLE";
+      if (drift === "null-availability") f.ticket.partsAvailability = null;
+      if (drift === "unexpected-availability") f.ticket.partsAvailability = "PARTS_UNAVAILABLE";
       if (drift === "priority") f.ticket.priority = "LOW";
+      if (drift === "assignees") Object.assign(f.ticket, { assignees: [{ id: 777 }] });
       if (drift === "quantity") f.ticket.parts[0].quantityUsed = 2;
       if (drift === "location") f.ticket.parts[0].locationId = 88;
       if (drift === "on-hand") f.part.locations[0].availableQuantity = 24;

@@ -133,11 +133,12 @@ unknown; absent saved counters are never silently defaulted. Payload/marker/
 request identity and earlier failed entries remain intact. Standard verified
 state/receipt bookkeeping and claim release happen only after proof, not by
 manual clearing; reconciliation never PATCHes or replays the reservation.
-For an issue, the vendor's derived `partsAvailability` can change from
-`"PARTS_AVAILABLE"` to explicit `null`. Only that exact transition is normalized
-in the in-memory expected ticket, not the saved payload. Missing/unexpected
-values, unrelated ticket-field changes, scope/attached-set changes or any stock
-counter mismatch still leave the operation unknown. An already-applied issue
+For an issue, the vendor can omit optional computed `partsAvailability` that
+was previously `"PARTS_AVAILABLE"`. Only that exact own-key omission on final
+`ISSUED` is normalized in the in-memory expected ticket, not the saved payload.
+Replacing it with explicit `null` or a different value, unrelated ticket-field
+changes (including assignees), scope/attached-set changes or any stock-counter
+mismatch still leave the operation unknown. An already-applied issue
 can therefore reconcile read-only without submitting another issue.
 
 All these writes use the same local serialization/durable ledger/no-replay rules as ticket edits.
