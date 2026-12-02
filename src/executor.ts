@@ -6,6 +6,7 @@
  */
 import { type Action, canonical } from "./actions.js";
 import type { Db } from "./db.js";
+import { asStorage, type Storage } from "./storage.js";
 import { Tier } from "./risk.js";
 import type { CmmsQuery, CmmsView } from "./cmmsOperations.js";
 
@@ -22,8 +23,8 @@ export interface ExecResult {
 
 export interface OperationalExecutor {
   stock(partId: string): number | Promise<number>;
-  partRecordId?(partId: string): string;
-  machineRecordId?(machineId: string): string;
+  partRecordId?(partId: string): string | Promise<string>;
+  machineRecordId?(machineId: string): string | Promise<string>;
   openWorkOrders(machineId: string): { id: number; issue: string | null; status?: string }[] | Promise<{ id: number; issue: string | null; status?: string }[]>;
   openDuplicatePartRequest(partId: string, machineId: string | null): number | null | Promise<number | null>;
   execute(action: Action, opts: { idemKey: string; user: string; tier: Tier; onStage?: (name: string) => void }): ExecResult | Promise<ExecResult>;
@@ -37,41 +38,54 @@ export interface OperationalExecutor {
 const nowS = () => Date.now() / 1000;
 
 export class Executor {
-  constructor(private conn: Db) {}
+  private conn: Storage;
+  constructor(conn: Db | Storage) { this.conn = asStorage(conn); }
 
   // ---- reads (live, never cached: stock and status change outside Chaukas)
-  stock(partId: string): number {
-    const r = this.conn.prepare("SELECT stock FROM parts WHERE id=?").get(partId) as { stock: number } | undefined;
+  async stock(partId: string): Promise<number> {
+    const r = await this.conn.get<{ stock: number }>({
+      sqlite: "SELECT stock FROM parts WHERE id=?", postgres: "SELECT stock FROM parts WHERE id=$1",
+    }, [partId]);
     return r ? Number(r.stock) : 0;
   }
 
-  openWorkOrders(machineId: string): { id: number; issue: string | null }[] {
-    return this.conn.prepare("SELECT id,issue FROM work_orders WHERE machine_id=? AND status='open' ORDER BY id")
-      .all(machineId) as { id: number; issue: string | null }[];
+  openWorkOrders(machineId: string): Promise<{ id: number; issue: string | null }[]> {
+    return this.conn.all({
+      sqlite: "SELECT id,issue FROM work_orders WHERE machine_id=? AND status='open' ORDER BY id",
+      postgres: "SELECT id,issue FROM work_orders WHERE machine_id=$1 AND status='open' ORDER BY id",
+    }, [machineId]);
   }
 
-  openDuplicatePartRequest(partId: string, machineId: string | null): number | null {
-    const r = this.conn.prepare(
-      "SELECT id FROM part_requests WHERE part_id=? AND IFNULL(machine_id,'')=IFNULL(?,'') AND status='open' ORDER BY id LIMIT 1",
-    ).get(partId, machineId) as { id: number } | undefined;
+  async openDuplicatePartRequest(partId: string, machineId: string | null): Promise<number | null> {
+    const r = await this.conn.get<{ id: number }>({
+      sqlite: "SELECT id FROM part_requests WHERE part_id=? AND COALESCE(machine_id,'')=COALESCE(?,'') AND status='open' ORDER BY id LIMIT 1",
+      postgres: "SELECT id FROM part_requests WHERE part_id=$1 AND COALESCE(machine_id,'')=COALESCE($2,'') AND status='open' ORDER BY id LIMIT 1",
+    }, [partId, machineId]);
     return r ? Number(r.id) : null;
   }
 
   // ---- writes
-  execute(action: Action, opts: { idemKey: string; user: string; tier: Tier }): ExecResult {
+  async execute(action: Action, opts: { idemKey: string; user: string; tier: Tier }): Promise<ExecResult> {
     const { idemKey, user, tier } = opts;
     const now = nowS();
-    const c = this.conn;
-    const idOf = (table: string, key: string) =>
-      Number((c.prepare(`SELECT id FROM ${table} WHERE idem_key=?`).get(key) as { id: number }).id);
-    c.exec("BEGIN IMMEDIATE");
-    try {
+    return this.conn.transaction(async c => {
+      const idOf = async (table: "approvals" | "work_orders" | "part_requests", key: string) => {
+        const statements = {
+          approvals: { sqlite: "SELECT id FROM approvals WHERE idem_key=?", postgres: "SELECT id FROM approvals WHERE idem_key=$1" },
+          work_orders: { sqlite: "SELECT id FROM work_orders WHERE idem_key=?", postgres: "SELECT id FROM work_orders WHERE idem_key=$1" },
+          part_requests: { sqlite: "SELECT id FROM part_requests WHERE idem_key=?", postgres: "SELECT id FROM part_requests WHERE idem_key=$1" },
+        };
+        const row = await c.get<{ id: number }>(statements[table], [key]);
+        if (!row) throw new Error("Missing idempotent execution receipt");
+        return Number(row.id);
+      };
       if (tier === Tier.CRITICAL) {
-        const r = c.prepare("INSERT OR IGNORE INTO approvals(kind,payload,idem_key,created_at,requested_by) VALUES(?,?,?,?,?)")
-          .run(action.name, JSON.stringify(canonical(action)), idemKey, now, user);
+        const r = await c.run({
+          sqlite: "INSERT INTO approvals(kind,payload,idem_key,created_at,requested_by) VALUES(?,?,?,?,?) ON CONFLICT(idem_key) DO NOTHING",
+          postgres: "INSERT INTO approvals(kind,payload,idem_key,created_at,requested_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(idem_key) DO NOTHING",
+        }, [action.name, JSON.stringify(canonical(action)), idemKey, now, user]);
         const created = Number(r.changes) === 1;
-        const id = idOf("approvals", idemKey);
-        c.exec("COMMIT");
+        const id = await idOf("approvals", idemKey);
         const say = created
           ? `Sent to the engineer for approval, request ${id}. Do not proceed until it is approved.`
           : `Already sent to the engineer, request ${id}.`;
@@ -79,13 +93,16 @@ export class Executor {
       }
 
       if (action.name === "report_breakdown") {
-        const r = c.prepare("INSERT OR IGNORE INTO work_orders(machine_id,issue,idem_key,created_at,created_by) VALUES(?,?,?,?,?)")
-          .run(action.machineId, action.issue, idemKey, now, user);
+        const r = await c.run({
+          sqlite: "INSERT INTO work_orders(machine_id,issue,idem_key,created_at,created_by) VALUES(?,?,?,?,?) ON CONFLICT(idem_key) DO NOTHING",
+          postgres: "INSERT INTO work_orders(machine_id,issue,idem_key,created_at,created_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(idem_key) DO NOTHING",
+        }, [action.machineId, action.issue, idemKey, now, user]);
         const created = Number(r.changes) === 1;
-        const wo = idOf("work_orders", idemKey);
-        const ins = c.prepare("INSERT OR IGNORE INTO part_requests(part_id,qty,machine_id,idem_key,work_order_id,created_at,created_by) VALUES(?,?,?,?,?,?,?)");
-        for (const p of action.parts) ins.run(p.partId, p.qty, action.machineId, `${idemKey}:${p.partId}`, wo, now, user);
-        c.exec("COMMIT");
+        const wo = await idOf("work_orders", idemKey);
+        for (const p of action.parts) await c.run({
+          sqlite: "INSERT INTO part_requests(part_id,qty,machine_id,idem_key,work_order_id,created_at,created_by) VALUES(?,?,?,?,?,?,?) ON CONFLICT(idem_key) DO NOTHING",
+          postgres: "INSERT INTO part_requests(part_id,qty,machine_id,idem_key,work_order_id,created_at,created_by) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(idem_key) DO NOTHING",
+        }, [p.partId, p.qty!, action.machineId, `${idemKey}:${p.partId}`, wo, now, user]);
         const n = action.parts.length;
         const extra = n ? ` with ${n} part request${n !== 1 ? "s" : ""}` : "";
         const say = created ? `Done. Work order ${wo} created for ${action.machineLabel}${extra}.` : `Already done. Work order ${wo}.`;
@@ -95,27 +112,20 @@ export class Executor {
       if (action.name === "request_part") {
         const ids: number[] = [];
         let createdAny = false;
-        const ins = c.prepare("INSERT OR IGNORE INTO part_requests(part_id,qty,machine_id,idem_key,created_at,created_by) VALUES(?,?,?,?,?,?)");
         for (const p of action.parts) {
           const key = `${idemKey}:${p.partId}`;
-          const r = ins.run(p.partId, p.qty, action.machineId, key, now, user);
+          const r = await c.run({
+            sqlite: "INSERT INTO part_requests(part_id,qty,machine_id,idem_key,created_at,created_by) VALUES(?,?,?,?,?,?) ON CONFLICT(idem_key) DO NOTHING",
+            postgres: "INSERT INTO part_requests(part_id,qty,machine_id,idem_key,created_at,created_by) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(idem_key) DO NOTHING",
+          }, [p.partId, p.qty!, action.machineId, key, now, user]);
           createdAny = createdAny || Number(r.changes) === 1;
-          ids.push(idOf("part_requests", key));
+          ids.push(await idOf("part_requests", key));
         }
-        c.exec("COMMIT");
         const say = createdAny ? `Done. Part request ${ids.join(", ")} created.` : `Already done. Part request ${ids.join(", ")}.`;
         return { ok: true, created: createdAny, kind: "part_request", id: ids, say };
       }
 
-      c.exec("ROLLBACK");
       return { ok: false, created: false, kind: "unsupported", id: null, say: "I cannot do that action yet." };
-    } catch (e) {
-      try {
-        c.exec("ROLLBACK");
-      } catch {
-        /* already rolled back */
-      }
-      throw e;
-    }
+    });
   }
 }

@@ -127,7 +127,7 @@ export class SourceConversation {
   delivered(token: string): void { if (this.last?.token === token) this.last.delivered = true; }
   resetPresentation(): void { if (this.last) { this.last.page = 0; this.last.delivered = false; this.last.token = ""; } }
   async answer(action: SourceAction, requests: SourceRequest[], scope: string, language: Language,
-    requirePlayback: boolean, resolve: Resolver, validate: (request: SourceRequest) => void, signal: AbortSignal,
+    requirePlayback: boolean, resolve: Resolver, validate: (request: SourceRequest) => void | Promise<void>, signal: AbortSignal,
     renderCached: (piece: SourcePiece) => SourcePiece = piece => piece): Promise<SourcedRead> {
     const generation = ++this.generation, previous = this.last;
     if (action !== "ask" && (!previous || previous.scope !== scope || previous.expires < Date.now())) {
@@ -135,7 +135,7 @@ export class SourceConversation {
     }
     const plan = action === "ask" ? requests : previous!.requests;
     if (!plan.length || plan.length > 4) throw new Error("Ask for one to four clearly identified sources.");
-    if (action === "ask") for (const request of plan) validate(request);
+    if (action === "ask") for (const request of plan) await validate(request);
     const pieces: SourcePiece[] = [];
     for (const [i, request] of plan.entries()) {
       signal.throwIfAborted();

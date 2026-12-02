@@ -18,6 +18,46 @@ import { LiveServerMessage } from "@google/genai";
 
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const page = (key: string, values: unknown[]) => ({ [key]: values, nextCursor: null });
+
+test("independent executors atomically claim a ticket before external dispatch", async () => {
+  const f = await fixture();
+  const other = new MaintainXExecutor(f.db, f.client, 55, 77, true);
+  const firstAction = await f.executor.prepareNote(123, "Synthetic first observation.");
+  const secondAction = await other.prepareNote(123, "Synthetic second observation.");
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const original = f.fetcher.getMockImplementation()!;
+  f.fetcher.mockImplementation(async (input, init) => {
+    if (init?.method === "POST") { entered(); await gate; }
+    return original(input, init);
+  });
+  const pending = f.executor.execute(firstAction, f.opts);
+  try {
+    await started;
+    await expect(other.execute(secondAction, { ...f.opts, idemKey: "other-process" })).rejects.toThrow(/unresolved/);
+    expect(f.writes).toHaveLength(0);
+    release();
+    expect(await pending).toMatchObject({ ok: true, created: true });
+    expect(f.writes).toHaveLength(1);
+  } finally { release(); await pending; f.db.close(); }
+});
+
+test("an unknown schedule holds every affected asset across executor restart and never replays", async () => {
+  const f = await fixture();
+  const action = await f.executor.prepareEffect({ operation: "update_pm_schedule", id: 89, locationId: 77, value: "2028-12-01" });
+  f.mode.noApply = true;
+  const outcome = await f.executor.execute(action, { ...f.opts, idemKey: "schedule-unknown" });
+  expect(outcome).toMatchObject({ ok: false, kind: "unknown" });
+  const restarted = new MaintainXExecutor(f.db, f.client, 55, 77, true);
+  const note = await restarted.prepareNote(123, "Synthetic different operation on the shared asset.");
+  await expect(restarted.execute(note, { ...f.opts, idemKey: "new-note" })).rejects.toThrow(/unresolved/);
+  expect(await restarted.execute(action, { ...f.opts, idemKey: "schedule-unknown" })).toMatchObject({ kind: "unknown" });
+  expect(f.writes).toHaveLength(1);
+  expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims").get()?.n).toBe(2);
+  f.db.close();
+});
+
 async function fixture() {
   const db = connect();
   const asset = { id: 12, name: "Compressor 12", locationId: 77, description: "Synthetic only" };

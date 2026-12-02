@@ -498,8 +498,10 @@ users. Requests require a loopback peer and Host; cross-site reads and mismatche
 Origin headers are denied. HTTP mutations require the exact localhost-page
 Origin. Browser WebSockets must match it; local Node WebSocket clients may omit
 Origin. No forwarded-IP headers grant access. Do not expose the server through
-a tunnel or reverse proxy. `CHAUKAS_ENV=production` is refused; remote/multi-user
-deployment needs separately designed access controls.
+a tunnel or reverse proxy. `CHAUKAS_ENV=production` is refused in this local mode.
+The distinct [restricted Cloud Run pilot](CLOUD_RUN.md) has signed IAP, shared
+role revocation, PostgreSQL and private object storage; its onboarding/writes
+remain disabled. Local access checks are not weakened to support that mode.
 
 Local document permissions use `technicians` and `engineers` groups in one plant.
 The operator can manage registered assets and approve/revoke documents. Tenant,
@@ -627,8 +629,8 @@ played or execute a CMMS operation. Interrupted/cancelled results stay silent.
 
 ## Hosting is a separate choice
 
-The current backend runs on the machine executing `npm start`; no Google Cloud
-deployment was performed. The existing plan targets Cloud Run in Mumbai, but
+The default backend runs on the machine executing `npm start`; repository preparation
+does not deploy it. The restricted pilot targets Cloud Run in `us-central1`, but
 local embeddings do not require that deployment. An on-premises server or a
 single VM with a persistent disk can run the same Node/ONNX/SQLite code.
 
@@ -636,7 +638,8 @@ If hosted on Google Cloud, embedding inference is still local to that backend,
 but the original documents/index are **on Google infrastructure** and compute/
 storage can consume credit. This is not equivalent to keeping data on-premises.
 Cloud Run's ephemeral disk and multiple instances cannot safely host this
-single-process SQLite prototype without a separate persistent/shared-storage
-design. No such production migration is included here.
+SQLite local mode. The [Cloud Run pilot](CLOUD_RUN.md) uses managed PostgreSQL
+and private objects instead, with no existing-data migration. Production,
+Linux inference and concurrent-cloud capacity qualification remain separate gates.
 
 Model reference: [BGE-M3](https://huggingface.co/BAAI/bge-m3).

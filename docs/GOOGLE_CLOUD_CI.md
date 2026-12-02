@@ -1,11 +1,14 @@
 # Google Cloud build foundations
 
 These files prepare builds, not a hosted service. No cloud resources, triggers,
-IAM grants or deployments are created by adding them. The application remains
-account-free and loopback-only, and refuses `CHAUKAS_ENV=production`.
+IAM grants or deployments are created by adding them. The default local application remains
+account-free and loopback-only, and refuses `CHAUKAS_ENV=production` in local mode.
 Do not expose a port, tunnel/proxy the server, rewrite Host/Origin, or bind it to
 `0.0.0.0` to make a container reachable. Ordinary Docker `-p` publishing does not
 make the current loopback listener reachable and is not a supported launch path.
+The explicit authenticated `cloud-run` target and separately approved PostgreSQL
+validation job are documented in [Cloud Run pilot](CLOUD_RUN.md). They do not
+change the trusted-main/manual-approval publishing boundary below.
 
 ## What is built
 

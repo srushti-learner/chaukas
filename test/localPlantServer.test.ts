@@ -65,7 +65,7 @@ test("normal launch uses an unseeded persistent MVP database without account set
   expect(Number(conn.prepare("SELECT COUNT(*) AS count FROM parts").get()?.count)).toBe(0);
 });
 
-test("plant database binding rejects changed or foreign plant scopes without importing them", () => {
+test("plant database binding rejects changed or foreign plant scopes without importing them", async () => {
   const conn = database();
   expect(new LocalPlant(conn, "plant-a", "west").context().tenant).toBe("plant-a");
   expect(() => new LocalPlant(conn, "plant-b", "west")).toThrow("different plant");
@@ -73,7 +73,7 @@ test("plant database binding rejects changed or foreign plant scopes without imp
   const existing = database(true);
   const app = createApp({ conn: existing, cfg: fixtureConfig(), secondListener: null, knowledgeProvider: new DemoKnowledgeProvider() });
   apps.push(app);
-  app.chaukas.knowledge!.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  await app.chaukas.knowledge!.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
   existing.exec("DELETE FROM local_plant_scope");
   expect(() => new LocalPlant(existing, "foreign", demoEngineer.site)).toThrow("another plant");
 });

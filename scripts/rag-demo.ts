@@ -28,7 +28,7 @@ let chaukas = new Chaukas(cfg, conn, index, null, undefined, knowledge);
 try {
   for (const asset of demoEngineer.assets) {
     const manifest = demoManifest(asset);
-    knowledge.registerAsset(demoEngineer, asset, manifest.model);
+    await knowledge.registerAsset(demoEngineer, asset, manifest.model);
     const doc = await knowledge.ingest(demoEngineer, manifest, syntheticPdf([
       "Synthetic reference only. Not a maintenance procedure.",
       `The ${manifest.model} inventory label is on the blue document folder.`,

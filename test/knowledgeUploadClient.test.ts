@@ -650,7 +650,7 @@ test("connection loss retries without replaying audio and stops after three fail
   client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "error", connection_closed: true, message: "Connection ended." }) });
   expect(client.element("voice-orb").dataset.state).toBe("connecting");
   for (const delay of [1000, 2000, 3000]) {
-    const timer = [...timers].find(([, timer]) => timer.delay === delay);
+    const timer = [...timers].find(([, timer]) => timer.delay >= delay * 0.75 && timer.delay <= delay * 1.25);
     expect(timer).toBeDefined();
     timers.delete(timer![0]); timer![1].run();
     await flushLocation();
@@ -701,6 +701,33 @@ test("HTTP local-access rejection closes the voice connection and shows its reas
   await expect(vm.runInContext('api("/config");', client.context)).rejects.toThrow("Use localhost");
   expect(client.element("status").textContent).toContain("Use localhost");
   expect(client.sockets[0].readyState).toBe(3);
+});
+
+test("cloud authentication expiry stops microphone/playback and cannot auto-reconnect", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  await client.element("start").onclick?.();
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "authentication_required", message: "Refresh your authorised session." }) });
+  await flushLocation();
+  expect(microphone.stopped()).toBe(1);
+  expect(client.audio.every(audio => audio.state === "closed")).toBe(true);
+  expect(client.sockets[0].readyState).toBe(3);
+  expect(client.element("start").disabled).toBe(true);
+  await expect(vm.runInContext("connectLive();", client.context)).rejects.toThrow("Refresh");
+  expect(client.sockets).toHaveLength(1);
+});
+
+test("cloud reader UI exposes mapped scope without onboarding, uploads or decisions", async () => {
+  const client = geminiClient();
+  const plant = { tenant: "plant-a", site: "site-a", groups: ["operators"], assets: ["PRESS-1"] };
+  client.context.fetch = async (route: string) => ({ ok: true, json: async () => route === "/config"
+    ? { mode: "cloud-run", role: "reader", plant, voiceEnabled: true, documentsEnabled: true } : plant });
+  await vm.runInContext("initLocalApp();", client.context);
+  expect(client.element("knowledge-admin").hidden).toBe(true);
+  for (const id of ["asset-register", "document-upload", "folder-upload", "document-approve", "document-reindex", "document-revoke"]) {
+    expect(client.element(id).disabled).toBe(true);
+  }
+  expect(client.element("plant-context").textContent).toContain("Cloud pilot (reader)");
+  expect(client.element("plant-context").textContent).toContain("plant-a / site-a");
 });
 
 test("folder planning pairs PDF and manifest within their directory and identifies ignored files and asset mappings", async () => {

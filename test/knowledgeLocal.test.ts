@@ -40,7 +40,7 @@ test("local approval/query uses only scoped persisted vectors, supports abstenti
   const knowledge = new Knowledge(conn, AliasIndex.fromDb(conn), provider);
   for (const asset of demoEngineer.assets) {
     const manifest = demoManifest(asset);
-    knowledge.registerAsset(demoEngineer, asset, manifest.model);
+    await knowledge.registerAsset(demoEngineer, asset, manifest.model);
     const doc = await knowledge.ingest(demoEngineer, manifest, syntheticPdf(["Synthetic reference.", "The inventory label is on the blue folder."]));
     await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Reviewed");
   }
@@ -84,7 +84,7 @@ test("model changes require engineer-reviewed re-indexing without inventing a do
   const conn = freshDb(); databases.push(conn);
   const index = AliasIndex.fromDb(conn);
   const original = new Knowledge(conn, index, new LocalKnowledgeProvider(conn, options, embedder()));
-  original.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  await original.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
   const doc = await original.ingest(demoEngineer, demoManifest(), syntheticPdf(["The label is on the blue folder."]));
   await original.decide(demoEngineer, doc.id, doc.checksum, "approved", "Reviewed");
   const changed = new Knowledge(conn, index, new LocalKnowledgeProvider(conn, options, embedder("fixture-v2")));

@@ -1,5 +1,6 @@
 import type { Action } from "./actions.js";
 import type { Db } from "./db.js";
+import { asStorage, claimResources, releaseResources, type Storage } from "./storage.js";
 import type { ExecResult } from "./executor.js";
 import { CmmsError, type MaintainXClient } from "./maintainx.js";
 import { sha256Hex, spokenDigits, spokenEquipment, spokenQuantity } from "./readback.js";
@@ -180,20 +181,96 @@ export function cmmsMutationBlock(operation: CmmsWriteName): string | null {
 
 export class CmmsOperations {
   private writeQueue: Promise<void> = Promise.resolve();
-  constructor(private db: Db, private client: MaintainXClient, private organizationId: number, private locationId: number) {
-    db.exec(`CREATE TABLE IF NOT EXISTS cmms_operations(
+  private db: Storage;
+  constructor(db: Db | Storage, private client: MaintainXClient, private organizationId: number, private locationId: number) {
+    this.db = asStorage(db);
+    if (!("dialect" in db)) {
+      db.exec(`CREATE TABLE IF NOT EXISTS cmms_resource_claims(resource TEXT PRIMARY KEY,owner TEXT NOT NULL)`);
+      db.exec(`CREATE TABLE IF NOT EXISTS cmms_operations(
       marker TEXT PRIMARY KEY, request_id TEXT NOT NULL, payload TEXT NOT NULL, ticket_id INTEGER NOT NULL,
       state TEXT NOT NULL, receipt_id INTEGER, error TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL)`);
-    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS cmms_note_inflight ON cmms_operations(ticket_id)
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS cmms_note_inflight ON cmms_operations(ticket_id)
       WHERE state IN ('sending','verifying','unknown')`);
+      db.exec("CREATE UNIQUE INDEX IF NOT EXISTS cmms_request_unique ON cmms_operations(request_id)");
+    }
   }
-  private mapping(kind: string, localId: string) {
-    const mapped = this.db.prepare("SELECT external_id,name FROM cmms_entities WHERE kind=? AND local_id=?").get(kind, localId);
+  private operation(marker: string) {
+    return this.db.get<{ payload: string; state: string; error: string | null }>({
+      sqlite: "SELECT payload,state,error FROM cmms_operations WHERE marker=?",
+      postgres: "SELECT payload,state,error FROM cmms_operations WHERE marker=$1",
+    }, [marker]);
+  }
+  private conflictingRequest(requestId: string, marker: string) {
+    return this.db.get({
+      sqlite: "SELECT marker FROM cmms_operations WHERE request_id=? AND marker<>?",
+      postgres: "SELECT marker FROM cmms_operations WHERE request_id=$1 AND marker<>$2",
+    }, [requestId, marker]);
+  }
+  private async setState(marker: string, state: string, error: string | null = null): Promise<void> {
+    await this.db.transaction(async tx => {
+      await tx.run({
+        sqlite: "UPDATE cmms_operations SET state=?,error=?,updated_at=? WHERE marker=?",
+        postgres: "UPDATE cmms_operations SET state=$1,error=$2,updated_at=$3 WHERE marker=$4",
+      }, [state, error, Date.now(), marker]);
+      if (state === "failed" || state === "verified") await releaseResources(tx, marker);
+    });
+  }
+  private async verified(marker: string, receiptId: number): Promise<void> {
+    await this.db.transaction(async tx => {
+      await tx.run({
+        sqlite: "UPDATE cmms_operations SET state='verified',receipt_id=?,error=NULL,updated_at=? WHERE marker=?",
+        postgres: "UPDATE cmms_operations SET state='verified',receipt_id=$1,error=NULL,updated_at=$2 WHERE marker=$3",
+      }, [receiptId, Date.now(), marker]);
+      await releaseResources(tx, marker);
+    });
+  }
+  private async claim(action: Action, marker: string, requestId: string, ticketId: number): Promise<boolean> {
+    const prefix = `${this.organizationId}:${this.locationId}`;
+    const resources: string[] = [];
+    if (action.machineId) {
+      const asset = await this.mapping("machine", action.machineId);
+      resources.push(`${prefix}:asset:${asset.id}`);
+    }
+    if (action.effect?.operation === "update_pm_schedule") {
+      resources.push(`${prefix}:schedule:${action.effect.id}`,
+        ...action.effect.assets.map(asset => `${prefix}:asset:${asset.id}`));
+    } else {
+      resources.push(`${prefix}:ticket:${ticketId}`);
+      if (action.effect) resources.push(...action.effect.parts.map(part => `${prefix}:part:${part.id}`));
+    }
+    try {
+      return await this.db.transaction(async tx => {
+        const inserted = await tx.run({
+          sqlite: "INSERT INTO cmms_operations(marker,request_id,payload,ticket_id,state,created_at,updated_at) VALUES(?,?,?,?,'sending',?,?) ON CONFLICT DO NOTHING",
+          postgres: "INSERT INTO cmms_operations(marker,request_id,payload,ticket_id,state,created_at,updated_at) VALUES($1,$2,$3,$4,'sending',$5,$6) ON CONFLICT DO NOTHING",
+        }, [marker, requestId, JSON.stringify(action), ticketId, Date.now(), Date.now()]);
+        if (!inserted.changes) {
+          const existing = await tx.get<{ payload: string }>({
+            sqlite: "SELECT payload FROM cmms_operations WHERE marker=?",
+            postgres: "SELECT payload FROM cmms_operations WHERE marker=$1",
+          }, [marker]);
+          if (!existing) throw new CmmsError("earlier_resource_operation_unresolved");
+          if (existing.payload !== JSON.stringify(action)) throw new CmmsError("idempotency_conflict");
+          return false;
+        }
+        if (!await claimResources(tx, marker, resources)) throw new CmmsError("earlier_resource_operation_unresolved");
+        return true;
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "40001") throw new CmmsError("earlier_resource_operation_unresolved");
+      throw error;
+    }
+  }
+  private async mapping(kind: string, localId: string) {
+    const mapped = await this.db.get({
+      sqlite: "SELECT external_id,name FROM cmms_entities WHERE kind=? AND local_id=?",
+      postgres: "SELECT external_id,name FROM cmms_entities WHERE kind=$1 AND local_id=$2",
+    }, [kind, localId]);
     if (!mapped) throw new CmmsError("mapping_missing");
     return { id: positive(mapped.external_id), name: text(mapped.name) };
   }
   private async asset(localId: string) {
-    const mapped = this.mapping("machine", localId);
+    const mapped = await this.mapping("machine", localId);
     const asset = row((await this.client.request(`/assets/${mapped.id}`)).asset);
     if (asset.id !== mapped.id || asset.name !== mapped.name || asset.locationId !== this.locationId) throw new CmmsError("asset_changed_sync_and_reconfirm");
     return asset;
@@ -212,7 +289,7 @@ export class CmmsOperations {
     const view: CmmsView = { kind: "cmms", title: query.operation, subject: "", headline: "", fields: [], rows: [],
       includeRecordId: query.includeRecordId === true };
     if (query.operation === "part_storage") {
-      const mapped = this.mapping("part", text(query.partId));
+      const mapped = await this.mapping("part", text(query.partId));
       const part = row((await this.client.request(`/parts/${mapped.id}`)).part);
       if (part.id !== mapped.id || part.name !== mapped.name) throw new CmmsError("part_changed_sync");
       const locations = list(part.locations).filter(l => l.locationId === this.locationId);
@@ -319,7 +396,7 @@ export class CmmsOperations {
   async prepareNote(ticketId: number, note: string): Promise<Action> {
     if (!note.trim() || note.length > 1000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(note)) throw new CmmsError("invalid_note");
     const { ticket, localId } = await this.ticket(ticketId);
-    const mapped = this.mapping("machine", localId);
+    const mapped = await this.mapping("machine", localId);
     return { name: "add_ticket_note", machineId: localId, machineLabel: mapped.name, issue: note, parts: [],
       note: { ticketId, note, observed: { assetId: positive(ticket.assetId), status: text(ticket.status),
         priority: text(ticket.priority), updatedAt: text(ticket.updatedAt) } } };
@@ -369,8 +446,8 @@ export class CmmsOperations {
         if (quantity > 20 || line.locationId !== this.locationId || !requested.some(p => p.id === id && p.quantity === quantity)) {
           throw new CmmsError("exact_full_part_quantities_and_location_required");
         }
-        const mapped = this.mapping("part", localPart), part = row((await this.client.request(`/parts/${id}`)).part);
-        const local = this.db.prepare("SELECT spec FROM parts WHERE id=?").get(localPart);
+        const mapped = await this.mapping("part", localPart), part = row((await this.client.request(`/parts/${id}`)).part);
+        const local = await this.db.get({ sqlite: "SELECT spec FROM parts WHERE id=?", postgres: "SELECT spec FROM parts WHERE id=$1" }, [localPart]);
         const classification = JSON.stringify([part.name, part.description, part.partTypes, part.extraFields, local?.spec]);
         if (part.id !== id || part.name !== mapped.name || line.name !== mapped.name || !synthetic(mapped.name)
           || /critical|safety|lockout|hazard|सुरक्षा|गंभीर/iu.test(classification)) throw new CmmsError("critical_or_non_demo_part_blocked");
@@ -386,7 +463,7 @@ export class CmmsOperations {
       effect = { operation: request.operation, id: request.id, locationId: this.locationId, before,
         after: request.operation === "reserve_parts" ? "RESERVED" : "ISSUED", parts, snapshot: JSON.stringify(ticket) };
     }
-    return { name: effect.operation, machineId: localId, machineLabel: this.mapping("machine", localId).name,
+    return { name: effect.operation, machineId: localId, machineLabel: (await this.mapping("machine", localId)).name,
       issue: effectText(effect), parts: [], effect };
   }
   async executeEffect(action: Action, requestId: string, onStage?: (name: string) => void): Promise<ExecResult> {
@@ -400,22 +477,27 @@ export class CmmsOperations {
         || effect.locationId !== this.locationId) throw new CmmsError("invalid_effect_action");
       const marker = `chaukas-effect-${sha256Hex(`${this.organizationId}:${this.locationId}:${requestId}`)}`;
       const payload = JSON.stringify(action);
-      const existing = this.db.prepare("SELECT payload,state FROM cmms_operations WHERE marker=?").get(marker);
+      const existing = await this.operation(marker);
       if (existing) {
         if (existing.payload !== payload) throw new CmmsError("idempotency_conflict");
         return this.reconcileOperation(marker);
       }
-      if (this.db.prepare("SELECT marker FROM cmms_operations WHERE request_id=? AND marker<>?").get(requestId, marker)) throw new CmmsError("idempotency_conflict");
+      if (await this.conflictingRequest(requestId, marker)) throw new CmmsError("idempotency_conflict");
       const fresh = await this.prepareEffect(effectRequest(effect));
       if (JSON.stringify(fresh) !== payload) throw new CmmsError("effect_changed_repropose");
       const resource = effect.operation === "update_pm_schedule" ? -effect.id : effect.id;
-      const inserted = this.db.prepare(`INSERT OR IGNORE INTO cmms_operations
-        (marker,request_id,payload,ticket_id,state,created_at,updated_at) VALUES(?,?,?,?,'sending',?,?)`)
-        .run(marker, requestId, payload, resource, Date.now(), Date.now());
-      if (!Number(inserted.changes)) throw new CmmsError("earlier_resource_operation_unresolved");
+      const inserted = await this.claim(action, marker, requestId, resource);
+      if (!inserted) return this.reconcileOperation(marker);
       let received = false;
+      let dispatched = false;
       try {
+        const locked = await this.prepareEffect(effectRequest(effect));
+        if (JSON.stringify(locked) !== payload) {
+          await this.setState(marker, "failed", "effect_changed_repropose");
+          throw new CmmsError("effect_changed_repropose");
+        }
         onStage?.("submitting");
+        dispatched = true;
         await this.client.request(effect.operation === "update_pm_schedule" ? `/maintenanceplans/${effect.id}` : `/workorders/${effect.id}/partStatus?skipWebhook=true`,
           "PATCH", effect.operation === "update_pm_schedule" ? { startDate: effect.after } : { partStatus: effect.after });
         received = true;
@@ -423,8 +505,12 @@ export class CmmsOperations {
         return await this.reconcileOperation(marker);
       } catch (error) {
         if (!(error instanceof CmmsError)) throw error;
+        if (!dispatched) {
+          await this.setState(marker, "failed", error.code);
+          throw error;
+        }
         if (!received && error.code === "request_rejected" && error.httpStatus && error.httpStatus < 500) {
-          this.db.prepare("UPDATE cmms_operations SET state='failed',error=?,updated_at=? WHERE marker=?").run(error.code, Date.now(), marker);
+          await this.setState(marker, "failed", error.code);
           return { ok: false, created: false, kind: "error", id: null, externalId: marker, say: `MaintainX rejected the change (HTTP ${error.httpStatus}); no retry was sent.` };
         }
         return this.reconcileOperation(marker);
@@ -432,7 +518,7 @@ export class CmmsOperations {
     } finally { release(); }
   }
   async reconcileOperation(marker: string): Promise<ExecResult> {
-    const entry = this.db.prepare("SELECT payload,state FROM cmms_operations WHERE marker=?").get(marker);
+    const entry = await this.operation(marker);
     if (!entry) throw new CmmsError("operation_not_found");
     if (entry.state === "failed") return { ok: false, created: false, kind: "error", id: null, externalId: marker, say: "This operation was rejected. No mutation will be replayed." };
     const action: Action = JSON.parse(text(entry.payload));
@@ -470,7 +556,7 @@ export class CmmsOperations {
               || nonnegative(row(location.committedQuantities).reserved) !== p.reserved + (reserve ? p.quantity : alreadyReserved ? -p.quantity : 0)) return this.unknownNote(marker);
           }
         }
-        this.db.prepare("UPDATE cmms_operations SET state='verified',receipt_id=?,error=NULL,updated_at=? WHERE marker=?").run(effect.id, Date.now(), marker);
+        await this.verified(marker, effect.id);
         return { ok: true, created: false, kind: effect.operation === "update_pm_schedule" ? "schedule_update" : "inventory_update",
           id: effect.id, ...(effect.operation !== "update_pm_schedule" ? { ticketId: effect.id } : {}),
           externalId: marker, externalStatus: "VERIFIED",
@@ -481,7 +567,7 @@ export class CmmsOperations {
         const value = edit.field === "assignees" ? JSON.stringify(listIds(ticket.assigneeIds)) : ticket[edit.field];
         if (ticket.assetId !== edit.observed.assetId || value !== edit.after
           || edit.field === "assignees" && (!Array.isArray(ticket.teamIds) || ticket.teamIds.length)) return this.unknownNote(marker);
-        this.db.prepare("UPDATE cmms_operations SET state='verified',receipt_id=?,error=NULL,updated_at=? WHERE marker=?").run(edit.ticketId, Date.now(), marker);
+        await this.verified(marker, edit.ticketId);
         return { ok: true, created: false, kind: "ticket_update", id: edit.ticketId, ticketId: edit.ticketId, externalId: marker, externalStatus: "VERIFIED", say: "The requested ticket metadata is currently verified. No write was sent." };
       }
       if (action.note) {
@@ -491,13 +577,15 @@ export class CmmsOperations {
         const matches = (await this.client.list(`/workorders/${action.note.ticketId}/comments`, "comments")).filter(c => c.content === content);
         if (matches.length !== 1) return this.unknownNote(marker);
         const id = positive(matches[0].id);
-        this.db.prepare("UPDATE cmms_operations SET state='verified',receipt_id=?,error=NULL,updated_at=? WHERE marker=?").run(id, Date.now(), marker);
+        await this.verified(marker, id);
         return { ok: true, created: false, kind: "note", id, ticketId: action.note.ticketId, externalId: marker, externalStatus: "RECORDED", say: "The exact reported note is verified. No write was sent." };
       }
       throw new CmmsError("invalid_operation_payload");
     } catch (error) {
       if (!(error instanceof CmmsError)) throw error;
-      this.db.prepare("UPDATE cmms_operations SET error=? WHERE marker=?").run(error.code, marker);
+      await this.db.run({
+        sqlite: "UPDATE cmms_operations SET error=? WHERE marker=?", postgres: "UPDATE cmms_operations SET error=$1 WHERE marker=$2",
+      }, [error.code, marker]);
       return this.unknownNote(marker);
     }
   }
@@ -532,7 +620,7 @@ export class CmmsOperations {
       edit.technicianId = selectedId;
     }
     if (edit.before === edit.after) throw new CmmsError("requested_field_already_set");
-    return { name: operation, machineId: localId, machineLabel: this.mapping("machine", localId).name, issue: editText(edit), parts: [], edit };
+    return { name: operation, machineId: localId, machineLabel: (await this.mapping("machine", localId)).name, issue: editText(edit), parts: [], edit };
   }
   async executeEdit(action: Action, requestId: string, onStage?: (name: string) => void): Promise<ExecResult> {
     let release!: () => void;
@@ -548,7 +636,7 @@ export class CmmsOperations {
       || action.issue !== editText(edit)) throw new CmmsError("invalid_edit_action");
     const marker = `chaukas-edit-${sha256Hex(`${this.organizationId}:${this.locationId}:${requestId}`)}`;
     const payload = JSON.stringify(action);
-    const existing = this.db.prepare("SELECT payload,state FROM cmms_operations WHERE marker=?").get(marker);
+    const existing = await this.operation(marker);
     if (existing && existing.payload !== payload) throw new CmmsError("idempotency_conflict");
     const currentValue = (ticket: Record<string, unknown>) => edit.field === "assignees"
       ? JSON.stringify(listIds(ticket.assigneeIds)) : text(ticket[edit.field]);
@@ -558,8 +646,7 @@ export class CmmsOperations {
       const { ticket } = await this.ticket(edit.ticketId);
       if (ticket.assetId !== edit.observed.assetId || currentValue(ticket) !== edit.after
         || edit.field === "assignees" && (!Array.isArray(ticket.teamIds) || ticket.teamIds.length)) return this.unknownNote(marker);
-      this.db.prepare("UPDATE cmms_operations SET state='verified',receipt_id=?,error=NULL,updated_at=? WHERE marker=?")
-        .run(edit.ticketId, Date.now(), marker);
+      await this.verified(marker, edit.ticketId);
       return verified();
     };
     if (existing) {
@@ -570,26 +657,33 @@ export class CmmsOperations {
       catch (error) { if (!(error instanceof CmmsError)) throw error; return this.unknownNote(marker); }
     }
     const fresh = await this.prepareEdit(edit.operation, edit.ticketId, edit.field === "assignees" ? String(edit.technicianId) : edit.after);
-    if (JSON.stringify(fresh) !== payload || action.machineLabel !== this.mapping("machine", action.machineId).name) throw new CmmsError("ticket_changed_repropose");
-    const inserted = this.db.prepare(`INSERT OR IGNORE INTO cmms_operations
-      (marker,request_id,payload,ticket_id,state,created_at,updated_at) VALUES(?,?,?,?,'sending',?,?)`)
-      .run(marker, requestId, payload, edit.ticketId, Date.now(), Date.now());
-    if (!Number(inserted.changes)) throw new CmmsError("earlier_ticket_operation_unresolved");
+    if (JSON.stringify(fresh) !== payload || action.machineLabel !== (await this.mapping("machine", action.machineId)).name) throw new CmmsError("ticket_changed_repropose");
+    const inserted = await this.claim(action, marker, requestId, edit.ticketId);
+    if (!inserted) return this.reconcileOperation(marker);
     const body = edit.field === "assignees"
       ? { assignees: listIds(JSON.parse(edit.after)).map(id => ({ type: "USER", id })) }
       : { [edit.field]: edit.after };
     let responseReceived = false;
+    let dispatched = false;
     try {
+      const locked = await this.prepareEdit(edit.operation, edit.ticketId, edit.field === "assignees" ? String(edit.technicianId) : edit.after);
+      if (JSON.stringify(locked) !== payload) {
+        await this.setState(marker, "failed", "ticket_changed_repropose");
+        throw new CmmsError("ticket_changed_repropose");
+      }
       onStage?.("submitting");
+      dispatched = true;
       await this.client.request(`/workorders/${edit.ticketId}${edit.field === "status" ? "/status" : ""}?skipWebhook=true`, "PATCH", body);
       responseReceived = true;
       onStage?.("reconciling");
       return await reconcile();
     } catch (error) {
       if (!(error instanceof CmmsError)) throw error;
-      this.db.prepare("UPDATE cmms_operations SET state=?,error=?,updated_at=? WHERE marker=?")
-        .run(!responseReceived && error.code === "request_rejected" && error.httpStatus && error.httpStatus < 500 ? "failed" : "unknown",
-          error.code, Date.now(), marker);
+      if (!dispatched) {
+        await this.setState(marker, "failed", error.code);
+        throw error;
+      }
+      await this.setState(marker, !responseReceived && error.code === "request_rejected" && error.httpStatus && error.httpStatus < 500 ? "failed" : "unknown", error.code);
       if (!responseReceived && error.code === "request_rejected" && error.httpStatus && error.httpStatus < 500) return {
         ok: false, created: false, kind: "error", id: null, externalId: marker, say: `MaintainX rejected the ticket change (HTTP ${error.httpStatus}); no retry was sent.` };
       try { return await reconcile(); }
@@ -609,7 +703,7 @@ export class CmmsOperations {
     if (action.name !== "add_ticket_note" || !note || typeof note.note !== "string" || !note.note.trim()
       || note.note.length > 1000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(note.note)
       || action.parts.length || action.issue !== note.note || action.machineId !== `MX-A-${positive(note.observed.assetId)}`
-      || action.machineLabel !== this.mapping("machine", action.machineId).name) throw new CmmsError("invalid_note_action");
+      || action.machineLabel !== (await this.mapping("machine", action.machineId)).name) throw new CmmsError("invalid_note_action");
     const marker = `chaukas-note-${sha256Hex(`${this.organizationId}:${this.locationId}:${note.ticketId}:${note.note}`)}`;
     const content = `Operator-reported via Chaukas local pilot; speaker and physical work are not independently authenticated.\n${note.note}\n[${marker}]`;
     const reconcile = async (): Promise<ExecResult | null> => {
@@ -619,11 +713,11 @@ export class CmmsOperations {
       if (comments.length > 1) throw new CmmsError("duplicate_note_receipts");
       if (!comments.length) return null;
       const receiptId = positive(comments[0].id);
-      this.db.prepare("UPDATE cmms_operations SET state='verified',receipt_id=?,error=NULL,updated_at=? WHERE marker=?").run(receiptId, Date.now(), marker);
+      await this.verified(marker, receiptId);
       return { ok: true, created: false, kind: "note", id: receiptId, ticketId: note.ticketId,
         externalId: marker, externalStatus: "RECORDED", say: `Note verified on ticket ${spokenDigits(String(note.ticketId))}. This does not certify physical work or engineer approval.` };
     };
-    const existing = this.db.prepare("SELECT payload,state,error FROM cmms_operations WHERE marker=?").get(marker);
+    const existing = await this.operation(marker);
     if (existing) {
       if (existing.state === "failed") return { ok: false, created: false, kind: "error", id: null, externalId: marker,
         say: `This note was previously rejected or failed before dispatch (${existing.error}). Resolve the recorded error in the authorised CMMS; it will not be posted again.` };
@@ -634,20 +728,21 @@ export class CmmsOperations {
         return this.unknownNote(marker);
       }
     }
-    if (this.db.prepare("SELECT marker FROM cmms_operations WHERE request_id=? AND marker<>?").get(requestId, marker)) {
+    if (await this.conflictingRequest(requestId, marker)) {
       throw new CmmsError("idempotency_conflict");
     }
-    if (this.db.prepare("SELECT marker FROM cmms_operations WHERE ticket_id=? AND state IN ('sending','verifying','unknown')").get(note.ticketId)) {
+    if (await this.db.get({
+      sqlite: "SELECT marker FROM cmms_operations WHERE ticket_id=? AND state IN ('sending','verifying','unknown')",
+      postgres: "SELECT marker FROM cmms_operations WHERE ticket_id=$1 AND state IN ('sending','verifying','unknown')",
+    }, [note.ticketId])) {
       throw new CmmsError("earlier_note_unresolved");
     }
     const { ticket } = await this.ticket(note.ticketId);
     for (const [k, value] of Object.entries(note.observed)) if (ticket[k] !== value) throw new CmmsError("ticket_changed_repropose");
     // The intent is durable before dispatch. Existing markers are reconciled, never replayed.
-    const inserted = this.db.prepare(`INSERT OR IGNORE INTO cmms_operations
-      (marker,request_id,payload,ticket_id,state,created_at,updated_at) VALUES(?,?,?,?,'sending',?,?)`)
-      .run(marker, requestId, JSON.stringify(action), note.ticketId, Date.now(), Date.now());
-    if (!Number(inserted.changes)) {
-      if (!this.db.prepare("SELECT marker FROM cmms_operations WHERE marker=?").get(marker)) throw new CmmsError("earlier_note_unresolved");
+    const inserted = await this.claim(action, marker, requestId, note.ticketId);
+    if (!inserted) {
+      if (!await this.operation(marker)) throw new CmmsError("earlier_note_unresolved");
       return await reconcile() ?? this.unknownNote(marker);
     }
     let dispatched = false;
@@ -655,12 +750,17 @@ export class CmmsOperations {
     try {
       const previous = await reconcile();
       if (previous) return previous;
+      const locked = await this.ticket(note.ticketId);
+      for (const [k, value] of Object.entries(note.observed)) if (locked.ticket[k] !== value) throw new CmmsError("ticket_changed_repropose");
       onStage?.("submitting");
       dispatched = true;
       const response = await this.client.request(`/workorders/${note.ticketId}/comments?skipWebhook=true`, "POST", { content });
       responseReceived = true;
       const receiptId = positive(response.id);
-      this.db.prepare("UPDATE cmms_operations SET receipt_id=?,state='verifying',updated_at=? WHERE marker=?").run(receiptId, Date.now(), marker);
+      await this.db.run({
+        sqlite: "UPDATE cmms_operations SET receipt_id=?,state='verifying',updated_at=? WHERE marker=?",
+        postgres: "UPDATE cmms_operations SET receipt_id=$1,state='verifying',updated_at=$2 WHERE marker=$3",
+      }, [receiptId, Date.now(), marker]);
       onStage?.("reconciling");
       const verified = await reconcile();
       if (!verified || verified.id !== receiptId) return this.unknownNote(marker);
@@ -668,11 +768,11 @@ export class CmmsOperations {
     } catch (error) {
       if (!(error instanceof CmmsError)) throw error;
       if (!dispatched || !responseReceived && error.code === "request_rejected" && error.httpStatus && error.httpStatus >= 400 && error.httpStatus < 500) {
-        this.db.prepare("UPDATE cmms_operations SET state='failed',error=?,updated_at=? WHERE marker=?").run(error.code, Date.now(), marker);
+        await this.setState(marker, "failed", error.code);
         return { ok: false, created: false, kind: "error", id: null, externalId: marker,
           say: `The note was not submitted${error.httpStatus ? ` (HTTP ${error.httpStatus})` : ""}. Resolve ${error.code}; no automatic retry will be made.` };
       }
-      this.db.prepare("UPDATE cmms_operations SET state='unknown',error=?,updated_at=? WHERE marker=?").run(error.code, Date.now(), marker);
+      await this.setState(marker, "unknown", error.code);
       // Transport failures and read failures cannot justify another POST.
       try { return await reconcile() ?? this.unknownNote(marker); }
       catch (readError) {
@@ -681,8 +781,8 @@ export class CmmsOperations {
       }
     }
   }
-  private unknownNote(marker: string): ExecResult {
-    this.db.prepare("UPDATE cmms_operations SET state='unknown',updated_at=? WHERE marker=?").run(Date.now(), marker);
+  private async unknownNote(marker: string): Promise<ExecResult> {
+    await this.setState(marker, "unknown");
     return { ok: false, created: false, kind: "unknown", id: null, externalId: marker,
       say: "The CMMS change outcome is unknown. Do not resubmit. Reconcile this request in the CMMS." };
   }

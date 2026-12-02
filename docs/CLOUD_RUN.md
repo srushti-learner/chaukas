@@ -1,0 +1,245 @@
+# Restricted Cloud Run pilot
+
+This is a repository preparation path, not production qualification or permission to
+deploy. Default `npm start` and Docker `runtime` remain localhost-only SQLite.
+`DEPLOYMENT_MODE=cloud-run` is an explicit, fail-closed alternate bootstrap:
+signed IAP identity, PostgreSQL 17, private PDF objects and pinned local BGE-M3.
+No existing database, plant record, PDF, recording, credential or cached model
+should be copied into this pilot.
+
+## Boundary and inputs
+
+The pilot service is `chaukas-pilot`, project `project-9b338242-e38a-43db-820`
+(number `453264103690`), region `us-central1`. Runtime binds `0.0.0.0:$PORT`
+only after cloud configuration validation. All HTTP routes, assets and `/ws`
+require signed IAP; there is no anonymous HTTP health endpoint. Use TCP startup
+and liveness probes. HTTP/2 end-to-end must remain **off** for WebSockets.
+
+The initial pilot is read-only: onboarding, CSV import, document upload/decisions,
+mock CMMS mutations, MaintainX calls and all operational submissions are disabled,
+including for mapped engineers. An empty database produces honest empty/missing
+results, not seeded plant data or successful-looking mocks. Existing local voice,
+document filtering and action gates remain available in local mode. Enabling
+real data or remote writes is a separate reviewed change, not an environment switch.
+
+Copy `deployment/cloud-run.env.example.yaml` outside the source/upload context and
+fill the exact canonical HTTPS origin. The template pins the administrator-approved
+manifest hash `431fdd3f0129b3dfc2bead6b2bdc975b73d996a23cd583a4e36959727e8b36a4`.
+No personal identity, API key, SQL password, key JSON, `.env`, `secrets.env` or
+personal ADC file belongs in the image. Cloud mode never loads local dotenv files.
+The attached runtime service account supplies ADC.
+
+| Input | Pilot contract |
+|---|---|
+| Cloud SQL | `project-9b338242-e38a-43db-820:us-central1:chaukas-pilot-sql`, PostgreSQL 17 |
+| Database/schema | `chaukas` / `chaukas`; no application tables in `public` |
+| Network/authentication | Node Cloud SQL connector, public IP, connector enforcement required, IAM DB authentication, TLS, zero authorized networks; no URL/password/raw-IP fallback |
+| Runtime SA | `chaukas-pilot-runtime@project-9b338242-e38a-43db-820.iam.gserviceaccount.com` |
+| Runtime SQL user | Same identity without `.gserviceaccount.com` |
+| Migrator SA | `chaukas-pilot-migrate@project-9b338242-e38a-43db-820.iam.gserviceaccount.com`; never attached to the service |
+| Originals | Private `chaukas-pilot-documents-453264103690`, prefix `approved/`; runtime objectViewer only |
+| Models | Private `chaukas-pilot-models-453264103690`, immutable approved prefix/layout, read-only mount at `/models` |
+| IAP audience | `/projects/453264103690/locations/us-central1/services/chaukas-pilot` |
+
+Runtime needs only Cloud SQL connect/instanceUser, database CONNECT and the
+explicit migration-installed grants, private object reads, and Vertex prediction
+permissions (`aiplatform.endpoints.predict`, plus any separately verified
+permissions the selected APIs actually require). Do not grant project Editor,
+database ownership, schema CREATE, storage writes or access to personal secrets.
+Database bootstrap grants runtime CONNECT only; migrator CONNECT+CREATE and
+`search_path=chaukas,pg_catalog`. The migrator creates its owned schema, applies
+checksummed/versioned migrations under an advisory lock, then grants runtime
+schema USAGE and explicit DML/sequence privileges. `cloud_policy` and
+`schema_migrations` are SELECT-only. Runtime startup verifies versions/checksums;
+it never runs migrations.
+
+## Shared identity and revocation
+
+IAP access and application authority are separate. Enable IAP directly on Cloud
+Run and grant `roles/run.invoker` only to
+`service-453264103690@gcp-sa-iap.iam.gserviceaccount.com`, never `allUsers`.
+The external tester needs the separately configured custom OAuth client/testing
+audience and IAP access; do not infer an application identity from CLI login,
+unsigned email headers or an email domain.
+
+The application verifies the ES256 IAP assertion signature/kid, exact issuer and
+audience, issued/expiry times and bounded token lifetime. Shared PostgreSQL
+`cloud_policy(singleton=1,version,policy)` is the live authorization authority.
+Missing policy, unknown/disabled subject, missing capability, malformed data,
+database failure or changed version deny access. Existing principals/sockets
+cannot keep an old revision's role mapping after policy replacement. Reconnect
+requires fresh authentication and starts a fresh conversation, not replay authority.
+HTTP responses and bounded queued WS output reauthorize before sending, including
+PCM; token expiry closes the socket. Canonical HTTPS Origin/Host and same-origin
+JSON mutations are checked independently of IAP.
+
+Example policy **shape only**, not a real account mapping:
+
+```json
+{"version":1,"bindings":{"<verified-IAP-sub>":{"enabled":true,"tenant":"pilot","site":"pilot","role":"reader","groups":[],"assets":[],"parts":[],"capabilities":["read","voice"]}}}
+```
+
+Only verified subjects may be supplied by the administrator. Empty scopes grant
+no equipment/part/document access. Engineer role and `diagnostics`/`admin`
+capabilities must be explicitly assigned; no auto-engineer fallback exists.
+Pilot admin mutation endpoints remain blocked. Administrative policy replacement
+is a separately permissioned migration-job action using compare-and-set, not a
+runtime API. Its version is SHA256 of the exact JSON bytes; all revisions share
+that fence. Do not log policy bodies/tokens or commit account mappings.
+
+## Persistence and lifecycle
+
+The async repository contract uses explicit SQLite and PostgreSQL statements,
+real transactions and consistent snapshots. Raw SQLite fixture utilities remain
+synchronous; application callers await persistence. Never put SQLite/WAL on
+Cloud Run's ephemeral disk, Cloud Storage/FUSE or NFS.
+
+CMMS dispatch claims and submission ledgers are durable and transactionally
+unique across processes, including overlapping revisions and shared
+parts/tickets. Unknown outcomes keep resource claims; expiry/restart is not
+permission to retry an external mutation. Reconcile by fresh vendor readback,
+never automatic replay. A voice confirmation remains session-local and cannot
+be reconstructed from a stored intent. Cloud pilot does not call the vendor.
+
+Indexing uses database-clock leases, owners and monotonically increasing fencing
+tokens. A second startup does not fail another worker's healthy indexing job.
+Expired work can be explicitly retried, but stale vector/status commits are
+rejected. Approval, source eligibility, supersession, checksums and private PDF
+access are rechecked. No automatic existing-data migration or background retry
+is installed.
+
+Private originals use immutable creation preconditions and generation-pinned
+reads with length/SHA256 verification. No signed/public original URLs are emitted.
+Cloud onboarding remains disabled; object writes need separate future approval.
+If future onboarding is authorized, an upload interrupted before metadata commit
+can leave an unreferenced private object: reconcile those by metadata reference,
+never expose/list them to users or delete unreviewed objects automatically.
+
+Shutdown stops accepting work, invalidates sessions, closes sockets and drains
+audit/storage with a bounded deadline inside Cloud Run's SIGTERM window. Long
+requests/reconnects never reconstitute confirmations. `max-instances=1` is only a
+pilot cost throttle, not a consistency guarantee.
+
+## Immutable model artifact
+
+Public model: `Xenova/bge-m3`, revision
+`4de13258303883538bd53b696b452bf8099f0858`, q8 CPU, CLS/plain, 1024 dimensions,
+maximum 512 tokens. Source metadata declares MIT; preserve and verify upstream
+license/notices when staging the separately approved fresh public download.
+No automatic runtime download or provider/model substitution is allowed.
+
+With `RAG_LOCAL_MODEL_DIR=/models`, required layout is:
+
+```text
+/models/bge-m3/4de13258303883538bd53b696b452bf8099f0858/
+  config.json
+  tokenizer.json
+  tokenizer_config.json
+  special_tokens_map.json
+  onnx/model_quantized.onnx
+  download.json
+```
+
+`download.json` contains `fingerprint` equal to
+`Xenova/bge-m3@4de13258303883538bd53b696b452bf8099f0858:q8:cls:plain:512:v1`
+and `files`, a map from each of the five required relative file names to SHA256.
+The ONNX SHA256 is independently pinned to
+`0826f8c1ab9edf1801db86c61919d4d108e8bfc0b809ec823ad366882ff0b77d`.
+The other file digests come from the reviewed fresh pinned-revision transfer,
+not an untrusted replacement manifest. Set `RAG_ARTIFACT_MANIFEST_SHA256` to the
+approved hash of the **exact** `download.json` bytes. Startup checks that digest,
+fingerprint and every file digest; loader repeats integrity checks.
+Approved staging uses `npm run embedding-setup -- bge-m3` with an explicit fresh
+`RAG_LOCAL_MODEL_DIR`, never its default e5-small choice or a copied cache.
+The approved fresh bundle lives below
+`bundles/431fdd3f0129b3dfc2bead6b2bdc975b73d996a23cd583a4e36959727e8b36a4/`
+in the model bucket. Mount **only that prefix** at `/models`, read-only, with only
+objectViewer permissions. Public file/blob hashes and MIT notices were checked
+by the staging operator; that is not runtime inference evidence.
+FUSE is used only for model files, never database files.
+
+## Validation and operator execution
+
+Local repository checks: `npm run typecheck` and `npm test`. No model weights,
+vendor data, database daemon or cloud credentials are required. Separate
+`npm run test:postgres` **fails rather than skips** without
+`CHAUKAS_TEST_POSTGRES_URL` naming a disposable loopback PostgreSQL 17 database.
+It exercises actual SQL, concurrent migrations/claims, rollback, BYTEA originals,
+index fencing/restart and restricted runtime privileges.
+
+`cloudbuild.pilot.yaml` builds `ci` and `cloud-run`, then runs that real PG suite
+against the operator-approved official PostgreSQL 17 digest in isolated
+containers sharing only loopback (`--network=none` for PostgreSQL and
+`--network=container:<pg>` for tests). It creates no cloud database, publishes no
+image and deploys nothing. Offline Docker `RUN --network=none` is unchanged.
+Use the separately permissioned pilot build identity, not the protected main
+release identity. Build execution/cost approval belongs to the operator.
+The existing trusted-main/manual-approval release guard remains unchanged.
+
+After review, the operator can run the approved validation with:
+
+```bash
+gcloud builds submit --config=cloudbuild.pilot.yaml \
+  --project=project-9b338242-e38a-43db-820 --region=us-central1 \
+  --service-account=projects/project-9b338242-e38a-43db-820/serviceAccounts/chaukas-pilot-build@project-9b338242-e38a-43db-820.iam.gserviceaccount.com .
+```
+
+Build/publish the `cloud-run` target only through a separately approved pilot
+path or the approved trusted release process. Record the actual source revision
+and immutable image digest; never fake `BRANCH_NAME`/`COMMIT_SHA` to bypass the
+protected main-release trigger.
+
+Run `npm run migrate:postgres` in a one-task, zero-retry Cloud Run job using that
+image, the **migrator** SA, `CLOUD_SQL_INSTANCE`, `PGDATABASE`, migrator `PGUSER`,
+`RUNTIME_IAM_USER` and `CHAUKAS_MIGRATION=apply`. The job requires Cloud SQL client
+and instanceUser permissions, not public SQL networks. The image contains
+`scripts/migrate-postgres.ts`. No model mount or application startup is needed.
+To explicitly install/replace policy in the same separately approved job, add
+`CHAUKAS_POLICY_ACTION=apply`, `CLOUD_IDENTITY_POLICY`,
+`CLOUD_IDENTITY_POLICY_EXPECTED_VERSION=absent` (first install) or current hash
+(replacement). The script logs the new version hash, not the mapping. A failed
+compare-and-set requires inspecting the live version before another attempt.
+Never pass policy bodies as shell history or committed environment files.
+
+Deployment inputs, after migration/model/IAP qualification, are:
+
+```bash
+gcloud run deploy chaukas-pilot --project=project-9b338242-e38a-43db-820 \
+  --region=us-central1 --image="$APPROVED_IMAGE_DIGEST" \
+  --service-account=chaukas-pilot-runtime@project-9b338242-e38a-43db-820.iam.gserviceaccount.com \
+  --no-allow-unauthenticated --iap --no-use-http2 \
+  --execution-environment=gen2 --cpu=4 --memory=8Gi \
+  --concurrency=2 --min-instances=0 --max-instances=1 --timeout=3600 \
+  --startup-probe=tcpSocket.port=8080,periodSeconds=10,timeoutSeconds=1,failureThreshold=24 \
+  --liveness-probe=tcpSocket.port=8080,periodSeconds=30,timeoutSeconds=1,failureThreshold=3 \
+  --add-volume=mount-path=/models,type=cloud-storage,bucket=chaukas-pilot-models-453264103690,readonly=true,mount-options=only-dir=bundles/431fdd3f0129b3dfc2bead6b2bdc975b73d996a23cd583a4e36959727e8b36a4 \
+  --env-vars-file="$REVIEWED_ENV_FILE" --no-traffic
+```
+
+These are inputs for operator review, not commands executed by this change.
+Verify the returned service URL exactly matches `CANONICAL_ORIGIN`, IAP is enabled
+on all ingress, only the IAP service agent can invoke, and no unauthenticated
+access exists before assigning traffic. Configure the external custom OAuth
+client through the approved IAP flow; no project-wide audience/publishing change
+is implied. Leave HTTP/2 off. Prevent object overwrite/delete by staging identity
+permissions/retention, not only a read-only mount.
+
+**Remaining qualification gates:** run real Linux BGE-M3 inference and synthetic
+six-language retrieval, measure peak RSS/cold start/latency/concurrent sessions,
+confirm Vertex/IAP/Cloud SQL IAM permissions, test HTTP/WS policy revocation and
+expiry across real overlapping revisions, interruption/restart/reconciliation,
+and verify no real upload/vendor write is possible. Proposed 4 vCPU/8 GiB and
+concurrency 2 are unqualified pilot starting bounds, not capacity acceptance.
+ONNX import, file checksum checks and mocked embedding tests do not establish
+real inference readiness. Do not assign pilot traffic before these gates pass.
+The image includes `npm run qualify:model` for a separately approved Linux job
+with the read-only model mount and manifest digest. It performs real q8 CPU
+embedding of synthetic passages and English/Hindi/Marathi/Bengali/Tamil/Telugu
+queries, enforces the existing retrieval threshold/ranking, and prints measured
+load/inference time and peak RSS. It makes no Vertex/vendor calls or data uploads.
+Its result still does not qualify concurrent voice/RAG capacity.
+
+References: [Cloud Run IAP](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run),
+[signed headers](https://docs.cloud.google.com/iap/docs/signed-headers-howto),
+[Cloud SQL connector](https://docs.cloud.google.com/sql/docs/postgres/connect-connectors),
+[read-only model volumes](https://docs.cloud.google.com/run/docs/configuring/services/cloud-storage-volume-mounts).

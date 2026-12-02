@@ -262,7 +262,7 @@ export class RecordConversation {
     if (this.context?.token === token) this.context.delivered = true;
   }
   async read(request: RecordRequest, language: Language, scope: string, read: Read,
-    current: () => void, requireAudio: boolean, numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): Promise<Result> {
+    current: () => void | Promise<void>, requireAudio: boolean, numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): Promise<Result> {
     const message = (key: Word, status: Result["status"] = "clarify"): Result =>
       ({ status, reply: { kind: "record_read", text: w(key, language) } });
     const c = this.context;
@@ -299,7 +299,7 @@ export class RecordConversation {
     try {
       view = await read(field === "list" ? c.query : { operation: "ticket_details",
         ticketId: Number(records[index!].id), machineId: source.machineId, includeRecordId: true });
-      current();
+      await current();
     } catch (error) {
       if (error instanceof CmmsError && (error.httpStatus === 404 || error.code === "ticket_asset_changed")) {
         this.clear(); return message("missing");

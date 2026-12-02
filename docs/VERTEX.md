@@ -9,7 +9,8 @@ Three reasons to prefer it:
   Chirp 3 and Cloud Run**. One project, one bill, one credit.
 - It is the only route when an organisation's security policy disallows API keys.
 - It is how this will authenticate on Cloud Run, where the service account supplies tokens and there is no
-  key to store. Setting it up now means nothing changes at deploy time.
+  key to store. Cloud Run uses an attached runtime service account, not this
+  machine's personal ADC. See [restricted Cloud Run setup](CLOUD_RUN.md).
 
 ---
 

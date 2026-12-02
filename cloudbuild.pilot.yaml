@@ -1,0 +1,49 @@
+# Explicit validation only. Does not publish, migrate a cloud DB, provision, or deploy.
+# Operator-approved official PostgreSQL 17 image; never used by the runtime.
+substitutions:
+  _POSTGRES_IMAGE: docker.io/library/postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+steps:
+  - id: validate-and-build
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    env: ['POSTGRES_IMAGE=${_POSTGRES_IMAGE}']
+    args:
+      - -ceu
+      - |
+        [[ "$$POSTGRES_IMAGE" =~ ^(docker.io/library/)?postgres(:17-bookworm)?@sha256:[a-f0-9]{64}$$ ]] || {
+          echo 'Supply _POSTGRES_IMAGE=postgres@sha256:<approved PostgreSQL 17 digest>' >&2
+          exit 1
+        }
+        DOCKER_BUILDKIT=1 docker build --target ci --tag chaukas-pilot-tests:$BUILD_ID .
+        DOCKER_BUILDKIT=1 docker build --target cloud-run --tag chaukas-pilot-runtime:$BUILD_ID .
+        docker pull "$$POSTGRES_IMAGE"
+  - id: postgres-contract
+    name: gcr.io/cloud-builders/docker
+    entrypoint: bash
+    env: ['POSTGRES_IMAGE=${_POSTGRES_IMAGE}']
+    args:
+      - -ceu
+      - |
+        pg=chaukas-pilot-pg-$BUILD_ID
+        trap 'docker rm --force "$$pg" >/dev/null 2>&1 || true' EXIT
+        docker run --detach --name "$$pg" --network=none \
+          --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=chaukas \
+          "$$POSTGRES_IMAGE"
+        ready=false
+        for attempt in $$(seq 1 60); do
+          if docker exec "$$pg" pg_isready -U postgres -d chaukas >/dev/null 2>&1; then
+            ready=true
+            break
+          fi
+          sleep 1
+        done
+        if [[ "$$ready" != true ]]; then docker logs "$$pg"; exit 1; fi
+        docker run --rm --network="container:$$pg" --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+          --tmpfs /app/node_modules/.vite:rw,nosuid,nodev,size=64m \
+          --tmpfs /app/node_modules/.vite-temp:rw,nosuid,nodev,size=64m \
+          --env CHAUKAS_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432/chaukas \
+          chaukas-pilot-tests:$BUILD_ID \
+          node node_modules/vitest/vitest.mjs run --config vitest.postgres.config.ts
+timeout: 1800s
+options:
+  logging: CLOUD_LOGGING_ONLY

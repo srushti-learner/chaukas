@@ -24,6 +24,17 @@ export function validateVoiceStyle(style: string): "conversational" | "steady" {
 }
 
 export interface Config {
+  deploymentMode: "local" | "cloud-run";
+  databaseUrl: string;
+  cloudSqlInstance: string;
+  postgresDatabase: string;
+  postgresUser: string;
+  canonicalOrigin: string;
+  iapService: string;
+  cloudIdentityPolicy: string;
+  ragArtifactManifestSha256: string;
+  originalBucket: string;
+  originalPrefix: string;
   environment: "development" | "preproduction" | "production";
   // --- models (confirm on Day 1)
   liveModel: string;
@@ -104,6 +115,17 @@ export interface Config {
 
 export function defaultConfig(overrides: Partial<Config> = {}): Config {
   return {
+    deploymentMode: "local",
+    databaseUrl: "",
+    cloudSqlInstance: "",
+    postgresDatabase: "",
+    postgresUser: "",
+    canonicalOrigin: "",
+    iapService: "",
+    cloudIdentityPolicy: "",
+    ragArtifactManifestSha256: "",
+    originalBucket: "",
+    originalPrefix: "",
     environment: "development",
     liveModel: "gemini-3.8-live",
     secondListenModel: "gemini-3.5-flash",
@@ -166,6 +188,19 @@ export function configFromEnv(): Config {
   const s = (name: string, cur: string) => env(name) ?? cur;
   const n = (name: string, cur: number) => (env(name) !== undefined ? Number(env(name)) : cur);
   const b = (name: string, cur: boolean) => (env(name) !== undefined ? bool(env(name)!) : cur);
+  const mode = s("DEPLOYMENT_MODE", "local");
+  if (mode !== "local" && mode !== "cloud-run") throw new Error("DEPLOYMENT_MODE must be local or cloud-run.");
+  d.deploymentMode = mode;
+  d.databaseUrl = s("DATABASE_URL", "");
+  d.cloudSqlInstance = s("CLOUD_SQL_INSTANCE", "");
+  d.postgresDatabase = s("PGDATABASE", "");
+  d.postgresUser = s("PGUSER", "");
+  d.canonicalOrigin = s("CANONICAL_ORIGIN", "");
+  d.iapService = s("IAP_SERVICE", "");
+  d.cloudIdentityPolicy = s("CLOUD_IDENTITY_POLICY", "");
+  d.ragArtifactManifestSha256 = s("RAG_ARTIFACT_MANIFEST_SHA256", "");
+  d.originalBucket = s("ORIGINAL_BUCKET", "");
+  d.originalPrefix = s("ORIGINAL_PREFIX", "");
 
   const environment = s("CHAUKAS_ENV", "preproduction");
   if (environment !== "development" && environment !== "preproduction" && environment !== "production") {
@@ -226,5 +261,37 @@ export function configFromEnv(): Config {
   d.ragLocalModel = s("RAG_LOCAL_MODEL", d.ragLocalModel);
   d.ragLocalModelDirectory = s("RAG_LOCAL_MODEL_DIR", d.ragLocalModelDirectory);
   d.ragTransferApproved = b("RAG_TRANSFER_APPROVED", d.ragTransferApproved);
+  validateDeploymentConfig(d);
   return d;
+}
+
+export function validateDeploymentConfig(cfg: Config): void {
+  if (cfg.deploymentMode !== "cloud-run") return;
+  if (cfg.environment !== "production") throw new Error("Cloud Run requires CHAUKAS_ENV=production.");
+  let origin: URL;
+  try { origin = new URL(cfg.canonicalOrigin); }
+  catch { throw new Error("Cloud Run requires CANONICAL_ORIGIN."); }
+  if (cfg.databaseUrl || !/^[a-z0-9-]+:[a-z0-9-]+:[a-z0-9-]+$/.test(cfg.cloudSqlInstance)
+    || !cfg.postgresDatabase || !cfg.postgresUser || process.env.PGPASSWORD || process.env.PGHOST
+    || process.env.PGSSLMODE || process.env.PGSERVICE || process.env.PGPASSFILE) {
+    throw new Error("Cloud Run requires Cloud SQL IAM connector instance/database/user without URL, password or transport overrides.");
+  }
+  if (origin.protocol !== "https:" || origin.origin !== cfg.canonicalOrigin || origin.username || origin.password) {
+    throw new Error("CANONICAL_ORIGIN must be an exact HTTPS origin without a path.");
+  }
+  if (!/^[a-z][a-z0-9-]{0,62}$/.test(cfg.iapService)) throw new Error("Cloud Run requires IAP_SERVICE.");
+  if (!cfg.useVertex || !cfg.vertexProject) throw new Error("Cloud Run requires Vertex with attached service-account ADC and an explicit project.");
+  if (["GOOGLE_APPLICATION_CREDENTIALS", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+    "GOOGLE_CREDENTIALS", "GOOGLE_CREDENTIALS_JSON", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
+    "GOOGLE_AUTH_ACCESS_TOKEN", "MAINTAINX_API_KEY"].some(name => !!process.env[name])) {
+    throw new Error("Credential files, key JSON, API keys and credential overrides are forbidden in Cloud Run.");
+  }
+  if (cfg.cmmsProvider !== "local" || cfg.maintainxWritesEnabled) throw new Error("Cloud pilot disables live MaintainX calls and all CMMS writes.");
+  if (!cfg.ragEnabled || cfg.ragLocalModel !== "bge-m3" || !cfg.ragLocalModelDirectory.startsWith("/")) {
+    throw new Error("Cloud Run requires RAG and an immutable absolute BGE-M3 model artifact directory.");
+  }
+  if (!/^[a-f0-9]{64}$/.test(cfg.ragArtifactManifestSha256) || !cfg.originalBucket || !cfg.originalPrefix
+    || cfg.originalPrefix.startsWith("/") || cfg.originalPrefix.split("/").includes("..")) {
+    throw new Error("Cloud Run requires a pinned model manifest digest and an explicit private originals bucket/prefix.");
+  }
 }

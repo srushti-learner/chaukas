@@ -83,7 +83,7 @@ test.each(["browse_machines", "ask_general_question", "read_cmms", "read_record"
 test("registry transport failure is spoken as failure, never zero matches or physical absence", async () => {
   const { b, c, live, conn } = makeBridge();
   try {
-    vi.spyOn(c.index, "refreshIfStale").mockImplementation(() => { throw new TypeError("fetch failed"); });
+    vi.spyOn(c.index, "refreshFromStorage").mockRejectedValue(new TypeError("fetch failed"));
     await b.onMessage(content({ inputTranscription: { text: "how many motors are there in the plant" } }));
     await b.onMessage(call("failure", "query_assets", { question: "ignored", reply_language: "hi" }));
     await settle(b);
@@ -1098,7 +1098,7 @@ test.each([
   const env = setup();
   const provider = new DemoKnowledgeProvider();
   const knowledge = new Knowledge(env.conn, env.index, provider);
-  knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
   const doc = await knowledge.ingest(demoEngineer, demoManifest(), syntheticPdf(["The inventory label is on the blue folder."]));
   await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Synthetic review");
   const { c, s } = env.make();

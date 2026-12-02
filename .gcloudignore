@@ -4,10 +4,12 @@
 !Dockerfile
 !cloudbuild.ci.yaml
 !cloudbuild.release.yaml
+!cloudbuild.pilot.yaml
 !package.json
 !package-lock.json
 !tsconfig.json
 !vitest.config.ts
+!vitest.postgres.config.ts
 !src/
 !src/**/
 !src/**/*.ts
@@ -19,3 +21,5 @@
 !scripts/container-smoke.mjs
 !test/
 !test/**/*.ts
+!integration/
+!integration/**/*.ts

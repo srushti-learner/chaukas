@@ -12,6 +12,9 @@
     "check": "node --disable-warning=ExperimentalWarning --disable-warning=MetadataLookupWarning --import tsx scripts/preflight.ts",
     "dev": "node --disable-warning=ExperimentalWarning --watch --import tsx src/main.ts",
     "test": "vitest run",
+    "test:postgres": "vitest run --config vitest.postgres.config.ts",
+    "migrate:postgres": "node --disable-warning=ExperimentalWarning --import tsx scripts/migrate-postgres.ts",
+    "qualify:model": "node --import tsx scripts/cloud-model-smoke.ts",
     "typecheck": "tsc --noEmit",
     "bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/bench.ts",
     "fake-worker": "node --disable-warning=ExperimentalWarning --import tsx scripts/fakeWorker.ts",
@@ -24,15 +27,20 @@
     "embedding-bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/embedding-bench.ts"
   },
   "dependencies": {
-    "@jitsi/rnnoise-wasm": "0.2.1",
+    "@google-cloud/cloud-sql-connector": "^1.13.1",
+    "@google-cloud/storage": "^7.22.0",
     "@google/genai": "^2.30.0",
     "@huggingface/transformers": "3.8.1",
+    "@jitsi/rnnoise-wasm": "0.2.1",
+    "jose": "^6.2.18",
     "pdfjs-dist": "^6.4.299",
+    "pg": "^8.23.1",
     "tsx": "^4.23.0",
     "ws": "^8.21.3"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.1",
     "typescript": "^7.0.2",
     "vitest": "^5.0.0"

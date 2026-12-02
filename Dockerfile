@@ -10,17 +10,18 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund && npm cache clean --force
 
 FROM dependencies AS ci
-COPY tsconfig.json vitest.config.ts ./
+COPY tsconfig.json vitest.config.ts vitest.postgres.config.ts ./
 COPY src/ src/
 COPY client/ client/
 COPY scripts/ scripts/
 COPY test/ test/
+COPY integration/ integration/
 RUN --network=none npm run typecheck && npm test
 
 FROM dependencies AS production-dependencies
 RUN --network=none npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
-FROM base AS runtime
+FROM base AS runtime-base
 ENV NODE_ENV=production \
     HOST=127.0.0.1 \
     CHAUKAS_ENV=preproduction \
@@ -32,6 +33,15 @@ COPY --chown=node:node package.json package-lock.json tsconfig.json ./
 COPY --chown=node:node src/ src/
 COPY --chown=node:node client/ client/
 COPY --chown=node:node scripts/container-smoke.mjs scripts/container-smoke.mjs
+COPY --chown=node:node scripts/migrate-postgres.ts scripts/migrate-postgres.ts
+COPY --chown=node:node scripts/cloud-model-smoke.ts scripts/cloud-model-smoke.ts
 RUN mkdir /data /models && chown node:node /data
 USER node
 CMD ["node", "--disable-warning=ExperimentalWarning", "--import", "tsx", "src/main.ts"]
+
+FROM runtime-base AS cloud-run
+ENV DEPLOYMENT_MODE=cloud-run \
+    HOST=0.0.0.0 \
+    CHAUKAS_ENV=production
+
+FROM runtime-base AS runtime

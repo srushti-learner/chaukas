@@ -37,7 +37,7 @@ import { numberPreference } from "./numberSpeech.js";
 import { assetFocus } from "./assetQuery.js";
 import type { KnowledgeResult } from "./knowledge.js";
 import { cmmsConversationalSpeech, cmmsDetailsSpeech, RECORD_ACTIONS } from "./recordConversation.js";
-import { dataVersion } from "./db.js";
+import { asStorage, readDataVersion } from "./storage.js";
 import { groundedWebProvider, SourceConversation, SOURCE_ACTIONS, validatePublicQuery,
   type WebProvider, type SourceRequest, type SourcePiece, type SourceAction } from "./sourceAnswers.js";
 
@@ -337,7 +337,7 @@ export class LiveBridge implements Bridge {
         },
       },
       inputAudioTranscription: { mode: AudioTranscriptionConfigMode.VERBATIM,
-        ...(this.cfg.liveVocabularyEnabled ? { customVocabulary: approvedVocabulary(this.chaukas.conn, this.chaukas.index) } : {}) },
+        ...(this.cfg.liveVocabularyEnabled ? { customVocabulary: this.vocabulary } : {}) },
       outputAudioTranscription: {},
       contextWindowCompression: { slidingWindow: {} }, // lets audio sessions run past the default limit
     };
@@ -346,7 +346,12 @@ export class LiveBridge implements Bridge {
   }
 
   // ------------------------------------------------------------------ run
+  private vocabulary: string[] = [];
+
   async start(): Promise<void> {
+    await this.chaukas.authoriseSession(this.session);
+    if (this.cfg.liveVocabularyEnabled) this.vocabulary = await approvedVocabulary(this.chaukas.conn, this.chaukas.index);
+    await this.chaukas.authoriseSession(this.session);
     if (!this.client) throw new Error("No Gemini client");
     const session = await connectLive(this.client, {
       model: this.cfg.liveModel,
@@ -445,7 +450,6 @@ export class LiveBridge implements Bridge {
   }
 
   setWeatherLocation(value: unknown, requestId?: string): void {
-    this.session.authorise?.();
     if (requestId && this.pendingWeatherLocation?.id !== requestId) throw new Error("That browser location request is no longer active.");
     this.dropWeatherLocation();
     try {
@@ -494,7 +498,7 @@ export class LiveBridge implements Bridge {
     const read = this.readSpeech;
     if (!read) return;
     clearTimeout(read.timer);
-    this.chaukas.audit.log(read.turnId, "voice_read_speech", { outcome, elapsed_ms: Date.now() - read.started,
+    this.chaukas.recordAudit(read.turnId, "voice_read_speech", { outcome, elapsed_ms: Date.now() - read.started,
       received_audio_bytes: read.rawAudio, forwarded_audio_bytes: read.forwardedAudio,
       received_transcript_fragments: read.rawText, forwarded_transcript_fragments: read.forwardedText,
       approved_words_match: !read.truncated && (read.matches ? read.matches(read.heard) : normalize(read.heard) === normalize(read.expected)),
@@ -543,11 +547,20 @@ export class LiveBridge implements Bridge {
 
   // ------------------------------------------------------------------ messages from Live
   async onMessage(msg: LiveServerMessage): Promise<void> {
+    try {
+      await this.chaukas.authoriseSession(this.session);
+      await this.onMessageInner(msg);
+    } finally {
+      await this.chaukas.flushAudit();
+    }
+  }
+
+  private async onMessageInner(msg: LiveServerMessage): Promise<void> {
     let callTranscript = this.userText;
     if (this.closed) return;
     if (msg.setupComplete && this.cfg.liveVocabularyEnabled) this.toClient("event", {
       type: "voice_capability", capability: "custom_vocabulary", status: "setup_accepted",
-      phrase_count: approvedVocabulary(this.chaukas.conn, this.chaukas.index).length,
+      phrase_count: this.vocabulary.length,
       limitation: "Observed setup acceptance is not proof of improved ASR or speaker authentication." });
     const sc = msg.serverContent;
     if (sc) {
@@ -788,7 +801,7 @@ export class LiveBridge implements Bridge {
         signal = question.signal;
         if (name === "ask_general_question" && out.status === "answer" && out.answerSource) {
           this.sourceConversation.remember([{ source: "general", question: String(actualArgs.question) }],
-            [{ source: "general", status: "answer", text: out.say }], this.sourceScope());
+            [{ source: "general", status: "answer", text: out.say }], (await this.sourceScope()));
         }
       } else out = name === "converse"
         ? { status: "conversation", say: this.session.pending ? ""
@@ -807,7 +820,7 @@ export class LiveBridge implements Bridge {
         return;
       }
       const failure = modelFailure(e);
-      this.chaukas.audit.log(trace.turnId, "tool_source_failed", { tool: assetRequest ? "query_assets" : name === "ask_general_question" || name === "get_weather"
+      this.chaukas.recordAudit(trace.turnId, "tool_source_failed", { tool: assetRequest ? "query_assets" : name === "ask_general_question" || name === "get_weather"
         || name === "get_current_datetime" || name === "answer_with_sources" || name === "query_assets" ? name : "plant_tool", status: "error", failure });
       const sourceTool = !!assetRequest || ["query_assets", "ask_general_question", "get_weather", "get_current_datetime", "answer_with_sources"].includes(name);
       out = sourceTool ? { status: "error", say: sourceFailureSpeech(language), localized: true,
@@ -878,14 +891,14 @@ export class LiveBridge implements Bridge {
           throw new Error("Translation introduced unsupported safety-related content.");
         }
         if (stale()) return;
-        this.session.authorise?.();
+        await this.chaukas.authoriseSession(this.session);
         this.toClient("event", { type: "localized_reply", language, text: response.say, original: out.say });
       } catch (e) {
         if (stale()) return;
         translationFailed = true;
         this.chaukas.invalidate(this.session, "reply_translation_failed");
         this.awaitingReadbackAudio = this.readbackAudioStarted = false;
-        this.chaukas.audit.log(trace.turnId, "reply_translation_failed", {
+        this.chaukas.recordAudit(trace.turnId, "reply_translation_failed", {
           language, operation_status: out.status, failure: modelFailure(e),
         });
         this.toClient("event", { type: "error", message: `Reply translation failed: ${errText(e)}`, operation_status: out.status });
@@ -943,10 +956,11 @@ export class LiveBridge implements Bridge {
   }
 
   private async handleQuestion(name: Parameters<Answerer>[0], args: Record<string, unknown>, language: Parameters<Answerer>[2], trace: TurnTrace, parentSignal: AbortSignal, browserLocation?: WeatherLocation): Promise<{ out: Out; signal: AbortSignal }> {
-    this.session.authorise?.();
-    this.chaukas.index.refreshIfStale(this.chaukas.conn);
-    const clip = this.session.utterance;
     const generation = this.chaukas.beginRequest(this.session, trace);
+    await this.chaukas.authoriseSession(this.session);
+    (await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn)));
+    if (parentSignal.aborted || this.session.requestGeneration !== generation) throw new Cancelled();
+    const clip = this.session.utterance;
     this.awaitingReadbackAudio = this.readbackAudioStarted = false;
     this.toClient("event", { type: "interrupted" });
     this.toClient("event", { type: "answer_source", workflow: name === "get_weather" ? "weather" : name === "get_current_datetime" ? "clock" : "general", status: "loading", text: "Checking the appropriate answer source..." });
@@ -954,18 +968,19 @@ export class LiveBridge implements Bridge {
     try {
       let out = await trace.stageAsync(name, () => this.answerQuestion(name, args, language, signal, browserLocation, this.session.timeZone));
       if (signal.aborted || this.session.requestGeneration !== generation) throw new Cancelled();
-      this.session.authorise?.();
+      await this.chaukas.authoriseSession(this.session);
+      if (signal.aborted || this.session.requestGeneration !== generation) throw new Cancelled();
       if (out.needsBrowserLocation && name === "get_weather" && needsBrowserWeatherLocation(args.location)) {
         browserLocation = await trace.stageAsync("browser_location", () => this.requestBrowserWeatherLocation(parentSignal));
         if (parentSignal.aborted || this.session.requestGeneration !== generation) throw new Cancelled();
-        this.session.authorise?.();
+        await this.chaukas.authoriseSession(this.session);
         if (browserLocation) {
           signal = AbortSignal.any([parentSignal, this.weatherLocationAbort.signal]);
           out = await trace.stageAsync("weather_at_location", () => this.answerQuestion(name, args, language, signal, browserLocation, this.session.timeZone));
         }
       }
       if (signal.aborted || this.session.requestGeneration !== generation) throw new Cancelled();
-      this.session.authorise?.();
+      await this.chaukas.authoriseSession(this.session);
       this.session.consumeSpeech(clip);
       return { out: { ...out, trace: trace.summary() }, signal };
     } catch (e) {
@@ -976,9 +991,9 @@ export class LiveBridge implements Bridge {
     }
   }
 
-  private sourceScope(): string {
-    const identity = this.session.authorise?.() ?? this.session.identity;
-    return JSON.stringify([dataVersion(this.chaukas.conn), identity ?? null, this.cfg.plantTenant, this.cfg.plantSite]);
+  private async sourceScope(): Promise<string> {
+    const identity = await this.chaukas.authoriseSession(this.session);
+    return JSON.stringify([(await readDataVersion(asStorage(this.chaukas.conn))), identity ?? null, this.cfg.plantTenant, this.cfg.plantSite]);
   }
 
   private publicSource(web: SourcePiece, language: Language): SourcePiece {
@@ -1032,10 +1047,10 @@ export class LiveBridge implements Bridge {
     }
     this.chaukas.beginRequest(this.session, trace);
     this.toClient("event", { type: "interrupted" });
-    const scope = this.sourceScope(), input = this.nativeInput ?? this.typedTurn;
+    const scope = (await this.sourceScope()), input = this.nativeInput ?? this.typedTurn;
     const resolve = async (request: SourceRequest): Promise<SourcePiece> => {
       try {
-        this.session.authorise?.();
+        await this.chaukas.authoriseSession(this.session);
         if (request.source === "web") {
           if (!this.webAnswer) return { source: "web", status: "unavailable", text: "Public web search is not enabled. I have not searched or guessed a current answer." };
           if (this.publicInput !== input) { this.publicInput = input; this.publicSearchCount = 0; }
@@ -1123,12 +1138,12 @@ export class LiveBridge implements Bridge {
       }
     };
     const operation = await this.sourceConversation.answer(action as SourceAction, requests, scope, language,
-      this.session.requireAudioEvidence, resolve, request => {
-        this.chaukas.index.refreshIfStale(this.chaukas.conn);
+      this.session.requireAudioEvidence, resolve, async request => {
+        (await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn)));
         if (request.source === "web") validatePublicQuery(request.question, workerText, this.chaukas.index);
       }, signal, piece => piece.source === "web" ? this.publicSource(piece, language) : piece);
     signal.throwIfAborted();
-    if (this.sourceScope() !== scope || (this.nativeInput ?? this.typedTurn) !== input) throw new Cancelled();
+    if ((await this.sourceScope()) !== scope || (this.nativeInput ?? this.typedTurn) !== input) throw new Cancelled();
     const complete = operation.sources.every(source => source.status === "answer");
     const status = complete ? "answer" : operation.sources.some(source => source.status === "answer") ? "partial" : "blocked";
     return { status, say: operation.text, localized: true, operation,

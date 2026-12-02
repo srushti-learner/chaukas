@@ -1,0 +1,157 @@
+import { randomUUID } from "node:crypto";
+import { beforeAll, describe, expect, test } from "vitest";
+import { connectLoopbackPostgres, checkPostgresSchema, migratePostgres } from "../src/postgres.js";
+import { claimResources, releaseResources, readDataVersion, bumpStorageVersion } from "../src/storage.js";
+import { grantRuntimeAccess } from "../src/storage/grants.js";
+import { KnowledgeRepository } from "../src/knowledgeStorage.js";
+import { AliasIndex } from "../src/resolve.js";
+import { Knowledge } from "../src/knowledge.js";
+import { LocalKnowledgeProvider } from "../src/knowledgeLocal.js";
+import { installCloudPolicy } from "../src/storage/cloudPolicy.js";
+import { DemoKnowledgeProvider, demoEngineer, demoReader, syntheticPdf, demoManifest } from "../scripts/ragFixtures.js";
+
+// Separate opt-in runner only. Never provisions a server; accepts only explicit loopback PostgreSQL.
+const url = process.env.CHAUKAS_TEST_POSTGRES_URL;
+if (!url) throw new Error("CHAUKAS_TEST_POSTGRES_URL must name a disposable loopback PostgreSQL 17 database. This suite never skips.");
+describe("PostgreSQL storage contract", () => {
+  beforeAll(async () => {
+    const first = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
+    try {
+      const version = await first.get<{ server_version_num: string }>({ sqlite: "", postgres: "SHOW server_version_num" });
+      expect(Number(version?.server_version_num)).toBeGreaterThanOrEqual(170000);
+      expect(Number(version?.server_version_num)).toBeLessThan(180000);
+      await Promise.all([migratePostgres(first), migratePostgres(second)]);
+    } finally { await first.close(); await second.close(); }
+  });
+  test("migrations are repeatable and rollback preserves the master-data version", async () => {
+    const db = connectLoopbackPostgres(url!);
+    try {
+      await migratePostgres(db);
+      await migratePostgres(db);
+      await checkPostgresSchema(db);
+      const before = await readDataVersion(db);
+      const id = `contract-${randomUUID()}`;
+      await expect(db.transaction(async tx => {
+        await tx.run({
+          sqlite: "INSERT INTO machines(id,name) VALUES(?,?)",
+          postgres: "INSERT INTO machines(id,name) VALUES($1,$2)",
+        }, [id, "Synthetic contract fixture"]);
+        await bumpStorageVersion(tx);
+        throw new Error("rollback");
+      })).rejects.toThrow("rollback");
+      expect(await readDataVersion(db)).toBe(before);
+      expect(await db.get({
+        sqlite: "SELECT id FROM machines WHERE id=?", postgres: "SELECT id FROM machines WHERE id=$1",
+      }, [id])).toBeUndefined();
+    } finally { await db.close(); }
+  });
+
+  test("independent pools cannot own overlapping resource sets, including after reconnect", async () => {
+    const first = connectLoopbackPostgres(url!), second = connectLoopbackPostgres(url!);
+    const prefix = randomUUID(), a = `${prefix}:A`, b = `${prefix}:B`;
+    const owner1 = `${prefix}:one`, owner2 = `${prefix}:two`;
+    let firstClosed = false;
+    try {
+      await migratePostgres(first);
+      const claim = (db: typeof first, owner: string, resources: string[]) => db.transaction(async tx => {
+        if (!await claimResources(tx, owner, resources)) throw new Error("resource already claimed");
+        return owner;
+      });
+      const outcomes = await Promise.allSettled([
+        claim(first, owner1, [a, b]), claim(second, owner2, [b, a]),
+      ]);
+      expect(outcomes.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      const owner = outcomes.find(result => result.status === "fulfilled");
+      if (owner?.status !== "fulfilled") throw new Error("Missing claim owner");
+      await first.close();
+      firstClosed = true;
+      const restarted = connectLoopbackPostgres(url!);
+      try {
+        await expect(claim(restarted, `${prefix}:restart`, [a])).rejects.toThrow();
+        await releaseResources(restarted, owner.value);
+        expect(await claim(restarted, `${prefix}:restart`, [a])).toBe(`${prefix}:restart`);
+        await releaseResources(restarted, `${prefix}:restart`);
+      } finally { await restarted.close(); }
+    } finally {
+      if (!firstClosed) await first.close();
+      await releaseResources(second, owner1);
+      await releaseResources(second, owner2);
+      await second.close();
+    }
+  });
+
+  test("BYTEA originals survive restart and stale indexing owners cannot publish", async () => {
+    const db = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
+    try {
+      const knowledge = new Knowledge(db, await AliasIndex.fromStorage(db), new DemoKnowledgeProvider());
+      await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A", { displayName: "Synthetic motor", line: "Pilot" });
+      const pdf = syntheticPdf(["Synthetic pilot reference."]);
+      const doc = await knowledge.ingest(demoEngineer, demoManifest("MCH-004", randomUUID()), pdf);
+      const repository = new KnowledgeRepository(db);
+      const original = await repository.original(demoEngineer, doc.manifest.documentId, doc.manifest.revision);
+      expect(Buffer.from(original!.original)).toEqual(pdf);
+      const old = await repository.claim(doc.id, "awaiting_approval", {}, 45000);
+      await expect(new KnowledgeRepository(second).claim(doc.id, "indexing", {}, 45000)).rejects.toThrow();
+      await db.run({ sqlite: "", postgres: "UPDATE knowledge_documents SET index_lease_until=0 WHERE id=$1" }, [doc.id]);
+      const current = await new KnowledgeRepository(second).claim(doc.id, "indexing", {}, 45000);
+      await expect(repository.publish(old, demoEngineer, doc.manifest)).rejects.toThrow("expired or changed");
+      await new KnowledgeRepository(second).publish(current, demoEngineer, doc.manifest);
+      const restarted = new Knowledge(second, await AliasIndex.fromStorage(second), new DemoKnowledgeProvider());
+      expect(await restarted.pdf(demoReader, doc.chunks[0].id)).toEqual(pdf);
+    } finally { await db.close(); await second.close(); }
+  });
+
+  test("runtime role cannot perform DDL or mutate schema and identity policy", async () => {
+    const db = connectLoopbackPostgres(url);
+    const role = `pilot_runtime_${randomUUID().replaceAll("-", "")}`;
+    let runtime: ReturnType<typeof connectLoopbackPostgres> | undefined;
+    try {
+      await db.run({ sqlite: "", postgres: `CREATE ROLE "${role}" LOGIN` });
+      await grantRuntimeAccess(db, role);
+      const runtimeUrl = new URL(url);
+      runtimeUrl.username = role;
+      runtimeUrl.password = "";
+      runtime = connectLoopbackPostgres(runtimeUrl.toString());
+      await checkPostgresSchema(runtime);
+      await runtime.run({ sqlite: "", postgres: "INSERT INTO audit(ts,kind) VALUES(1,'pilot_integration')" });
+      await expect(runtime.run({ sqlite: "", postgres: "CREATE TABLE forbidden(id INTEGER)" })).rejects.toThrow(/permission denied/);
+      await expect(runtime.run({ sqlite: "", postgres: "UPDATE cloud_policy SET version='forbidden'" })).rejects.toThrow(/permission denied/);
+      await expect(runtime.run({ sqlite: "", postgres: "DELETE FROM schema_migrations" })).rejects.toThrow(/permission denied/);
+    } finally {
+      await runtime?.close();
+      await db.run({ sqlite: "", postgres: `DROP OWNED BY "${role}"` });
+      await db.run({ sqlite: "", postgres: `DROP ROLE "${role}"` });
+      await db.close();
+    }
+  });
+
+  test("real PostgreSQL vector BYTEA survives provider restart and retains approved-source citations", async () => {
+    const db = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
+    const embedder = { fingerprint: "synthetic-pg-vectors", dimensions: 2,
+      embed: async (texts: string[]) => texts.map(() => [1, 0]) };
+    try {
+      const knowledge = new Knowledge(db, await AliasIndex.fromStorage(db),
+        new LocalKnowledgeProvider(db, { model: "bge-m3" }, embedder));
+      const doc = await knowledge.ingest(demoEngineer, { ...demoManifest(), documentId: "vector-contract" },
+        syntheticPdf(["The synthetic label is blue."]));
+      await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Synthetic SQL/vector contract");
+      const restarted = new Knowledge(second, await AliasIndex.fromStorage(second),
+        new LocalKnowledgeProvider(second, { model: "bge-m3" }, embedder));
+      expect(await restarted.ask(demoReader, "MCH-004", "Where is the label?")).toMatchObject({
+        status: "success", evidence: [{ document_id: "vector-contract", quote: "The synthetic label is blue." }],
+      });
+    } finally { await db.close(); await second.close(); }
+  });
+
+  test("policy installation is compare-and-set and stale administrators cannot overwrite a revocation", async () => {
+    const db = connectLoopbackPostgres(url);
+    try {
+      const first = await installCloudPolicy(db, '{"version":1,"bindings":{}}', "absent");
+      await expect(installCloudPolicy(db, '{"version":1,"bindings":{}}', "absent")).rejects.toThrow("Concurrent");
+      const next = await installCloudPolicy(db, '{ "version":1,"bindings":{} }', first);
+      expect(next).not.toBe(first);
+      await expect(installCloudPolicy(db, '{"version":1,"bindings":{}}', first)).rejects.toThrow("Concurrent");
+      expect(await db.get({ sqlite: "", postgres: "SELECT version FROM cloud_policy WHERE singleton=1" })).toEqual({ version: next });
+    } finally { await db.close(); }
+  });
+});
