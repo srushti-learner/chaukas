@@ -858,7 +858,8 @@ approved plant document. No broader/private transfer mode is implemented.
 Before **each submission**, GET the pinned Engine and Assistant over the fixed
 `https://discoveryengine.googleapis.com/v1/` host. Fail closed unless the Engine
 is `APP_TYPE_INTRANET` with no attached `dataStoreIds`, and the Assistant has
-`WEB_GROUNDING_TYPE_DISABLED`, no `enabledActions`/`enabledTools`, and the exact
+`WEB_GROUNDING_TYPE_DISABLED`, omitted or empty-object `enabledActions` and
+`enabledTools` maps (arrays/nonobjects/nonempty maps are rejected), and the exact
 instruction digest. The attached runtime identity is checked against the pinned
 service-account email. Only metadata ADC is used; local keys, token inputs,
 impersonation, caller URLs/resources and redirects are not accepted. The minimum
@@ -895,7 +896,10 @@ The verified REST response is a **JSON array of frames**, not SSE. Only
 final `SUCCEEDED` is required, including its potentially empty final content.
 `FAILED`, `SKIPPED`, `CANCELLED`, incomplete streams and extra output schema keys
 are rejected. Diagnostics, planner/thought data, assist tokens and provider
-session IDs are never exposed. The bounded draft schema is exactly
+session IDs are never exposed. Nonempty `connectorAuthErrors`, `invocationTools`
+or `invokedSkills` signals on frames, answers or replies reject the response as
+unqualified context-only output, without exposing those diagnostic payloads.
+The bounded draft schema is exactly
 `status,summary,reportedFacts,supportedFacts,missingEvidence,conflicts,cautions`;
 each supported fact must resolve nonempty `evidenceIds` to the authorized input.
 `no_evidence` remains a valid conservative draft, not an error to force into

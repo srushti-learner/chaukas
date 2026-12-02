@@ -39,6 +39,7 @@ function frames(value: unknown = draft): unknown[] {
 function transport() {
   const engine: Record<string, unknown> = { name: REVIEW_ENGINE, appType: "APP_TYPE_INTRANET" };
   const assistant: Record<string, unknown> = { name: REVIEW_ASSISTANT, webGroundingType: "WEB_GROUNDING_TYPE_DISABLED",
+    enabledActions: {}, enabledTools: {},
     generationConfig: { systemInstruction: { additionalSystemInstruction: instruction } } };
   const http = vi.fn<ReviewHttp>(async request => ({ status: 200,
     data: request.method === "POST" ? frames() : request.url.endsWith(REVIEW_ENGINE) ? engine : assistant }));
@@ -66,6 +67,27 @@ test("incomplete, malformed, oversized, invented citations, extra keys and incon
   expect(() => parseReviewFrames(frames({ ...draft, status: "grounded", conflicts: ["Conflicting revisions"] }), new Set(["chunk-1"]))).toThrow();
   expect(() => parseReviewFrames(frames({ ...draft, extra: "untrusted action" }), new Set(["chunk-1"]))).toThrow();
 });
+test.each(["connectorAuthErrors", "invocationTools", "invokedSkills"])("context-only frames reject nonempty %s without exposing diagnostics", field => {
+  const reply = { groundedContent: {} };
+  for (const activity of [["PRIVATE PROVIDER DETAIL"], { private: "PRIVATE PROVIDER DETAIL" }, "PRIVATE PROVIDER DETAIL", null]) {
+    const terminals = [
+      { answer: { state: "SUCCEEDED", replies: [reply] }, [field]: activity },
+      { answer: { state: "SUCCEEDED", replies: [reply], [field]: activity } },
+      { answer: { state: "SUCCEEDED", replies: [{ ...reply, [field]: activity }] } },
+    ];
+    for (const terminal of terminals) {
+      try {
+        parseReviewFrames([...frames().slice(0, -1), terminal], new Set(["chunk-1"]));
+        expect.unreachable("Tool/connector-bearing response must be rejected");
+      } catch (error) {
+        expect(error).toMatchObject({ code: "enterprise_unexpected_tool_activity",
+          message: "Gemini Enterprise review is unavailable. No draft or maintenance action was published." });
+      }
+    }
+  }
+  expect(parseReviewFrames([...frames().slice(0, -1),
+    { answer: { state: "SUCCEEDED", replies: [reply] }, [field]: [] }], new Set(["chunk-1"]))).toEqual(draft);
+});
 test("transport pins Google Engine/Assistant, live context-only settings and exact instruction before fresh-session POST", async () => {
   const { http } = transport(), beforeSubmit = vi.fn(async () => {});
   const review = new GoogleEnterpriseReviewer(qualification, http);
@@ -80,6 +102,24 @@ test("transport pins Google Engine/Assistant, live context-only settings and exa
     userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" } });
   expect(http.mock.calls[2][0].data).not.toHaveProperty("session");
 });
+test("actual empty Assistant action/tool maps and omitted maps allow context-only review", async () => {
+  for (const value of [{}, undefined]) {
+    const { assistant, http } = transport();
+    assistant.enabledActions = assistant.enabledTools = value;
+    await expect(new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal, async () => {}))
+      .resolves.toEqual(draft);
+    expect(http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
+  }
+});
+test.each(["enabledActions", "enabledTools"])("Assistant %s rejects arrays, nonobjects and nonempty maps", async field => {
+  for (const value of [[], ["write"], { write: {} }, null, false, "", new Date(0)]) {
+    const { assistant, http } = transport();
+    assistant[field] = value;
+    await expect(new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal, async () => {}))
+      .rejects.toMatchObject({ code: "enterprise_policy_changed" });
+    expect(http.mock.calls.every(([request]) => request.method === "GET")).toBe(true);
+  }
+});
 test.each(["corpus", "appType", "engineName", "web", "actions", "tools", "instruction", "assistantName"])(
   "changed %s policy prevents context submission", async mutation => {
     const { engine, assistant, http } = transport();
@@ -87,8 +127,8 @@ test.each(["corpus", "appType", "engineName", "web", "actions", "tools", "instru
     if (mutation === "appType") engine.appType = "APP_TYPE_SEARCH";
     if (mutation === "engineName") engine.name = "other";
     if (mutation === "web") assistant.webGroundingType = "WEB_GROUNDING_TYPE_ALL";
-    if (mutation === "actions") assistant.enabledActions = ["write"];
-    if (mutation === "tools") assistant.enabledTools = ["search"];
+    if (mutation === "actions") assistant.enabledActions = { write: {} };
+    if (mutation === "tools") assistant.enabledTools = { search: {} };
     if (mutation === "instruction") assistant.generationConfig = { systemInstruction: { additionalSystemInstruction: instruction.trim() } };
     if (mutation === "assistantName") assistant.name = "other";
     await expect(new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal, async () => {}))

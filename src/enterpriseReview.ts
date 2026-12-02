@@ -15,6 +15,18 @@ export function reviewObject(value: unknown): Record<string, unknown> {
 function exact(value: Record<string, unknown>, keys: string[]): void {
   if (Object.keys(value).length !== keys.length || Object.keys(value).some(key => !keys.includes(key))) throw failure();
 }
+function emptyMap(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return (prototype === Object.prototype || prototype === null) && Reflect.ownKeys(value).length === 0;
+}
+function contextOnlyFrame(value: Record<string, unknown>): void {
+  for (const field of ["connectorAuthErrors", "invocationTools", "invokedSkills"]) {
+    const activity = value[field];
+    if (!emptyMap(activity) && !(Array.isArray(activity) && activity.length === 0)) throw failure("enterprise_unexpected_tool_activity");
+  }
+}
 function text(value: unknown, limit = 2000): string {
   if (typeof value !== "string" || !value.trim() || value.length > limit || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw failure();
   return value;
@@ -99,13 +111,18 @@ export function parseReviewFrames(value: unknown, evidenceIds: Set<string>): Rev
   if (!Array.isArray(value) || !value.length || value.length > 256) throw failure();
   let output = "", finished = false;
   for (const frame of value) {
-    const answer = reviewObject(reviewObject(frame).answer);
+    const envelope = reviewObject(frame);
+    contextOnlyFrame(envelope);
+    const answer = reviewObject(envelope.answer);
+    contextOnlyFrame(answer);
     if (finished || !["IN_PROGRESS", "SUCCEEDED"].includes(String(answer.state))) throw failure("enterprise_terminal_failure");
     finished = answer.state === "SUCCEEDED";
     if (answer.replies === undefined) continue;
     if (!Array.isArray(answer.replies) || answer.replies.length > 20) throw failure();
     for (const reply of answer.replies) {
-      const grounded = reviewObject(reply).groundedContent;
+      const current = reviewObject(reply);
+      contextOnlyFrame(current);
+      const grounded = current.groundedContent;
       if (grounded === undefined) continue;
       const content = reviewObject(grounded).content;
       if (content === undefined) continue;
@@ -208,7 +225,7 @@ export class GoogleEnterpriseReviewer implements EnterpriseReviewer {
       const instruction = reviewObject(reviewObject(assistant.generationConfig).systemInstruction).additionalSystemInstruction;
       if (assistant.name !== REVIEW_ASSISTANT || assistant.webGroundingType !== "WEB_GROUNDING_TYPE_DISABLED"
         || typeof instruction !== "string" || reviewHash(instruction) !== this.qualification.instructionSha256
-        || [assistant.enabledActions, assistant.enabledTools].some(value => value !== undefined && (!Array.isArray(value) || value.length))) {
+        || !emptyMap(assistant.enabledActions) || !emptyMap(assistant.enabledTools)) {
         throw failure("enterprise_policy_changed");
       }
       await withReviewDeadline(beforeSubmit(), signal);
