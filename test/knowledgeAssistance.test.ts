@@ -72,6 +72,31 @@ test("recognised negation returns native abstention and visible clarification me
     .toMatchObject({ status: "no_evidence", retrieval: { status: "not_used", reason: "unsupported_question" } });
   expect(call).not.toHaveBeenCalled();
 });
+test("known concurrent approved revisions abstain and escalate without remote assistance transfers", async () => {
+  const { k, call, add, authorise, provider } = await setup();
+  await add({ ...demoManifest(), revision: "1" });
+  await add({ ...demoManifest(), revision: "2" }, "The label on the synthetic motor is red.");
+  const retrieve = vi.spyOn(provider, "retrieve");
+  expect(await k.ask(demoReader, "press 4", tamil, undefined, authorise)).toMatchObject({
+    status: "no_evidence", reason: "insufficient", escalate: true,
+    retrieval: { mode: "native", status: "not_used", reason: "source_conflict" },
+  });
+  expect(retrieve).toHaveBeenCalledTimes(1);
+  expect(call).not.toHaveBeenCalled();
+  expect(authorise).not.toHaveBeenCalled();
+});
+test("a concurrent approved revision appearing after translation fences the next remote transfer", async () => {
+  const { k, call, add, authorise } = await setup();
+  await add({ ...demoManifest(), revision: "1" });
+  const translate = call.getMockImplementation()!;
+  call.mockImplementationOnce(async (...args) => {
+    await add({ ...demoManifest(), revision: "2" }, "The label on the synthetic motor is red.");
+    return translate(...args);
+  });
+  expect(await k.ask(demoReader, "press 4", tamil, undefined, authorise))
+    .toMatchObject({ status: "error", code: "query_assistance_context_changed" });
+  expect(call).toHaveBeenCalledTimes(1);
+});
 test.each(["wrong_asset", "wrong_model", "wrong_tenant", "wrong_group", "revoked", "superseded"] as const)(
   "assistance cannot discover or transfer questions for %s sources", async kind => {
     const { k, call, add, authorise, conn } = await setup();

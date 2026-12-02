@@ -4,7 +4,7 @@ import { NATIVE_NUMBER_WORDS } from "./numberSpeech.js";
 import { generateContent } from "./modelUsage.js";
 
 export type AssistanceReason = "native_match" | "english_question" | "unsupported_question" | "meaning_unverified"
-  | "no_english_sources" | "invalid_output" | "unavailable" | "budget_exceeded" | "context_changed" | "unverified_question";
+  | "no_english_sources" | "source_conflict" | "invalid_output" | "unavailable" | "budget_exceeded" | "context_changed" | "unverified_question";
 export interface RetrievalAssistance {
   mode: "native" | "assisted";
   status: "used" | "not_used" | "failed";

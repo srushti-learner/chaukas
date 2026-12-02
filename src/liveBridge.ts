@@ -1131,7 +1131,8 @@ export class LiveBridge implements Bridge {
         return { source: request.source, status: knowledge ? knowledge.status === "error" || knowledge.status === "no_evidence" ? "unavailable"
           : knowledge.status === "ambiguous_machine" ? "clarify" : "blocked"
           : out.status === "answer" ? "answer" : out.status === "error" ? "unavailable" : out.status === "blocked" ? "blocked" : "clarify",
-          text, retrieved_at: new Date().toISOString(), ...(record ? { record } : {}) };
+          text, retrieved_at: new Date().toISOString(), ...(request.source === "documents" && knowledge?.retrieval
+            ? { record: { status: knowledge.status, retrieval: knowledge.retrieval } } : record ? { record } : {}) };
       } catch (error) {
         if (signal.aborted) throw error;
         this.toClient("event", { type: "error", message: `${request.source} source failed: ${errText(error)}` });

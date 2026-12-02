@@ -1,9 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { FinishReason, GenerateContentResponse, GoogleGenAI } from "@google/genai";
 import { googleQueryAssistant, type AssistanceBudget } from "../src/queryAssistance.js";
-import { parseQualificationFixture } from "../scripts/qualify-multilingual-rag.js";
+import { parseQualificationFixture, qualificationCorrect, qualifyCorpus } from "../scripts/qualify-multilingual-rag.js";
 import { configFromEnv } from "../src/config.js";
 import { spawnSync } from "node:child_process";
+import { AliasIndex } from "../src/resolve.js";
+import type { KnowledgeResult } from "../src/knowledge.js";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const tamil = "மோட்டாரில் உள்ள லேபிளின் நிறம் என்ன?";
@@ -150,6 +152,37 @@ test("independently frozen qualification fixtures preserve six-language ordering
   expect(() => parseQualificationFixture({ ...fixture, positiveQuestions: { en: [english] } })).toThrow();
   expect(() => parseQualificationFixture({ ...fixture, unanswerableQuestions: [] })).toThrow();
 });
+const qualificationModel = () => ({
+  fingerprint: "synthetic-qualification-regression", dimensions: 2,
+  embed: vi.fn(async (texts: string[]) => texts.map(text => /label/.test(text) ? [1, 0] : [0, 1])),
+});
+test("qualification asks the registered exact asset ID through production PDF/index/retrieval, not its unapproved display label", async () => {
+  const { assistant, call } = setup(), resolve = vi.spyOn(AliasIndex.prototype, "resolve");
+  const results = await qualifyCorpus([{ id: "label", text: "The label on the synthetic motor is blue.", language: "en" }],
+    [{ id: "positive", question: english, expected: "label" },
+      { id: "negative", question: "Where is the synthetic menu?" }], qualificationModel(), assistant);
+  expect(results).toMatchObject([{ baselineCorrect: true, passes: true, status: "success" },
+    { baselineCorrect: true, passes: true, status: "no_evidence" }]);
+  expect(resolve.mock.calls.every(([kind, machine]) => kind === "machine" && machine === "QUAL-MOTOR")).toBe(true);
+  expect(call).not.toHaveBeenCalled();
+});
+test("qualification fails before indexing or generation if its registered asset cannot resolve exactly", async () => {
+  const { assistant, call } = setup(), model = qualificationModel();
+  vi.spyOn(AliasIndex.prototype, "resolve").mockReturnValue({ status: "unknown", query: "qual motor", candidates: [] });
+  await expect(qualifyCorpus([{ id: "label", text: "The synthetic label is blue.", language: "en" }],
+    [{ id: "positive", question: english, expected: "label" }], model, assistant)).rejects.toThrow("asset did not resolve exactly");
+  expect(model.embed).not.toHaveBeenCalled();
+  expect(call).not.toHaveBeenCalled();
+});
+test.each(["unknown_machine", "missing", "unsupported_safety", "insufficient"] as const)(
+  "negative qualification accepts only genuine insufficient evidence, not %s context/refusal outcomes", reason => {
+    const result: KnowledgeResult = { request_id: "synthetic", say: "No evidence.", status: "no_evidence", reason, evidence: [], escalate: false };
+    expect(qualificationCorrect(result, undefined, [])).toBe(reason === "insufficient");
+    expect(qualificationCorrect({ ...result, escalate: true }, undefined, [])).toBe(false);
+    expect(qualificationCorrect({ ...result, retrieval: {
+      mode: "native", status: "failed", original_question: english, reason: "unavailable",
+    } }, undefined, [])).toBe(false);
+  });
 test("remote question assistance is default-off, explicit and requires enabled local retrieval", () => {
   vi.stubEnv("DEPLOYMENT_MODE", "local"); vi.stubEnv("CHAUKAS_ENV", "development");
   vi.stubEnv("RAG_QUERY_ASSISTANCE", ""); vi.stubEnv("RAG_ENABLED", "true");

@@ -8,7 +8,7 @@ import { count, bumpDataVersion } from "../src/db.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
 import type { Hint, SecondListenResult } from "../src/secondListen.js";
 import { freshDb, pcm, setup, silence, sleep } from "./helpers.js";
-import { Knowledge } from "../src/knowledge.js";
+import { Knowledge, type KnowledgeResult } from "../src/knowledge.js";
 import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, syntheticPdf } from "../scripts/ragFixtures.js";
 import { protectReply, type TranslateReply } from "../src/replyTranslation.js";
 import { answerer, type Answerer, type WeatherLocation } from "../src/answers.js";
@@ -46,6 +46,46 @@ const call = (id: string, name: string, args: Record<string, unknown>) =>
   ({ toolCall: { functionCalls: [{ id, name, args }] } }) as unknown as LiveServerMessage;
 const content = (sc: Record<string, unknown>) => ({ serverContent: sc }) as unknown as LiveServerMessage;
 const settle = (b: LiveBridge) => Promise.all([...b.calls.values()].map((c) => c.done));
+
+test.each(["error", "no_evidence", "conflicting_source"] as const)(
+  "non-success document %s retains only assistance metadata in SourcePieces without transferring private diagnostics", async status => {
+    const env = setup(), { c, s } = env.make();
+    c.cfg.ragQueryAssistance = true;
+    c.cfg.ragTransferApproved = false;
+    const knowledge = new Knowledge(env.conn, env.index, new DemoKnowledgeProvider());
+    const retrieval: NonNullable<KnowledgeResult["retrieval"]> = {
+      mode: "native", status: status === "error" ? "failed" : "not_used", original_question: "Where is the label?",
+      reason: status === "error" ? "invalid_output" : status === "no_evidence" ? "unsupported_question" : "source_conflict",
+    };
+    const base = { request_id: "synthetic", say: "No document answer was produced.", retrieval };
+    const result: KnowledgeResult = status === "error"
+      ? { ...base, status, code: "query_assistance_invalid_output", message: "PRIVATE provider diagnostic", retryable: false }
+      : status === "no_evidence" ? { ...base, status, reason: "insufficient", evidence: [], escalate: false }
+      : { ...base, status, reason: "PRIVATE conflict diagnostic", escalate: true, evidence: [{
+        chunk_id: "private-chunk", document_id: "private-doc", title: "PRIVATE title", revision: "1",
+        page_start: 1, page_end: 1, source_ref: "/private-source", source: "PRIVATE source", quote: "PRIVATE conflict excerpt",
+      }] };
+    vi.spyOn(knowledge, "ask").mockResolvedValue(result);
+    const { Chaukas } = await import("../src/pipeline.js");
+    const gateway = new Chaukas(c.cfg, env.conn, env.index, c.sl, c.stats, knowledge);
+    s.identity = demoReader;
+    const events: Record<string, unknown>[] = [];
+    const b = new LiveBridge(c.cfg, gateway, s, (kind, payload) => {
+      if (kind === "event" && !Buffer.isBuffer(payload)) events.push(payload);
+    }, null);
+    const live = new FakeLive(); b.live = live;
+    try {
+      b.sendText("Where is the label?");
+      await b.onMessage(call("metadata", "ask_plant_knowledge", { machine: "press 4", query: "Where is the label?" }));
+      await settle(b);
+      const source = events.filter(event => event.type === "answer_source").at(-1);
+      expect(source).toMatchObject({ components: [{ source: "documents", record: { status, retrieval } }] });
+      expect(JSON.stringify(source)).not.toContain("PRIVATE");
+      expect(JSON.stringify(source)).not.toContain("/private-source");
+      expect(JSON.stringify(live.toolResponses)).not.toContain("PRIVATE");
+      expect(Object.keys(live.toolResponses[0].response).sort()).toEqual(["say", "status"]);
+    } finally { b.close(); env.conn.close(); }
+  });
 
 test("opt-in document assistance receives the actual typed native question, not Live's English rewrite or machine envelope", async () => {
   const env = setup();

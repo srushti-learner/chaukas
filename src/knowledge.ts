@@ -177,6 +177,9 @@ export async function extractPdf(bytes: Buffer): Promise<{ page: number; text: s
 
 const normal = (s: string) => s.replace(/\s+/g, " ").trim();
 const dangerous = unsafeKnowledgeText;
+function hasConcurrentVersions(docs: StoredDocument[]): boolean {
+  return docs.some(d => docs.some(other => other.manifest.documentId === d.manifest.documentId && other.id !== d.id));
+}
 function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => { signal.removeEventListener("abort", abort); reject(new KnowledgeError("timeout", "Knowledge request timed out or was cancelled.", 503)); };
@@ -386,15 +389,17 @@ export class Knowledge {
         const docs = (await this.documents(identity)).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
         if (!docs.length) result = absent("missing", "I have no applicable approved source for that machine.");
         else {
+          const concurrentVersions = hasConcurrentVersions(docs);
           const files = Object.assign({}, ...docs.map((d) => d.files)) as Record<string, string>;
           const abort = signal ? AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs);
           let evidence = await bounded(this.provider.retrieve(query, files, abort), abort);
           let checkAssistanceContext: (() => Promise<void>) | undefined;
           if (this.queryAssistant) {
             retrieval = { mode: "native", status: "not_used", original_question: query,
-              reason: evidence.length ? "native_match" : allowQueryAssistance ? "no_english_sources" : "unverified_question" };
+              reason: concurrentVersions ? "source_conflict" : evidence.length ? "native_match"
+                : allowQueryAssistance ? "no_english_sources" : "unverified_question" };
             const englishIds = new Set(docs.filter(d => d.manifest.language === "en").map(d => d.id));
-            if (!evidence.length && englishIds.size && allowQueryAssistance) {
+            if (!concurrentVersions && !evidence.length && englishIds.size && allowQueryAssistance) {
               assistanceStarted = true;
               let currentFiles: Record<string, string> = {};
               const scope = (value: PlantIdentity) => JSON.stringify([value.subject, value.tenant, value.site, value.role,
@@ -406,9 +411,9 @@ export class Knowledge {
                 abort.throwIfAborted();
                 if (!fresh || scope(fresh) !== expectedScope) throw new QueryAssistanceError("context_changed");
                 const currentModel = await this.repository.model(fresh, asset);
-                const applicable = (await this.documents(fresh)).filter(d => englishIds.has(d.id)
-                  && this.eligible(d, fresh, asset) && d.manifest.language === "en" && d.manifest.model === row?.model);
-                if (currentModel?.model !== row?.model || !applicable.length || evidence.some(candidate =>
+                const currentDocs = (await this.documents(fresh)).filter(d => this.eligible(d, fresh, asset) && d.manifest.model === row?.model);
+                const applicable = currentDocs.filter(d => englishIds.has(d.id) && d.manifest.language === "en");
+                if (currentModel?.model !== row?.model || hasConcurrentVersions(currentDocs) || !applicable.length || evidence.some(candidate =>
                   !applicable.some(doc => doc.chunks.some(chunk => chunk.id === candidate.chunkId
                     && normal(chunk.text).includes(normal(candidate.quote)))))) throw new QueryAssistanceError("context_changed");
                 currentFiles = Object.assign({}, ...applicable.map(d => d.files)) as Record<string, string>;
@@ -445,7 +450,6 @@ export class Knowledge {
             if (dangerous(e.quote)) continue;
             citations.push(this.citation(doc, chunk, normal(e.quote)));
           }
-          const concurrentVersions = docs.some((d) => docs.some((other) => other.manifest.documentId === d.manifest.documentId && other.id !== d.id));
           if ((selected.status === "conflicting_source" || concurrentVersions) && citations.length >= 2) {
             result = { request_id, status: "conflicting_source", say: "Approved sources conflict. Ask the document owner or engineer to resolve them.",
               reason: "Conflicting or unresolved concurrent sources.", evidence: citations, escalate: true };

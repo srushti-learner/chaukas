@@ -218,8 +218,10 @@ document/excerpt transfer or voice sharing. Offline demos reject this option.
 The original question first runs through the unchanged local BGE-M3 retrieval.
 Only an empty evidence set with applicable approved English sources can invoke
 assistance. Native matches, ambiguous machines, safety/access refusals and index
-failures do not trigger it. Existing source-conflict and abstention gates still
-apply after assisted retrieval. English questions remain on the native path.
+failures do not trigger it. Known concurrent approved revisions decline assistance
+without transfers (`source_conflict`) and retain escalation; newly detected
+concurrent revisions also fence further assistance. Existing source-conflict and
+abstention gates still apply after retrieval. English questions remain on the native path.
 Recognised negation, conditional/comparative wording, or uncertain meaning
 declines assistance; rephrase or ask the document owner rather than dropping a
 qualification. Recognition is conservative and incomplete, not a language parser.
@@ -258,6 +260,8 @@ added. The authenticated response/client panel exposes additive `retrieval`
 metadata: native/assisted mode, original question, accepted search wording when
 used, and an explicit not-used/failure reason. This metadata never supplies
 factual evidence.
+Non-success Live document components retain status and assistance metadata only,
+not conflict excerpts or private error diagnostics; voice-sharing approval is unchanged.
 
 With assistance enabled, single-source Live document requests use the actual
 worker question rather than Live's proposed English rewrite; the typed UI's

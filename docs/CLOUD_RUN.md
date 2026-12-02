@@ -258,6 +258,10 @@ rejected. It never connects to Cloud SQL, starts an HTTP server, calls CMMS,
 downloads weights or writes pilot data; each corpus uses fresh in-memory SQLite.
 PDF construction, approval/indexing, `Knowledge.ask`, BGE embeddings,
 retrieval/selection and citations are real, not an English-only fake adapter.
+The runner asserts exact resolution of its registered `QUAL-MOTOR` asset and
+asks by that ID, not its display label. Negative cases pass only on genuine
+`insufficient` evidence without escalation, never an unknown machine, missing
+source, safety refusal or failed assistance.
 
 Supply a frozen external JSON fixture (not bundled into the application source):
 

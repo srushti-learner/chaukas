@@ -7,7 +7,7 @@ import { configFromEnv } from "../src/config.js";
 import { makeClient } from "../src/genai.js";
 import { Knowledge, type KnowledgeResult, type PlantIdentity } from "../src/knowledge.js";
 import { LocalKnowledgeProvider } from "../src/knowledgeLocal.js";
-import { LocalEmbedder, verifyModelArtifact } from "../src/localEmbedding.js";
+import { LocalEmbedder, verifyModelArtifact, type Embedder } from "../src/localEmbedding.js";
 import { LANGUAGES, type Language } from "../src/language.js";
 import { googleQueryAssistant, type QueryAssistant } from "../src/queryAssistance.js";
 import { AliasIndex } from "../src/resolve.js";
@@ -85,24 +85,30 @@ const originalTamil = {
   question: "மோட்டாரில் உள்ள லேபிளின் நிறம் என்ன?",
 };
 const normal = (text: string) => text.replace(/\s+/g, " ").trim();
-function correct(result: KnowledgeResult, expected: string | undefined, documents: Fixture["documents"]): boolean {
-  if (!expected) return result.status === "no_evidence" && result.retrieval?.status !== "failed";
+export function qualificationCorrect(result: KnowledgeResult, expected: string | undefined, documents: Fixture["documents"]): boolean {
+  if (!expected) return result.status === "no_evidence" && result.reason === "insufficient" && !result.escalate
+    && result.evidence.length === 0 && result.retrieval?.status !== "failed";
   const source = documents.find(doc => doc.id === expected)!;
   return result.status === "success" && result.evidence.length > 0
     && result.evidence.every(citation => citation.document_id === expected && normal(source.text).includes(normal(citation.quote)));
 }
 
-async function qualifyCorpus(documents: Fixture["documents"], cases: { id: string; question: string; expected?: string }[],
-  model: LocalEmbedder, assistant: QueryAssistant) {
+export async function qualifyCorpus(documents: Fixture["documents"], cases: { id: string; question: string; expected?: string }[],
+  model: Embedder, assistant: QueryAssistant) {
   const conn = connect(":memory:");
+  const machine = "QUAL-MOTOR";
   const identity: PlantIdentity = { subject: "synthetic-qualification", user: "Synthetic qualification", tenant: "synthetic",
-    site: "synthetic", groups: ["synthetic"], assets: ["QUAL-MOTOR"], role: "engineer" };
+    site: "synthetic", groups: ["synthetic"], assets: [machine], role: "engineer" };
   const index = AliasIndex.fromDb(conn);
   const provider = new LocalKnowledgeProvider(conn, { model: "bge-m3" }, model);
   const baseline = new Knowledge(conn, index, provider);
   const assisted = new Knowledge(conn, index, provider, 15_000, undefined, assistant);
   try {
-    await baseline.registerAsset(identity, "QUAL-MOTOR", "SYNTHETIC", { displayName: "Qualification motor", line: "Synthetic" });
+    await baseline.registerAsset(identity, machine, "SYNTHETIC", { displayName: "Qualification motor", line: "Synthetic" });
+    const resolution = index.resolve("machine", machine);
+    if (resolution.status !== "resolved" || resolution.candidates.length !== 1 || resolution.candidates[0].id !== machine) {
+      throw new QualificationError("Synthetic qualification asset did not resolve exactly.");
+    }
     for (const document of documents) {
       const lines: string[] = [];
       for (const word of document.text.split(/\s+/)) {
@@ -120,10 +126,10 @@ async function qualifyCorpus(documents: Fixture["documents"], cases: { id: strin
     const reader: PlantIdentity = { ...identity, role: "reader" };
     const results = [];
     for (const entry of cases) {
-      const native = await baseline.ask(reader, "Qualification motor", entry.question, AbortSignal.timeout(180000));
-      const improved = await assisted.ask(reader, "Qualification motor", entry.question, AbortSignal.timeout(15000), () => reader);
+      const native = await baseline.ask(reader, machine, entry.question, AbortSignal.timeout(180000));
+      const improved = await assisted.ask(reader, machine, entry.question, AbortSignal.timeout(15000), () => reader);
       results.push({ id: entry.id, expected: entry.expected ?? "must_not_answer",
-        baselineCorrect: correct(native, entry.expected, documents), passes: correct(improved, entry.expected, documents),
+        baselineCorrect: qualificationCorrect(native, entry.expected, documents), passes: qualificationCorrect(improved, entry.expected, documents),
         status: improved.status, mode: improved.retrieval?.mode ?? "native", assistance: improved.retrieval?.status,
         reason: improved.retrieval?.reason, code: improved.status === "error" ? improved.code : undefined,
         documentIds: "evidence" in improved ? improved.evidence.map(citation => citation.document_id) : [] });
