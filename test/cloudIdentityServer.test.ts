@@ -187,16 +187,31 @@ function policyRow(policy: string) {
   return { version: createHash("sha256").update(policy).digest("hex"), policy };
 }
 function fakeStorage(policy = config().cloudIdentityPolicy): Storage & { policy?: { version: string; policy: string } } {
+  const sessions = new Map<string, { subject: string; expires_at: number }>();
   const storage: Storage & { policy?: { version: string; policy: string } } = {
     policy: policyRow(policy),
     dialect: "postgres",
     all: async <T>(sql: Statement) => (sql.postgres === "SELECT id,name FROM machines"
       ? [{ id: "PRESS-1", name: "Mapped press" }, { id: "FOREIGN", name: "Private foreign asset" }]
       : sql.postgres === "SELECT id,name FROM parts" ? [{ id: "SECRET-PART", name: "Private part" }] : []) as T[],
-    get: async <T>(sql: Statement) => sql.postgres.includes("FROM cloud_policy")
+    get: async <T>(sql: Statement, params?: readonly import("../src/storage.js").SqlValue[]) => sql.postgres.includes("FROM cloud_sessions")
+      ? (sessions.get(String(params?.[0]))?.subject === params?.[1] ? structuredClone(sessions.get(String(params?.[0]))) as T : undefined)
+      : sql.postgres.includes("FROM cloud_policy")
       ? structuredClone(storage.policy) as T | undefined
       : sql.postgres === "SELECT value FROM meta WHERE key='data_version'" ? { value: "1" } as T : undefined,
-    run: async () => ({ changes: 0 }), transaction: async work => work(storage), close: async () => {},
+    run: async (sql, params = []) => {
+      if (sql.postgres.startsWith("INSERT INTO cloud_sessions")) {
+        sessions.set(String(params[0]), { subject: String(params[1]), expires_at: Number(params[2]) });
+        return { changes: 1 };
+      }
+      if (sql.postgres.startsWith("DELETE FROM cloud_sessions WHERE id")) {
+        return { changes: sessions.get(String(params[0]))?.subject === params[1] && sessions.delete(String(params[0])) ? 1 : 0 };
+      }
+      if (sql.postgres.startsWith("DELETE FROM cloud_sessions WHERE expires_at")) {
+        for (const [id, row] of sessions) if (row.expires_at <= Number(params[0])) sessions.delete(id);
+      }
+      return { changes: 0 };
+    }, transaction: async work => work(storage), close: async () => {},
   };
   return storage;
 }
@@ -209,18 +224,114 @@ async function serve(cfg = config(), bridgeFactory?: BridgeFactory, storage: Sto
   apps.push(app);
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
-  async function get(route: string, assertion?: string, method = "GET", body?: unknown, extra: Record<string, string> = {}) {
-    return new Promise<{ status: number; body: string }>((resolve, reject) => {
+  async function rawGet(route: string, assertion?: string, method = "GET", body?: unknown, extra: Record<string, string> = {}) {
+    return new Promise<{ status: number; body: string; cookie?: string }>((resolve, reject) => {
       const req = http.request(base + route, { method, headers: { host: "pilot.example",
         ...(assertion ? { "x-goog-iap-jwt-assertion": assertion } : {}),
         ...(body !== undefined ? { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" } : {}), ...extra } },
-      res => { let text = ""; res.on("data", chunk => { text += chunk; }); res.on("end", () => resolve({ status: res.statusCode!, body: text })); });
+      res => { let text = ""; res.on("data", chunk => { text += chunk; }); res.on("end", () => resolve({
+        status: res.statusCode!, body: text, cookie: res.headers["set-cookie"]?.[0] })); });
       req.on("error", reject);
       req.end(body === undefined ? undefined : JSON.stringify(body));
     });
   }
-  return { base, get, knowledge, expire: () => { authNow = Date.now() + 700_000; } };
+  const cookies = new Map<string, string>();
+  const login = async (assertion: string) => {
+    const response = await rawGet("/auth/login", assertion, "POST", {});
+    const cookie = response.cookie?.split(";")[0] ?? "";
+    cookies.set(assertion, cookie);
+    return cookie;
+  };
+  // Existing route tests explicitly bootstrap an app session; rawGet tests the signed-out boundary.
+  const get = async (route: string, assertion?: string, method = "GET", body?: unknown, extra: Record<string, string> = {}) => {
+    if (assertion && !cookies.has(assertion)) await login(assertion);
+    return rawGet(route, assertion, method, body, { ...(assertion ? { cookie: cookies.get(assertion) ?? "" } : {}), ...extra });
+  };
+  return { base, get, rawGet, login, knowledge, expire: () => { authNow = Date.now() + 700_000; } };
 }
+
+test("IAP alone cannot access the app/data: explicit sign-in grants a revocable cookie and logout prevents replay", async () => {
+  const { rawGet } = await serve(), signed = await token();
+  const landing = await rawGet("/", signed);
+  expect(landing.status).toBe(200);
+  expect(landing.body).toContain("Signed out of Chaukas");
+  expect(landing.body).not.toContain('id="plant-context"');
+  for (const route of ["/config", "/api/v1/knowledge/context", "/audio/rnnoise-worklet.js"]) {
+    expect((await rawGet(route, signed)).status).toBe(401);
+  }
+  expect((await rawGet("/auth/login", undefined, "POST", {})).status).toBe(401);
+  for (const route of ["/auth/login", "/auth/logout"]) {
+    expect((await rawGet(route, signed)).status).toBe(405);
+    expect((await rawGet(route, signed, "POST")).status).toBe(403);
+    expect((await rawGet(route, signed, "POST", {}, { origin: "https://attacker.example" })).status).toBe(403);
+    expect((await rawGet(route, signed, "POST", {}, externalNavigation)).status).toBe(403);
+  }
+  const login = await rawGet("/auth/login", signed, "POST", {});
+  expect(login.status).toBe(200);
+  expect(login.cookie).toMatch(/; Path=\/; Secure; HttpOnly; SameSite=Lax;/);
+  const cookie = login.cookie!.split(";")[0];
+  expect((await rawGet("/config", signed, "GET", undefined, { cookie })).status).toBe(200);
+  const logout = await rawGet("/auth/logout", signed, "POST", {}, { cookie });
+  expect(logout.status).toBe(200);
+  expect(logout.cookie).toContain("Max-Age=0");
+  expect((await rawGet("/config", signed, "GET", undefined, { cookie })).status).toBe(401);
+  expect((await rawGet("/", signed, "GET", undefined, { cookie })).body).toContain("Signed out of Chaukas");
+  const again = await rawGet("/auth/login", signed, "POST", {}, { cookie });
+  const fresh = again.cookie!.split(";")[0];
+  expect(fresh).not.toBe(cookie);
+  expect((await rawGet("/config", signed, "GET", undefined, { cookie: fresh })).status).toBe(200);
+  expect((await rawGet("/config", signed, "GET", undefined, { cookie })).status).toBe(401);
+});
+
+test("logout while scoped HTTP work is in flight prevents its result from escaping the final fence", async () => {
+  const { rawGet, knowledge } = await serve(), signed = await token();
+  const cookie = (await rawGet("/auth/login", signed, "POST", {})).cookie!.split(";")[0];
+  vi.mocked(knowledge.ask).mockImplementationOnce(async () => {
+    expect((await rawGet("/auth/logout", signed, "POST", {}, { cookie })).status).toBe(200);
+    return { status: "answer", answer: "PRIVATE after logout" } as never;
+  });
+  const response = await rawGet("/api/v1/knowledge/query", signed, "POST", { machine: "PRESS-1", query: "label?" }, { cookie });
+  expect(response.status).toBe(401);
+  expect(response.body).not.toContain("PRIVATE");
+});
+
+test.each([false, true])("shared logout closes another revision's socket and prevents session/PCM reuse (queued=%s)", async queued => {
+  const storage = fakeStorage(), close = vi.fn(), sendAudio = vi.fn();
+  let output!: ToClient;
+  const factory = vi.fn((_cfg, _processor, _session, send: ToClient) => {
+    output = send;
+    return { start: async () => send("event", { type: "ready" }), sendAudio, close };
+  });
+  const first = await serve(config(), undefined, storage), second = await serve(config(), factory, storage);
+  const signed = await token();
+  const cookie = (await first.rawGet("/auth/login", signed, "POST", {})).cookie!.split(";")[0];
+  const address = second.base.replace("http:", "ws:") + "/ws";
+  const reject = new WebSocket(address, { headers: { host: "pilot.example", origin, "x-goog-iap-jwt-assertion": signed } });
+  await new Promise<void>(resolve => {
+    reject.on("unexpected-response", (_request, res) => { expect(res.statusCode).toBe(401); res.resume(); resolve(); });
+    reject.on("error", () => {});
+  });
+  reject.terminate();
+  expect(factory).not.toHaveBeenCalled();
+  const ws = new WebSocket(address, { headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed } });
+  const audio: Buffer[] = [];
+  ws.on("message", (data, binary) => { if (binary) audio.push(Buffer.from(data as Buffer)); });
+  const ended = new Promise<number>(resolve => ws.once("close", resolve));
+  await new Promise<void>((resolve, fail) => { ws.once("message", () => resolve()); ws.once("error", fail); });
+  expect((await first.rawGet("/auth/logout", signed, "POST", {}, { cookie })).status).toBe(200);
+  if (queued) {
+    ws.send(Buffer.from([0, 0]));
+    output("audio", Buffer.from([1, 0]));
+    output("event", { type: "answer", text: "PRIVATE after logout" });
+  }
+  expect(await ended).toBe(4401);
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(sendAudio).not.toHaveBeenCalled();
+  expect(audio).toEqual([]);
+  expect(factory.mock.calls[0][2].requestGeneration).toBeGreaterThan(0);
+  await expect(factory.mock.calls[0][2].authorise!()).rejects.toThrow();
+  expect((await second.rawGet("/config", signed, "GET", undefined, { cookie })).status).toBe(401);
+});
 
 test("external root navigation still requires a valid signed IAP identity and current enabled policy", async () => {
   const storage = fakeStorage(), { get } = await serve(config(), undefined, storage);
@@ -316,13 +427,14 @@ test("WebSocket auth precedes bridge construction and expiry invalidates output/
   const factory = vi.fn((_cfg, _chaukas, _session, toClient) => ({
     start: async () => { toClient("event", { type: "ready" }); }, sendAudio, close,
   }));
-  const { base } = await serve(config(), factory);
+  const { base, login } = await serve(config(), factory);
   const rejected = new WebSocket(base.replace("http:", "ws:") + "/ws", { headers: { host: "pilot.example", origin } });
   await new Promise<void>(resolve => { rejected.on("unexpected-response", (_req, res) => { expect(res.statusCode).toBe(401); res.resume(); resolve(); }); rejected.on("error", () => {}); });
   rejected.terminate();
   expect(factory).not.toHaveBeenCalled();
   const signed = await token({ exp: Math.floor(Date.now() / 1000) + 2 });
-  const ws = new WebSocket(base.replace("http:", "ws:") + "/ws", { headers: { host: "pilot.example", origin, "x-goog-iap-jwt-assertion": signed } });
+  const cookie = await login(signed);
+  const ws = new WebSocket(base.replace("http:", "ws:") + "/ws", { headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed } });
   const closed = new Promise<number>(resolve => ws.on("close", resolve));
   await new Promise<void>((resolve, reject) => { ws.once("message", () => resolve()); ws.once("error", reject); });
   expect(factory).toHaveBeenCalledTimes(1);
@@ -348,9 +460,10 @@ test("shared revocation closes old sockets on both instances before any queued m
   const first = await serve(config(), factory, storage);
   const second = await serve(config({ cloudIdentityPolicy: "" }), factory, storage);
   const signed = await token();
+  const cookie = await first.login(signed);
   const connect = async (base: string) => {
     const ws = new WebSocket(base.replace("http:", "ws:") + "/ws", {
-      headers: { host: "pilot.example", origin, "x-goog-iap-jwt-assertion": signed },
+      headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed },
     });
     const audio: Buffer[] = [];
     ws.on("message", (data, binary) => { if (binary) audio.push(Buffer.from(data as Buffer)); });
@@ -388,12 +501,13 @@ test("shared revocation closes old sockets on both instances before any queued m
 test("each queued PCM frame has its own fresh policy fence, rather than a batch-level check", async () => {
   const storage = fakeStorage();
   let output!: ToClient;
-  const { base } = await serve(config(), (_cfg, _processor, _session, send) => {
+  const { base, login } = await serve(config(), (_cfg, _processor, _session, send) => {
     output = send;
     return { start: async () => { send("event", { type: "ready" }); }, sendAudio() {}, close() {} };
   }, storage);
+  const signed = await token(), cookie = await login(signed);
   const ws = new WebSocket(base.replace("http:", "ws:") + "/ws", {
-    headers: { host: "pilot.example", origin, "x-goog-iap-jwt-assertion": await token() },
+    headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed },
   });
   const audio: Buffer[] = [];
   ws.on("message", (data, binary) => { if (binary) audio.push(Buffer.from(data as Buffer)); });
@@ -417,12 +531,13 @@ test("each queued PCM frame has its own fresh policy fence, rather than a batch-
 test("a producer cannot bypass authorization or grow an unbounded pending PCM output queue", async () => {
   const storage = fakeStorage();
   let output!: ToClient;
-  const { base } = await serve(config(), (_cfg, _processor, _session, send) => {
+  const { base, login } = await serve(config(), (_cfg, _processor, _session, send) => {
     output = send;
     return { start: async () => { send("event", { type: "ready" }); }, sendAudio() {}, close() {} };
   }, storage);
+  const signed = await token(), cookie = await login(signed);
   const ws = new WebSocket(base.replace("http:", "ws:") + "/ws", {
-    headers: { host: "pilot.example", origin, "x-goog-iap-jwt-assertion": await token() },
+    headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed },
   });
   const audio: Buffer[] = [];
   ws.on("message", (data, binary) => { if (binary) audio.push(Buffer.from(data as Buffer)); });

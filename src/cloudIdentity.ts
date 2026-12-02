@@ -4,6 +4,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { Config } from "./config.js";
 import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
 import type { Storage } from "./storage.js";
+import { CloudSessions } from "./cloudSessions.js";
 
 export type CloudCapability = "read" | "voice" | "diagnostics" | "admin";
 export interface CloudPrincipal {
@@ -12,6 +13,7 @@ export interface CloudPrincipal {
   capabilities: readonly CloudCapability[];
   policyVersion: string;
   policyDigest: string;
+  appSession?: string;
 }
 interface Binding {
   enabled: boolean;
@@ -54,10 +56,12 @@ export function validateCloudIdentityPolicy(raw: string): void {
 
 /** Every operation reads the shared policy; neither mappings nor revocation results are cached. */
 export class CloudIdentityService {
+  readonly sessions: CloudSessions;
   private readonly key: JWTVerifyGetKey;
   private readonly audience: string;
   constructor(readonly cfg: Config, private readonly storage: Storage, options: { key?: JWTVerifyGetKey; now?: () => number } = {}) {
     this.now = options.now ?? Date.now;
+    this.sessions = new CloudSessions(storage, this.now);
     this.audience = `/projects/453264103690/locations/us-central1/services/${cfg.iapService}`;
     this.key = options.key ?? createRemoteJWKSet(new URL("https://www.gstatic.com/iap/verify/public_key-jwk"), {
       timeoutDuration: 3000, cooldownDuration: 30_000, cacheMaxAge: 300_000,
@@ -121,8 +125,16 @@ export class CloudIdentityService {
     if (this.now() >= principal.expiresAt || policy.version !== principal.policyVersion
       || policy.digest !== principal.policyDigest || !b?.enabled || !b.capabilities.includes("read")) throw denied();
     if (!b.capabilities.includes(capability)) throw new KnowledgeError("forbidden", "This capability is not granted by policy.", 403);
+    if (principal.appSession) await this.sessions.require(principal.appSession, principal.identity.subject);
+    if (this.now() >= principal.expiresAt) throw denied();
     return { subject: principal.identity.subject, user: principal.identity.subject, tenant: b.tenant, site: b.site,
       role: b.role, groups: [...b.groups], assets: [...b.assets], parts: [...(b.parts ?? [])] };
+  }
+
+  async attachSession(req: http.IncomingMessage, principal: CloudPrincipal): Promise<void> {
+    principal.appSession = this.sessions.hash(req);
+    const expires = await this.sessions.require(principal.appSession, principal.identity.subject);
+    principal.expiresAt = Math.min(principal.expiresAt, expires);
   }
 }
 

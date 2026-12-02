@@ -8,6 +8,8 @@ import { AliasIndex } from "../src/resolve.js";
 import { Knowledge } from "../src/knowledge.js";
 import { LocalKnowledgeProvider } from "../src/knowledgeLocal.js";
 import { installCloudPolicy } from "../src/storage/cloudPolicy.js";
+import { CloudSessions } from "../src/cloudSessions.js";
+import type http from "node:http";
 import { DemoKnowledgeProvider, demoEngineer, demoReader, syntheticPdf, demoManifest } from "../scripts/ragFixtures.js";
 
 // Separate opt-in runner only. Never provisions a server; accepts only explicit loopback PostgreSQL.
@@ -117,12 +119,38 @@ describe("PostgreSQL storage contract", () => {
       await expect(runtime.run({ sqlite: "", postgres: "CREATE TABLE forbidden(id INTEGER)" })).rejects.toThrow(/permission denied/);
       await expect(runtime.run({ sqlite: "", postgres: "UPDATE cloud_policy SET version='forbidden'" })).rejects.toThrow(/permission denied/);
       await expect(runtime.run({ sqlite: "", postgres: "DELETE FROM schema_migrations" })).rejects.toThrow(/permission denied/);
+      const sessions = new CloudSessions(runtime);
+      const cookie = await sessions.create({ headers: {} } as http.IncomingMessage, "synthetic-runtime");
+      const request = { headers: { cookie: cookie.split(";")[0] } } as http.IncomingMessage;
+      expect(await sessions.require(sessions.hash(request), "synthetic-runtime")).toBeGreaterThan(Date.now());
+      await expect(runtime.run({ sqlite: "", postgres: "UPDATE cloud_sessions SET subject='forbidden'" })).rejects.toThrow(/permission denied/);
+      await sessions.revoke(request, "synthetic-runtime");
+      await expect(sessions.require(sessions.hash(request), "synthetic-runtime")).rejects.toThrow();
     } finally {
       await runtime?.close();
       await db.run({ sqlite: "", postgres: `DROP OWNED BY "${role}"` });
       await db.run({ sqlite: "", postgres: `DROP ROLE "${role}"` });
       await db.close();
     }
+  });
+
+  test("app sessions persist across actual PostgreSQL pools and are revoked without changing policy or plant data", async () => {
+    const first = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
+    try {
+      const policy = await first.all({ sqlite: "", postgres: "SELECT * FROM cloud_policy" });
+      const version = await readDataVersion(first);
+      const sessions = new CloudSessions(first), reopened = new CloudSessions(second);
+      const subject = `synthetic-${randomUUID()}`;
+      const cookie = await sessions.create({ headers: {} } as http.IncomingMessage, subject);
+      const request = { headers: { cookie: cookie.split(";")[0] } } as http.IncomingMessage;
+      const hash = reopened.hash(request);
+      expect(await reopened.require(hash, subject)).toBeGreaterThan(Date.now());
+      await expect(reopened.require(hash, "another-subject")).rejects.toThrow();
+      await reopened.revoke(request, subject);
+      await expect(sessions.require(hash, subject)).rejects.toThrow();
+      expect(await first.all({ sqlite: "", postgres: "SELECT * FROM cloud_policy" })).toEqual(policy);
+      expect(await readDataVersion(first)).toBe(version);
+    } finally { await first.close(); await second.close(); }
   });
 
   test("real PostgreSQL vector BYTEA survives provider restart and retains approved-source citations", async () => {

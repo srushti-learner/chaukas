@@ -41,4 +41,10 @@ CREATE TABLE knowledge_local_vectors(chunk_id TEXT NOT NULL,fingerprint TEXT NOT
 CREATE TABLE knowledge_objects(object_key TEXT PRIMARY KEY,generation TEXT NOT NULL,checksum TEXT NOT NULL,
  size_bytes BIGINT NOT NULL,content_type TEXT NOT NULL);
 `,
+}, {
+  version: 2,
+  sql: `
+CREATE TABLE cloud_sessions(id TEXT PRIMARY KEY,subject TEXT NOT NULL,expires_at DOUBLE PRECISION NOT NULL);
+CREATE INDEX cloud_sessions_expiry ON cloud_sessions(expires_at);
+`,
 }].map(migration => ({ ...migration, checksum: createHash("sha256").update(migration.sql).digest("hex") }));

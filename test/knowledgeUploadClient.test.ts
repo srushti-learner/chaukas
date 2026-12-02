@@ -16,6 +16,7 @@ interface Plan {
 const plan: (files: File[]) => Promise<Plan> = vm.runInNewContext(controller + "\nplanDocumentFolder;", {
   document: { getElementById: () => ({}) },
   fetch: async () => ({ ok: true, json: async () => ({ enabled: false }) }),
+  AbortController, AbortSignal,
 });
 function file(name: string, text: string): File {
   const result = new File([text], name.split("/").at(-1)!);
@@ -109,7 +110,7 @@ function geminiClient(fail = false, geolocation?: Locator) {
     document: { getElementById: element, createElement: () => new Element(),
       createTextNode: (text: string) => { const node = new Element(); node.textContent = text; return node; }, head: { append() {} } },
     location: { protocol: "http:", host: "127.0.0.1:8083" },
-    WebSocket: FakeSocket, AudioContext: FakeAudio, URL, URLSearchParams, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
+    WebSocket: FakeSocket, AudioContext: FakeAudio, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
     navigator: { geolocation, mediaDevices: { getUserMedia: async () => { microphoneRequests++; throw new Error("Unexpected microphone request."); } } },
     fetch: async (route: string) => {
       routes.push(route);
@@ -813,6 +814,7 @@ test.each(["matching", "changed"])("one-click indexing binds engineer approval t
   const calls: { route: string; body?: Record<string, unknown> }[] = [];
   vm.runInNewContext(controller, {
     btoa,
+    AbortController, AbortSignal,
     document: { getElementById: element, createElement: () => new Element() },
     fetch: async (route: string, options?: { body?: string }) => {
       const body = options?.body ? JSON.parse(options.body) : undefined;
@@ -828,6 +830,7 @@ test.each(["matching", "changed"])("one-click indexing binds engineer approval t
       return { ok: true, json: async () => responses[route] };
     },
   });
+
   element("document-folder").files = [
     file("plant/manual.pdf", "%PDF-1.4"),
     file("plant/manual.manifest.json", manifest),
@@ -844,4 +847,98 @@ test.each(["matching", "changed"])("one-click indexing binds engineer approval t
     expect(approval).toBeUndefined();
     expect(element("folder-action-status").textContent).toContain("0 indexed; 1 failed");
   }
+});
+
+test("cloud logout releases capture/playback/socket, clears sensitive state and cannot reconnect or replay", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client), redirects: string[] = [];
+  client.context.location.replace = (path: string) => redirects.push(path);
+  vm.runInContext("cloudMode = true;", client.context);
+  await vm.runInContext("start();", client.context);
+  for (const id of ["chat", "receipts", "knowledge-sources", "document-content", "gemini-answer"]) {
+    client.element(id).textContent = "PRIVATE content";
+  }
+  client.element("knowledge-query").value = client.element("knowledge-machine").value = "PRIVATE input";
+  vm.runInContext("submissionBusy = true; folderPlan = {secret:'PRIVATE'}; voiceRetryTimer = setTimeout(() => connectLive(), 100);", client.context);
+  const before = client.sockets.length;
+  await vm.runInContext("logout();", client.context);
+  expect(microphone.stopped()).toBeGreaterThan(0);
+  expect(client.sockets.every(socket => socket.readyState === 3)).toBe(true);
+  expect(client.audio.every(context => context.state === "closed")).toBe(true);
+  vm.runInContext('onServer({data:JSON.stringify({type:"receipt",kind:"query",state:"unknown",request_id:"PRIVATE late output"})}); recoverVoice("late");', client.context);
+  for (const id of ["chat", "receipts", "knowledge-sources", "document-content", "gemini-answer", "knowledge-query", "knowledge-machine"]) {
+    expect(client.element(id).textContent + client.element(id).value).not.toContain("PRIVATE");
+  }
+  expect(client.element("knowledge-query").value).toBe("");
+  expect(vm.runInContext("folderPlan === undefined && authenticationBlocked && !voiceWanted && !submissionBusy", client.context)).toBe(true);
+  await expect(vm.runInContext("connectLive();", client.context)).rejects.toThrow("authorised");
+  expect(client.sockets).toHaveLength(before);
+  expect(client.routes.filter(route => route === "/auth/logout")).toHaveLength(1);
+  expect(redirects).toEqual(["/"]);
+});
+
+test("logout aborts pending APIs and releases a late microphone grant without opening a socket", async () => {
+  const client = geminiClient(), mic = syntheticMicrophone(client);
+  client.context.location.replace = () => {};
+  vm.runInContext("cloudMode = true;", client.context);
+  let grant: (capture: unknown) => void = () => {};
+  client.context.navigator.mediaDevices.getUserMedia = () => new Promise(resolve => { grant = resolve; });
+  const enabling = vm.runInContext("activateHandsFree();", client.context);
+  let signal: AbortSignal | undefined;
+  client.context.fetch = async (route: string, options: { signal: AbortSignal }) => {
+    if (route !== "/pending") return { ok: true };
+    signal = options.signal;
+    return new Promise((_resolve, reject) => signal!.addEventListener("abort", () => reject(new Error("Request aborted."))));
+  };
+  const pending = vm.runInContext('api("/pending");', client.context).catch((error: Error) => error);
+  await vm.runInContext("logout();", client.context);
+  grant(mic.capture); await enabling;
+  expect(signal?.aborted).toBe(true);
+  expect((await pending).message).toContain("aborted");
+  expect(mic.stopped()).toBe(1);
+  expect(client.sockets).toHaveLength(0);
+});
+
+test("a late manifest read cannot restore sensitive content after logout", async () => {
+  const client = geminiClient();
+  client.context.location.replace = () => {};
+  vm.runInContext("cloudMode = true;", client.context);
+  let finish: (content: string) => void = () => {};
+  Object.assign(client.element("document-manifest-file"), { files: [{ text: () => new Promise(resolve => { finish = resolve; }) }] });
+  const reading = client.element("document-manifest-file").onchange?.();
+  await vm.runInContext("logout();", client.context);
+  finish('{"secret":"PRIVATE manifest"}'); await reading;
+  expect(client.element("document-manifest").value).toBe("");
+  expect(client.element("document-status").textContent).toBe("");
+});
+
+test("failed server logout is explicit after local teardown and never claims signed out or reconnects", async () => {
+  const client = geminiClient(), redirects: string[] = [];
+  client.context.location.replace = (path: string) => redirects.push(path);
+  client.context.fetch = async () => ({ ok: false });
+  vm.runInContext("cloudMode = true;", client.context);
+  await vm.runInContext("logout();", client.context);
+  expect(client.element("logout-status").textContent).toContain("server logout could not be confirmed");
+  expect(client.element("logout-retry").hidden).toBe(false);
+  expect(redirects).toEqual([]);
+  expect(client.sockets).toHaveLength(0);
+  expect(vm.runInContext("loggingOut && authenticationBlocked", client.context)).toBe(true);
+});
+
+test("signed-out shell never signs in automatically; explicit Sign in posts once and returns to a fresh root", async () => {
+  const signedOut = readFileSync(new URL("../client/signed-out.html", import.meta.url), "utf8");
+  const script = signedOut.match(/<script>([\s\S]*?)<\/script>/)![1];
+  const controls = new Map<string, { onclick?: () => Promise<void>; disabled?: boolean; textContent?: string }>();
+  const calls: string[] = [], redirects: string[] = [];
+  vm.runInNewContext(script, {
+    document: { getElementById: (id: string) => { if (!controls.has(id)) controls.set(id, {}); return controls.get(id); } },
+    fetch: async (url: string, options: { method: string; body: string }) => {
+      expect(options).toMatchObject({ method: "POST", body: "{}" }); calls.push(url); return { ok: true };
+    },
+    location: { replace: (path: string) => redirects.push(path) },
+  });
+  expect(calls).toEqual([]);
+  await controls.get("sign-in")!.onclick!();
+  expect(calls).toEqual(["/auth/login"]);
+  expect(redirects).toEqual(["/"]);
+  expect(signedOut).toContain("does not force an account chooser");
 });

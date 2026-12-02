@@ -75,8 +75,9 @@
 </style>
 </head>
 <body>
-<header><span class="brand">Chaukas</span><a href="#knowledge-admin" style="color:white">Upload documents</a></header>
-<main>
+<header><span class="brand">Chaukas</span><a href="#knowledge-admin" style="color:white">Upload documents</a><button id="logout" hidden>Logout</button></header>
+<section id="logout-panel" hidden aria-live="polite"><h1>Chaukas session stopped</h1><p id="logout-status"></p><button id="logout-retry" hidden>Retry logout</button></section>
+<main id="application">
   <section id="assistant-panel">
   <h1 id="welcome-heading">How can I help?</h1>
   <p class="muted" id="assignment-context">Speak naturally. Chaukas follows your language automatically.</p>
@@ -191,6 +192,7 @@ let folderPlan;
 let lastMessage, lastSpeaker;
 let voiceState = "paused", voiceWanted = false, voiceGeneration = 0, startingVoice, voiceRetries = 0, voiceRetryTimer, voiceStableTimer;
 let cloudMode = false, authenticationBlocked = false;
+let loggingOut = false, logoutRequest = false, pageAbort, sessionChannel;
 let lastSpeechAt = 0, spokenCaption = "", replyCaption = "";
 let connectionVoiceKey, voiceChange, submissionBusy = false, receiptOnly = false;
 const $ = id => document.getElementById(id);
@@ -338,10 +340,14 @@ async function requestWeatherLocation(requestId) {
   } finally { if (pendingWeatherLocationId === requestId) pendingWeatherLocationId = undefined; }
 }
 async function api(url, body) {
-  const response = await fetch(url, body === undefined ? {} : {
+  if (loggingOut) throw new Error("This application session has ended.");
+  pageAbort ??= new AbortController();
+  const response = await fetch(url, { signal: pageAbort.signal, ...(body === undefined ? {} : {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
-  });
+  }) });
+  if (loggingOut) throw new Error("This application session has ended.");
   const value = await response.json();
+  if (loggingOut) throw new Error("This application session has ended.");
   if (response.status === 401 || value.code === "authentication_required") {
     authenticationBlocked = true;
     stop(); setVoiceState("blocked", "Your authorised session ended. Refresh this page to sign in again.");
@@ -356,6 +362,49 @@ async function api(url, body) {
   }
   return value;
 }
+function stopForLogout() {
+  loggingOut = authenticationBlocked = true;
+  voiceEnabled = false;
+  pageAbort?.abort();
+  stop();
+  voiceChange?.reject(new Error("Signed out.")); voiceChange = undefined;
+  folderPlan = lastMessage = lastSpeaker = currentWork = progressRequest = undefined;
+  spokenCaption = replyCaption = "";
+  progressAvailability.clear(); lats.length = 0;
+  submissionBusy = receiptOnly = false;
+  for (const id of ["chat", "order", "receipts", "cmms-reads", "knowledge-answer", "knowledge-sources", "gemini-answer", "trace",
+    "document-content", "folder-preview", "folder-management", "folder-details", "folder-status", "folder-action-status",
+    "document-status", "plant-context", "voice-caption", "progress-caption", "work-stage", "work-detail", "assignment-context"]) {
+    $(id).textContent = "";
+  }
+  for (const id of ["knowledge-query", "knowledge-machine", "document-manifest", "asset-id", "asset-model", "asset-display-name",
+    "asset-line", "document-id", "document-checksum", "document-reason", "document-folder", "document-pdf", "document-manifest-file"]) {
+    $(id).value = "";
+  }
+  $("application").hidden = $("application").inert = true;
+  $("logout").hidden = true; $("logout-panel").hidden = false;
+}
+async function logout() {
+  if (!cloudMode || logoutRequest) return;
+  logoutRequest = true;
+  stopForLogout();
+  $("logout-status").textContent = "Stopping the server session...";
+  $("logout-retry").hidden = true;
+  try {
+    const response = await fetch("/auth/logout", { method: "POST", headers: { "content-type": "application/json" },
+      body: "{}", signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error("Logout not confirmed.");
+    sessionChannel?.postMessage("signed_out");
+    location.replace("/");
+  } catch {
+    $("logout-status").textContent = "Microphone and local view cleared, but server logout could not be confirmed. Retry; do not assume server access has ended.";
+    $("logout-retry").hidden = false;
+  } finally { logoutRequest = false; }
+}
+$("logout").onclick = $("logout-retry").onclick = logout;
+globalThis.addEventListener?.("pageshow", event => {
+  if (cloudMode && event.persisted) { stopForLogout(); location.replace("/"); }
+});
 function appendKnowledgeEvidence(evidence) {
   for (const c of evidence || []) {
     const d = document.createElement("div");
@@ -510,6 +559,7 @@ async function planDocumentFolder(files) {
   return { entries, assets, ignored };
 }
 function renderFolderPlan() {
+  if (loggingOut) return;
   $("folder-preview").textContent = "";
   $("folder-management").textContent = "";
   for (const entry of folderPlan.entries) {
@@ -559,6 +609,13 @@ async function loadPlantContext() {
 async function initLocalApp() {
   const config = await api("/config");
   cloudMode = config.mode === "cloud-run";
+  $("logout").hidden = !cloudMode;
+  if (cloudMode && typeof BroadcastChannel !== "undefined" && !sessionChannel) {
+    sessionChannel = new BroadcastChannel("chaukas-session");
+    sessionChannel.onmessage = event => {
+      if (event.data === "signed_out") { stopForLogout(); location.replace("/"); }
+    };
+  }
   weatherLocationEnabled = config.weatherLocationEnabled === true;
   voiceEnabled = config.voiceEnabled === true;
   $("rnnoise").disabled = config.denoisingCandidateEnabled !== true;
@@ -817,7 +874,7 @@ function stop() {
 }
 
 function playPcm(ab, progress = false) {
-  if (receiptOnly) return;
+  if (receiptOnly || loggingOut || authenticationBlocked) return;
   const i16 = new Int16Array(ab), f32 = new Float32Array(i16.length);
   for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
   const b = playCtx.createBuffer(1, f32.length, OUT_RATE); b.copyToChannel(f32, 0);
@@ -891,6 +948,7 @@ function showOrder(c) {
 }
 
 function onServer(e) {
+  if (loggingOut) return;
   if (e.data instanceof ArrayBuffer) { stopProgress(); playPcm(e.data); return; }
   const m = JSON.parse(e.data);
   if (m.type === "progress_availability") {
@@ -1060,13 +1118,15 @@ $("knowledge-ask").onclick = async () => {
 };
 $("knowledge-query").onkeydown = e => { if (e.key === "Enter" && !e.isComposing && !$("knowledge-ask").disabled) { e.preventDefault(); $("knowledge-ask").onclick(); } };
 const adminAction = (fn, target = "document-status") => async () => {
+  if (loggingOut) return;
   try {
     const result = await fn();
+    if (loggingOut) return;
     const labels = { ready: "Ready", awaiting_approval: "Needs review", indexing: "Indexing", failed: "Failed", revoked: "Revoked", rejected: "Rejected", superseded: "Superseded" };
     if (typeof result.status === "string") $(target).textContent = (labels[result.status] || result.status) + (result.error ? `: ${result.error}` : "");
     else if (result.ok === true) $(target).textContent = "Asset/model mapping saved.";
     else throw new Error("The control returned an unexpected response.");
-  } catch (e) { $(target).textContent = `Error: ${e.message}`; }
+  } catch (e) { if (!loggingOut) $(target).textContent = `Error: ${e.message}`; }
 };
 $("asset-register").onclick = adminAction(() => {
   const displayName = $("asset-display-name").value.trim(), line = $("asset-line").value.trim();
@@ -1076,7 +1136,9 @@ $("asset-register").onclick = adminAction(() => {
 $("document-manifest-file").onchange = adminAction(async () => {
   const file = $("document-manifest-file").files[0];
   if (!file) throw new Error("Choose a manifest JSON file.");
-  $("document-manifest").value = JSON.stringify(JSON.parse(await file.text()), null, 2);
+  const content = await file.text();
+  if (loggingOut) throw new Error("This application session has ended.");
+  $("document-manifest").value = JSON.stringify(JSON.parse(content), null, 2);
   return { status: "Manifest loaded; choose its matching PDF." };
 });
 async function uploadDocument(file, manifest) {
@@ -1096,11 +1158,12 @@ $("document-folder").onchange = adminAction(async () => {
   $("folder-status").textContent = "Checking PDF/manifest pairs...";
   try {
     const plan = await planDocumentFolder(Array.from($("document-folder").files));
+    if (loggingOut) throw new Error("This application session has ended.");
     folderPlan = plan;
     renderFolderPlan();
     return { status: "Ready. Click Upload and index to approve and publish the valid documents." };
   } catch (error) {
-    $("folder-status").textContent = `Error: ${error.message}`;
+    if (!loggingOut) $("folder-status").textContent = `Error: ${error.message}`;
     throw error;
   }
 }, "folder-action-status");

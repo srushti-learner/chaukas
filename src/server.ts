@@ -26,7 +26,7 @@ import { validateTimeZone } from "./answers.js";
 import { GeminiSecondListener, type SecondListener } from "./secondListen.js";
 import { seed } from "./seed.js";
 import { LatencyStats } from "./timing.js";
-import { Knowledge, type KnowledgeProvider } from "./knowledge.js";
+import { Knowledge, KnowledgeError, type KnowledgeProvider } from "./knowledge.js";
 import { LocalKnowledgeProvider } from "./knowledgeLocal.js";
 import { embeddingModel } from "./localEmbedding.js";
 import { LocalPlant, checkLocalRequest } from "./localPlant.js";
@@ -127,6 +127,7 @@ function guardCloudResponse(res: http.ServerResponse, identities: CloudIdentityS
       end(body);
     }, () => {
       if (res.destroyed) return;
+      res.removeHeader("set-cookie");
       writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
       end(JSON.stringify({ code: "authentication_required", message: "A fresh authorised session is required." }));
     }).catch(() => res.destroy());
@@ -194,6 +195,7 @@ export function createApp(opts: AppOptions = {}): App {
   const principals = new WeakMap<http.IncomingMessage, CloudPrincipal>();
   const scopedIndices = new WeakMap<http.IncomingMessage, AliasIndex>();
   const processors = new Set<Chaukas>([chaukas]);
+  const browserSessions = new Map<string, Set<() => void>>();
   const server = http.createServer((req, res) => { void serve(req, res).catch(error => {
     if (res.headersSent) { res.destroy(); return; }
     const status = error && typeof error === "object" && "httpStatus" in error ? Number(error.httpStatus) : 500;
@@ -202,6 +204,7 @@ export function createApp(opts: AppOptions = {}): App {
         message: status === 500 ? "Request could not be completed." : "Access denied." }));
   }); });
   async function serve(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://localhost");
     if (draining && !["GET", "HEAD"].includes(req.method ?? "")) {
       res.writeHead(503, { "connection": "close", "cache-control": "no-store" }).end(); return;
     }
@@ -210,6 +213,30 @@ export function createApp(opts: AppOptions = {}): App {
         checkCloudRequest(req, cfg);
         const principal = await identities!.authenticate(req);
         await identities!.authorise(principal);
+        if (url.pathname === "/auth/login" || url.pathname === "/auth/logout") {
+          guardCloudResponse(res, identities!, principal, () => draining);
+          if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
+          req.resume();
+          if (url.pathname === "/auth/login") {
+            res.setHeader("set-cookie", await identities!.sessions.create(req, principal.identity.subject));
+          } else {
+            const hash = await identities!.sessions.revoke(req, principal.identity.subject);
+            if (hash) for (const close of browserSessions.get(hash) ?? []) close();
+            res.setHeader("set-cookie", identities!.sessions.clearCookie());
+          }
+          json(res, { status: url.pathname === "/auth/login" ? "signed_in" : "signed_out" });
+          return;
+        }
+        try { await identities!.attachSession(req, principal); }
+        catch (error) {
+          if (url.pathname !== "/" || !["GET", "HEAD"].includes(req.method ?? "")
+            || !(error instanceof KnowledgeError) || error.code !== "app_session_required") throw error;
+          delete principal.appSession;
+          guardCloudResponse(res, identities!, principal, () => draining);
+          const html = await readFile(path.join(CLIENT_DIR, "signed-out.html"));
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
+          return;
+        }
         principals.set(req, principal);
         guardCloudResponse(res, identities!, principal, () => draining);
       } else checkLocalRequest(req);
@@ -227,7 +254,6 @@ export function createApp(opts: AppOptions = {}): App {
       res.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: "Local demo host is not authorised." }));
       return;
     }
-    const url = new URL(req.url ?? "/", "http://localhost");
     const principal = principals.get(req);
     const requestPlant: KnowledgeRequestContext = cloud ? {
       cloud: true,
@@ -322,6 +348,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (cloud) {
         checkCloudRequest(req, cfg, true);
         const principal = await identities!.authenticate(req);
+        await identities!.attachSession(req, principal);
         await identities!.authorise(principal, "voice");
         principals.set(req, principal);
         const index = await AliasIndex.fromStorage(opts.cloudRuntime!.storage);
@@ -456,6 +483,19 @@ export function createApp(opts: AppOptions = {}): App {
 
     const expiry = cloud ? setTimeout(() => endSession("Session expired. Refresh your authorised session."),
       Math.max(1, principal!.expiresAt - Date.now())) : undefined;
+    const logout = () => endSession("Signed out. Sign in to start a fresh session.");
+    if (cloud) {
+      const callbacks = browserSessions.get(principal!.appSession!) ?? new Set<() => void>();
+      callbacks.add(logout); browserSessions.set(principal!.appSession!, callbacks);
+    }
+    let checking = false;
+    const sessionPoll = cloud ? setInterval(() => {
+      if (!active || checking) return;
+      checking = true;
+      void identities!.authorise(principal!, "voice").catch(() => endSession("Application session ended. Sign in again."))
+        .finally(() => { checking = false; });
+    }, 1000) : undefined;
+    sessionPoll?.unref();
     const invalidate = () => endSession("Server draining. Start a fresh session.");
     invalidateSessions.add(invalidate);
     expiry?.unref();
@@ -580,6 +620,12 @@ export function createApp(opts: AppOptions = {}): App {
       inputBytes = 0;
       invalidateSessions.delete(invalidate);
       if (expiry) clearTimeout(expiry);
+      if (sessionPoll) clearInterval(sessionPoll);
+      if (cloud) {
+        const callbacks = browserSessions.get(principal!.appSession!);
+        callbacks?.delete(logout);
+        if (!callbacks?.size) browserSessions.delete(principal!.appSession!);
+      }
       connectionChaukas.resetSession(session, "connection_closed");
       closeBridge();
     });

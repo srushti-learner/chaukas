@@ -96,6 +96,34 @@ is a separately permissioned migration-job action using compare-and-set, not a
 runtime API. Its version is SHA256 of the exact JSON bytes; all revisions share
 that fence. Do not log policy bodies/tokens or commit account mappings.
 
+### Application Sign in and Logout
+
+Cloud mode also requires an opaque application session. An IAP-authenticated,
+policy-authorized root request without one serves only a signed-out screen;
+app assets, APIs and WebSocket upgrades remain denied. Explicit **Sign in**
+posts to `/auth/login`. **Logout**, visible only in cloud mode, posts to
+`/auth/logout`, revokes the shared session and clears its cookie. Both endpoints
+require the canonical same-origin JSON POST, signed IAP and fresh policy checks.
+They never change the user's role or create replay/confirmation authority.
+
+The `__Host-chaukas-session` cookie is Secure, HttpOnly, SameSite=Lax and expires
+after eight hours without sliding renewal. PostgreSQL stores only a random
+token's SHA256, its bound IAP subject and expiry. HTTP final-response and WS
+operation/output checks consult shared session state without caching; idle
+sockets also reauthorize once per second across session-aware revisions.
+Logout stops capture/playback/socket/reconnect immediately, aborts pending UI
+requests and clears sensitive in-page state. Confirmed logout also notifies
+other open tabs. If server revocation cannot be confirmed, the stopped page
+explicitly reports that uncertainty and offers retry, rather than claiming
+server access has ended. A new session never resumes pending confirmations.
+
+This signs out of **Chaukas**, not Google or other applications. Google/IAP SSO
+may silently reuse the current Google account on Sign in. The signed-out screen's
+documented `/?gcp-iap-mode=CLEAR_LOGIN_COOKIE` link resets only IAP's cookie and
+may immediately reauthenticate there; it does not force an account chooser or
+create a Chaukas session without explicit Sign in. No new configuration, secret,
+anonymous route or local-mode session requirement is introduced.
+
 ## Persistence and lifecycle
 
 The async repository contract uses explicit SQLite and PostgreSQL statements,
@@ -174,7 +202,8 @@ vendor data, database daemon or cloud credentials are required. Separate
 `npm run test:postgres` **fails rather than skips** without
 `CHAUKAS_TEST_POSTGRES_URL` naming a disposable loopback PostgreSQL 17 database.
 It exercises actual SQL, concurrent migrations/claims, rollback, BYTEA originals,
-index fencing/restart and restricted runtime privileges.
+index fencing/restart, shared session persistence/revocation and restricted
+runtime privileges (including session UPDATE denial).
 
 `cloudbuild.pilot.yaml` builds `ci` and `cloud-run`, then runs that real PG suite
 against the operator-approved official PostgreSQL 17 digest in isolated
@@ -209,6 +238,26 @@ To explicitly install/replace policy in the same separately approved job, add
 (replacement). The script logs the new version hash, not the mapping. A failed
 compare-and-set requires inspecting the live version before another attempt.
 Never pass policy bodies as shell history or committed environment files.
+
+**Session rollout is an additive v2, forward-only cutover for this empty,
+read-only pilot.** After the new image passes the offline and actual PostgreSQL
+gates, rerun the migrator with that image for schema/grants only. It adds
+`cloud_sessions` and its expiry index, granting runtime only SELECT/INSERT/DELETE
+on that table. Leave the existing identity policy/hash and plant data unchanged:
+remove/omit `CHAUKAS_POLICY_ACTION`, `CLOUD_IDENTITY_POLICY` and
+`CLOUD_IDENTITY_POLICY_EXPECTED_VERSION` from this job; do not reinstall policy
+or use the initial `absent` compare-and-set. Runtime never migrates itself.
+
+The pre-session `c6996ef` image requires exactly the v1 migration ledger and
+**cannot newly start after v2**. Already-running pre-session instances can still
+serve without session revocation, so mixed revisions are not a completed logout
+rollout. The approved cutover allows brief maintenance: apply schema-only v2,
+deploy the session-aware revision, route 100% to it, then retire the exact legacy
+revisions `chaukas-pilot-00001-z8x`, `chaukas-pilot-00002-hkw` and
+`chaukas-pilot-00003-v7k`, including their sockets/direct revision access.
+Retain source/image artifacts, but do not claim those revisions as rollback
+targets. Future rollback must remain session-aware or use a separately reviewed
+recovery; never hide migration rows or weaken checksum verification.
 
 For first service creation, `--no-traffic` is unsupported. Omit it and bootstrap
 with IAP, no unauthenticated invocation, and an intentionally nonmatching
