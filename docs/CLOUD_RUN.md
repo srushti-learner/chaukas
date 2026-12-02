@@ -582,6 +582,20 @@ Application SQL cannot mark an admission granted: it can only SELECT, enqueue
 `email,desired_version,updated_at`, and update queue version/time/dispatch error.
 Keep application and admission IAM database users distinct.
 
+**Database connection prerequisite:** the original database bootstrap revokes
+`CONNECT` from `PUBLIC`. A separately created admission SQL IAM user therefore
+also needs an explicit operator-issued grant on the existing application database:
+
+```sql
+GRANT CONNECT ON DATABASE "<existing-database>"
+  TO "chaukas-pilot-admission@project-9b338242-e38a-43db-820.iam";
+```
+
+Replace the database placeholder with the actual database identifier. Database
+`CONNECT` is separate from Cloud SQL IAM login and the narrow schema/table/column
+grants above; neither substitutes for it. Do not restore `PUBLIC` access or
+broaden the admission user's schema/table privileges to fix a connection denial.
+
 After migration/bootstrap, reconcile the first admin's admission using the job
 below, then deploy with `PLANT_DEMO_ENABLED=true` and unchanged
 `PLANT_TENANT=pilot`, `PLANT_SITE=pilot`, read-only CMMS and RAG/model settings.
@@ -711,6 +725,18 @@ tenant/site/equipment/group and approved/effective/revision applicability.
 Uploads do not enable excerpt transfer to Gemini; `RAG_TRANSFER_APPROVED` remains
 an independent boundary. Query assistance stays off and evidence thresholds and
 supported languages are unchanged.
+
+**Local RAG answerability limitation:** local retrieval ranks excerpt cosine
+similarity, and selection checks score and near-tie ambiguity without evaluating
+whether the excerpt answers the question. A question such as "Who is the inspection
+label designer for Process Pump 1?" can therefore return `success` with the related
+quote "The inspection label for Process Pump 1 is blue." An exact, authorized
+citation proves the quoted text exists in an applicable source, not that the
+requested designer fact is supported. Do not infer the missing fact from that
+result. No query-conditioned entailment/NLI stage or provider upgrade is
+implemented. Model, multilingual/paraphrase behavior, the BGE-M3 0.59 retrieval
+threshold and assistance-off settings remain unchanged; this limitation remains
+unresolved.
 
 Offline acceptance covers role/plant/equipment API fences, actual signed-IAP HTTP
 and WS/session boundaries, internal review/history, failed admission, IAM etag
