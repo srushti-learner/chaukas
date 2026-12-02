@@ -180,7 +180,7 @@ After review, the operator can run the approved validation with:
 
 ```bash
 gcloud builds submit --config=cloudbuild.pilot.yaml \
-  --project=project-9b338242-e38a-43db-820 --region=us-central1 \
+  --project=project-9b338242-e38a-43db-820 --region=us-central1 --timeout=1200s \
   --service-account=projects/project-9b338242-e38a-43db-820/serviceAccounts/chaukas-pilot-build@project-9b338242-e38a-43db-820.iam.gserviceaccount.com .
 ```
 
