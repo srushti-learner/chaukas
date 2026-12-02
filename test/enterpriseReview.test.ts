@@ -1,0 +1,301 @@
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, expect, test, vi } from "vitest";
+import { REVIEW_ENGINE, REVIEW_ASSISTANT, GoogleEnterpriseReviewer, parseReviewFrames, parseReviewQualification,
+  reviewHash, type ReviewQualification, type ReviewContext, type ReviewHttp, type ReviewDraft } from "../src/enterpriseReview.js";
+import { migrations } from "../src/storage/migrations.js";
+import { asStorage, type Storage } from "../src/storage.js";
+import { bootstrapPlant, PlantMemberships, statement } from "../src/plantMembership.js";
+import { PlantWorkflow } from "../src/plantWorkflow.js";
+import { PlantReview } from "../src/plantReview.js";
+import { Knowledge } from "../src/knowledge.js";
+import { KnowledgeRepository } from "../src/knowledgeStorage.js";
+import { AliasIndex } from "../src/resolve.js";
+import { newAction } from "../src/actions.js";
+import { defaultConfig, validateDeploymentConfig } from "../src/config.js";
+
+const instruction = "Operator-reviewed synthetic-only review instruction\n";
+const qualification: ReviewQualification = { version: 1, syntheticOnly: true, tenant: "synthetic", site: "qualification",
+  rootPolicySha256: "a".repeat(64), plantVersion: 1,
+  runtimeServiceAccount: "chaukas-pilot-runtime@project-9b338242-e38a-43db-820.iam.gserviceaccount.com",
+  instructionSha256: reviewHash(instruction), requests: [{ id: 1, payloadSha256: "b".repeat(64) }],
+  documents: [{ id: "document-row", documentId: "synthetic-label", revision: "1-synthetic", sha256: reviewHash("synthetic original") }] };
+const draft: ReviewDraft = { status: "no_evidence", summary: "Condition and bearing compatibility remain unverified.",
+  reportedFacts: ["A damaged label was reported, not independently verified."],
+  supportedFacts: [{ text: "The synthetic model's inspection label is blue.", evidenceIds: ["chunk-1"] }],
+  missingEvidence: ["No condition inspection, compatibility evidence or stock read was supplied."],
+  conflicts: [], cautions: ["A label reference is not an operating procedure or authority to work."] };
+const context: ReviewContext = { schemaVersion: 1, language: "en", plant: "synthetic-qualification", question: "Review this request.",
+  equipment: { id: "A", model: "synthetic-model" }, request: { id: 1, kind: "request_part", reportedIssue: "synthetic damaged label", parts: [["P", 1]] },
+  evidence: [{ id: "chunk-1", kind: "approved_document", documentId: "synthetic-label", revision: "1-synthetic",
+    sha256: qualification.documents[0].sha256, chunkId: "chunk-1", page: 1, model: "synthetic-model",
+    quote: "This synthetic model has a blue inspection label. Not an operating procedure." }] };
+function frames(value: unknown = draft): unknown[] {
+  const json = JSON.stringify(value);
+  const deltas = Array.from({ length: 11 }, (_, i) => json.slice(Math.floor(json.length * i / 11), Math.floor(json.length * (i + 1) / 11)));
+  return [...deltas.map(text => ({ answer: { state: "IN_PROGRESS", replies: [{ groundedContent: { content: { text } } }] },
+    diagnosticInfo: { text: "DO NOT EXPOSE PLANNER" }, assistToken: "DO NOT EXPOSE TOKEN" })),
+  { answer: { state: "SUCCEEDED", replies: [{ groundedContent: {} }] }, sessionInfo: { session: "DO NOT EXPOSE SESSION" } }];
+}
+function transport() {
+  const engine: Record<string, unknown> = { name: REVIEW_ENGINE, appType: "APP_TYPE_INTRANET" };
+  const assistant: Record<string, unknown> = { name: REVIEW_ASSISTANT, webGroundingType: "WEB_GROUNDING_TYPE_DISABLED",
+    generationConfig: { systemInstruction: { additionalSystemInstruction: instruction } } };
+  const http = vi.fn<ReviewHttp>(async request => ({ status: 200,
+    data: request.method === "POST" ? frames() : request.url.endsWith(REVIEW_ENGINE) ? engine : assistant }));
+  return { engine, assistant, http };
+}
+test("qualified 12-frame JSON array preserves conservative no_evidence and never returns thought/planner/token/session data", () => {
+  const response = frames();
+  response.unshift({ answer: { state: "IN_PROGRESS", replies: [{ groundedContent: { content: { text: "SECRET THOUGHT", thought: true } } }] } });
+  const result = parseReviewFrames(response, new Set(["chunk-1"]));
+  expect(result).toEqual(draft);
+  expect(JSON.stringify(result)).not.toMatch(/SECRET|DO NOT EXPOSE/);
+  expect(parseReviewFrames([{ answer: { state: "IN_PROGRESS", replies: [{ groundedContent: { content: { text: " " } } }] } }, ...frames()],
+    new Set(["chunk-1"]))).toEqual(draft);
+});
+test.each(["FAILED", "SKIPPED", "CANCELLED", "UNKNOWN"])("terminal %s never publishes partial output", state => {
+  expect(() => parseReviewFrames([...frames().slice(0, -1), { answer: { state } }], new Set(["chunk-1"]))).toThrow();
+});
+test("incomplete, malformed, oversized, invented citations, extra keys and inconsistent drafts fail closed", () => {
+  expect(() => parseReviewFrames(frames().slice(0, -1), new Set(["chunk-1"]))).toThrow();
+  expect(() => parseReviewFrames(frames(), new Set(["different-source"]))).toThrow();
+  expect(() => parseReviewFrames([...frames(), ...frames()], new Set(["chunk-1"]))).toThrow();
+  expect(() => parseReviewFrames({ answer: { state: "SUCCEEDED" } }, new Set())).toThrow();
+  expect(() => parseReviewFrames(frames({ ...draft, summary: "x".repeat(65000) }), new Set(["chunk-1"]))).toThrow();
+  expect(() => parseReviewFrames(frames({ ...draft, missingEvidence: [] }), new Set(["chunk-1"]))).toThrow();
+  expect(() => parseReviewFrames(frames({ ...draft, status: "grounded", conflicts: ["Conflicting revisions"] }), new Set(["chunk-1"]))).toThrow();
+  expect(() => parseReviewFrames(frames({ ...draft, extra: "untrusted action" }), new Set(["chunk-1"]))).toThrow();
+});
+test("transport pins Google Engine/Assistant, live context-only settings and exact instruction before fresh-session POST", async () => {
+  const { http } = transport(), beforeSubmit = vi.fn(async () => {});
+  const review = new GoogleEnterpriseReviewer(qualification, http);
+  expect(await review.review(context, new AbortController().signal, beforeSubmit)).toEqual(draft);
+  expect(beforeSubmit).toHaveBeenCalledOnce();
+  expect(http.mock.calls.map(([r]) => [r.method, r.url])).toEqual([
+    ["GET", `https://discoveryengine.googleapis.com/v1/${REVIEW_ENGINE}`],
+    ["GET", `https://discoveryengine.googleapis.com/v1/${REVIEW_ASSISTANT}`],
+    ["POST", `https://discoveryengine.googleapis.com/v1/${REVIEW_ASSISTANT}:streamAssist`],
+  ]);
+  expect(http.mock.calls[2][0].data).toEqual({ query: { text: JSON.stringify(context) },
+    userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" } });
+  expect(http.mock.calls[2][0].data).not.toHaveProperty("session");
+});
+test.each(["corpus", "appType", "engineName", "web", "actions", "tools", "instruction", "assistantName"])(
+  "changed %s policy prevents context submission", async mutation => {
+    const { engine, assistant, http } = transport();
+    if (mutation === "corpus") engine.dataStoreIds = ["private-corpus"];
+    if (mutation === "appType") engine.appType = "APP_TYPE_SEARCH";
+    if (mutation === "engineName") engine.name = "other";
+    if (mutation === "web") assistant.webGroundingType = "WEB_GROUNDING_TYPE_ALL";
+    if (mutation === "actions") assistant.enabledActions = ["write"];
+    if (mutation === "tools") assistant.enabledTools = ["search"];
+    if (mutation === "instruction") assistant.generationConfig = { systemInstruction: { additionalSystemInstruction: instruction.trim() } };
+    if (mutation === "assistantName") assistant.name = "other";
+    await expect(new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal, async () => {}))
+      .rejects.toMatchObject({ code: "enterprise_policy_changed" });
+    expect(http.mock.calls.every(([request]) => request.method === "GET")).toBe(true);
+  });
+test("HTTP errors, provider exceptions, cancellation and before-submit revocation never become fallback success or automatic retry", async () => {
+  const denied = vi.fn<ReviewHttp>(async () => ({ status: 403, data: { private: "provider diagnostics" } }));
+  await expect(new GoogleEnterpriseReviewer(qualification, denied).review(context, new AbortController().signal, async () => {}))
+    .rejects.toMatchObject({ code: "enterprise_permission_denied" });
+  expect(denied).toHaveBeenCalledOnce();
+  const throwing = vi.fn<ReviewHttp>(async () => { throw new Error("sensitive provider details"); });
+  await expect(new GoogleEnterpriseReviewer(qualification, throwing).review(context, new AbortController().signal, async () => {}))
+    .rejects.toMatchObject({ code: "enterprise_provider_failed" });
+  const { http } = transport();
+  await expect(new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal,
+    async () => { throw new Error("revoked"); })).rejects.toThrow();
+  expect(http.mock.calls).toHaveLength(2);
+  const cancelled = new AbortController();
+  const hanging = vi.fn<ReviewHttp>(() => new Promise(() => {}));
+  const pending = new GoogleEnterpriseReviewer(qualification, hanging).review(context, cancelled.signal, async () => {});
+  cancelled.abort();
+  await expect(pending).rejects.toMatchObject({ code: "enterprise_timeout" });
+  expect(hanging).toHaveBeenCalledOnce();
+});
+test("qualification configuration is explicit, synthetic-only and not enabled by legacy RAG/Vertex settings", () => {
+  expect(defaultConfig().enterpriseReviewEnabled).toBe(false);
+  expect(parseReviewQualification(JSON.stringify(qualification))).toEqual(qualification);
+  for (const invalid of [{ ...qualification, syntheticOnly: false }, { ...qualification, documents: [] },
+    { ...qualification, requests: [{ id: 1 }] }, { ...qualification, providerUrl: "https://attacker.example" },
+    { ...qualification, runtimeServiceAccount: "other@example.com" }]) expect(() => parseReviewQualification(JSON.stringify(invalid))).toThrow();
+  expect(() => validateDeploymentConfig(defaultConfig({ enterpriseReviewEnabled: true }))).toThrow();
+});
+test("real attached-identity transport uses only pinned hosts, bounded metadata ADC and no redirects", async () => {
+  const { http } = transport();
+  const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const target = String(url);
+    if (target.endsWith("/default/email")) return new Response(qualification.runtimeServiceAccount, { headers: { "Metadata-Flavor": "Google" } });
+    if (target.endsWith("/default/token")) return new Response(JSON.stringify({
+      access_token: "offline-synthetic-token", expires_in: 3600, token_type: "Bearer",
+    }), { headers: { "Metadata-Flavor": "Google" } });
+    if (!init?.signal || init.method !== "GET" && init.method !== "POST") throw new Error("Unexpected offline Google request");
+    const response = await http({ url: target, method: init.method,
+      data: init.body ? JSON.parse(String(init.body)) : undefined, signal: init.signal });
+    return new Response(JSON.stringify(response.data), { status: response.status });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  expect(await new GoogleEnterpriseReviewer(qualification).review(context, new AbortController().signal, async () => {})).toEqual(draft);
+  expect(fetcher).toHaveBeenCalledTimes(9);
+  for (const [url, init] of fetcher.mock.calls) {
+    expect(String(url)).toMatch(/^(http:\/\/169\.254\.169\.254\/computeMetadata\/v1\/instance\/service-accounts\/default\/(email|token)|https:\/\/discoveryengine\.googleapis\.com\/v1\/projects\/453264103690\/)/);
+    expect(init?.redirect).toBe("error");
+    expect(init?.signal).toBeDefined();
+    if (String(url).startsWith("https:")) expect(init?.headers).toHaveProperty("Authorization", "Bearer offline-synthetic-token");
+  }
+});
+test("wrong attached identity fails before acquiring a token or sending any Google context", async () => {
+  const fetcher = vi.fn(async () => new Response("wrong-runtime@example.com", { headers: { "Metadata-Flavor": "Google" } }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(new GoogleEnterpriseReviewer(qualification).review(context, new AbortController().signal, async () => {}))
+    .rejects.toMatchObject({ code: "enterprise_runtime_identity" });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+const stores: Storage[] = [];
+afterEach(async () => { vi.unstubAllGlobals(); for (const db of stores.splice(0)) await db.close(); });
+async function fixture() {
+  const sqlite = new DatabaseSync(":memory:");
+  for (const migration of migrations) sqlite.exec(migration.sql.replaceAll("INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT"));
+  const db = asStorage(sqlite); stores.push(db);
+  const policy = JSON.stringify({ version: 1, bindings: {} }), root = reviewHash(policy);
+  await db.run(statement("INSERT INTO cloud_policy VALUES(1,?,?)", ""), [root, policy]);
+  sqlite.exec("INSERT INTO machines(id,name) VALUES('A','Synthetic model'); INSERT INTO parts(id,name,stock) VALUES('P','Synthetic part',5);");
+  await bootstrapPlant(db, JSON.stringify({ version: 1, tenant: "synthetic", site: "qualification", assets: ["A"], parts: ["P"],
+    groups: ["operators"], adminEmail: "admin@example.com" }));
+  const members = new PlantMemberships(db, "synthetic", "qualification");
+  const grant = (email: string) => db.run(statement("UPDATE plant_admissions SET applied_version=desired_version,state='granted' WHERE email=?", ""), [email]);
+  await grant("admin@example.com");
+  const admin = await members.authenticate("https://cloud.google.com/iap", "accounts.google.com:admin", "admin@example.com");
+  async function add(email: string, role: "worker" | "engineer") {
+    await members.save(admin, { email, role, engineer: false }); await grant(email);
+    return members.authenticate("https://cloud.google.com/iap", `accounts.google.com:${role}`, email);
+  }
+  const worker = await add("worker@example.com", "worker"), engineer = await add("engineer@example.com", "engineer");
+  const workflow = new PlantWorkflow(db, members);
+  const created = await workflow.create(worker, newAction("request_part", { machineId: "A", issue: "Synthetic damaged label",
+    parts: [{ partId: "P", partLabel: "Synthetic part", qty: 1 }] }), "a".repeat(20));
+  if (typeof created.id !== "number") throw new Error("Expected one synthetic internal request ID");
+  const requestId = created.id;
+  const repository = new KnowledgeRepository(db);
+  await repository.register(engineer, "A", "synthetic-model");
+  await repository.insert("document-row", { documentId: "synthetic-label", revision: "1-synthetic", title: "Synthetic qualification only",
+    tenant: "synthetic", site: "qualification", assets: ["A"], model: "synthetic-model", groups: ["operators"],
+    effectiveAt: 0, language: "en", source: "synthetic reference" }, qualification.documents[0].sha256,
+  [{ id: "chunk-1", page: 1, text: context.evidence[0].quote }], Buffer.from("synthetic original"), null);
+  await repository.decision("document-row", "awaiting_approval", "ready");
+  const knowledgeProvider = { upload: vi.fn(async () => { throw new Error("No RAG/provider invocation allowed"); }),
+    retrieve: vi.fn(async () => { throw new Error("No RAG/provider invocation allowed"); }),
+    select: vi.fn(async () => { throw new Error("No RAG/provider invocation allowed"); }) };
+  const knowledge = new Knowledge(db, await AliasIndex.fromStorage(db), knowledgeProvider);
+  const request = await workflow.reviewRequest(engineer, requestId);
+  const pins: ReviewQualification = { ...qualification, rootPolicySha256: root,
+    requests: [{ id: requestId, payloadSha256: reviewHash(JSON.stringify(request.payload)) }] };
+  const cfg = defaultConfig({ enterpriseReviewEnabled: true, enterpriseReviewAssistant: REVIEW_ASSISTANT,
+    enterpriseReviewQualification: JSON.stringify(pins) });
+  const { engine, assistant, http } = transport();
+  const service = new PlantReview(cfg, members, workflow, knowledge, http);
+  return { db, members, workflow, knowledge, knowledgeProvider, request, requestId, pins, cfg, service, admin, engineer, worker, http, engine, assistant };
+}
+test("real scoped request/evidence assembly exports only consented synthetic context and returns a draft with exact immutable provenance", async () => {
+  const f = await fixture();
+  expect(await f.service.status(f.engineer)).toMatchObject({ status: "synthetic_qualification", syntheticOnly: true, liveVerified: false });
+  const result = await f.service.review(async () => f.engineer, f.requestId, new AbortController().signal);
+  expect(result).toMatchObject({ draftOnly: true, scope: "synthetic_qualification", requestId: f.requestId, requestVersion: 1, draft });
+  expect(result.evidence[0]).toMatchObject({ documentId: "synthetic-label", revision: "1-synthetic",
+    sha256: qualification.documents[0].sha256, chunkId: "chunk-1", page: 1, quote: context.evidence[0].quote });
+  const posted = JSON.stringify(f.http.mock.calls.find(([r]) => r.method === "POST")![0].data);
+  expect(posted).not.toMatch(/accounts\.google|example\.com|requester|stockQuantity|availableQuantity/);
+  expect(posted).toContain("Stock was not fetched");
+  expect(f.knowledgeProvider.retrieve).not.toHaveBeenCalled();
+  expect((await f.workflow.list(f.engineer)).requests[0]).toMatchObject({ status: "pending", version: 1, vendor_ticket_id: null });
+});
+test("worker/admin/disabled configuration and unapproved request text fail before any Google call", async () => {
+  const f = await fixture(), signal = new AbortController().signal;
+  for (const actor of [f.worker, f.admin]) {
+    await expect(f.service.status(actor)).rejects.toMatchObject({ code: "forbidden" });
+    await expect(f.service.review(async () => actor, f.requestId, signal)).rejects.toMatchObject({ code: "forbidden" });
+  }
+  const disabled = new PlantReview(defaultConfig(), f.members, f.workflow, f.knowledge, f.http);
+  expect(await disabled.status(f.engineer)).toMatchObject({ status: "unconfigured" });
+  await expect(disabled.review(async () => f.engineer, f.requestId, signal)).rejects.toMatchObject({ code: "enterprise_unconfigured" });
+  await f.db.run(statement("UPDATE plant_requests SET payload=? WHERE id=?", ""), [JSON.stringify({ ...f.request.payload, issue: "private new issue" }), f.requestId]);
+  await expect(f.service.review(async () => f.engineer, f.requestId, signal)).rejects.toMatchObject({ code: "enterprise_transfer_not_approved" });
+  expect(f.http).not.toHaveBeenCalled();
+});
+test.each(["revoked", "expired", "group", "model", "checksum", "root", "plantVersion", "tenant", "partScope"])(
+  "changed %s source/plant authority prevents synthetic transfer", async mutation => {
+    const f = await fixture();
+    if (mutation === "revoked") await f.db.run(statement("UPDATE knowledge_documents SET status='revoked'", ""));
+    if (["expired", "group", "model"].includes(mutation)) {
+      const row = (await new KnowledgeRepository(f.db).documents(f.engineer))[0], manifest = JSON.parse(row.manifest);
+      if (mutation === "expired") manifest.expiresAt = Date.now() - 1;
+      if (mutation === "group") manifest.groups = ["other"];
+      if (mutation === "model") manifest.model = "different-model";
+      await f.db.run(statement("UPDATE knowledge_documents SET manifest=?", ""), [JSON.stringify(manifest)]);
+    }
+    if (mutation === "checksum") await f.db.run(statement("UPDATE knowledge_documents SET checksum=?", ""), ["f".repeat(64)]);
+    if (mutation === "root") await f.db.run(statement("UPDATE cloud_policy SET version=?", ""), ["f".repeat(64)]);
+    if (mutation === "plantVersion") await f.db.run(statement("UPDATE plant_access SET version=version+1", ""));
+    const actor = mutation === "tenant" ? { ...f.engineer, tenant: "foreign" }
+      : mutation === "partScope" ? { ...f.engineer, parts: [] } : f.engineer;
+    await expect(f.service.review(async () => actor, f.requestId, new AbortController().signal)).rejects.toThrow();
+    expect(f.http).not.toHaveBeenCalled();
+  });
+test.each(["membership", "decision", "document", "payload", "chunks"])("in-flight %s changes suppress a completed draft", async mutation => {
+  const f = await fixture(), original = f.http.getMockImplementation()!;
+  f.http.mockImplementation(async request => {
+    const result = await original(request);
+    if (request.method === "POST") {
+      if (mutation === "membership") await f.members.save(f.admin, { role: "engineer", engineer: false, enabled: false,
+        version: f.engineer.membershipVersion }, f.engineer.membershipId);
+      if (mutation === "decision") await f.workflow.decide(f.engineer, f.requestId, { decision: "rejected", reason: "Synthetic only", version: 1 });
+      if (mutation === "document") await f.db.run(statement("UPDATE knowledge_documents SET status='revoked'", ""));
+      if (mutation === "payload") await f.db.run(statement("UPDATE plant_requests SET version=version+1", ""));
+      if (mutation === "chunks") await f.db.run(statement("UPDATE knowledge_documents SET chunks=?", ""),
+        [JSON.stringify([{ id: "chunk-1", page: 1, text: "Changed after provider submission" }])]);
+    }
+    return result;
+  });
+  await expect(f.service.review(async () => f.engineer, f.requestId, new AbortController().signal)).rejects.toThrow();
+  expect(f.http.mock.calls.filter(([r]) => r.method === "POST")).toHaveLength(1);
+});
+test("pre-submit source change, concurrent review and shutdown have explicit fail-closed outcomes", async () => {
+  const f = await fixture(), original = f.http.getMockImplementation()!;
+  f.http.mockImplementation(async request => {
+    const result = await original(request);
+    if (request.url.endsWith(REVIEW_ASSISTANT)) await f.db.run(statement("UPDATE knowledge_documents SET status='revoked'", ""));
+    return result;
+  });
+  await expect(f.service.review(async () => f.engineer, f.requestId, new AbortController().signal)).rejects.toThrow();
+  expect(f.http.mock.calls.every(([request]) => request.method === "GET")).toBe(true);
+  const other = await fixture();
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  other.http.mockImplementation(() => { started(); return new Promise(() => {}); });
+  const pending = other.service.review(async () => other.engineer, other.requestId, new AbortController().signal);
+  await ready;
+  await expect(other.service.review(async () => other.engineer, other.requestId, new AbortController().signal)).rejects.toMatchObject({ code: "enterprise_busy" });
+  other.service.close();
+  await expect(pending).rejects.toMatchObject({ code: "enterprise_cancelled" });
+});
+test.each([false, true])("disconnect during final applicability read (stalled=%s) suppresses a completed provider draft", async stalled => {
+  const f = await fixture(), controller = new AbortController(), originalHttp = f.http.getMockImplementation()!;
+  let answered = false;
+  f.http.mockImplementation(async request => {
+    const result = await originalHttp(request);
+    if (request.method === "POST") answered = true;
+    return result;
+  });
+  const evidence = f.knowledge.reviewEvidence.bind(f.knowledge);
+  vi.spyOn(f.knowledge, "reviewEvidence").mockImplementation(async (...args) => {
+    const result = await evidence(...args);
+    if (answered) {
+      controller.abort();
+      if (stalled) return new Promise(() => {});
+    }
+    return result;
+  });
+  await expect(f.service.review(async () => f.engineer, f.requestId, controller.signal)).rejects.toMatchObject({ code: "enterprise_cancelled" });
+});

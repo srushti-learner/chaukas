@@ -774,34 +774,162 @@ browser, actual model recall or vendor success.
 
 ## Gemini Enterprise boundary
 
-This release uses Vertex Gemini Live plus the existing local BGE-M3 retrieval
-pipeline. It is **not Gemini Enterprise**. A future, separately approved Gemini
-Enterprise integration could use StreamAssist / Discovery Engine and an
-existing Enterprise application for governed enterprise search and cross-system
-knowledge. That needs explicit API/product entitlement, data/source/ACL mapping,
-cost and access approval, applicability/citation evaluation and a failure-safe
-adapter before replacing or augmenting retrieval. No Enterprise API activation,
-purchase, backend, document transfer or new service is included here.
+Voice continues to use Vertex Gemini Live and the unchanged local BGE-M3
+retrieval pipeline. Neither is relabeled Gemini Enterprise. An optional, separate
+**Gemini Enterprise review** backend now prepares engineer review **drafts** from
+explicitly consented synthetic context. It is disabled by default; source
+implementation/offline tests do not establish deployment, runtime permissions,
+trial entitlement, transfer approval or live qualification. This is not a
+separately published custom agent, native indexed Enterprise search, a new CMMS,
+or per-human delegated Google document access.
 
-The enterprise-style workspace is a presentation layer, not a claim of Gemini
-Enterprise connectivity. Navigation comes from the authenticated plant role:
+The enterprise-style workspace navigation comes from the authenticated plant role:
 workers have Conversation and their own requests; engineers retain the same
 existing voice/conversation layer alongside review, CMMS, handover and documents;
 plain admins have People only, unless explicitly assigned engineer authority.
-There is no prototype persona/scenario switcher.
+There is no prototype persona/scenario switcher. Review never routes worker or
+engineer voice through the slower StreamAssist operation.
 
 Handover is a bounded snapshot of the existing authorized internal-request API
 (up to 200 loaded records), with pending reports separate from internal decisions.
 Its counts are not all-plant metrics, a verified shift report, job completion or
 an agent-generated brief. Existing sources/citations and read-only CMMS remain
 separate. No synthetic prototype claims, records, sources or brief are served.
-The Maintenance Review Agent card is disabled and explicitly not connected.
+No Enterprise handover synthesis or auto-published shift notes are included.
 
-This presentation phase needs no migration or new API. A future Enterprise
-backend must be separately verified and approved at a server-authorized provider
-boundary: supported invocation and product access, minimum permitted context
-transfer, plant/group/applicability enforcement, exact source and live-record
-provenance, explicit unavailable/error/no-support outcomes, and no mutation
-authority. Current Vertex/BGE output must never be relabeled Enterprise. No
-speculative provider payload, automatic document transfer or answerability
-upgrade is implemented by the workspace shell.
+### Context-only synthetic review activation
+
+The operator-qualified app is the exact resource below, using
+`assistants/default_assistant`:
+
+```text
+projects/453264103690/locations/global/collections/default_collection/engines/chaukas-maintenance-review_1796225317258
+```
+
+Activation is **separately gated**. Keep `ENTERPRISE_REVIEW_ENABLED=false`
+(default) until runtime identity/IAM, product/cost/transfer approval and the
+exact synthetic allowlist have been qualified. Set
+`ENTERPRISE_REVIEW_ASSISTANT` to the complete exact assistant resource and
+`ENTERPRISE_REVIEW_QUALIFICATION` to one operator-owned JSON object:
+
+```json
+{
+  "version": 1,
+  "syntheticOnly": true,
+  "tenant": "<designated plant tenant>",
+  "site": "<designated plant site>",
+  "rootPolicySha256": "<64 lowercase hex characters>",
+  "plantVersion": 1,
+  "runtimeServiceAccount": "chaukas-pilot-runtime@project-9b338242-e38a-43db-820.iam.gserviceaccount.com",
+  "instructionSha256": "<64 lowercase hex characters>",
+  "requests": [{"id": 1, "payloadSha256": "<64 lowercase hex characters>"}],
+  "documents": [{
+    "id": "<knowledge document row UUID, not chunk ID>",
+    "documentId": "<immutable manifest documentId>",
+    "revision": "<exact synthetic revision>",
+    "sha256": "<original PDF SHA256>"
+  }]
+}
+```
+
+Placeholders are not valid activation inputs. Capture actual pins through the
+authorized application/operator records; do not broaden SQL grants or create
+another database. `GET /api/v1/plant/context` includes the current `plantVersion`.
+The root hash is the existing operator-reviewed `cloud_policy.version`;
+membership must still match that root ceiling. For request payload `p` returned
+by the authorized requests API, hash the exact UTF-8 bytes of:
+
+```js
+JSON.stringify({name:p.name,machine_id:p.machine_id,issue:p.issue,parts:p.parts})
+```
+
+Use SHA256, lowercase hexadecimal; no pretty-print/newline, string
+normalization, field reordering or part-pair reordering. These are the only four
+accepted payload fields; existing canonical storage already orders part pairs.
+This additional pin is necessary because approved synthetic documents do
+**not** authorize transfer of arbitrary private request free text.
+`instructionSha256` hashes the exact UTF-8
+`generationConfig.systemInstruction.additionalSystemInstruction`, including its
+trailing newline, from the operator-reviewed assistant configuration. Do not
+silently replace the instruction or pin when Google configuration changes.
+The allowlist is limited to 20 request pins and three document pins, not every
+approved plant document. No broader/private transfer mode is implemented.
+
+Before **each submission**, GET the pinned Engine and Assistant over the fixed
+`https://discoveryengine.googleapis.com/v1/` host. Fail closed unless the Engine
+is `APP_TYPE_INTRANET` with no attached `dataStoreIds`, and the Assistant has
+`WEB_GROUNDING_TYPE_DISABLED`, no `enabledActions`/`enabledTools`, and the exact
+instruction digest. The attached runtime identity is checked against the pinned
+service-account email. Only metadata ADC is used; local keys, token inputs,
+impersonation, caller URLs/resources and redirects are not accepted. The minimum
+planned grant consists of `discoveryengine.assistants.assist`,
+`discoveryengine.assistants.get` and `discoveryengine.engines.get` scoped to
+**that Engine**, not project-wide. This document does not grant those rights.
+Keep the context-only policy unchanged while qualifying; a GET is not a
+transactional lock against later operator configuration changes.
+
+The server assembles one **pending**, current, plant/part-scoped request and the
+exact ready, approved, group-authorized, effective, model/equipment-applicable
+document revisions. Concurrent governing revisions fail closed. Maximum
+transfer: 16 exact chunks, 24000 excerpt characters and 64000 serialized UTF-8
+bytes. Over-limit input is rejected rather than silently truncated. Input omits
+requester identity, email, decision reasons and all live MaintainX records.
+Stock is explicitly **not fetched**; compatibility and physical condition remain
+unverified. No prototype stock count or synthetic server-generated fact fills
+these gaps. The original source SHA/revision/chunk/page accompanies every
+document evidence ID. This is Chaukas source authorization, **not** a claim of
+native Google document ACL enforcement.
+
+No schema migration, new SQL privilege, database, queue, schedule, data store,
+connector, provider history or write capability is added. There is one bounded
+45-second synchronous HTTP operation, kept active for request-based CPU billing.
+No session is supplied to StreamAssist: each operation starts fresh and provider
+session IDs/tokens are neither returned nor application-managed. The fixed POST
+body is `{query:{text:JSON.stringify(scopedContext)},userMetadata:{timeZone:
+'Asia/Kolkata',preferredLanguageCode:'en'}}`. HTTP/terminal failures, malformed
+or oversized output, timeout/cancellation and unknown evidence IDs are explicit
+errors, never local/Vertex fallback success or automatic retry.
+
+The verified REST response is a **JSON array of frames**, not SSE. Only
+`groundedContent.content.text` fragments with `thought != true` are concatenated;
+final `SUCCEEDED` is required, including its potentially empty final content.
+`FAILED`, `SKIPPED`, `CANCELLED`, incomplete streams and extra output schema keys
+are rejected. Diagnostics, planner/thought data, assist tokens and provider
+session IDs are never exposed. The bounded draft schema is exactly
+`status,summary,reportedFacts,supportedFacts,missingEvidence,conflicts,cautions`;
+each supported fact must resolve nonempty `evidenceIds` to the authorized input.
+`no_evidence` remains a valid conservative draft, not an error to force into
+`grounded`. ID/provenance validation is **not semantic entailment validation**.
+All model output remains an untrusted AI draft, not new evidence, physical truth,
+an independent engineer decision or authorization. The pre-existing local RAG
+answerability limitation remains unchanged.
+
+### Review APIs and qualification
+
+Engineer-only `GET /api/v1/plant/enterprise/status` returns explicit
+`unconfigured` or `synthetic_qualification`, always `syntheticOnly:true`,
+`draftOnly:true`, `liveVerified:false`. The latter means configured for guarded
+qualification, not a claim that deployment IAM/product access succeeded. It
+does not call Google. `POST /api/v1/plant/requests/:id/review` accepts only `{}`;
+the browser cannot supply tenant, evidence, snapshot, question, provider URL or
+session. The UI explicitly labels this synthetic-only scope, requires a manual
+review action, renders drafts/quotes as text, and keeps decision controls
+independent. Workers/plain admins cannot invoke it.
+
+Membership, role, root/plant version, request payload/status/version and source
+applicability are checked before assembly, again after remote policy GETs
+immediately before submitting context, and after the provider response. Changed
+context suppresses publication; HTTP retains the final signed-IAP/session fence.
+Logout, disconnect and shutdown abort the review; late browser responses and
+cached drafts are cleared on auth loss or request refresh. One active review per
+instance is an explicit resource throttle, **not** a global cost quota, durable
+lock or exactly-once billing guarantee. After an ambiguous transport failure,
+no automatic replay occurs; a user must deliberately request another review.
+
+Offline tests cover the verified fragmented-frame shape, conservative output,
+policy drift, provenance/schema rejection, synthetic transfer pins, role/scope
+isolation, revocation/source/request changes during awaits, cancellation,
+existing HTTP/IAP/CSRF gates and safe UI teardown. Actual attached-identity
+Engine/Assistant access, synthetic provider invocation, private-source denial
+and browser qualification remain operator rollout gates. No build, deployment,
+license purchase or broader data-transfer approval is implied.

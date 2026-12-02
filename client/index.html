@@ -129,6 +129,7 @@
   @media(max-width: 1050px) { body.plant-demo { grid-template-columns: 185px minmax(0, 1fr); } #workspace-sidebar { padding: 25px 14px; } body.plant-demo main { padding: 25px 22px; } .workspace-review-grid { grid-template-columns: 1fr; } }
   @media(max-width: 650px) { body.plant-demo { display: block; } #workspace-sidebar { padding: 18px; gap: 14px; } .workspace-plant, .workspace-foot, #workspace-sidebar .workspace-tagline, #workspace-sidebar .workspace-eyebrow { display: none; } #workspace-sidebar .plant-tabs { display: flex; flex-wrap: wrap; margin: 0; } #workspace-sidebar .plant-tabs button { flex: auto; padding: 9px; } body.plant-demo main { padding: 24px 16px; } body.plant-demo > header { padding: 12px 16px; } .workspace-metrics { gap: 7px; } .workspace-metric { padding: 12px; } }
   @media(max-width: 600px) { body.plant-demo #assistant-panel { padding: 18px; } .workspace-agent-header { margin: -20px -20px 20px; } }
+  #enterprise-draft { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -186,7 +187,7 @@
     <details><summary>Google / plant admission status</summary><p id="board-google-admission" class="plant-note" role="status"></p></details>
     <div id="board-status" role="status" aria-live="polite"></div>
     <section id="board-requests" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. An internal request is not a MaintainX ticket or permission to work.</p><button id="board-requests-refresh" class="secondary">Refresh requests</button><div id="board-request-list"></div></article>
-      <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Maintenance Review Agent</h2><span class="muted">Gemini Enterprise &middot; not connected</span></div><p>No Enterprise review brief is available. Current approved documents and live read-only CMMS remain separate Chaukas sources.</p><button id="enterprise-prepare" disabled>Enterprise review unavailable</button><p class="muted">No agent or provider is called by this card. Product access, supported invocation and source permissions still require verification.</p></article>
+      <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="muted">Not configured</span></div><p>Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><p id="enterprise-status" class="muted" role="status"></p><label>Pending request for synthetic qualification<select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button><p class="muted">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><div id="enterprise-draft"></div></article>
       <article class="card"><h2>Evidence desk</h2><p class="muted">Real citations appear in your conversation after a document question. A related exact quote is not proof that the question was answered.</p><button id="workspace-open-conversation" class="secondary">Open conversation and citations</button><p class="plant-note">Verify applicability and unresolved facts. No brief, quote or internal approval provides physical-work clearance.</p></article></aside>
     </div></section>
     <section id="board-history" hidden><p class="muted">A bounded request-history snapshot for engineer handover, not an Enterprise-generated brief or a verified shift report. Counts cover only the loaded requests (up to 200), not all plant work.</p>
@@ -226,7 +227,7 @@
       <label id="board-engineer-option" hidden><span>Additional engineer authority (admin only)</span><input id="board-person-engineer" type="checkbox"></label></div>
       <button id="board-person-save">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button>
     </section>
-    <p class="muted">Gemini Enterprise is not connected here. A separately authorised enterprise search integration could complement approved plant documents; it must not bypass plant scope, engineer review or maintenance safety gates.</p>
+    <p class="muted">Gemini Enterprise review, when explicitly configured, is limited to synthetic qualification context. It is not native indexed enterprise search or delegated per-person Google document access and does not replace existing plant gates.</p>
   </section>
     <details class="card" id="knowledge-admin" open><summary>Plant documents</summary>
       <p class="muted" id="plant-context">Loading local plant settings...</p>
@@ -777,11 +778,13 @@ const boardTextIds = ["board-identity", "board-scope", "board-google-admission",
   "board-cmms-result", "board-document-scope", "board-document-list", "board-reviewed-meta", "board-extracted-text",
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
   "workspace-heading", "workspace-description", "board-handover-total", "board-handover-open", "board-handover-reviewed",
-  "board-handover-loaded", "board-handover-pending"];
+  "board-handover-loaded", "board-handover-pending", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request"];
 const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
   "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
 const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
 function clearPlantBoard() {
+  clearEnterpriseReview();
+  $("enterprise-request").value = "";
   clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined; boardTabName = undefined; boardPollRemaining = 20;
   boardGeneration++; boardRefresh++; boardDocumentRefresh++; boardPeopleRefresh++; boardReviewSequence++; boardCmmsSequence++;
   boardContext = boardKnowledge = boardPerson = boardReview = undefined;
@@ -819,6 +822,78 @@ function boardOptions(id, choices, selected = []) {
   }
 }
 const boardSelected = id => Array.from($(id).selectedOptions || []).map(option => option.value);
+let enterpriseReady = false, enterpriseSequence = 0;
+function clearEnterpriseReview() {
+  enterpriseSequence++; enterpriseReady = false;
+  $("enterprise-prepare").disabled = true;
+  $("enterprise-request").disabled = false;
+  $("enterprise-draft").textContent = "";
+}
+$("enterprise-request").onchange = () => {
+  enterpriseSequence++;
+  $("enterprise-draft").textContent = "";
+  $("enterprise-status").textContent = "Selection changed. No draft is current.";
+};
+async function refreshEnterpriseStatus() {
+  const generation = boardGeneration;
+  clearEnterpriseReview();
+  try {
+    const status = await requestJson("/api/v1/plant/enterprise/status");
+    if (!boardActive(generation) || !boardEngineer()) return;
+    enterpriseReady = status.status === "synthetic_qualification" && status.syntheticOnly === true && status.draftOnly === true;
+    $("enterprise-integration-status").textContent = enterpriseReady ? "Synthetic qualification only - checks required per call" : "Not configured";
+    $("enterprise-status").textContent = status.message || "Enterprise integration status could not be verified.";
+    $("enterprise-prepare").disabled = !enterpriseReady || !$("enterprise-request").children.length;
+  } catch (error) {
+    if (boardActive(generation)) {
+      $("enterprise-integration-status").textContent = "Unavailable";
+      $("enterprise-status").textContent = `Error: ${error.message}`;
+    }
+  }
+}
+$("enterprise-prepare").onclick = async () => {
+  if (!boardActive(boardGeneration) || !boardEngineer() || !enterpriseReady) return;
+  const id = $("enterprise-request").value;
+  if (!/^[1-9]\d*$/.test(id)) { $("enterprise-status").textContent = "Select a pending synthetic qualification request."; return; }
+  const generation = boardGeneration, sequence = ++enterpriseSequence;
+  $("enterprise-draft").textContent = "";
+  $("enterprise-status").textContent = "Preparing a synthetic-only draft. No decision or maintenance action is being taken.";
+  $("enterprise-prepare").disabled = true;
+  $("enterprise-request").disabled = true;
+  try {
+    const result = await requestJson(`/api/v1/plant/requests/${encodeURIComponent(id)}/review`, {});
+    if (!boardActive(generation) || sequence !== enterpriseSequence || !boardEngineer()) return;
+    if (result.draftOnly !== true || result.scope !== "synthetic_qualification" || result.requestId !== Number(id)) throw new Error("Unexpected review response.");
+    const target = $("enterprise-draft");
+    target.append(boardNode("h3", `AI DRAFT - request ${result.requestId} - ${result.draft.status}`),
+      boardNode("p", "Synthetic qualification only. Not evidence, a decision, physical verification or authorisation."),
+      boardNode("p", result.draft.summary));
+    for (const [heading, values] of [["Reported, not verified", result.draft.reportedFacts],
+      ["Missing evidence", result.draft.missingEvidence], ["Conflicts", result.draft.conflicts], ["Cautions", result.draft.cautions]]) {
+      target.append(boardNode("h4", heading));
+      for (const value of values) target.append(boardNode("p", value));
+    }
+    target.append(boardNode("h4", "Draft source-linked facts - verify the inference"));
+    for (const fact of result.draft.supportedFacts) target.append(boardNode("p", `${fact.text} [${fact.evidenceIds.join(", ")}]`));
+    target.append(boardNode("h4", "Exact authorised input evidence"));
+    for (const source of result.evidence) {
+      target.append(boardNode("p", `${source.id} - ${source.documentId} - revision ${source.revision} - page ${source.page} - SHA256 ${source.sha256}`),
+        boardNode("blockquote", source.quote));
+    }
+    for (const limitation of result.limitations) target.append(boardNode("p", limitation, "muted"));
+    $("enterprise-status").textContent = `Draft received ${new Date(result.reviewedAt).toLocaleString()}. Stock not fetched; compatibility unverified.`;
+  } catch (error) {
+    if (boardActive(generation) && sequence === enterpriseSequence) {
+      $("enterprise-draft").textContent = "";
+      $("enterprise-status").textContent = `Error: ${error.message}`;
+    }
+  } finally {
+    if (boardActive(generation) && sequence === enterpriseSequence) {
+      $("enterprise-prepare").disabled = !enterpriseReady || !$("enterprise-request").children.length;
+      $("enterprise-request").disabled = false;
+    }
+  }
+};
 function boardTab(name) {
   if (!boardActive(boardGeneration)) return;
   const active = Array.from($("board-tabs").children).find(tab => tab.dataset.panel === name);
@@ -890,6 +965,7 @@ async function initPlantBoard(config) {
   $("board-person-plant").textContent = `Fixed plant: ${context.tenant} / ${context.site}`;
   $("board-admission-notice").textContent = context.admissionNotice;
   if (context.role === "worker" || boardEngineer()) await refreshBoardRequests();
+  if (boardActive(generation) && boardEngineer()) await refreshEnterpriseStatus();
   if (!boardActive(generation)) return;
   if (context.role === "admin" && context.permissions.peopleManage) await refreshBoardPeople();
   if (!boardActive(generation)) return;
@@ -918,6 +994,12 @@ async function refreshBoardRequests() {
   try {
     const result = await requestJson("/api/v1/plant/requests?status=all");
     if (!boardActive(generation) || sequence !== boardRefresh) return;
+    enterpriseSequence++; $("enterprise-draft").textContent = "";
+    $("enterprise-request").disabled = false;
+    $("enterprise-status").textContent = "";
+    boardOptions("enterprise-request", boardEngineer() ? result.requests.filter(request => request.status === "pending")
+      .map(request => ({ id: String(request.id), name: `Request ${request.id} - ${request.asset}` })) : []);
+    $("enterprise-prepare").disabled = !enterpriseReady || !$("enterprise-request").children.length;
     $("board-request-list").textContent = ""; $("board-history-list").textContent = "";
     $("board-handover-pending").textContent = "";
     for (const request of result.requests) {

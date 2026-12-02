@@ -10,6 +10,7 @@ import type { AliasIndex } from "./resolve.js";
 import { normalize } from "./normalize.js";
 import { unsafeKnowledgeText } from "./language.js";
 import { QueryAssistanceError, type QueryAssistant, type RetrievalAssistance } from "./queryAssistance.js";
+import type { ReviewEvidence, ReviewQualification } from "./enterpriseReview.js";
 
 export interface PlantIdentity {
   subject: string;
@@ -333,6 +334,28 @@ export class Knowledge {
     const now = Date.now();
     return doc.status === "ready" && this.authorised(doc, identity) && doc.manifest.effectiveAt <= now
       && (doc.manifest.expiresAt === undefined || doc.manifest.expiresAt > now) && (!asset || doc.manifest.assets.includes(asset));
+  }
+
+  async reviewEvidence(identity: PlantIdentity, asset: string, pins: ReviewQualification["documents"]): Promise<{ model: string; evidence: ReviewEvidence[] }> {
+    this.engineer(identity);
+    if (!identity.assets.includes(asset)) throw new KnowledgeError("forbidden", "Equipment is outside this plant.", 403);
+    const model = await this.repository.model(identity, asset);
+    const eligible = (await this.documents(identity)).filter(doc => this.eligible(doc, identity, asset) && doc.manifest.model === model?.model);
+    if (!model || hasConcurrentVersions(eligible)) throw new KnowledgeError("enterprise_source_conflict", "Review requires one governing applicable revision per document.", 409);
+    const evidence: ReviewEvidence[] = [];
+    for (const pin of pins) {
+      const doc = eligible.find(doc => doc.id === pin.id && doc.manifest.documentId === pin.documentId
+        && doc.manifest.revision === pin.revision && doc.checksum === pin.sha256);
+      if (!doc) throw new KnowledgeError("enterprise_transfer_not_approved", "An exact synthetic source is missing, unapproved or no longer applicable.", 403);
+      for (const chunk of doc.chunks) evidence.push({ id: chunk.id, kind: "approved_document",
+        documentId: doc.manifest.documentId, revision: doc.manifest.revision, sha256: doc.checksum,
+        chunkId: chunk.id, page: chunk.page, model: model.model, quote: chunk.text });
+    }
+    if (!evidence.length || evidence.length > 16 || evidence.reduce((size, item) => size + item.quote.length, 0) > 24000
+      || new Set(evidence.map(item => item.id)).size !== evidence.length) {
+      throw new KnowledgeError("enterprise_source_limit", "Synthetic review requires 1-16 exact source chunks, totalling at most 24000 characters.", 409);
+    }
+    return { model: model.model, evidence };
   }
 
   decide(identity: PlantIdentity, id: string, checksum: string, decision: string, reason: string,

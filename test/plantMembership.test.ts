@@ -253,6 +253,18 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
   expect((await call("/api/v1/plant/cmms?operation=asset_details&assetId=C", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).status).toBe(403);
   expect((await call("/api/v1/plant/cmms?operation=part_storage&partId=Q", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).status).toBe(403);
   const created = await workflow.create(worker, newAction("request_lockout", { machineId: "A", machineLabel: "Motor A" }), "e".repeat(20));
+  expect((await call("/api/v1/plant/enterprise/status", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).body)
+    .toMatchObject({ status: "unconfigured", syntheticOnly: true, draftOnly: true });
+  for (const [actor, email, cookie] of [[worker, "worker@example.com", workerCookie], [admin, "admin@example.com", adminCookie]] as const) {
+    expect((await call("/api/v1/plant/enterprise/status", actor, email, "GET", undefined, cookie)).status).toBe(403);
+    expect((await call(`/api/v1/plant/requests/${created.id}/review`, actor, email, "POST", {}, cookie)).status).toBe(403);
+  }
+  expect((await call(`/api/v1/plant/requests/${created.id}/review`, engineer, "engineer@example.com", "POST", {}, engineerCookie)).status).toBe(503);
+  expect((await call(`/api/v1/plant/requests/${created.id}/review`, engineer, "engineer@example.com", "POST",
+    { evidence: "caller-controlled", tenant: "foreign" }, engineerCookie)).status).toBe(400);
+  expect((await call(`/api/v1/plant/requests/${created.id}/review`, engineer, "engineer@example.com", "POST", {}, engineerCookie,
+    { origin: "https://attacker.example" })).status).toBe(403);
+  expect((await call("/api/v1/plant/enterprise/status", engineer, "engineer@example.com")).status).toBe(401);
   expect((await call(`/api/v1/plant/requests/${created.id}/decision`, worker, "worker@example.com", "POST",
     { decision: "approved", reason: "forged role", version: 1 }, workerCookie)).status).toBe(403);
   expect((await call(`/api/v1/plant/requests/${created.id}/decision`, engineer, "engineer@example.com", "POST",

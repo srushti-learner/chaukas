@@ -52,6 +52,21 @@ export class PlantWorkflow {
       `SELECT * FROM plant_requests WHERE ${postgresWhere} ORDER BY id DESC LIMIT 1000`), params);
     return { requests: rows.filter(row => visibleParts(row, actor)).slice(0, 200).map(rowView) };
   }
+  async reviewRequest(identity: PlantIdentity, id: number) {
+    const actor = await this.members.require(identity, "requests:review");
+    const row = await this.db.get<RequestRow>(statement("SELECT * FROM plant_requests WHERE id=?", "SELECT * FROM plant_requests WHERE id=$1"), [id]);
+    if (!row || row.tenant !== actor.tenant || row.site !== actor.site || !actor.assets.includes(row.asset)
+      || !visibleParts(row, actor)) throw new KnowledgeError("forbidden", "Request is outside your current plant scope.", 403);
+    if (row.status !== "pending") throw new KnowledgeError("conflict", "Review only a current pending request.", 409);
+    const value = JSON.parse(row.payload) as Record<string, unknown>;
+    if (Object.keys(value).length !== 4 || Object.keys(value).some(key => !["name", "machine_id", "issue", "parts"].includes(key))
+      || value.name !== row.kind || !requestKinds.includes(row.kind) || value.machine_id !== row.asset
+      || typeof value.issue !== "string" || value.issue.length > 2000 || !Array.isArray(value.parts) || value.parts.length > 50
+      || value.parts.some(part => !Array.isArray(part) || part.length !== 2 || typeof part[0] !== "string"
+        || !actor.parts?.includes(part[0]) || !Number.isSafeInteger(part[1]) || part[1] < 1 || part[1] > 1_000_000)) throw invalid();
+    return { id: Number(row.id), asset: row.asset, version: Number(row.version),
+      payload: { name: row.kind, machine_id: row.asset, issue: value.issue, parts: value.parts as [string, number][] } };
+  }
   async create(identity: PlantIdentity, action: Action, idemKey: string): Promise<ExecResult> {
     if (!/^[a-f0-9]{20,64}$/.test(idemKey)) throw invalid();
     return this.db.transaction(async tx => {

@@ -43,6 +43,8 @@ import { PlantWorkflow } from "./plantWorkflow.js";
 import { handlePlant } from "./plantRoutes.js";
 import { hasPlantPermission, checkPlantDeployment } from "./plantMembership.js";
 import { triggerAdmissionJob, admissionOptionsFromEnv } from "./plantAdmission.js";
+import { PlantReview } from "./plantReview.js";
+import type { ReviewHttp } from "./enterpriseReview.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
 
@@ -60,6 +62,7 @@ export interface AppOptions {
   localDemo?: boolean;
   localDemoLive?: boolean;
   admissionTrigger?: () => Promise<void>;
+  enterpriseHttp?: ReviewHttp;
   cloudRuntime?: {
     storage: Storage; index: AliasIndex; knowledge: Knowledge; identities: CloudIdentityService;
     maintainx?: CloudMaintainX;
@@ -205,6 +208,7 @@ export function createApp(opts: AppOptions = {}): App {
   const identities = opts.cloudRuntime?.identities;
   const memberships = identities?.memberships;
   const workflow = memberships ? new PlantWorkflow(memberships.db, memberships) : undefined;
+  const enterpriseReview = memberships && workflow && knowledge ? new PlantReview(cfg, memberships, workflow, knowledge, opts.enterpriseHttp) : undefined;
   const principals = new WeakMap<http.IncomingMessage, CloudPrincipal>();
   const scopedIndices = new WeakMap<http.IncomingMessage, AliasIndex>();
   const processors = new Set<Chaukas>([chaukas]);
@@ -307,6 +311,7 @@ export function createApp(opts: AppOptions = {}): App {
     if (memberships && workflow && url.pathname.startsWith("/api/v1/plant/")) {
       await handlePlant(req, res, url, {
         members: memberships, workflow, identity: () => identities!.authorise(principal!),
+        review: enterpriseReview,
         executor: opts.cloudRuntime!.maintainx!.executor(() => identities!.authorise(principal!)),
         triggerAdmission: opts.admissionTrigger ?? (async () => {
           const result = await triggerAdmissionJob(admissionOptionsFromEnv());
@@ -674,6 +679,7 @@ export function createApp(opts: AppOptions = {}): App {
     stats,
     close: async () => {
       draining = true;
+      enterpriseReview?.close();
       for (const invalidate of invalidateSessions) invalidate();
       await new Promise<void>((resolve) => {
       for (const c of wss.clients) c.terminate();

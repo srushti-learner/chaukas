@@ -47,6 +47,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
       documentsApprove: engineer, peopleManage: role === "admin", cmmsRead: engineer },
     admissionNotice: "Separate operator admission required." };
   const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true };
+  const enterpriseStatus = { status: "unconfigured", syntheticOnly: true, draftOnly: true, message: "Enterprise review not configured." };
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
     status: "pending", reason: null as string | null, decided_by: null as string | null, created_at: 1700000000, decided_at: null as number | null,
@@ -67,6 +68,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
         body: url === "/config" ? config : url === "/api/v1/plant/context" ? plant
           : url === "/api/v1/knowledge/context" ? knowledge
           : url.startsWith("/api/v1/plant/requests?") ? { requests }
+          : url === "/api/v1/plant/enterprise/status" ? enterpriseStatus
           : url === "/api/v1/plant/people" ? { people: [person], admissionNotice: plant.admissionNotice }
           : url === "/api/v1/knowledge/documents" ? { documents: [{ ...reviewed, document_id: "doc-1" }] }
           : url === "/api/v1/knowledge/documents/doc-1" ? reviewed : { status: "indexing" },
@@ -77,7 +79,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     location: { protocol: "https:", host: "plant.test" }, WebSocket: { OPEN: 1 },
   });
   vm.runInContext(controller, context);
-  return { context, element, calls, plant, config, requests, person, reviewed,
+  return { context, element, calls, plant, config, requests, person, reviewed, enterpriseStatus,
     run: (source: string) => vm.runInContext(source, context),
     route: (route: Route) => { override = route; },
     init: () => vm.runInContext("cloudMode = plantDemoEnabled = true; initPlantBoard({documentsEnabled:true});", context) };
@@ -181,6 +183,53 @@ test("engineer conversation is the same voice layer and navigation never fabrica
   expect(client.element("start")).toBe(start);
   expect(client.calls).toHaveLength(before);
   expect(html).not.toMatch(/Atlas Works|DEMO-1042|DOC-DEMO-017|LK-200|data-scenario|data-view=/);
+});
+
+test("Enterprise review sends only a request ID, renders a synthetic-only draft as text and never performs a decision", async () => {
+  const client = fixture("engineer");
+  client.enterpriseStatus.status = "synthetic_qualification";
+  await client.init();
+  expect(client.element("enterprise-prepare").disabled).toBe(false);
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(0);
+  client.element("enterprise-request").value = "8";
+  client.route(() => ({ body: { draftOnly: true, scope: "synthetic_qualification", requestId: 8, reviewedAt: "2026-12-02T15:00:00Z",
+    draft: { status: "no_evidence", summary: "<script>not executable</script>", reportedFacts: ["Worker report only"],
+      supportedFacts: [{ text: "Blue synthetic label", evidenceIds: ["chunk-1"] }],
+      missingEvidence: ["No compatible bearing evidence"], conflicts: [], cautions: ["Not authority to work"] },
+    evidence: [{ id: "chunk-1", documentId: "synthetic-label", revision: "1-synthetic", page: 1, sha256: "a".repeat(64), quote: "<b>Exact quoted input</b>" }],
+    limitations: ["Stock not fetched"] } }));
+  await client.element("enterprise-prepare").onclick?.();
+  expect(client.calls.at(-1)).toMatchObject({ url: "/api/v1/plant/requests/8/review", body: {}, init: { method: "POST" } });
+  expect(client.element("enterprise-draft").textContent).toContain("AI DRAFT - request 8 - no_evidence");
+  expect(client.element("enterprise-draft").textContent).toContain("<script>not executable</script>");
+  expect(client.element("enterprise-draft").textContent).toContain("No compatible bearing evidence");
+  expect(client.element("enterprise-draft").textContent).toContain("synthetic-label - revision 1-synthetic - page 1 - SHA256");
+  expect(client.element("enterprise-status").textContent).toContain("Stock not fetched; compatibility unverified");
+  expect(client.calls.filter(call => call.init.method === "POST").every(call => call.url.endsWith("/review"))).toBe(true);
+  client.run("stopForLogout()");
+  expect(client.element("enterprise-draft").textContent).toBe("");
+  expect(client.element("enterprise-request").textContent).toBe("");
+  expect(client.element("enterprise-prepare").disabled).toBe(true);
+});
+
+test("Enterprise errors and late logout results cannot retain or reveal a stale draft", async () => {
+  const client = fixture("engineer");
+  client.enterpriseStatus.status = "synthetic_qualification";
+  await client.init();
+  client.element("enterprise-request").value = "8";
+  client.element("enterprise-draft").textContent = "stale draft";
+  client.route(() => ({ status: 403, body: { message: "Synthetic transfer not approved" } }));
+  await client.element("enterprise-prepare").onclick?.();
+  expect(client.element("enterprise-draft").textContent).toBe("");
+  expect(client.element("enterprise-status").textContent).toContain("Synthetic transfer not approved");
+  let release!: (response: ResponseValue) => void;
+  client.route(() => new Promise(resolve => { release = resolve; }));
+  const pending = client.element("enterprise-prepare").onclick?.();
+  client.run("stopForLogout()");
+  release({ body: { private: "late draft" } });
+  await pending;
+  expect(client.element("enterprise-draft").textContent).toBe("");
+  expect(client.element("enterprise-status").textContent).toBe("");
 });
 
 test("engineer handover uses only loaded real request states and retains pending reports separately from decisions", async () => {

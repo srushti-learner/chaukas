@@ -5,10 +5,12 @@ import { CMMS_READS, exactCmmsId, type CmmsQuery } from "./cmmsOperations.js";
 import type { OperationalExecutor } from "./executor.js";
 import type { PlantMemberships } from "./plantMembership.js";
 import type { PlantWorkflow } from "./plantWorkflow.js";
+import type { PlantReview } from "./plantReview.js";
 
 export async function handlePlant(req: http.IncomingMessage, res: http.ServerResponse, url: URL, options: {
   members: PlantMemberships; workflow: PlantWorkflow; identity(): Promise<PlantIdentity>;
   executor: OperationalExecutor; triggerAdmission(): Promise<void>;
+  review?: PlantReview;
 }): Promise<void> {
   try {
     const identity = await options.identity(), route = url.pathname.slice("/api/v1/plant".length);
@@ -29,6 +31,19 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
       await send({ ...await options.members.context(identity), admissionNotice: admissionMessage });
     } else if (route === "/requests" && req.method === "GET") {
       await send(await options.workflow.list(identity, url.searchParams.get("status") ?? "all"));
+    } else if (route === "/enterprise/status" && req.method === "GET" && options.review) {
+      await send(await options.review.status(await options.identity()));
+    } else if (/^\/requests\/[1-9]\d*\/review$/.test(route) && req.method === "POST" && options.review) {
+      await options.members.require(await options.identity(), "requests:review");
+      const body = await readJson(req);
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) {
+        throw new KnowledgeError("invalid_request", "Only the request ID in the route is accepted; no caller evidence or provider settings.");
+      }
+      const controller = new AbortController(), abort = () => controller.abort();
+      res.once("close", abort);
+      try {
+        await send(await options.review.review(options.identity, Number(route.split("/")[2]), controller.signal));
+      } finally { res.removeListener("close", abort); }
     } else if (/^\/requests\/[1-9]\d*\/decision$/.test(route) && req.method === "POST") {
       await send(await options.workflow.decide(await options.identity(), Number(route.split("/")[2]), await readJson(req)));
     } else if (route === "/people" && req.method === "GET") {

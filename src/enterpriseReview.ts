@@ -1,0 +1,225 @@
+import { createHash } from "node:crypto";
+import { createAdmissionRuntimeAuth } from "./plantAdmission.js";
+import { KnowledgeError } from "./knowledge.js";
+
+export const REVIEW_ENGINE = "projects/453264103690/locations/global/collections/default_collection/engines/chaukas-maintenance-review_1796225317258";
+export const REVIEW_ASSISTANT = `${REVIEW_ENGINE}/assistants/default_assistant`;
+const API = "https://discoveryengine.googleapis.com/v1/";
+export const reviewHash = (text: string): string => createHash("sha256").update(text).digest("hex");
+const failure = (code = "enterprise_invalid_response", status = 503) =>
+  new KnowledgeError(code, "Gemini Enterprise review is unavailable. No draft or maintenance action was published.", status);
+export function reviewObject(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw failure();
+  return value as Record<string, unknown>;
+}
+function exact(value: Record<string, unknown>, keys: string[]): void {
+  if (Object.keys(value).length !== keys.length || Object.keys(value).some(key => !keys.includes(key))) throw failure();
+}
+function text(value: unknown, limit = 2000): string {
+  if (typeof value !== "string" || !value.trim() || value.length > limit || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw failure();
+  return value;
+}
+function texts(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 20) throw failure();
+  return value.map(item => text(item));
+}
+export interface ReviewEvidence {
+  id: string;
+  kind: "approved_document";
+  documentId: string;
+  revision: string;
+  sha256: string;
+  chunkId: string;
+  page: number;
+  model: string;
+  quote: string;
+}
+export interface ReviewContext {
+  schemaVersion: 1;
+  language: "en";
+  question: string;
+  plant: string;
+  equipment: { id: string; model: string };
+  request: { id: number; kind: string; reportedIssue: string; parts: [string, number][] };
+  evidence: ReviewEvidence[];
+}
+export interface ReviewDraft {
+  status: "grounded" | "no_evidence" | "conflict";
+  summary: string;
+  reportedFacts: string[];
+  supportedFacts: { text: string; evidenceIds: string[] }[];
+  missingEvidence: string[];
+  conflicts: string[];
+  cautions: string[];
+}
+export interface ReviewQualification {
+  version: 1;
+  syntheticOnly: true;
+  tenant: string;
+  site: string;
+  rootPolicySha256: string;
+  plantVersion: number;
+  runtimeServiceAccount: string;
+  instructionSha256: string;
+  requests: { id: number; payloadSha256: string }[];
+  documents: { id: string; documentId: string; revision: string; sha256: string }[];
+}
+export function parseReviewQualification(raw: string): ReviewQualification {
+  try {
+    if (Buffer.byteLength(raw) > 16000) throw failure();
+    const value = reviewObject(JSON.parse(raw));
+    exact(value, ["version", "syntheticOnly", "tenant", "site", "rootPolicySha256", "plantVersion",
+      "runtimeServiceAccount", "instructionSha256", "requests", "documents"]);
+    const digest = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
+    if (value.version !== 1 || value.syntheticOnly !== true || !digest(value.rootPolicySha256) || !digest(value.instructionSha256)
+      || !Number.isSafeInteger(value.plantVersion) || Number(value.plantVersion) < 1
+      || !Array.isArray(value.requests) || !value.requests.length || value.requests.length > 20
+      || !Array.isArray(value.documents) || !value.documents.length || value.documents.length > 3
+      || value.runtimeServiceAccount !== "chaukas-pilot-runtime@project-9b338242-e38a-43db-820.iam.gserviceaccount.com") throw failure();
+    text(value.tenant, 100); text(value.site, 100);
+    const requests = value.requests.map(request => {
+      const pin = reviewObject(request); exact(pin, ["id", "payloadSha256"]);
+      if (!Number.isSafeInteger(pin.id) || Number(pin.id) < 1 || !digest(pin.payloadSha256)) throw failure();
+      return { id: Number(pin.id), payloadSha256: text(pin.payloadSha256, 64) };
+    });
+    const documents = value.documents.map(document => {
+      const pin = reviewObject(document); exact(pin, ["id", "documentId", "revision", "sha256"]);
+      if (!digest(pin.sha256)) throw failure();
+      return { id: text(pin.id, 100), documentId: text(pin.documentId, 500), revision: text(pin.revision, 500), sha256: text(pin.sha256, 64) };
+    });
+    if (new Set(requests.map(pin => pin.id)).size !== requests.length || new Set(documents.map(pin => pin.id)).size !== documents.length) throw failure();
+    return { version: 1, syntheticOnly: true, tenant: text(value.tenant, 100), site: text(value.site, 100),
+      rootPolicySha256: text(value.rootPolicySha256, 64), instructionSha256: text(value.instructionSha256, 64),
+      plantVersion: Number(value.plantVersion), runtimeServiceAccount: text(value.runtimeServiceAccount, 254), requests, documents };
+  } catch {
+    throw new KnowledgeError("enterprise_configuration", "Supply the explicit server-owned synthetic transfer qualification pins.", 503);
+  }
+}
+export function parseReviewFrames(value: unknown, evidenceIds: Set<string>): ReviewDraft {
+  if (!Array.isArray(value) || !value.length || value.length > 256) throw failure();
+  let output = "", finished = false;
+  for (const frame of value) {
+    const answer = reviewObject(reviewObject(frame).answer);
+    if (finished || !["IN_PROGRESS", "SUCCEEDED"].includes(String(answer.state))) throw failure("enterprise_terminal_failure");
+    finished = answer.state === "SUCCEEDED";
+    if (answer.replies === undefined) continue;
+    if (!Array.isArray(answer.replies) || answer.replies.length > 20) throw failure();
+    for (const reply of answer.replies) {
+      const grounded = reviewObject(reply).groundedContent;
+      if (grounded === undefined) continue;
+      const content = reviewObject(grounded).content;
+      if (content === undefined) continue;
+      const part = reviewObject(content);
+      if (part.thought === true) continue;
+      if (part.thought !== undefined && part.thought !== false) throw failure();
+      if (part.text !== undefined) {
+        if (typeof part.text !== "string" || part.text.length > 64000) throw failure();
+        output += part.text;
+      }
+      if (output.length > 64000) throw failure();
+    }
+  }
+  if (!finished) throw failure("enterprise_incomplete");
+  let parsed: unknown;
+  try { parsed = JSON.parse(output); } catch { throw failure(); }
+  const draft = reviewObject(parsed);
+  exact(draft, ["status", "summary", "reportedFacts", "supportedFacts", "missingEvidence", "conflicts", "cautions"]);
+  if (!["grounded", "no_evidence", "conflict"].includes(String(draft.status))
+    || !Array.isArray(draft.supportedFacts) || draft.supportedFacts.length > 20) throw failure();
+  const supportedFacts = draft.supportedFacts.map(value => {
+    const fact = reviewObject(value); exact(fact, ["text", "evidenceIds"]);
+    const ids = texts(fact.evidenceIds);
+    if (!ids.length || ids.some(id => !evidenceIds.has(id)) || new Set(ids).size !== ids.length) throw failure("enterprise_invalid_citation");
+    return { text: text(fact.text), evidenceIds: ids };
+  });
+  const missingEvidence = texts(draft.missingEvidence), conflicts = texts(draft.conflicts);
+  if (draft.status === "grounded" && (!supportedFacts.length || conflicts.length)
+    || draft.status === "no_evidence" && !missingEvidence.length
+    || draft.status === "conflict" && !conflicts.length) throw failure();
+  return { status: draft.status as ReviewDraft["status"], summary: text(draft.summary, 4000),
+    reportedFacts: texts(draft.reportedFacts), supportedFacts, missingEvidence, conflicts, cautions: texts(draft.cautions) };
+}
+export interface ReviewHttpRequest { url: string; method: "GET" | "POST"; data?: unknown; signal: AbortSignal }
+export interface ReviewHttpResponse { status: number; data: unknown }
+export type ReviewHttp = (request: ReviewHttpRequest) => Promise<ReviewHttpResponse>;
+export interface EnterpriseReviewer {
+  review(context: ReviewContext, signal: AbortSignal, beforeSubmit: () => Promise<void>): Promise<ReviewDraft>;
+}
+async function responseJson(response: Response, maxBytes: number): Promise<unknown> {
+  if (!response.body) throw failure();
+  const reader = response.body.getReader(), chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > maxBytes) throw failure("enterprise_response_too_large");
+      chunks.push(next.value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  } finally { await reader.cancel(); reader.releaseLock(); }
+}
+function runtimeHttp(qualification: ReviewQualification): ReviewHttp {
+  return async request => {
+    // Reuse the fixed, bounded attached-identity ADC token leg; never load local ADC/key files.
+    const auth = createAdmissionRuntimeAuth(request.signal);
+    const identity = await fetch("http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/email",
+      { headers: { "Metadata-Flavor": "Google" }, redirect: "error", signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]) });
+    if (!identity.ok || identity.headers.get("metadata-flavor") !== "Google"
+      || await identity.text() !== qualification.runtimeServiceAccount) throw failure("enterprise_runtime_identity");
+    const token = await auth.getAccessToken();
+    request.signal.throwIfAborted();
+    if (!token.token) throw failure("enterprise_credentials");
+    const response = await fetch(request.url, { method: request.method, redirect: "error", signal: request.signal,
+      headers: { Authorization: `Bearer ${token.token}`, "Content-Type": "application/json" },
+      ...(request.data === undefined ? {} : { body: JSON.stringify(request.data) }) });
+    if (!response.ok) { await response.body?.cancel(); return { status: response.status, data: null }; }
+    return { status: response.status, data: await responseJson(response, 1024 * 1024) };
+  };
+}
+export async function withReviewDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let abort!: () => void;
+  const stopped = new Promise<never>((_, reject) => {
+    abort = () => reject(failure("enterprise_timeout"));
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
+  try { return await Promise.race([work, stopped]); }
+  finally { signal.removeEventListener("abort", abort); }
+}
+export class GoogleEnterpriseReviewer implements EnterpriseReviewer {
+  private http: ReviewHttp;
+  constructor(private qualification: ReviewQualification, http?: ReviewHttp) {
+    this.http = http ?? runtimeHttp(qualification);
+  }
+  async review(context: ReviewContext, signal: AbortSignal, beforeSubmit: () => Promise<void>): Promise<ReviewDraft> {
+    const call = async (resource: string, method: "GET" | "POST", data?: unknown) => {
+      signal.throwIfAborted();
+      const response = await withReviewDeadline(this.http({ url: `${API}${resource}`, method, data, signal }), signal);
+      if (response.status !== 200) throw failure(response.status === 403 ? "enterprise_permission_denied" : "enterprise_provider_failed");
+      return response.data;
+    };
+    try {
+      const engine = reviewObject(await call(REVIEW_ENGINE, "GET"));
+      if (engine.name !== REVIEW_ENGINE || engine.appType !== "APP_TYPE_INTRANET"
+        || engine.dataStoreIds !== undefined && (!Array.isArray(engine.dataStoreIds) || engine.dataStoreIds.length)) throw failure("enterprise_policy_changed");
+      const assistant = reviewObject(await call(REVIEW_ASSISTANT, "GET"));
+      const instruction = reviewObject(reviewObject(assistant.generationConfig).systemInstruction).additionalSystemInstruction;
+      if (assistant.name !== REVIEW_ASSISTANT || assistant.webGroundingType !== "WEB_GROUNDING_TYPE_DISABLED"
+        || typeof instruction !== "string" || reviewHash(instruction) !== this.qualification.instructionSha256
+        || [assistant.enabledActions, assistant.enabledTools].some(value => value !== undefined && (!Array.isArray(value) || value.length))) {
+        throw failure("enterprise_policy_changed");
+      }
+      await withReviewDeadline(beforeSubmit(), signal);
+      const response = await call(`${REVIEW_ASSISTANT}:streamAssist`, "POST", {
+        query: { text: JSON.stringify(context) }, userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" },
+      });
+      return parseReviewFrames(response, new Set(context.evidence.map(item => item.id)));
+    } catch (error) {
+      if (signal.aborted) throw failure("enterprise_timeout");
+      if (error instanceof KnowledgeError) throw error;
+      throw failure("enterprise_provider_failed");
+    }
+  }
+}

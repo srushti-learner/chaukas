@@ -125,7 +125,7 @@ export class PlantMemberships {
       this.db.all<{ id: string; name: string }>(statement("SELECT id,name FROM machines ORDER BY id", "SELECT id,name FROM machines ORDER BY id")),
       this.db.all<{ id: string; name: string }>(statement("SELECT id,name FROM parts ORDER BY id", "SELECT id,name FROM parts ORDER BY id")),
     ]);
-    return { role: current.plantRole, engineer: current.maintenanceEngineer, tenant: current.tenant, site: current.site,
+    return { role: current.plantRole, engineer: current.maintenanceEngineer, tenant: current.tenant, site: current.site, plantVersion: current.plantVersion,
       assets: assets.filter(row => current.assets.includes(row.id)), parts: parts.filter(row => current.parts?.includes(row.id)),
       permissions: { requestsCreate: hasPlantPermission(current, "requests:create"), requestsReview: current.maintenanceEngineer,
         documentsUpload: current.maintenanceEngineer, documentsApprove: current.maintenanceEngineer,

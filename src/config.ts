@@ -26,6 +26,9 @@ export function validateVoiceStyle(style: string): "conversational" | "steady" {
 export interface Config {
   deploymentMode: "local" | "cloud-run";
   plantDemoEnabled: boolean;
+  enterpriseReviewEnabled: boolean;
+  enterpriseReviewAssistant: string;
+  enterpriseReviewQualification: string;
   databaseUrl: string;
   cloudSqlInstance: string;
   postgresDatabase: string;
@@ -122,6 +125,9 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
   return {
     deploymentMode: "local",
     plantDemoEnabled: false,
+    enterpriseReviewEnabled: false,
+    enterpriseReviewAssistant: "",
+    enterpriseReviewQualification: "",
     databaseUrl: "",
     cloudSqlInstance: "",
     postgresDatabase: "",
@@ -202,6 +208,9 @@ export function configFromEnv(): Config {
   if (mode !== "local" && mode !== "cloud-run") throw new Error("DEPLOYMENT_MODE must be local or cloud-run.");
   d.deploymentMode = mode;
   d.plantDemoEnabled = b("PLANT_DEMO_ENABLED", false);
+  d.enterpriseReviewEnabled = b("ENTERPRISE_REVIEW_ENABLED", false);
+  d.enterpriseReviewAssistant = s("ENTERPRISE_REVIEW_ASSISTANT", "");
+  d.enterpriseReviewQualification = s("ENTERPRISE_REVIEW_QUALIFICATION", "");
   d.databaseUrl = s("DATABASE_URL", "");
   d.cloudSqlInstance = s("CLOUD_SQL_INSTANCE", "");
   d.postgresDatabase = s("PGDATABASE", "");
@@ -283,6 +292,9 @@ export function configFromEnv(): Config {
 }
 
 export function validateDeploymentConfig(cfg: Config): void {
+  if (cfg.enterpriseReviewEnabled && (!cfg.plantDemoEnabled || cfg.deploymentMode !== "cloud-run" || !cfg.ragEnabled)) {
+    throw new Error("Enterprise review requires authenticated plant membership and approved local knowledge in Cloud Run.");
+  }
   if (cfg.plantDemoEnabled && (cfg.deploymentMode !== "cloud-run" || cfg.cmmsProvider !== "maintainx")) {
     throw new Error("The plant demo requires authenticated Cloud Run with read-only MaintainX.");
   }
