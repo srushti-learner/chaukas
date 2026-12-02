@@ -551,6 +551,9 @@ export class CmmsOperations {
         } else {
           const { ticket } = await this.ticket(effect.id, true);
           const original = row(JSON.parse(effect.snapshot));
+          // Issuing can clear this derived vendor field; retain every other ticket comparison.
+          if (effect.operation === "consume_parts" && effect.after === "ISSUED"
+            && original.partsAvailability === "PARTS_AVAILABLE" && ticket.partsAvailability === null) original.partsAvailability = null;
           for (const key of ["updatedAt", "partStatus", "parts"]) { delete original[key]; }
           const remaining = { ...ticket };
           for (const key of ["updatedAt", "partStatus", "parts"]) delete remaining[key];

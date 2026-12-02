@@ -67,7 +67,7 @@ async function fixture() {
   ] };
   const ticket = { id: 123, organizationId: 55, locationId: 77, assetId: 12, status: "OPEN", priority: "HIGH",
     title: "Synthetic ticket", updatedAt: "2026-11-30T00:00:00Z",
-    assigneeIds: [] as number[], teamIds: [] as number[], partStatus: "ASSIGNED",
+    assigneeIds: [] as number[], teamIds: [] as number[], partStatus: "ASSIGNED", partsAvailability: "PARTS_AVAILABLE" as string | null,
     parts: [] as { id: number; name: string; quantityUsed: number; locationId: number }[],
     procedure: { id: 9, title: "Software-only checklist", fields: [{ id: 1, label: "Fictional label", type: "TEXT", required: false, value: { text: null } }] } };
   const comments: { id: number; content: string }[] = [];
@@ -104,6 +104,7 @@ async function fixture() {
       if (!mode.noApply) {
         const quantity = ticket.parts[0].quantityUsed, wasReserved = ticket.partStatus === "RESERVED";
         ticket.partStatus = body.partStatus;
+        if (body.partStatus === "ISSUED") ticket.partsAvailability = null;
         if (!mode.stockMismatch) {
           if (body.partStatus === "ISSUED") {
             part.locations[0].availableQuantity -= quantity; part.inStockQuantity -= quantity;
@@ -508,6 +509,60 @@ test("issuing a reserved full set consumes stock without subtracting availabilit
   expect(f.part.locations[0]).toMatchObject({ availableQuantity: 6, committedQuantities: { reserved: 0 } });
   f.db.close();
 });
+
+async function issuedReservationFixture(beforeAvailability = "PARTS_AVAILABLE") {
+  const f = await effectFixture();
+  f.ticket.partStatus = "RESERVED"; f.ticket.partsAvailability = beforeAvailability;
+  f.ticket.parts[0].quantityUsed = 1;
+  f.part.inStockQuantity = f.part.locations[0].availableQuantity = 24;
+  f.part.locations[0].committedQuantities.reserved = 1;
+  const action = await f.executor.prepareEffect({ ...inventoryRequest("consume_parts"), parts: [{ id: 25, quantity: 1 }] });
+  f.mode.readReject = true;
+  expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: false, kind: "unknown" });
+  const entry = f.db.prepare("SELECT * FROM cmms_operations").get()!;
+  f.mode.readReject = false; f.fetcher.mockClear();
+  const reader = new MaintainXClient({ apiKey: "synthetic-only", organizationId: 55, readOnly: true, fetch: f.fetcher });
+  const restarted = new MaintainXExecutor(f.db, reader, 55, 77);
+  return { ...f, entry, restarted };
+}
+
+test("an applied reserved issue reconciles explicit null derived availability read-only without changing its saved payload", async () => {
+  const f = await issuedReservationFixture();
+  try {
+    expect(JSON.parse(String(f.entry.payload)).effect).toMatchObject({ before: "RESERVED", after: "ISSUED",
+      parts: [{ quantity: 1, available: 23, inStock: 24, reserved: 1,
+        stock: { semantics: "location-on-hand-v1", onHand: 24, kitted: 0, staged: 0 } }] });
+    expect(f.ticket).toMatchObject({ partStatus: "ISSUED", partsAvailability: null });
+    expect(f.part).toMatchObject({ inStockQuantity: 23,
+      locations: [{ availableQuantity: 23, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } }] });
+    expect(await f.restarted.reconcileOperation(String(f.entry.marker))).toMatchObject({ ok: true, kind: "inventory_update" });
+    expect(await f.restarted.reconcileOperation(String(f.entry.marker))).toMatchObject({ ok: true });
+    expect(f.db.prepare("SELECT * FROM cmms_operations").get()).toMatchObject({ payload: f.entry.payload, marker: f.entry.marker,
+      request_id: f.entry.request_id, created_at: f.entry.created_at, state: "verified", receipt_id: 123 });
+    expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+    expect(f.writes).toEqual([{ partStatus: "ISSUED" }]);
+    expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims").get()?.n).toBe(0);
+  } finally { f.db.close(); }
+});
+
+test.each(["missing-availability", "unexpected-availability", "unexpected-before", "priority", "quantity", "location", "on-hand", "commitments"])(
+  "derived issue availability does not mask %s drift during read-only reconciliation", async drift => {
+    const f = await issuedReservationFixture(drift === "unexpected-before" ? "PARTS_NOT_AVAILABLE" : "PARTS_AVAILABLE");
+    try {
+      if (drift === "missing-availability") Reflect.deleteProperty(f.ticket, "partsAvailability");
+      if (drift === "unexpected-availability") f.ticket.partsAvailability = "PARTS_NOT_AVAILABLE";
+      if (drift === "priority") f.ticket.priority = "LOW";
+      if (drift === "quantity") f.ticket.parts[0].quantityUsed = 2;
+      if (drift === "location") f.ticket.parts[0].locationId = 88;
+      if (drift === "on-hand") f.part.locations[0].availableQuantity = 24;
+      if (drift === "commitments") f.part.locations[0].committedQuantities.kitted = 1;
+      expect(await f.restarted.reconcileOperation(String(f.entry.marker))).toMatchObject({ ok: false, kind: "unknown" });
+      expect(f.db.prepare("SELECT * FROM cmms_operations").get()).toMatchObject({ payload: f.entry.payload, state: "unknown" });
+      expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+      expect(f.writes).toEqual([{ partStatus: "ISSUED" }]);
+      expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims").get()?.n).toBe(3);
+    } finally { f.db.close(); }
+  });
 
 test.each([{ reserved: 0, kitted: 0, staged: 0 }, { reserved: 2, kitted: 3, staged: 4 }])(
   "reservation and reserved issue preserve real raw-on-hand semantics with $reserved/$kitted/$staged commitments", async counters => {
