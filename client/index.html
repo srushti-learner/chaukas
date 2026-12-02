@@ -190,6 +190,7 @@ const progressAvailability = new Map();
 let folderPlan;
 let lastMessage, lastSpeaker;
 let voiceState = "paused", voiceWanted = false, voiceGeneration = 0, startingVoice, voiceRetries = 0, voiceRetryTimer, voiceStableTimer;
+let cloudMode = false, authenticationBlocked = false;
 let lastSpeechAt = 0, spokenCaption = "", replyCaption = "";
 let connectionVoiceKey, voiceChange, submissionBusy = false, receiptOnly = false;
 const $ = id => document.getElementById(id);
@@ -197,8 +198,8 @@ const log = (m) => { $("trace").textContent = m + "\n" + $("trace").textContent.
 const voiceKey = audition => `${$("live-voice").value}/${$("voice-style").value}/${audition}`;
 function updateVoiceControls() {
   $("live-voice").disabled = $("voice-style").disabled = voiceWanted || submissionBusy;
-  $("voice-sample").disabled = !voiceEnabled || voiceWanted || submissionBusy;
-  $("start").disabled = !voiceEnabled || voiceWanted || submissionBusy;
+  $("voice-sample").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
+  $("start").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
 }
 const say = (who, t) => {
   if (lastMessage && lastSpeaker === who && who === "chaukas") { lastMessage.textContent += t; return; }
@@ -244,6 +245,12 @@ async function activateHandsFree(retry = false) {
   }
 }
 function recoverVoice(message) {
+  if (authenticationBlocked || submissionBusy) {
+    stop(); setVoiceState("blocked", authenticationBlocked
+      ? "Your authorised session ended. Refresh this page to sign in again."
+      : "Submission outcome unknown. Check the recorded result; it was not replayed.");
+    return;
+  }
   const wanted = voiceWanted;
   stop();
   if (!wanted) {
@@ -260,7 +267,7 @@ function recoverVoice(message) {
   setVoiceState("connecting", message + " Reconnecting automatically...");
   voiceRetryTimer = setTimeout(() => {
     if (generation === voiceGeneration && voiceWanted) activateHandsFree(true);
-  }, 1000 * voiceRetries);
+  }, Math.min(5000, 1000 * voiceRetries) * (0.75 + Math.random() * 0.5));
 }
 function updateWeatherLocationControls() {
   $("weather-location-controls").hidden = !weatherLocationEnabled;
@@ -335,6 +342,10 @@ async function api(url, body) {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
   });
   const value = await response.json();
+  if (response.status === 401 || value.code === "authentication_required") {
+    authenticationBlocked = true;
+    stop(); setVoiceState("blocked", "Your authorised session ended. Refresh this page to sign in again.");
+  }
   if (value.code === "local_access_denied") {
     stop(); setVoiceState("blocked", value.message || "This page cannot access the local Chaukas server.");
   }
@@ -537,6 +548,7 @@ async function loadPlantContext() {
 }
 async function initLocalApp() {
   const config = await api("/config");
+  cloudMode = config.mode === "cloud-run";
   weatherLocationEnabled = config.weatherLocationEnabled === true;
   voiceEnabled = config.voiceEnabled === true;
   $("rnnoise").disabled = config.denoisingCandidateEnabled !== true;
@@ -555,9 +567,19 @@ async function initLocalApp() {
   $("start").disabled = !voiceEnabled;
   $("knowledge-ask").disabled = !config.documentsEnabled && !useGeminiAnswers;
   $("document-folder").disabled = $("document-pdf").disabled = $("document-manifest-file").disabled = !config.documentsEnabled;
-  $("knowledge-admin").hidden = false;
+  $("knowledge-admin").hidden = cloudMode;
+  if (cloudMode) {
+    for (const id of ["asset-register", "document-upload", "folder-upload", "document-approve", "document-reindex", "document-revoke"]) {
+      $(id).disabled = true;
+    }
+    $("document-folder").disabled = $("document-pdf").disabled = $("document-manifest-file").disabled = true;
+    $("plant-context").dataset.role = config.role;
+  }
   if (config.documentsEnabled) await loadPlantContext();
   else $("plant-context").textContent = "Document retrieval is disabled. Set RAG_ENABLED=true and restart to enable uploads.";
+  if (cloudMode) $("plant-context").textContent = `Cloud pilot (${config.role}). `
+    + `Authorised plant: ${config.plant.tenant} / ${config.plant.site}. `
+    + "Read-only access; onboarding, uploads, approvals and CMMS writes are disabled.";
   setVoiceState(voiceEnabled ? "paused" : "blocked", voiceEnabled
     ? "Ready for your conversation - enable voice once"
     : "Voice unavailable: Gemini service access is not configured.");
@@ -598,6 +620,8 @@ async function prepareVoiceChange() {
 }
 
 async function connectLive(audition = false) {
+  if (authenticationBlocked) throw new Error("Refresh this page to renew your authorised session.");
+  if (cloudMode) await api("/config");
   const key = voiceKey(audition);
   if (liveReady && ws?.readyState === WebSocket.OPEN && connectionVoiceKey === key) { await resumeAudio(playCtx); return; }
   if (ws?.readyState === WebSocket.OPEN) await prepareVoiceChange();
@@ -634,8 +658,14 @@ async function connectLive(audition = false) {
       clearTimeout(timer); reject(new Error("Could not connect to the Chaukas voice server."));
       if (socketReady && ws === socket && voiceWanted) recoverVoice("Voice connection interrupted.");
     };
-    socket.onclose = () => {
+    socket.onclose = event => {
       clearTimeout(timer);
+      if (event?.code === 4401 || event?.code === 4403) {
+        authenticationBlocked = true;
+        stop(); setVoiceState("blocked", "Your authorised session ended. Refresh this page to sign in again.");
+        if (!socketReady) reject(new Error("Authorised session required."));
+        return;
+      }
       if (!socketReady) reject(new Error("Gemini connection closed before it became ready."));
       if (ws !== socket) return;
       if (voiceChange) return;
@@ -747,7 +777,7 @@ async function start(retry = false) {
 }
 
 function stop() {
-  const keepReceipt = submissionBusy && ws?.readyState === WebSocket.OPEN;
+  const keepReceipt = !authenticationBlocked && submissionBusy && ws?.readyState === WebSocket.OPEN;
   if (!keepReceipt && currentWork && !["success", "error", "unknown", "cancelled", "needs_input"].includes(currentWork.stage)) {
     $("work-stage").textContent = "Voice disconnected; no new result confirmed";
   }
@@ -929,7 +959,9 @@ function onServer(e) {
   }
   else if (m.type === "voice_change_ready") voiceChange?.resolve();
   else if (m.type === "voice_change_rejected") voiceChange?.reject(new Error(m.message));
-  else if (m.type === "access_denied") { stop(); setVoiceState("blocked", m.message); }
+  else if (m.type === "access_denied" || m.type === "authentication_required") {
+    authenticationBlocked = true; stop(); setVoiceState("blocked", m.message);
+  }
   else if (m.type === "language") {
     conversationLanguage = m.language; showProgressAvailability();
     $("conversation-language-status").textContent = "Reply language: " + ({ en: "English", hi: "Hindi", mr: "Marathi", bn: "Bengali", ta: "Tamil", te: "Telugu" }[m.language] || m.language) + " (automatic)";
