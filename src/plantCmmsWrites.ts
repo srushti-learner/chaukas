@@ -3,7 +3,7 @@ import { canonical, newAction, type Action, type CanonicalAction } from "./actio
 import { Audit } from "./audit.js";
 import type { Config } from "./config.js";
 import type { CloudCmmsWriter } from "./cloudMaintainx.js";
-import { parseCmmsWritePolicy, writeDenied, type PlantCmmsWrite, type CmmsWritePolicy } from "./cmmsWritePolicy.js";
+import { parseCmmsWritePolicy, permitsSyntheticSelfReview, writeDenied, type PlantCmmsWrite, type CmmsWritePolicy } from "./cmmsWritePolicy.js";
 import { exactCmmsId } from "./cmmsOperations.js";
 import type { ExecResult } from "./executor.js";
 import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
@@ -54,8 +54,9 @@ export class PlantCmmsWrites {
     return actor;
   }
   async status(current: () => Promise<PlantIdentity>) {
-    await this.authorize(current);
-    return { enabled: true, syntheticOnly: true, internalRequestsRequireIndependentApproval: true, operations: this.policy.operations };
+    const actor = await this.authorize(current);
+    return { enabled: true, syntheticOnly: true, internalRequestsRequireIndependentApproval: true,
+      singleAccountSyntheticDemo: this.policy.demoSelfReviewSubject === actor.subject, operations: this.policy.operations };
   }
   async prepare(current: () => Promise<PlantIdentity>, input: unknown) {
     const body = object(input, ["operation", "ticketId", "scheduleId", "value", "allParts", "parts"]);
@@ -126,7 +127,8 @@ export class PlantCmmsWrites {
     const row = await db.get<Request>(statement("SELECT * FROM plant_requests WHERE id=?", "SELECT * FROM plant_requests WHERE id=$1"), [id(requestId)]);
     if (!row || row.tenant !== actor.tenant || row.site !== actor.site || !actor.assets.includes(row.asset)
       || !this.policy.assets.includes(Number(row.asset.replace(/^MX-A-/, "")))) throw writeDenied();
-    if (row.status !== "approved" || !row.decided_by || row.decided_by === row.requester) {
+    if (row.status !== "approved" || !row.decided_by || row.decided_by === row.requester
+      && !await permitsSyntheticSelfReview(this.cfg, db, actor, row)) {
       throw new KnowledgeError("independent_approval_required", "A different engineer must first approve this internal request.", 409);
     }
     const reviewer = await db.get(statement(
@@ -163,7 +165,7 @@ export class PlantCmmsWrites {
     const fresh = await this.writer(async () => (await this.approved(current, requestId)).actor).prepareWorkOrder(action);
     await this.authorize(current, action.name);
     return { requestId, version: row.version, digest: sha256Hex(`${requestId}:${row.version}:${digest(fresh)}`),
-      preview: fresh, message: "Internal approval is not vendor submission. Confirm this exact change to dispatch once; no physical work is certified." };
+      preview: fresh, message: `${row.decided_by === row.requester ? "Single-account synthetic demo; not independent review. " : ""}Internal approval is not vendor submission. Confirm this exact change to dispatch once; no physical work is certified.` };
   }
   private async save(requestId: number, result: ExecResult) {
     await this.db.transaction(async tx => {
@@ -190,6 +192,7 @@ export class PlantCmmsWrites {
       await this.members.require(actor, "cmms:write", tx);
       const latest = await tx.get<Request>(statement("SELECT * FROM plant_requests WHERE id=?", "SELECT * FROM plant_requests WHERE id=$1"), [requestId]);
       if (!latest || latest.version !== row.version || latest.payload !== row.payload || latest.status !== "approved") throw writeDenied();
+      if (latest.requester === latest.decided_by && !await permitsSyntheticSelfReview(this.cfg, tx, actor, latest)) throw writeDenied();
       const inserted = await tx.run(statement(
         "INSERT INTO plant_cmms_dispatch(request_id,action,actor,policy_hash,state,created_at,updated_at) VALUES(?,?,?,?,'dispatching',?,?) ON CONFLICT(request_id) DO NOTHING",
         "INSERT INTO plant_cmms_dispatch(request_id,action,actor,policy_hash,state,created_at,updated_at) VALUES($1,$2,$3,$4,'dispatching',$5,$6) ON CONFLICT(request_id) DO NOTHING"),

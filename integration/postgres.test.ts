@@ -15,9 +15,9 @@ import { installCloudPolicy } from "../src/storage/cloudPolicy.js";
 import { CloudSessions } from "../src/cloudSessions.js";
 import type http from "node:http";
 import { defaultConfig } from "../src/config.js";
-import { MaintainXClient } from "../src/maintainx.js";
+import { MaintainXClient, MaintainXExecutor } from "../src/maintainx.js";
 import { importMaintainXSelection } from "../src/maintainxImport.js";
-import { scopedMaintainXExecutor } from "../src/cloudMaintainx.js";
+import { scopedMaintainXExecutor, scopedMaintainXWriter } from "../src/cloudMaintainx.js";
 import { DemoKnowledgeProvider, demoEngineer, demoReader, syntheticPdf, demoManifest } from "../scripts/ragFixtures.js";
 
 // Separate opt-in runner only. Never provisions a server; accepts only explicit loopback PostgreSQL.
@@ -244,6 +244,7 @@ describe("PostgreSQL storage contract", () => {
     try {
       for (const role of [runtimeRole, admissionRole]) await db.run({ sqlite: "", postgres: `CREATE ROLE "${role}" LOGIN` });
       await grantRuntimeAccess(db, runtimeRole);
+      await db.run({ sqlite: "", postgres: `REVOKE INSERT,UPDATE,DELETE ON meta,cmms_scope,cmms_entities FROM "${runtimeRole}"` });
       await grantAdmissionAccess(db, admissionRole);
       const roleDb = (role: string) => {
         const target = new URL(url); target.username = role; target.password = "";
@@ -280,6 +281,37 @@ describe("PostgreSQL storage contract", () => {
         return members.authenticate("https://cloud.google.com/iap", `accounts.google.com:${email.split("@")[0]}`, email);
       };
       const worker = await add(`worker-${suffix}@example.com`, "worker"), engineer = await add(`engineer-${suffix}@example.com`, "engineer");
+      await expect(runtime.transaction(tx => tx.get({ sqlite: "", postgres: "SELECT value FROM meta WHERE key='data_version' FOR UPDATE" })))
+        .rejects.toThrow(/permission denied/);
+      const client = new MaintainXClient({ apiKey: "synthetic-only-key", organizationId: 55 });
+      await expect(new MaintainXExecutor(runtime, client, 55, 77, true).ready()).rejects.toThrow(/permission denied/);
+      await expect(new MaintainXExecutor(runtime, client, 55, 78, true, { prebound: true }).ready())
+        .rejects.toMatchObject({ code: "database_scope_mismatch" });
+      const writerCfg = defaultConfig({ deploymentMode: "cloud-run", plantDemoEnabled: true, cmmsProvider: "maintainx",
+        maintainxReadOnly: true, maintainxWritesEnabled: true, maintainxOrganizationId: 55, maintainxLocationId: 77,
+        plantTenant: tenant, plantSite: "site", plantCmmsWritePolicy: JSON.stringify({ version: 1, syntheticOnly: true,
+          tenant, site: "site", rootPolicySha256: rootBefore[0].version, plantVersion: engineer.plantVersion,
+          organizationId: 55, locationId: 77, operations: ["add_ticket_note"], assets: [901], parts: [],
+          tickets: [123], schedules: [], technicians: [], createdTickets: false }) });
+      const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+        expect(init?.method).toBe("GET");
+        const path = new URL(String(url)).pathname;
+        const value = path === "/v1/workorders/123" ? { workOrder: { id: 123, organizationId: 55, locationId: 77,
+          assetId: 901, title: "[SYNTHETIC DEMO] Restricted runtime", status: "OPEN", priority: "LOW", updatedAt: "2026-12-01T00:00:00Z" } }
+          : path === "/v1/assets/901" ? { asset: { id: 901, organizationId: 55, locationId: 77, name: "Synthetic selected motor" } }
+          : undefined;
+        if (!value) throw new Error("Unapproved fake vendor route");
+        return new Response(JSON.stringify(value));
+      });
+      try {
+        const scopeBefore = await db.all({ sqlite: "", postgres: "SELECT * FROM cmms_scope" });
+        const metaBefore = await db.all({ sqlite: "", postgres: "SELECT * FROM meta" });
+        expect(await scopedMaintainXWriter(writerCfg, runtime, "synthetic-only-key", async () => engineer)
+          .prepareNote(123, "Synthetic preview only")).toMatchObject({ name: "add_ticket_note" });
+        expect(fetcher).toHaveBeenCalledTimes(2);
+        expect(await db.all({ sqlite: "", postgres: "SELECT * FROM cmms_scope" })).toEqual(scopeBefore);
+        expect(await db.all({ sqlite: "", postgres: "SELECT * FROM meta" })).toEqual(metaBefore);
+      } finally { fetcher.mockRestore(); }
       await runtime.run({ sqlite: "", postgres: "UPDATE plant_members SET assets='[]',parts='[]' WHERE id=$1" }, [worker.membershipId]);
       expect(await restarted.require(worker)).toMatchObject({ assets: ["MX-A-901"], parts: ["MX-P-902"] });
       const workflow = new PlantWorkflow(runtime, members), reopened = new PlantWorkflow(second, restarted);

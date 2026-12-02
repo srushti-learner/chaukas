@@ -699,7 +699,7 @@ export class Chaukas {
         const id = exactCmmsId(operation === "update_pm_schedule" ? a.schedule_id : a.ticket_id);
         const locationId = exactCmmsId(a.location_id);
         if (id === null || locationId === null) return say("clarify", "Provide the exact schedule or ticket ID and plant location ID. No change was proposed.");
-        if (operation === "update_pm_schedule" && !str(a.value)) return say("clarify", "State the future first due date as year-month-day at midnight UTC. This changes a synthetic schedule, not inspection completion.");
+        if (operation === "update_pm_schedule" && !str(a.value)) return say("clarify", "State the future first due date with its exact UTC time. Use year-month-day for midnight or an explicit UTC timestamp; never assume a time. This changes a synthetic schedule, not inspection completion.");
         const parts: { id: number; quantity: number }[] = [];
         if (operation !== "update_pm_schedule") {
           if (a.all_parts !== true || !Array.isArray(a.parts)) return say("clarify", "This changes ALL attached ticket parts, not one part. State all parts, every exact part ID and quantity, and the location ID.");

@@ -116,9 +116,14 @@ export function effectHeard(effect: CmmsEffect, transcript: string, parts: [stri
   if (!ids.includes(String(effect.id))) return false;
   if (effect.operation === "update_pm_schedule") {
     const date = effect.after.slice(0, 10).split("-").join(" ");
+    const iso = new Date(effect.after).toISOString();
+    const clockMatches = iso.slice(11) === "00:00:00.000Z"
+      ? /(?:\bmidnight\b|आधी रात|मध्यरात्री)/iu.test(transcript)
+      : [...asciiDigits(transcript.normalize("NFKC")).matchAll(/\bat\s+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{3}))?)?\s+UTC\b/giu)]
+        .some(([, h, m, s, ms]) => `${h.padStart(2, "0")}:${m}:${s ?? "00"}.${ms ?? "000"}Z` === iso.slice(11));
     return heard.includes(recordSpeech(date)) && /(?:\butc\b|यूटीसी)/iu.test(heard) && ids.includes(String(effect.locationId))
       && /(?:first (?:due|start) date|पहली नियत तारीख|पहिली नियत तारीख)/iu.test(transcript)
-      && /(?:\bmidnight\b|आधी रात|मध्यरात्री)/iu.test(transcript);
+      && clockMatches;
   }
   return ids.includes(String(effect.locationId))
     && /(?:\ball (?:attached )?parts\b|सभी पार्ट|सारे पार्ट|सर्व पार्ट)/iu.test(transcript)
@@ -406,8 +411,9 @@ export class CmmsOperations {
     positive(request.id);
     let effect: CmmsEffect, localId: string;
     if (request.operation === "update_pm_schedule") {
-      if (!request.value || !/^\d{4}-\d{2}-\d{2}$/.test(request.value)) throw new CmmsError("exact_utc_date_required");
-      const after = `${request.value}T00:00:00.000Z`;
+      if (!request.value || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z)?$/.test(request.value)) throw new CmmsError("exact_utc_date_required");
+      const after = request.value.length === 10 ? `${request.value}T00:00:00.000Z`
+        : request.value.length === 20 ? request.value.replace(/Z$/, ".000Z") : request.value;
       if (!Number.isFinite(Date.parse(after)) || new Date(after).toISOString() !== after || Date.parse(after) <= Date.now()) {
         throw new CmmsError("future_valid_utc_date_required");
       }
@@ -806,7 +812,7 @@ export function scheduleDate(value: string, spoken = false, numbers: Readonly<Nu
 }
 function effectRequest(effect: CmmsEffect): EffectRequest {
   return effect.operation === "update_pm_schedule"
-    ? { operation: effect.operation, id: effect.id, locationId: effect.locationId, value: effect.after.slice(0, 10) }
+    ? { operation: effect.operation, id: effect.id, locationId: effect.locationId, value: effect.after }
     : { operation: effect.operation, id: effect.id, locationId: effect.locationId, allParts: true,
         parts: effect.parts.map(p => ({ id: p.id, quantity: p.quantity })) };
 }

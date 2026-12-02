@@ -462,6 +462,40 @@ test.each(["update_pm_schedule", "reserve_parts", "consume_parts"] as const)(
     f.db.close();
   });
 
+test.each(["09:00 UTC", "10:00 UTC", "09:00 IST"])("non-midnight PM voice intent verifies the exact UTC clock: %s", async clock => {
+  const f = await effectFixture(), request = { ...pmRequest(), value: "2099-12-03T09:00:00.000Z" };
+  try {
+    f.plan.startDate = "2027-12-01T09:00:00.000Z";
+    hearEffect(f, request);
+    const heard = f.listener.opts.fn!({});
+    heard.transcript = heard.transcript!.replace("midnight UTC", clock);
+    f.listener.opts.fn = () => heard;
+    const s = new Session({ utterance: capture() }); s.requireAudioEvidence = true;
+    const proposal = await f.gateway.propose(s, "manage_cmms", effectArgs(request));
+    if (clock !== "09:00 UTC") {
+      expect(proposal).toMatchObject({ status: "blocked", reason: "effect_speech_unverified" });
+      expect(f.writes).toHaveLength(0); return;
+    }
+    expect(proposal.status).toBe("readback");
+    expect(proposal.say).toContain("nine hours zero minutes zero seconds UTC");
+    expect(s.pending!.action.effect).toMatchObject({ before: "2027-12-01T09:00:00.000Z", after: request.value });
+    f.listener.opts.fn = () => result({ transcript: "eight nine", confidence: .99 });
+    f.gateway.onPlaybackDone(s); s.utterance = capture();
+    expect(await f.gateway.handleReply(s, "eight nine", undefined, { text: "eight nine", clipSeq: 5, isCurrent: () => true }))
+      .toMatchObject({ status: "executed", result: { ok: true, kind: "schedule_update" } });
+    expect(f.writes).toEqual([{ startDate: request.value }]);
+  } finally { f.db.close(); }
+});
+
+test.each(["2027-12-02T09:00:00", "2027-12-02T09:00:00+05:30", "2099-02-30T09:00:00.000Z", "2099-12-02T25:00:00.000Z"])(
+  "PM rejects ambiguous or invalid timestamp %s without a vendor mutation", async value => {
+    const f = await fixture();
+    try {
+      await expect(f.executor.prepareEffect({ ...pmRequest(), value })).rejects.toBeInstanceOf(Error);
+      expect(f.writes).toHaveLength(0);
+    } finally { f.db.close(); }
+  });
+
 test("issuing a reserved full set consumes stock without subtracting availability twice", async () => {
   const f = await effectFixture();
   f.ticket.partStatus = "RESERVED";

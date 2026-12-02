@@ -101,7 +101,7 @@ async function fixture() {
     throw new Error("Unapproved fake vendor route");
   });
   vi.stubGlobal("fetch", fetcher);
-  const workflow = new PlantWorkflow(db, members);
+  const workflow = new PlantWorkflow(db, members, cfg);
   const service = () => new PlantCmmsWrites(cfg, db, members,
     current => scopedMaintainXWriter(cfg, db, "synthetic-only-key", current));
   const writes = service(), current = async () => engineer;
@@ -226,6 +226,120 @@ test("a crash before the underlying ledger exists consumes no durable replay aut
 test("write-policy parsing rejects ambiguous or broadened policy shapes", () => {
   expect(() => parseCmmsWritePolicy("{}")).toThrow();
   expect(() => parseCmmsWritePolicy(JSON.stringify({ version: 1, syntheticOnly: false }))).toThrow();
+});
+
+test("cloud writer requires the operator-prebound scope without a binding transaction or meta lock", async () => {
+  const f = await fixture(), transaction = vi.spyOn(f.db, "transaction").mockRejectedValue(new Error("Operator-only binding denied"));
+  try {
+    expect(await f.writes.prepare(f.current, { operation: "add_ticket_note", ticketId: 123, value: "Synthetic preview" }))
+      .toMatchObject({ preview: { name: "add_ticket_note" } });
+    expect(transaction).not.toHaveBeenCalled();
+    await f.db.run(statement("DELETE FROM cmms_scope", ""));
+    await expect(f.writes.prepare(f.current, { operation: "add_ticket_note", ticketId: 123, value: "Synthetic preview" }))
+      .rejects.toMatchObject({ code: "database_scope_mismatch" });
+    expect(await f.db.get(statement("SELECT * FROM cmms_scope", ""))).toBeUndefined();
+    expect(transaction).not.toHaveBeenCalled();
+    expect(f.mutations()).toHaveLength(0);
+  } finally { transaction.mockRestore(); }
+});
+
+test("PM preview, dispatch, readback and restoration retain the exact non-midnight UTC timestamp", async () => {
+  const f = await fixture(), original = "2027-12-01T09:00:00.000Z", later = "2027-12-02T09:00:00.000Z";
+  f.plan.startDate = original;
+  for (const value of [later, original]) {
+    const input = { operation: "update_pm_schedule", scheduleId: 99, value };
+    const preview = await f.writes.prepare(f.current, input);
+    expect(preview.preview.effect).toMatchObject({ before: value === later ? original : later, after: value });
+    expect(preview.preview.issue).toContain("09:00 UTC");
+    const result = await f.writes.edit(f.current, { input, digest: preview.digest, confirmed: true });
+    expect(result).toMatchObject({ ok: true, kind: "schedule_update" });
+    expect(result.say).toContain("nine hours zero minutes zero seconds UTC");
+    expect(f.plan.startDate).toBe(value);
+    expect(await f.writes.reconcileEdit(f.current, { operationId: result.externalId })).toMatchObject({ ok: true });
+  }
+  expect(f.mutations().map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ startDate: later }, { startDate: original }]);
+  expect(f.plan.startDate).toBe(original);
+});
+
+test("self-review policy accepts only an absent pin or one exact authenticated subject, never a generic enable switch", async () => {
+  const f = await fixture();
+  expect(parseCmmsWritePolicy(JSON.stringify(f.policy)).demoSelfReviewSubject).toBeUndefined();
+  expect(parseCmmsWritePolicy(JSON.stringify({ ...f.policy, demoSelfReviewSubject: f.admin.subject })))
+    .toMatchObject({ demoSelfReviewSubject: f.admin.subject });
+  for (const demoSelfReviewSubject of ["", "admin@example.com", "*", "accounts.google.com:", " accounts.google.com:admin",
+    "accounts.google.com:admin ", null, true, [f.admin.subject]]) {
+    expect(() => parseCmmsWritePolicy(JSON.stringify({ ...f.policy, demoSelfReviewSubject }))).toThrow();
+  }
+});
+
+async function enableSelfReview(f: Awaited<ReturnType<typeof fixture>>) {
+  await f.members.save(f.admin, { role: "admin", engineer: true, enabled: true, version: f.admin.membershipVersion }, f.admin.membershipId);
+  const actor = await f.members.authenticate("https://cloud.google.com/iap", f.admin.subject, "admin@example.com");
+  f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...f.policy, demoSelfReviewSubject: actor.subject });
+  return actor;
+}
+
+test("only the pinned current admin+engineer can approve then explicitly dispatch its own labelled synthetic demo", async () => {
+  const f = await fixture(), actor = await enableSelfReview(f), current = async () => actor, writes = f.service();
+  const request = Number((await f.workflow.create(actor, newAction("report_breakdown", {
+    machineId: "MX-A-12", machineLabel: "Synthetic pump", issue: "[SYNTHETIC DEMO] Software-only record" }), "b".repeat(32))).id);
+  expect((await f.workflow.list(actor)).requests[0]).toMatchObject({ demoSelfReviewEligible: true });
+  expect(await writes.status(current)).toMatchObject({ singleAccountSyntheticDemo: true });
+  await expect(f.workflow.decide(actor, request, { decision: "rejected", reason: "Synthetic self-rejection still blocked", version: 1 }))
+    .rejects.toMatchObject({ code: "self_approval" });
+  expect(await f.workflow.decide(actor, request, { decision: "approved", reason: "Synthetic demo only", version: 1 }))
+    .toMatchObject({ message: expect.stringContaining("not independent review") });
+  expect(f.mutations()).toHaveLength(0);
+  expect((await f.workflow.list(actor)).requests[0]).toMatchObject({ reviewMode: "single-account-synthetic-demo" });
+  const preview = await writes.preview(current, request);
+  expect(preview.message).toContain("not independent review");
+  expect(await writes.submit(current, request, { digest: preview.digest, confirmed: true })).toMatchObject({ ok: true, id: 456 });
+  expect(f.mutations()).toHaveLength(1);
+  expect(await f.service().reconcile(current, request)).toMatchObject({ ok: true, id: 456 });
+  expect(f.mutations()).toHaveLength(1);
+});
+
+test.each(["", "Real bearing vibration"])("empty/ordinary self-request issue %j stays ineligible in single-account mode", async issue => {
+  const f = await fixture(), actor = await enableSelfReview(f);
+  const request = Number((await f.workflow.create(actor, newAction("report_breakdown", {
+    machineId: "MX-A-12", machineLabel: "Synthetic pump", issue }), "b".repeat(32))).id);
+  expect((await f.workflow.list(actor)).requests[0]).toMatchObject({ demoSelfReviewEligible: false });
+  await expect(f.workflow.decide(actor, request, { decision: "approved", reason: "Cannot exempt ordinary report", version: 1 }))
+    .rejects.toMatchObject({ code: "self_approval" });
+  expect(f.mutations()).toHaveLength(0);
+});
+
+test.each(["absent", "disabled", "subject", "asset", "operation", "root", "plant", "binding", "role"] as const)(
+  "single-account demo rejects %s policy or authority drift at decision and dispatch", async condition => {
+    const f = await fixture(), actor = await enableSelfReview(f), current = async () => actor;
+    const request = Number((await f.workflow.create(actor, newAction("report_breakdown", {
+      machineId: "MX-A-12", machineLabel: "Synthetic pump", issue: "Synthetic software-only report" }), "c".repeat(32))).id);
+    expect((await f.workflow.list(actor)).requests[0]).toMatchObject({ demoSelfReviewEligible: true });
+    const policy = { ...f.policy, demoSelfReviewSubject: actor.subject };
+    if (condition === "absent") f.cfg.plantCmmsWritePolicy = JSON.stringify(f.policy);
+    if (condition === "disabled") f.cfg.maintainxWritesEnabled = false;
+    if (condition === "subject") f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...policy, demoSelfReviewSubject: f.engineer.subject });
+    if (condition === "asset") f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...policy, assets: [13] });
+    if (condition === "operation") f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...policy, operations: ["add_ticket_note"] });
+    if (condition === "root") f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...policy, rootPolicySha256: "0".repeat(64) });
+    if (condition === "plant") f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...policy, plantVersion: 2 });
+    if (condition === "binding") await f.db.run(statement("UPDATE cmms_scope SET location_id=78", ""));
+    if (condition === "role") await f.members.save(actor, { role: "admin", engineer: false, enabled: true, version: actor.membershipVersion }, actor.membershipId);
+    await expect(f.workflow.decide(actor, request, { decision: "approved", reason: "Synthetic demo only", version: 1 })).rejects.toBeInstanceOf(Error);
+    expect((await f.db.get<{ status: string }>(statement("SELECT status FROM plant_requests WHERE id=?", ""), [request]))?.status).toBe("pending");
+    // Even a previously recorded self-approval is not durable exemption authority.
+    await f.db.run(statement("UPDATE plant_requests SET status='approved',decided_by=requester,version=2 WHERE id=?", ""), [request]);
+    await expect(f.service().preview(current, request)).rejects.toBeInstanceOf(Error);
+    expect(f.mutations()).toHaveLength(0);
+  });
+
+test("another engineer cannot use the pinned account's exception for its own request", async () => {
+  const f = await fixture(); await enableSelfReview(f);
+  const request = Number((await f.workflow.create(f.engineer, newAction("report_breakdown", {
+    machineId: "MX-A-12", machineLabel: "Synthetic pump", issue: "Synthetic software-only report" }), "d".repeat(32))).id);
+  await expect(f.workflow.decide(f.engineer, request, { decision: "approved", reason: "Wrong account", version: 1 }))
+    .rejects.toMatchObject({ code: "self_approval" });
+  expect(f.mutations()).toHaveLength(0);
 });
 
 test("the same plant voice pipeline gives an engineer exact metadata readback and fresh spoken confirmation", async () => {

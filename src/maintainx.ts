@@ -284,10 +284,10 @@ export class MaintainXExecutor implements OperationalExecutor {
   private conn: Storage;
   private initialization: Promise<void>;
   constructor(conn: Db | Storage, readonly client: MaintainXClient, readonly organizationId: number,
-    readonly locationId: number, private writesEnabled = false) {
+    readonly locationId: number, private writesEnabled = false, options: { prebound?: boolean } = {}) {
     if (client.organizationId !== organizationId) throw new CmmsError("client_scope_mismatch");
     this.conn = asStorage(conn);
-    this.initialization = client.readOnly ? requireMaintainXScope(this.conn, organizationId, locationId)
+    this.initialization = client.readOnly || options.prebound ? requireMaintainXScope(this.conn, organizationId, locationId)
       : Promise.resolve(bindMaintainX(conn, organizationId, locationId));
     this.operations = new CmmsOperations(conn, client, organizationId, locationId);
   }

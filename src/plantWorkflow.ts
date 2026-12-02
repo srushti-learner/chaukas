@@ -5,8 +5,9 @@ import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
 import type { OperationalExecutor, ExecResult } from "./executor.js";
 import type { Storage } from "./storage.js";
 import { PlantMemberships, hasPlantPermission, lockPlant, statement } from "./plantMembership.js";
-import { PLANT_CMMS_WRITES } from "./cmmsWritePolicy.js";
+import { PLANT_CMMS_WRITES, permitsSyntheticSelfReview } from "./cmmsWritePolicy.js";
 import type { CloudCmmsWriter } from "./cloudMaintainx.js";
+import type { Config } from "./config.js";
 
 interface RequestRow {
   id: number; tenant: string; site: string; asset: string; requester: string; kind: string; payload: string; idem_key: string;
@@ -35,7 +36,7 @@ function visibleParts(row: RequestRow, identity: PlantIdentity): boolean {
   return payload.parts.every(([id]) => identity.parts?.includes(id));
 }
 export class PlantWorkflow {
-  constructor(readonly db: Storage, readonly members: PlantMemberships) {}
+  constructor(readonly db: Storage, readonly members: PlantMemberships, readonly cfg?: Config) {}
   async list(identity: PlantIdentity, status = "all") {
     const actor = await this.members.require(identity);
     if (!["pending", "approved", "rejected", "all"].includes(status)) throw invalid();
@@ -56,7 +57,10 @@ export class PlantWorkflow {
     for (const row of rows.filter(row => visibleParts(row, actor)).slice(0, 200)) {
       const dispatch = await this.db.get<{ state: string; result: string | null }>(statement(
         "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=?", "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=$1"), [row.id]);
-      requests.push({ ...rowView(row), cmms: dispatch ? { state: dispatch.state, receipt: dispatch.result ? JSON.parse(dispatch.result) as unknown : null } : null });
+      requests.push({ ...rowView(row),
+        demoSelfReviewEligible: row.status === "pending" && await permitsSyntheticSelfReview(this.cfg, this.db, actor, row),
+        reviewMode: row.decided_by === row.requester ? "single-account-synthetic-demo" : "independent",
+        cmms: dispatch ? { state: dispatch.state, receipt: dispatch.result ? JSON.parse(dispatch.result) as unknown : null } : null });
     }
     return { requests };
   }
@@ -110,7 +114,9 @@ export class PlantWorkflow {
       if (!row || row.tenant !== actor.tenant || row.site !== actor.site || !actor.assets.includes(row.asset)) throw new KnowledgeError("forbidden", "Request is outside your authorized plant/equipment.", 403);
       const payload = JSON.parse(row.payload) as { parts: [string, number][] };
       if (payload.parts.some(([part]) => !actor.parts?.includes(part))) throw new KnowledgeError("forbidden", "Request parts are outside your authorized scope.", 403);
-      if (row.requester === actor.subject) throw new KnowledgeError("self_approval", "A different authorized engineer must decide your request.", 403);
+      const demoSelfReview = row.requester === actor.subject && body.decision === "approved"
+        && await permitsSyntheticSelfReview(this.cfg, tx, actor, row);
+      if (row.requester === actor.subject && !demoSelfReview) throw new KnowledgeError("self_approval", "A different authorized engineer must decide your request. Only an explicitly pinned synthetic demo approval can be exempt.", 403);
       if (row.status !== "pending" || row.version !== body.version) throw new KnowledgeError("conflict", "Request already decided or changed. Refresh its history.", 409);
       const decided = await tx.run(statement(
         "UPDATE plant_requests SET status=?,reason=?,decided_by=?,decided_at=?,version=version+1 WHERE id=? AND status='pending' AND version=?",
@@ -118,8 +124,10 @@ export class PlantWorkflow {
       [String(body.decision), reason, actor.subject, Date.now() / 1000, id, row.version]);
       if (decided.changes !== 1) throw new KnowledgeError("conflict", "Request changed before the decision. Refresh its history.", 409);
       await new Audit(tx).log(randomUUID(), "plant_request_decided", {
-        request: id, actor: actor.subject, tenant: actor.tenant, site: actor.site, decision: body.decision, reason });
-      return { id, status: body.decision, internalOnly: true, message: "Internal review only. No CMMS change, physical clearance or completion." };
+        request: id, actor: actor.subject, tenant: actor.tenant, site: actor.site, decision: body.decision, reason,
+        reviewMode: demoSelfReview ? "single-account-synthetic-demo" : "independent" });
+      return { id, status: body.decision, internalOnly: true,
+        message: `${demoSelfReview ? "Single-account synthetic demo approval; not independent review." : "Internal review only."} No CMMS change, physical clearance or completion.` };
     });
   }
   async pendingNotices(identity: PlantIdentity, includeSent = false): Promise<PlantRequestNotice[]> {

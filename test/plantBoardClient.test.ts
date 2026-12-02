@@ -48,11 +48,12 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     admissionNotice: "Separate operator admission required." };
   const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true, weatherLocationEnabled: true };
   const enterpriseStatus = { status: "unconfigured", syntheticOnly: true, draftOnly: true, message: "Enterprise review not configured." };
-  const writeStatus = { enabled: false, syntheticOnly: true, operations: ["set_ticket_priority"] };
+  const writeStatus = { enabled: false, syntheticOnly: true, singleAccountSyntheticDemo: false, operations: ["set_ticket_priority"] };
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
     status: "pending", reason: null as string | null, decided_by: null as string | null, created_at: 1700000000, decided_at: null as number | null,
-    payload: { issue: "<img src=x onerror=alert(1)>" }, version: 3, notice_status: "unannounced", vendor_ticket_id: null }];
+    payload: { issue: "<img src=x onerror=alert(1)>" }, version: 3, notice_status: "unannounced", vendor_ticket_id: null,
+    demoSelfReviewEligible: false, reviewMode: "independent" }];
   const person = { id: "person/1", email: "worker@example.test", role: "worker", engineer: false,
     assets: ["MCH-1"], parts: ["PART-1"], enabled: true, version: 6, status: "pending_admission",
     admission: "pending", admissionError: null as string | null };
@@ -88,6 +89,32 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
 }
 const buttons = (element: Element) => element.children.filter(child => child.tagName === "BUTTON");
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test("single-account synthetic demo is visibly labelled only from server-owned status and per-request eligibility", async () => {
+  const client = fixture("admin", true);
+  client.writeStatus.enabled = client.writeStatus.singleAccountSyntheticDemo = true;
+  client.requests[0].demoSelfReviewEligible = true;
+  await client.init();
+  expect(client.element("board-demo-self-review").hidden).toBe(false);
+  expect(client.element("board-demo-self-review").textContent).toContain("not independent review");
+  expect(client.element("board-request-list").textContent).toContain("Single-account synthetic demo: not independent review");
+  expect(buttons(client.element("board-request-list").children[0]).map(button => button.textContent))
+    .toContain("Approve single-account synthetic demo");
+  client.requests[0].demoSelfReviewEligible = false;
+  await client.element("board-requests-refresh").onclick?.();
+  expect(buttons(client.element("board-request-list").children[0]).map(button => button.textContent))
+    .toContain("Approve internal request");
+  expect(client.element("board-request-list").textContent).not.toContain("Approve single-account synthetic demo");
+  client.requests[0].status = "approved"; client.requests[0].reviewMode = "single-account-synthetic-demo";
+  await client.element("board-history-refresh").onclick?.();
+  expect(client.element("board-history-list").textContent).toContain("Single-account synthetic demo: not independent review");
+  client.run("clearPlantBoard()");
+  expect(client.element("board-demo-self-review").hidden).toBe(true);
+  expect(client.element("board-demo-self-review").textContent).toBe("");
+  const ordinary = fixture("engineer"); ordinary.writeStatus.enabled = true;
+  await ordinary.init();
+  expect(ordinary.element("board-demo-self-review").hidden).toBe(true);
+});
 
 test("engineer CMMS controls require an exact preview and explicit confirmation, not internal-request approval", async () => {
   const client = fixture("engineer"); client.writeStatus.enabled = true;

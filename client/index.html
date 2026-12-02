@@ -187,6 +187,7 @@
     <div class="workspace-page-header"><div class="workspace-eyebrow" id="board-identity"></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p><p id="board-scope"></p></div>
     <details><summary>Google / plant admission status</summary><p id="board-google-admission" class="plant-note" role="status"></p></details>
     <div id="board-status" role="status" aria-live="polite"></div>
+    <p id="board-demo-self-review" class="plant-note" hidden></p>
     <section id="board-requests" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. An internal request is not a MaintainX ticket or permission to work.</p><button id="board-requests-refresh" class="secondary">Refresh requests</button><div id="board-request-list"></div></article>
       <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="muted">Not configured</span></div><p>Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><p id="enterprise-status" class="muted" role="status"></p><label>Pending request for synthetic qualification<select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button><p class="muted">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><div id="enterprise-draft"></div></article>
       <article class="card"><h2>Evidence desk</h2><p class="muted">Real citations appear in your conversation after a document question. A related exact quote is not proof that the question was answered.</p><button id="workspace-open-conversation" class="secondary">Open conversation and citations</button><p class="plant-note">Verify applicability and unresolved facts. No brief, quote or internal approval provides physical-work clearance.</p></article></aside>
@@ -202,12 +203,13 @@
       <button id="board-cmms-read">Read live CMMS</button><pre id="board-cmms-result"></pre>
       <section id="board-cmms-writes" hidden><h3>Engineer-authorised synthetic CMMS changes</h3>
         <p>Reads above never write. An authorised engineer can preview and explicitly confirm an exact vendor edit here
-          or through the same voice conversation. Worker/internal requests still require a different engineer's review
+          or through the same voice conversation. Worker/internal requests normally require a different engineer's review
           followed by explicit vendor submission in request history. Approval alone never dispatches.
+          Only an operator-pinned single-account synthetic demo can exempt an individually eligible self-request.
           No completion, cancellation, checklist completion, physical clearance or cross-organisation transfer.</p>
         <div class="plant-grid"><label>Change<select id="board-write-operation"></select></label>
           <label>Exact ticket or schedule ID<input id="board-write-id" inputmode="numeric"></label>
-          <label>Exact note, status, priority, technician ID or future YYYY-MM-DD UTC date<input id="board-write-value" maxlength="1000"></label>
+          <label>Exact note, status, priority, technician ID or future UTC date/time (YYYY-MM-DD for midnight; YYYY-MM-DDTHH:mm:ss.SSSZ for exact time)<input id="board-write-value" maxlength="1000"></label>
           <label>Inventory only: ALL attached part IDs and quantities (ID:quantity,ID:quantity)<input id="board-write-parts"></label></div>
         <label><input id="board-write-all-parts" type="checkbox">For inventory, change the ENTIRE order and every listed quantity, including the previewed stock effects.</label>
         <button id="board-write-preview" class="secondary">Preview vendor change</button><pre id="board-write-result"></pre>
@@ -798,12 +800,14 @@ const boardTextIds = ["board-identity", "board-scope", "board-google-admission",
   "board-cmms-result", "board-document-scope", "board-document-list", "board-reviewed-meta", "board-extracted-text",
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
   "workspace-heading", "workspace-description", "board-handover-total", "board-handover-open", "board-handover-reviewed",
-  "board-handover-loaded", "board-handover-pending", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request"];
+  "board-handover-loaded", "board-handover-pending", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
+  "board-demo-self-review"];
 const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
   "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
 const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
 function clearPlantBoard() {
   boardWritesEnabled = false; boardWritePreview = undefined; boardWriteSequence++; boardOperationSequence++;
+  $("board-demo-self-review").hidden = true;
   $("board-cmms-writes").hidden = true; $("board-write-result").textContent = $("board-write-operations").textContent = "";
   for (const id of ["board-write-id", "board-write-value", "board-write-parts"]) $(id).value = "";
   $("board-write-operation").textContent = "";
@@ -1039,6 +1043,9 @@ async function refreshBoardRequests() {
         boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal approval is not vendor submission or physical clearance.`),
         boardNode("p", request.cmms ? `CMMS dispatch: ${request.cmms.state}. ${request.cmms.receipt?.say || "No verified receipt yet; reconcile only."}`
           : "No CMMS dispatch recorded. MaintainX was not changed by this request."));
+      if (request.demoSelfReviewEligible === true || request.reviewMode === "single-account-synthetic-demo") {
+        row.append(boardNode("p", "Single-account synthetic demo: not independent review. No physical clearance or work completion."));
+      }
       if (request.status === "approved" && boardEngineer() && boardWritesEnabled) {
         const output = boardNode("pre"), controls = boardNode("div");
         row.append(output, controls);
@@ -1072,15 +1079,16 @@ async function refreshBoardRequests() {
       if (request.status === "pending" && boardEngineer()) {
         const label = boardNode("label", "Engineer decision reason");
         const reason = document.createElement("input"); reason.maxLength = 2000; label.append(reason); row.append(label);
-        for (const decision of ["approved", "rejected"]) boardButton(decision === "approved" ? "Approve internal request" : "Reject request", async () => {
+        for (const decision of ["approved", "rejected"]) boardButton(decision === "approved"
+          ? request.demoSelfReviewEligible === true ? "Approve single-account synthetic demo" : "Approve internal request" : "Reject request", async () => {
           if (!boardActive(generation) || !boardEngineer()) return;
           if (!reason.value.trim()) { $("board-status").textContent = "Enter an engineer decision reason."; return; }
           const buttons = Array.from(row.children).filter(child => child.tagName === "BUTTON");
           buttons.forEach(button => { button.disabled = true; });
           try {
-            await requestJson(`/api/v1/plant/requests/${encodeURIComponent(request.id)}/decision`,
+            const result = await requestJson(`/api/v1/plant/requests/${encodeURIComponent(request.id)}/decision`,
               { decision, reason: reason.value.trim(), version: request.version });
-            if (boardActive(generation)) { $("board-status").textContent = "Internal decision saved. No MaintainX write or physical clearance."; await refreshBoardRequests(); }
+            if (boardActive(generation)) { $("board-status").textContent = result.message || "Internal decision saved. No MaintainX write or physical clearance."; await refreshBoardRequests(); }
           } catch (error) { boardError(error, generation); }
           finally { if (boardActive(generation)) buttons.forEach(button => { button.disabled = false; }); }
         }, row);
@@ -1116,11 +1124,15 @@ async function refreshCmmsWriteStatus() {
     const status = await requestJson("/api/v1/plant/cmms/write/status");
     if (!boardActive(generation)) return;
     boardWritesEnabled = boardEngineer() && status.enabled === true && status.syntheticOnly === true;
+    $("board-demo-self-review").hidden = !boardWritesEnabled || status.singleAccountSyntheticDemo !== true;
+    $("board-demo-self-review").textContent = $("board-demo-self-review").hidden ? ""
+      : "Single-account synthetic demo enabled for this authenticated engineer only. Only explicitly labelled, operator-scoped synthetic self-requests are eligible; this is not independent review. Normal requests and self-rejection still require a different engineer.";
     $("board-cmms-writes").hidden = !boardWritesEnabled;
     boardOptions("board-write-operation", (status.operations || []).filter(op => op !== "create_work_order").map(op => ({ id: op, name: op.replaceAll("_", " ") })));
   } catch (error) {
     if (!boardActive(generation)) return;
     boardWritesEnabled = false; $("board-cmms-writes").hidden = true; boardError(error, generation);
+    $("board-demo-self-review").hidden = true; $("board-demo-self-review").textContent = "";
   }
 }
 function clearCmmsWritePreview() {

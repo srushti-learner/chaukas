@@ -204,7 +204,8 @@ equipment administration or an expansion of the plant ceiling.
 
 This is a nondeployable shape example, **not approved target IDs or an activation
 command**. IDs are positive numeric vendor IDs, not `MX-A-`/`MX-P-` strings.
-All fields are required; unknown fields, duplicates and unbounded lists fail.
+All shown fields are required; `demoSelfReviewSubject` below is the only optional
+field. Unknown fields, duplicates and unbounded lists fail.
 Each resource list is capped at 200, operations are an explicit nonempty subset,
 and the manifest is capped at 20 KB. Root SHA is the existing immutable
 `cloud_policy.version`; plant version comes from authenticated plant context.
@@ -213,6 +214,9 @@ Changing either invalidates this writer until the operator separately repins it.
 dispatch in this plant, not every record with a Chaukas-looking title. Explicit
 ticket IDs must also have a synthetic/demo/fictional/software-only title.
 No application user can change these pins, scope, provider URL or credentials.
+Cloud writer startup requires the already operator-provisioned `cmms_scope`;
+it never performs first-use binding, a `meta` row lock or scope writes.
+Missing/mismatched bindings fail closed. Local/demo first-use binding is unchanged.
 
 Two deliberately different human workflows:
 
@@ -222,13 +226,40 @@ Two deliberately different human workflows:
   server-built work-order preview. Only explicitly synthetic request text is
   eligible initially. The work order records the approved issue/requested parts;
   it does not reserve/issue parts, execute lockout, prove compatibility or grant
-  physical clearance. The owner's existing self-request cannot be self-approved;
-  a genuine worker requester plus the existing owner-engineer suffices.
+  physical clearance. Self-review remains forbidden by default; a genuine worker
+  requester plus the existing owner-engineer suffices.
 - **Engineer edits:** the SAME `manage_cmms` voice pipeline retains independent
   hearing, exact readback, playback completion and fresh spoken ticket/schedule
   confirmation. There is no new two-person approval layer for these engineer
   edits. The UI offers the same scoped adapter preparation, exact server preview
   and explicit checkbox confirmation. Worker and plain-admin writes fail closed.
+
+**Optional single-account synthetic demo, not independent review:** an operator
+may add exactly `"demoSelfReviewSubject":"accounts.google.com:<exact-verified-subject>"`
+to the same manifest. Omission disables the exception; no boolean switch,
+email/wildcard/list, fake worker or browser-supplied identity is accepted.
+Only that authenticated, currently admitted engineer (including explicit
+admin+engineer, never admin alone) can approve its own individually eligible
+request. Writes must be enabled and `create_work_order` allowed, with matching
+tenant/site, root SHA, plant version, vendor scope and unchanged mapped asset in
+the current plant ceiling AND operator asset allowlist. The canonical request
+must explicitly contain a synthetic/demo/fictional/software-only issue marker;
+any requested parts must also be in the current plant ceiling and policy part
+allowlist. Empty/ordinary issues, other accounts, unapproved resources and stale
+memberships remain blocked. In particular existing request 1 with an empty
+issue is ineligible and is not rewritten. Self-rejection still requires a
+different engineer.
+
+The exception is checked inside the locked decision transaction, again before
+dispatch claiming, and on every fresh dispatch/reconciliation authorization.
+It is not stored as durable permission: removing a pin/revoking membership
+blocks further use, requiring operator investigation for unresolved ledger state.
+The UI visibly labels eligible approvals and their history **single-account
+synthetic demo; not independent review**; ordinary requests keep normal review.
+The existing voice conversation creates the real authenticated engineer's
+labelled request without a role switcher. Approval is still internal-only,
+followed by a separate exact vendor preview/confirmation; no physical clearance,
+AI authority, new endpoint, schema change or grant is added by this exception.
 
 Supported edits are `add_ticket_note`, status **only OPEN/IN_PROGRESS/ON_HOLD**,
 priority NONE/LOW/MEDIUM/HIGH, additive scoped technician assignment (preserves
@@ -237,8 +268,17 @@ the complete existing user list; refuses teams/unapproved assignees),
 Assignment uses only operator-pinned technician IDs with fresh active/assignable
 vendor checks; no general organization-roster access is added. Schedule writes
 remain bounded to an active synthetic annual calendar plan, at most three
-authorized assets, and an exact future first due date at midnight UTC; recurrence
-and bindings must stay unchanged. Inventory remains a complete existing order
+authorized assets, and an exact future first due UTC timestamp; recurrence
+and bindings must stay unchanged. Date-only `YYYY-MM-DD` retains midnight
+behavior; explicit `YYYY-MM-DDTHH:mm:ss.SSSZ` (or seconds with `Z`) retains
+the supplied time. No timezone-less/offset timestamp or invalid calendar value
+is accepted. Preview, independent voice hearing/readback, fresh execution
+preparation and reconciliation preserve the exact clock. For example, a separately
+approved `2027-12-01T09:00:00.000Z` schedule can be moved to
+`2027-12-02T09:00:00.000Z` and restored exactly, not shifted to midnight.
+Non-midnight voice hearing requires an explicit `at HH:mm[:ss[.SSS]] UTC`
+clock matching the requested timestamp; a different time/timezone fails closed.
+Inventory remains a complete existing order
 part set, at most three synthetic/noncritical single-location parts and quantity
 1–20 each, with explicit ALL-parts/location/quantity evidence and fresh before/
 after available, in-stock and reserved checks. No implicit one-line issue,
@@ -251,7 +291,10 @@ The HTTP boundary accepts only typed operation inputs, never a caller-built
 action/snapshot/tenant or vendor URL:
 
 - `GET /api/v1/plant/cmms/write/status` explicitly reports disabled or the
-  synthetic-only allowed operation subset to an engineer.
+  synthetic-only allowed operation subset to an engineer, with
+  `singleAccountSyntheticDemo:true` only for the pinned current engineer.
+  Independent review remains the default; per-request
+  `demoSelfReviewEligible` controls the narrowly labelled exception.
 - `POST .../cmms/write/preview` takes `operation`, exact `ticketId` (or
   `scheduleId`), and `value` for note/state/priority/technician/date; inventory
   instead requires `allParts:true` and the complete `parts:[{id,quantity}]`.

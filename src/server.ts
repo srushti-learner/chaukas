@@ -208,7 +208,7 @@ export function createApp(opts: AppOptions = {}): App {
   const invalidateSessions = new Set<() => void>();
   const identities = opts.cloudRuntime?.identities;
   const memberships = identities?.memberships;
-  const workflow = memberships ? new PlantWorkflow(memberships.db, memberships) : undefined;
+  const workflow = memberships ? new PlantWorkflow(memberships.db, memberships, cfg) : undefined;
   const enterpriseReview = memberships && workflow && knowledge ? new PlantReview(cfg, memberships, workflow, knowledge, opts.enterpriseHttp) : undefined;
   const principals = new WeakMap<http.IncomingMessage, CloudPrincipal>();
   const scopedIndices = new WeakMap<http.IncomingMessage, AliasIndex>();

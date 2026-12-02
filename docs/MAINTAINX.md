@@ -18,7 +18,7 @@ Supported:
 - Append-only operator notes, safe active-ticket status transitions (`OPEN`, `IN_PROGRESS`, `ON_HOLD`),
   priority edits and additive assignment of one explicitly identified existing active assignable user,
   through `manage_cmms`, with the same full-playback and independent voice gates.
-- Explicitly synthetic annual calendar-plan **first due/start date** edits at midnight UTC;
+- Explicitly synthetic annual calendar-plan **first due/start date/time** edits in exact UTC;
   whole-order reservation/issue of an exact, already attached set of demo parts, with fresh stock preflight
   and verified stage plus stock-delta postconditions.
 
@@ -71,7 +71,12 @@ lost-update guarantee is claimed.
 ### Synthetic PM and full-order inventory contracts
 
 `update_pm_schedule` accepts an exact worker-supplied `schedule_id`, `location_id` and
-`value` as `YYYY-MM-DD`, explicitly requested as the **first due date at midnight UTC**.
+`value` as `YYYY-MM-DD`, explicitly requested as the **first due date at midnight UTC**,
+or an exact UTC `YYYY-MM-DDTHH:mm:ss.SSSZ` timestamp (seconds with `Z` also accepted).
+Non-midnight time is preserved through preview, execution, receipt and reconciliation;
+no local/offset timestamp, inferred timezone or invalid calendar value is accepted.
+Independent voice hearing must include the exact date and an explicit
+`at HH:mm[:ss[.SSS]] UTC` clock for non-midnight requests; a different clock is blocked.
 It PATCHes only documented `startDate`; it does not pretend this is a next-occurrence override,
 pause/resume, or completed inspection. Only active explicitly labelled synthetic/demo annual
 `CALENDAR` plans with one to three fully mapped same-site assets qualify. The complete plan

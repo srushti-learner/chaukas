@@ -223,7 +223,7 @@ function scopedExecutor(cfg: Config, db: Storage, key: string,
         }
       },
     });
-    const executor = new MaintainXExecutor(db, client, cfg.maintainxOrganizationId, cfg.maintainxLocationId, !!policy);
+    const executor = new MaintainXExecutor(db, client, cfg.maintainxOrganizationId, cfg.maintainxLocationId, !!policy, { prebound: true });
     await executor.ready();
     const result = await work(executor);
     await current();
