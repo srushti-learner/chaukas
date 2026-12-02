@@ -21,8 +21,8 @@ host `node_modules` is never copied. ONNX uses bundled CPU binaries with
 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`, so installation does not download CUDA.
 Package/base-image retrieval requires network access. Neither installation nor
 any build step downloads embedding weights or needs application credentials.
-The lockfile includes public `1es-public` package-feed URLs as well as npmjs;
-both must be reachable without authentication from the builder.
+All lockfile tarballs use credential-free HTTPS `registry.npmjs.org` URLs.
+The builder needs public npm access, not an Azure feed or a host `.npmrc`.
 
 The `ci` stage runs typecheck and the offline regression suite with Docker
 `RUN --network=none`. Tests can use loopback and synthetic temporary SQLite
