@@ -5,6 +5,8 @@
  * confirm LIVE_MODEL and SECOND_LISTEN_MODEL on Day 1 (see docs/LATENCY.md).
  */
 
+import { parseCmmsWritePolicy } from "./cmmsWritePolicy.js";
+
 export type Sensitivity = "HIGH" | "LOW";
 export const LIVE_VOICES = ["Zephyr", "Kore", "Orus", "Autonoe", "Umbriel", "Erinome", "Laomedeia", "Schedar",
   "Achird", "Sadachbia", "Puck", "Fenrir", "Aoede", "Enceladus", "Algieba", "Algenib", "Achernar",
@@ -109,6 +111,7 @@ export interface Config {
   maintainxOrganizationId: number;
   maintainxLocationId: number;
   maintainxWritesEnabled: boolean;
+  plantCmmsWritePolicy: string;
   maintainxReadOnly: boolean;
   maintainxSecretVersion: string;
   maintainxSecretProjectNumber: string;
@@ -179,6 +182,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     maintainxOrganizationId: 0,
     maintainxLocationId: 0,
     maintainxWritesEnabled: false,
+    plantCmmsWritePolicy: "",
     maintainxReadOnly: false,
     maintainxSecretVersion: "",
     maintainxSecretProjectNumber: "",
@@ -267,6 +271,7 @@ export function configFromEnv(): Config {
   d.maintainxOrganizationId = n("MAINTAINX_ORGANIZATION_ID", 0);
   d.maintainxLocationId = n("MAINTAINX_LOCATION_ID", 0);
   d.maintainxWritesEnabled = b("MAINTAINX_WRITES_ENABLED", false);
+  d.plantCmmsWritePolicy = s("PLANT_CMMS_WRITE_POLICY", "");
   d.maintainxReadOnly = b("MAINTAINX_READ_ONLY", false);
   d.maintainxSecretVersion = s("MAINTAINX_SECRET_VERSION", "");
   d.maintainxSecretProjectNumber = s("MAINTAINX_SECRET_PROJECT_NUMBER", "");
@@ -319,7 +324,16 @@ export function validateDeploymentConfig(cfg: Config): void {
     "GOOGLE_AUTH_ACCESS_TOKEN", "MAINTAINX_API_KEY", "GCE_METADATA_HOST", "GCE_METADATA_IP"].some(name => !!process.env[name])) {
     throw new Error("Credential files, key JSON, API keys and credential overrides are forbidden in Cloud Run.");
   }
-  if (cfg.maintainxWritesEnabled) throw new Error("Cloud pilot disables all CMMS writes.");
+  if (cfg.maintainxWritesEnabled || cfg.plantCmmsWritePolicy) {
+    if (!cfg.maintainxWritesEnabled || !cfg.plantCmmsWritePolicy || !cfg.plantDemoEnabled || cfg.cmmsProvider !== "maintainx") {
+      throw new Error("Cloud writes require plant membership, MaintainX and an explicit synthetic write policy; reads remain read-only.");
+    }
+    const policy = parseCmmsWritePolicy(cfg.plantCmmsWritePolicy);
+    if (policy.tenant !== cfg.plantTenant || policy.site !== cfg.plantSite
+      || policy.organizationId !== cfg.maintainxOrganizationId || policy.locationId !== cfg.maintainxLocationId) {
+      throw new Error("CMMS write policy must match the configured plant and vendor scope.");
+    }
+  }
   if (cfg.cmmsProvider === "maintainx") {
     const secret = /^projects\/([^/]+)\/secrets\/[a-zA-Z0-9_-]{1,255}\/versions\/[1-9]\d{0,18}$/.exec(cfg.maintainxSecretVersion);
     if (!cfg.maintainxReadOnly || secret?.[1] !== cfg.vertexProject || !/^[1-9]\d{0,19}$/.test(cfg.maintainxSecretProjectNumber)

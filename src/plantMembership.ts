@@ -6,7 +6,7 @@ import type { Config } from "./config.js";
 import { AdmissionError, validatedEmail } from "./plantAdmission.js";
 
 export type PlantRole = "worker" | "engineer" | "admin";
-export type PlantPermission = "requests:create" | "requests:review" | "documents:upload" | "documents:approve" | "people:manage" | "cmms:read";
+export type PlantPermission = "requests:create" | "requests:review" | "documents:upload" | "documents:approve" | "people:manage" | "cmms:read" | "cmms:write";
 export interface ManagedIdentity extends PlantIdentity {
   membershipId: string;
   membershipVersion: number;

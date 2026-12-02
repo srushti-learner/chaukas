@@ -182,9 +182,135 @@ Vendor transport permits only documented GET paths, no bodies/redirects or
 automatic retries: five seconds per request, a twenty-second vendor-read deadline per operation,
 one MB per response, at most five pages of two hundred rows per list. Incomplete
 pagination fails instead of truncating to a successful answer. Both the executor
-and transport reject mutation attempts, including forged READ tiers. All cloud
-operational changes, onboarding, uploads and decisions stay disabled. Existing
-local env-key behavior and local write gates are unchanged.
+and transport reject mutation attempts, including forged READ tiers. This remains
+the default read interface even when the separately gated synthetic writer below
+is configured. Existing local env-key behavior and local write gates are unchanged.
+
+#### Separately gated synthetic CMMS writes
+
+Source support is not live qualification or permission to change vendor records.
+By default `MAINTAINX_WRITES_ENABLED=false`, `PLANT_CMMS_WRITE_POLICY` is empty,
+and cloud mutation/voice-execution fences remain closed. Keep
+`MAINTAINX_READ_ONLY=true`: this continues to govern the existing read interface.
+The separate scoped writer requires BOTH explicit write enablement and the
+operator-reviewed manifest below, current admitted engineer membership (including
+explicit admin+engineer, never admin alone), unchanged root policy hash and plant
+version. The manifest is a **qualification/activation allowlist**, not per-person
+equipment administration or an expansion of the plant ceiling.
+
+```json
+{"version":1,"syntheticOnly":true,"tenant":"pilot","site":"pilot","rootPolicySha256":"<exact-current-root-SHA256>","plantVersion":1,"organizationId":55,"locationId":77,"operations":["create_work_order","add_ticket_note","set_ticket_status","set_ticket_priority"],"assets":[12],"parts":[],"tickets":[],"schedules":[],"technicians":[],"createdTickets":true}
+```
+
+This is a nondeployable shape example, **not approved target IDs or an activation
+command**. IDs are positive numeric vendor IDs, not `MX-A-`/`MX-P-` strings.
+All fields are required; unknown fields, duplicates and unbounded lists fail.
+Each resource list is capped at 200, operations are an explicit nonempty subset,
+and the manifest is capped at 20 KB. Root SHA is the existing immutable
+`cloud_policy.version`; plant version comes from authenticated plant context.
+Changing either invalidates this writer until the operator separately repins it.
+`createdTickets` permits only work orders linked to a verified approved-request
+dispatch in this plant, not every record with a Chaukas-looking title. Explicit
+ticket IDs must also have a synthetic/demo/fictional/software-only title.
+No application user can change these pins, scope, provider URL or credentials.
+
+Two deliberately different human workflows:
+
+- **Internal requests:** normal voice first creates a worker-confirmed internal
+  request. A different currently admitted engineer must approve it; approval is
+  not vendor submission. An engineer then reads and explicitly confirms the
+  server-built work-order preview. Only explicitly synthetic request text is
+  eligible initially. The work order records the approved issue/requested parts;
+  it does not reserve/issue parts, execute lockout, prove compatibility or grant
+  physical clearance. The owner's existing self-request cannot be self-approved;
+  a genuine worker requester plus the existing owner-engineer suffices.
+- **Engineer edits:** the SAME `manage_cmms` voice pipeline retains independent
+  hearing, exact readback, playback completion and fresh spoken ticket/schedule
+  confirmation. There is no new two-person approval layer for these engineer
+  edits. The UI offers the same scoped adapter preparation, exact server preview
+  and explicit checkbox confirmation. Worker and plain-admin writes fail closed.
+
+Supported edits are `add_ticket_note`, status **only OPEN/IN_PROGRESS/ON_HOLD**,
+priority NONE/LOW/MEDIUM/HIGH, additive scoped technician assignment (preserves
+the complete existing user list; refuses teams/unapproved assignees),
+`update_pm_schedule`, `reserve_parts` and `consume_parts` (issue).
+Assignment uses only operator-pinned technician IDs with fresh active/assignable
+vendor checks; no general organization-roster access is added. Schedule writes
+remain bounded to an active synthetic annual calendar plan, at most three
+authorized assets, and an exact future first due date at midnight UTC; recurrence
+and bindings must stay unchanged. Inventory remains a complete existing order
+part set, at most three synthetic/noncritical single-location parts and quantity
+1–20 each, with explicit ALL-parts/location/quantity evidence and fresh before/
+after available, in-stock and reserved checks. No implicit one-line issue,
+compatibility inference or silent stock default. Checklist completion, terminal
+status/cancel, deletes and cross-organization part transfer remain unavailable.
+Inventory/PM require additional manifest operations/resource pins **and separate
+live target approval**; do not activate them for the initial new-ticket demo.
+
+The HTTP boundary accepts only typed operation inputs, never a caller-built
+action/snapshot/tenant or vendor URL:
+
+- `GET /api/v1/plant/cmms/write/status` explicitly reports disabled or the
+  synthetic-only allowed operation subset to an engineer.
+- `POST .../cmms/write/preview` takes `operation`, exact `ticketId` (or
+  `scheduleId`), and `value` for note/state/priority/technician/date; inventory
+  instead requires `allParts:true` and the complete `parts:[{id,quantity}]`.
+  `POST .../cmms/write/submit` takes `{input,digest,confirmed:true}`. The server
+  prepares again and refuses stale previews. It does not create an internal
+  change-request approval layer.
+- `GET .../cmms/write/operations` exposes bounded scoped ledger outcomes;
+  `POST .../cmms/write/reconcile` accepts only `{operationId}` for an existing
+  recorded marker and sends no mutation.
+- Approved internal requests use
+  `GET .../requests/:id/cmms/preview`,
+  `POST .../requests/:id/cmms/submit` with `{digest,confirmed:true}`, and
+  `POST .../requests/:id/cmms/reconcile` with `{}`.
+
+Reads and every vendor dispatch/reconciliation recheck current membership,
+plant/asset/part/technician bindings and the policy pins. A source change
+invalidates its preview rather than silently editing a different record/value.
+The existing `MaintainXExecutor`/`CmmsOperations` durable markers, uniqueness,
+resource claims, fresh postcondition checks and no-retry behavior are shared
+between voice and UI; there is no second write engine. The client distinguishes
+internal approval, no dispatch, verified vendor receipt and unknown outcome.
+Provider errors are explicit, not guessed success. Ambiguous writes retain
+resource claims and are reconciled read-only, including after process restart;
+no pending voice confirmation is durable replay authority.
+
+**Schema/grants:** additive migration **v4** adds only `plant_cmms_dispatch`:
+`request_id INTEGER PRIMARY KEY REFERENCES plant_requests(id)`, `action TEXT
+NOT NULL`, `actor TEXT NOT NULL`, `policy_hash TEXT NOT NULL`, `state TEXT NOT
+NULL CHECK(state IN ('dispatching','verified','unknown','failed'))`, `result TEXT`,
+`created_at DOUBLE PRECISION NOT NULL`, `updated_at DOUBLE PRECISION NOT NULL`.
+This is the minimal approved-internal-request/work-order dispatch link; direct
+engineer edits reuse `cmms_operations`. A request is durably claimed before
+dispatch. A crash even before the underlying submission ledger exists permits
+only reconciliation/operator investigation, not an automatic resend. Existing
+request status/version and immutable approved payload are not repurposed as
+submission success. `vendor_ticket_id` is set only after a verified work order.
+
+Run the reviewed owner-only migration separately with a fresh backup and explicit
+approval; no runtime auto-migration. Add exactly
+`GRANT SELECT,INSERT,UPDATE ON chaukas.plant_cmms_dispatch TO "<runtime SQL IAM role>"`
+using the existing reviewed grant routine. No new sequence, admission-worker
+grant, policy-write permission or cloud IAM role is required by this source.
+Existing CMMS operation/submission/resource-claim grants are reused. Existing
+rows, documents, root policy and sessions are not rewritten. **The v4 image needs
+this migration even with writes disabled.** Older strict-schema images may fail
+startup against v4: operational rollback must retain a v4-compatible image with
+writes disabled and the ledger preserved, not blindly route to an old v3 image
+or drop tables/restore a database without a separately reviewed recovery plan.
+Admission/operator jobs that verify the DB schema must also use the validated
+v4-compatible image, without broader IAM. Do not restore a pre-write DB backup
+after vendor outcomes exist: that can discard the only reconciliation state.
+
+Before any activation, the parent must separately review source/image, v4
+migration/grant, backup/rollback, exact manifest/root pins, vendor credential
+permissions and a fresh bounded build/deploy allowance. Live qualification is
+limited to one NEW clearly labelled synthetic work order and selected edits on
+that new record. PM/inventory writes and any existing record mutation are NOT
+approved by the source implementation or this document. No additional Enterprise
+data transfer, generated review authority or AI authorization is introduced.
 
 #### Operator-only selected identity import
 

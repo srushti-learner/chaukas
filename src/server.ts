@@ -40,6 +40,7 @@ import { parseLanguage } from "./language.js";
 import { modelUsage } from "./modelUsage.js";
 import { googleQueryAssistant, type QueryAssistant } from "./queryAssistance.js";
 import { PlantWorkflow } from "./plantWorkflow.js";
+import { PlantCmmsWrites } from "./plantCmmsWrites.js";
 import { handlePlant } from "./plantRoutes.js";
 import { hasPlantPermission, checkPlantDeployment } from "./plantMembership.js";
 import { triggerAdmissionJob, admissionOptionsFromEnv } from "./plantAdmission.js";
@@ -312,6 +313,9 @@ export function createApp(opts: AppOptions = {}): App {
       await handlePlant(req, res, url, {
         members: memberships, workflow, identity: () => identities!.authorise(principal!),
         review: enterpriseReview,
+        writes: cfg.maintainxWritesEnabled && opts.cloudRuntime!.maintainx!.writer
+          ? new PlantCmmsWrites(cfg, opts.cloudRuntime!.storage, memberships,
+            current => opts.cloudRuntime!.maintainx!.writer!(current)) : undefined,
         executor: opts.cloudRuntime!.maintainx!.executor(() => identities!.authorise(principal!)),
         triggerAdmission: opts.admissionTrigger ?? (async () => {
           const result = await triggerAdmissionJob(admissionOptionsFromEnv());
@@ -401,7 +405,8 @@ export function createApp(opts: AppOptions = {}): App {
     const cloudExecutor = cloud ? opts.cloudRuntime!.maintainx?.executor(current) ?? executor : undefined;
     const connectionChaukas = cloud
       ? new Chaukas(cfg, conn, scopedIndices.get(req)!, sl, stats, knowledge,
-        workflow && cloudExecutor ? workflow.executor(cloudExecutor, current) : cloudExecutor)
+        workflow && cloudExecutor ? workflow.executor(cloudExecutor, current,
+          cfg.maintainxWritesEnabled ? opts.cloudRuntime!.maintainx?.writer?.(current) : undefined) : cloudExecutor)
       : chaukas;
     processors.add(connectionChaukas);
     if (cloud) ws.once("close", () => {

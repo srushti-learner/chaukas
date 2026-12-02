@@ -23,6 +23,7 @@ export interface ExecResult {
 
 export interface OperationalExecutor {
   readonly internalRequests?: boolean;
+  readonly cmmsWrites?: boolean;
   stock(partId: string): number | Promise<number>;
   partRecordId?(partId: string): string | Promise<string>;
   machineRecordId?(machineId: string): string | Promise<string>;

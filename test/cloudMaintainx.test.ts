@@ -79,6 +79,19 @@ test("cloud MaintainX requires explicit read-only configuration and a pinned sam
   expect(() => validateDeploymentConfig(defaultConfig({ cmmsProvider: "maintainx" }))).not.toThrow();
 });
 
+test("a cloud writer needs BOTH the synthetic policy and write flag while keeping the read interface read-only", () => {
+  const policy = { version: 1, syntheticOnly: true, tenant: "pilot", site: "pilot", rootPolicySha256: "a".repeat(64),
+    plantVersion: 1, organizationId: 55, locationId: 77, operations: ["create_work_order", "add_ticket_note"], assets: [12],
+    parts: [], tickets: [], schedules: [], technicians: [], createdTickets: true };
+  const configured = { ...cfg(), plantDemoEnabled: true, maintainxWritesEnabled: true, plantCmmsWritePolicy: JSON.stringify(policy) };
+  expect(() => validateDeploymentConfig(configured)).not.toThrow();
+  for (const changes of [{ maintainxReadOnly: false }, { maintainxWritesEnabled: false }, { plantDemoEnabled: false },
+    { plantCmmsWritePolicy: "" }, { plantCmmsWritePolicy: JSON.stringify({ ...policy, syntheticOnly: false }) },
+    { plantCmmsWritePolicy: JSON.stringify({ ...policy, organizationId: 999 }) }]) {
+    expect(() => validateDeploymentConfig({ ...configured, ...changes })).toThrow();
+  }
+});
+
 test("attached ADC secret reads pin the resource, disable request retries and verify CRC32C before exposing the key", async () => {
   expect(crc32c(Buffer.from("123456789"))).toBe(0xe3069283);
   const bytes = Buffer.from("synthetic-only-secret");

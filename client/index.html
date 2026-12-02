@@ -195,11 +195,26 @@
       <div class="workspace-metrics"><div class="workspace-metric">Loaded requests<strong id="board-handover-total">Not loaded</strong></div><div class="workspace-metric">Loaded pending<strong id="board-handover-open">Not loaded</strong></div><div class="workspace-metric">Loaded reviewed<strong id="board-handover-reviewed">Not loaded</strong></div></div>
       <button id="board-history-refresh" class="secondary">Refresh handover snapshot</button><p id="board-handover-loaded" class="muted"></p><div class="workspace-review-grid"><article class="card"><h2>Carry forward unresolved requests</h2><p class="muted">Worker reports, not verified findings. Pending requests still need another authorised engineer's review.</p><div id="board-handover-pending"></div></article><article class="card"><h2>Internal decision history</h2><p class="muted">Approval or rejection is not job completion, a CMMS change or proof a human heard an update.</p><div id="board-history-list"></div></article></div>
     </section>
-    <section id="board-cmms" class="card" hidden><h2>CMMS · read-only</h2><p class="muted">Scoped live MaintainX reads. These controls never change a ticket or stock.</p>
+    <section id="board-cmms" class="card" hidden><h2>CMMS · live records</h2><p class="muted">Scoped live MaintainX reads. The read controls never change a ticket or stock.</p>
       <div class="plant-grid"><label>Equipment<select id="board-cmms-asset"></select></label><label>Part<select id="board-cmms-part"></select></label>
       <label>Read operation<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Exact ticket details / comments</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Exact ticket checklist</option></select></label>
       <label>Exact ticket ID (ticket reads only)<input id="board-cmms-ticket" inputmode="numeric" placeholder="Explicit ticket ID"></label></div>
       <button id="board-cmms-read">Read live CMMS</button><pre id="board-cmms-result"></pre>
+      <section id="board-cmms-writes" hidden><h3>Engineer-authorised synthetic CMMS changes</h3>
+        <p>Reads above never write. An authorised engineer can preview and explicitly confirm an exact vendor edit here
+          or through the same voice conversation. Worker/internal requests still require a different engineer's review
+          followed by explicit vendor submission in request history. Approval alone never dispatches.
+          No completion, cancellation, checklist completion, physical clearance or cross-organisation transfer.</p>
+        <div class="plant-grid"><label>Change<select id="board-write-operation"></select></label>
+          <label>Exact ticket or schedule ID<input id="board-write-id" inputmode="numeric"></label>
+          <label>Exact note, status, priority, technician ID or future YYYY-MM-DD UTC date<input id="board-write-value" maxlength="1000"></label>
+          <label>Inventory only: ALL attached part IDs and quantities (ID:quantity,ID:quantity)<input id="board-write-parts"></label></div>
+        <label><input id="board-write-all-parts" type="checkbox">For inventory, change the ENTIRE order and every listed quantity, including the previewed stock effects.</label>
+        <button id="board-write-preview" class="secondary">Preview vendor change</button><pre id="board-write-result"></pre>
+        <label><input id="board-write-confirmed" type="checkbox">I read the exact preview and explicitly confirm this vendor change, including all listed stock effects.</label>
+        <button id="board-write-submit" disabled>Confirm vendor change</button>
+        <button id="board-write-refresh" class="secondary">Refresh recorded CMMS outcomes</button><div id="board-write-operations"></div>
+      </section>
     </section>
     <section id="board-documents" class="card" hidden><h2>Plant documents · RAG</h2>
       <p class="muted">Upload a text PDF, review its extracted text and checksum, then explicitly decide. Only backend-ready approved revisions can support plant answers.</p>
@@ -307,6 +322,7 @@ let cloudMode = false, authenticationBlocked = false;
 let loggingOut = false, logoutRequest = false, pageAbort, sessionChannel;
 let plantDemoEnabled = false, boardContext, boardKnowledge, boardPerson, boardReview;
 let boardGeneration = 0, boardRefresh = 0, boardDocumentRefresh = 0, boardReviewSequence = 0, boardPeopleRefresh = 0, boardCmmsSequence = 0;
+let boardWritesEnabled = false, boardWritePreview, boardWriteSequence = 0, boardOperationSequence = 0;
 let boardTabName, boardDocumentPoll, boardPollRemaining = 20;
 let lastSpeechAt = 0, spokenCaption = "", replyCaption = "";
 let connectionVoiceKey, voiceChange, submissionBusy = false, receiptOnly = false;
@@ -787,6 +803,12 @@ const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "
   "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
 const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
 function clearPlantBoard() {
+  boardWritesEnabled = false; boardWritePreview = undefined; boardWriteSequence++; boardOperationSequence++;
+  $("board-cmms-writes").hidden = true; $("board-write-result").textContent = $("board-write-operations").textContent = "";
+  for (const id of ["board-write-id", "board-write-value", "board-write-parts"]) $(id).value = "";
+  $("board-write-operation").textContent = "";
+  $("board-write-confirmed").checked = $("board-write-all-parts").checked = false;
+  $("board-write-submit").disabled = true;
   clearEnterpriseReview();
   $("enterprise-request").value = "";
   clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined; boardTabName = undefined; boardPollRemaining = 20;
@@ -968,6 +990,7 @@ async function initPlantBoard(config) {
   boardOptions("board-cmms-asset", context.assets); boardOptions("board-cmms-part", context.parts);
   $("board-person-plant").textContent = `Fixed plant: ${context.tenant} / ${context.site}`;
   $("board-admission-notice").textContent = context.admissionNotice;
+  if (boardEngineer()) await refreshCmmsWriteStatus();
   if (context.role === "worker" || boardEngineer()) await refreshBoardRequests();
   if (boardActive(generation) && boardEngineer()) await refreshEnterpriseStatus();
   if (!boardActive(generation)) return;
@@ -1013,7 +1036,39 @@ async function refreshBoardRequests() {
         boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`),
         boardNode("pre", JSON.stringify(request.payload, null, 2)),
         boardNode("p", `${request.reason || "No decision yet."}${request.decided_by ? " · Reviewer: " + request.decided_by : ""}`),
-        boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal request only; not a MaintainX ticket or physical clearance.`));
+        boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal approval is not vendor submission or physical clearance.`),
+        boardNode("p", request.cmms ? `CMMS dispatch: ${request.cmms.state}. ${request.cmms.receipt?.say || "No verified receipt yet; reconcile only."}`
+          : "No CMMS dispatch recorded. MaintainX was not changed by this request."));
+      if (request.status === "approved" && boardEngineer() && boardWritesEnabled) {
+        const output = boardNode("pre"), controls = boardNode("div");
+        row.append(output, controls);
+        const path = `/api/v1/plant/requests/${encodeURIComponent(request.id)}/cmms`;
+        boardButton(request.cmms ? "Reconcile CMMS outcome (no replay)" : "Preview approved CMMS submission", async () => {
+          if (!boardActive(generation) || !boardEngineer() || !boardWritesEnabled) return;
+          controls.textContent = "";
+          try {
+            if (request.cmms) {
+              const result = await requestJson(path + "/reconcile", {});
+              if (!boardActive(generation)) return;
+              output.textContent = result.say; await refreshBoardRequests(); return;
+            }
+            const preview = await requestJson(path + "/preview");
+            if (!boardActive(generation)) return;
+            output.textContent = JSON.stringify(preview.preview, null, 2) + "\n" + preview.message;
+            const label = boardNode("label", "I read this exact vendor change and explicitly confirm submission once.");
+            const check = document.createElement("input"); check.type = "checkbox"; label.append(check); controls.append(label);
+            boardButton("Confirm vendor submission", async () => {
+              if (!boardActive(generation) || !boardEngineer() || !boardWritesEnabled || !check.checked) return;
+              controls.textContent = "";
+              try {
+                const result = await requestJson(path + "/submit", { digest: preview.digest, confirmed: true });
+                if (!boardActive(generation)) return;
+                output.textContent = result.say; await refreshBoardRequests();
+              } catch (error) { boardError(error, generation); if (boardActive(generation)) await refreshBoardRequests(); }
+            }, controls);
+          } catch (error) { boardError(error, generation); }
+        }, row);
+      }
       if (request.status === "pending" && boardEngineer()) {
         const label = boardNode("label", "Engineer decision reason");
         const reason = document.createElement("input"); reason.maxLength = 2000; label.append(reason); row.append(label);
@@ -1055,6 +1110,84 @@ async function refreshBoardRequests() {
   } catch (error) { boardError(error, generation); }
 }
 $("board-requests-refresh").onclick = $("board-history-refresh").onclick = refreshBoardRequests;
+async function refreshCmmsWriteStatus() {
+  const generation = boardGeneration;
+  try {
+    const status = await requestJson("/api/v1/plant/cmms/write/status");
+    if (!boardActive(generation)) return;
+    boardWritesEnabled = boardEngineer() && status.enabled === true && status.syntheticOnly === true;
+    $("board-cmms-writes").hidden = !boardWritesEnabled;
+    boardOptions("board-write-operation", (status.operations || []).filter(op => op !== "create_work_order").map(op => ({ id: op, name: op.replaceAll("_", " ") })));
+  } catch (error) {
+    if (!boardActive(generation)) return;
+    boardWritesEnabled = false; $("board-cmms-writes").hidden = true; boardError(error, generation);
+  }
+}
+function clearCmmsWritePreview() {
+  boardWriteSequence++; boardWritePreview = undefined;
+  $("board-write-confirmed").checked = false; $("board-write-submit").disabled = true; $("board-write-result").textContent = "";
+}
+for (const id of ["board-write-operation", "board-write-id", "board-write-value", "board-write-parts", "board-write-all-parts"]) {
+  $(id).oninput = clearCmmsWritePreview;
+  $(id).onchange = clearCmmsWritePreview;
+}
+$("board-write-preview").onclick = async () => {
+  clearCmmsWritePreview();
+  const generation = boardGeneration, sequence = boardWriteSequence;
+  if (!boardEngineer() || !boardWritesEnabled) return;
+  try {
+    const operation = $("board-write-operation").value, recordId = $("board-write-id").value.trim();
+    if (!/^[1-9]\d*$/.test(recordId)) throw new Error("Enter an exact ticket or schedule ID.");
+    const input = { operation, [operation === "update_pm_schedule" ? "scheduleId" : "ticketId"]: recordId };
+    if (["reserve_parts", "consume_parts"].includes(operation)) {
+      const parts = $("board-write-parts").value.trim();
+      if (!$("board-write-all-parts").checked || !/^[1-9]\d*:[1-9]\d*(,[1-9]\d*:[1-9]\d*)*$/.test(parts)) throw new Error("Confirm ALL parts with exact ID:quantity pairs.");
+      input.allParts = true; input.parts = parts.split(",").map(line => { const [id, quantity] = line.split(":"); return { id, quantity }; });
+    } else input.value = $("board-write-value").value;
+    const preview = await requestJson("/api/v1/plant/cmms/write/preview", input);
+    if (!boardActive(generation) || sequence !== boardWriteSequence) return;
+    boardWritePreview = preview;
+    $("board-write-result").textContent = JSON.stringify(preview.preview, null, 2) + "\n" + preview.message;
+    $("board-write-submit").disabled = false;
+  } catch (error) { boardError(error, generation); }
+};
+$("board-write-submit").onclick = async () => {
+  const generation = boardGeneration, preview = boardWritePreview;
+  if (!boardEngineer() || !boardWritesEnabled || !preview || !$("board-write-confirmed").checked) return;
+  clearCmmsWritePreview();
+  const sequence = boardWriteSequence;
+  try {
+    const result = await requestJson("/api/v1/plant/cmms/write/submit", { input: preview.input, digest: preview.digest, confirmed: true });
+    if (!boardActive(generation)) return;
+    if (sequence === boardWriteSequence) $("board-write-result").textContent = `${result.say}\nOperation: ${result.externalId || "No verified operation ID"}\n`
+      + (result.ok ? "Verified recorded change; not physical-work verification." : "No verified success. Reconcile only; do not retry an uncertain change.");
+    await refreshCmmsOperations();
+  } catch (error) { boardError(error, generation); }
+};
+async function refreshCmmsOperations() {
+  const generation = boardGeneration, sequence = ++boardOperationSequence;
+  if (!boardEngineer() || !boardWritesEnabled) return;
+  try {
+    const result = await requestJson("/api/v1/plant/cmms/write/operations");
+    if (!boardActive(generation) || sequence !== boardOperationSequence) return;
+    $("board-write-operations").textContent = result.message;
+    for (const operation of result.operations) {
+      const row = boardNode("article", undefined, "plant-record");
+      row.append(boardNode("p", `${operation.operation} · ${operation.asset} · ${operation.state} · receipt ${operation.receiptId ?? "unverified"}`),
+        boardNode("p", operation.id));
+      boardButton("Reconcile recorded outcome (no replay)", async () => {
+        if (!boardActive(generation) || !boardEngineer() || !boardWritesEnabled) return;
+        try {
+          const outcome = await requestJson("/api/v1/plant/cmms/write/reconcile", { operationId: operation.id });
+          if (!boardActive(generation)) return;
+          $("board-write-result").textContent = outcome.say; await refreshCmmsOperations();
+        } catch (error) { boardError(error, generation); }
+      }, row);
+      $("board-write-operations").append(row);
+    }
+  } catch (error) { boardError(error, generation); }
+}
+$("board-write-refresh").onclick = refreshCmmsOperations;
 $("board-cmms-read").onclick = async () => {
   const generation = boardGeneration, sequence = ++boardCmmsSequence;
   if (!boardActive(generation) || boardContext.engineer !== true || !boardContext.permissions.cmmsRead) return;

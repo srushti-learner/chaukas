@@ -48,6 +48,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     admissionNotice: "Separate operator admission required." };
   const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true, weatherLocationEnabled: true };
   const enterpriseStatus = { status: "unconfigured", syntheticOnly: true, draftOnly: true, message: "Enterprise review not configured." };
+  const writeStatus = { enabled: false, syntheticOnly: true, operations: ["set_ticket_priority"] };
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
     status: "pending", reason: null as string | null, decided_by: null as string | null, created_at: 1700000000, decided_at: null as number | null,
@@ -69,6 +70,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
           : url === "/api/v1/knowledge/context" ? knowledge
           : url.startsWith("/api/v1/plant/requests?") ? { requests }
           : url === "/api/v1/plant/enterprise/status" ? enterpriseStatus
+          : url === "/api/v1/plant/cmms/write/status" ? writeStatus
           : url === "/api/v1/plant/people" ? { people: [person], admissionNotice: plant.admissionNotice }
           : url === "/api/v1/knowledge/documents" ? { documents: [{ ...reviewed, document_id: "doc-1" }] }
           : url === "/api/v1/knowledge/documents/doc-1" ? reviewed : { status: "indexing" },
@@ -79,13 +81,46 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     location: { protocol: "https:", host: "plant.test" }, WebSocket: { OPEN: 1 },
   });
   vm.runInContext(controller, context);
-  return { context, element, calls, plant, config, requests, person, reviewed, enterpriseStatus,
+  return { context, element, calls, plant, config, requests, person, reviewed, enterpriseStatus, writeStatus,
     run: (source: string) => vm.runInContext(source, context),
     route: (route: Route) => { override = route; },
     init: () => vm.runInContext("cloudMode = plantDemoEnabled = true; initPlantBoard({documentsEnabled:true});", context) };
 }
 const buttons = (element: Element) => element.children.filter(child => child.tagName === "BUTTON");
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test("engineer CMMS controls require an exact preview and explicit confirmation, not internal-request approval", async () => {
+  const client = fixture("engineer"); client.writeStatus.enabled = true;
+  await client.init();
+  client.route(url => ({ body: url.endsWith("/preview")
+    ? { input: { operation: "set_ticket_priority", ticketId: "123", value: "HIGH" }, digest: "server-digest",
+      preview: { operation: "set_ticket_priority", before: "LOW", after: "HIGH" }, message: "Preview only" }
+    : url.endsWith("/submit") ? { ok: false, kind: "unknown", externalId: "chaukas-edit-marker", say: "Outcome unknown. Do not retry." }
+    : { operations: [], message: "Recorded outcomes only." } }));
+  expect(client.element("board-cmms-writes").hidden).toBe(false);
+  client.element("board-write-operation").value = "set_ticket_priority";
+  client.element("board-write-id").value = "123"; client.element("board-write-value").value = "HIGH";
+  await client.element("board-write-preview").onclick?.();
+  expect(client.element("board-write-result").textContent).toContain('"before": "LOW"');
+  await client.element("board-write-submit").onclick?.();
+  expect(client.calls.filter(call => call.url.endsWith("/write/submit"))).toHaveLength(0);
+  client.element("board-write-confirmed").checked = true;
+  await client.element("board-write-submit").onclick?.();
+  expect(client.calls.find(call => call.url.endsWith("/write/submit"))?.body).toMatchObject({ digest: "server-digest", confirmed: true });
+  expect(client.calls.some(call => call.url.endsWith("/write/requests") || call.url.endsWith("/decision"))).toBe(false);
+  expect(client.element("board-write-result").textContent).toContain("No verified success");
+  client.run("clearPlantBoard()");
+  expect(client.element("board-cmms-writes").hidden).toBe(true);
+  expect(client.element("board-write-result").textContent).toBe("");
+  expect(client.run("boardWritePreview")).toBeUndefined();
+});
+
+test.each(["worker", "admin"] as const)("%s never gets engineer vendor-edit controls", async role => {
+  const client = fixture(role); client.writeStatus.enabled = true;
+  await client.init();
+  expect(client.run("boardWritesEnabled")).toBe(false);
+  expect(client.calls.some(call => call.url.includes("/cmms/write"))).toBe(false);
+});
 
 test("worker board keeps voice, transcript and safe request proposals, without maintenance or admin controls", async () => {
   const client = fixture();
@@ -97,7 +132,7 @@ test("worker board keeps voice, transcript and safe request proposals, without m
   expect(client.element("workspace-view").textContent).toBe("Conversation");
   expect(client.element("transcript-panel").open).toBe(true);
   expect(client.element("board-request-list").textContent).toContain("<img src=x onerror=alert(1)>");
-  expect(client.element("board-request-list").textContent).toContain("not a MaintainX ticket or physical clearance");
+  expect(client.element("board-request-list").textContent).toContain("Internal approval is not vendor submission or physical clearance");
   expect(buttons(client.element("board-request-list").children[0])).toHaveLength(0);
   expect(client.calls.map(call => call.url)).not.toContain("/api/v1/plant/people");
   expect(client.calls.every(call => !call.init.method)).toBe(true);

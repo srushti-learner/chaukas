@@ -35,8 +35,10 @@ export interface MaintainXOptions {
   timeoutMs?: number;
   fetch?: typeof fetch;
   readOnly?: boolean;
+  bounded?: boolean;
   signal?: AbortSignal;
   beforeRead?: (path: string) => Promise<void>;
+  beforeWrite?: (path: string, method: string) => Promise<void>;
   afterRead?: (path: string, value: RecordValue) => Promise<void>;
 }
 
@@ -57,7 +59,8 @@ export class MaintainXClient {
       throw new CmmsError("read_path_not_allowed");
     }
     if (this.options.signal?.aborted) throw new CmmsError("request_deadline");
-    await this.options.beforeRead?.(path);
+    if (method === "GET") await this.options.beforeRead?.(path);
+    else await this.options.beforeWrite?.(path, method);
     const headers: Record<string, string> = { Authorization: `Bearer ${this.options.apiKey}` };
     if (this.options.organizationId !== undefined) headers["x-organization-id"] = String(this.options.organizationId);
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -76,7 +79,7 @@ export class MaintainXClient {
     if (!response.ok) throw new CmmsError("request_rejected", response.status);
     let value: RecordValue;
     try {
-      if (this.readOnly) {
+      if (this.readOnly || this.options.bounded) {
         const reader = response.body?.getReader();
         if (!reader) throw new CmmsError("invalid_response");
         const chunks: Uint8Array[] = [];
@@ -93,7 +96,7 @@ export class MaintainXClient {
         value = object(JSON.parse(Buffer.concat(chunks).toString("utf8")));
       } else value = object(await response.json());
     } catch (error) { throw error instanceof CmmsError ? error : new CmmsError("invalid_response"); }
-    await this.options.afterRead?.(path, value);
+    if (method === "GET") await this.options.afterRead?.(path, value);
     return value;
   }
 
@@ -101,11 +104,11 @@ export class MaintainXClient {
     const rows: RecordValue[] = [];
     const seen = new Set<string>();
     let cursor: string | null = null;
-    for (let page = 0; page < (this.readOnly ? 5 : 100); page++) {
+    for (let page = 0; page < (this.readOnly || this.options.bounded ? 5 : 100); page++) {
       const query = new URLSearchParams({ ...params, limit: "200", ...(cursor ? { cursor } : {}) });
       const result = await this.request(`${path}?${query}`);
       const batch = array(result[key]);
-      if (this.readOnly && batch.length > 200) throw new CmmsError("pagination_limit");
+      if ((this.readOnly || this.options.bounded) && batch.length > 200) throw new CmmsError("pagination_limit");
       rows.push(...batch.map(object));
       if (result.nextCursor === null) return rows;
       cursor = text(result.nextCursor);
@@ -295,7 +298,7 @@ export class MaintainXExecutor implements OperationalExecutor {
       ? null : "MaintainX is read-only. Nothing was changed.";
     if (tier === Tier.READ) return null;
     if (tier === Tier.CRITICAL) return "MaintainX engineer approval is not integrated. This critical request is blocked.";
-    if (!["report_breakdown", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts"].includes(action.name) || action.parts.length) {
+    if (!["report_breakdown", "create_work_order", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts"].includes(action.name) || action.parts.length) {
       return "MaintainX part-request submission is not integrated. No request has been submitted; report the breakdown without parts or use the authorised CMMS workflow.";
     }
 
@@ -465,7 +468,7 @@ export class MaintainXExecutor implements OperationalExecutor {
       opts.onStage?.("submit");
       dispatched = true;
       response = await this.client.request("/workorders", "POST", {
-        title: `Breakdown: ${action.machineLabel}`, description: action.issue,
+        title: `${action.name === "create_work_order" ? "[SYNTHETIC DEMO] Maintenance request" : "Breakdown"}: ${action.machineLabel}`, description: action.issue,
         assetId, locationId: this.locationId, type: "REACTIVE", externalId: requestId,
         externalData: { chaukasRequestId: requestId, chaukasWorker: opts.user },
       });

@@ -5,6 +5,8 @@ import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
 import type { OperationalExecutor, ExecResult } from "./executor.js";
 import type { Storage } from "./storage.js";
 import { PlantMemberships, hasPlantPermission, lockPlant, statement } from "./plantMembership.js";
+import { PLANT_CMMS_WRITES } from "./cmmsWritePolicy.js";
+import type { CloudCmmsWriter } from "./cloudMaintainx.js";
 
 interface RequestRow {
   id: number; tenant: string; site: string; asset: string; requester: string; kind: string; payload: string; idem_key: string;
@@ -50,7 +52,13 @@ export class PlantWorkflow {
     const rows = await this.db.all<RequestRow>(statement(
       `SELECT * FROM plant_requests WHERE ${sqliteWhere} ORDER BY id DESC LIMIT 1000`,
       `SELECT * FROM plant_requests WHERE ${postgresWhere} ORDER BY id DESC LIMIT 1000`), params);
-    return { requests: rows.filter(row => visibleParts(row, actor)).slice(0, 200).map(rowView) };
+    const requests = [];
+    for (const row of rows.filter(row => visibleParts(row, actor)).slice(0, 200)) {
+      const dispatch = await this.db.get<{ state: string; result: string | null }>(statement(
+        "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=?", "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=$1"), [row.id]);
+      requests.push({ ...rowView(row), cmms: dispatch ? { state: dispatch.state, receipt: dispatch.result ? JSON.parse(dispatch.result) as unknown : null } : null });
+    }
+    return { requests };
   }
   async reviewRequest(identity: PlantIdentity, id: number) {
     const actor = await this.members.require(identity, "requests:review");
@@ -139,9 +147,12 @@ export class PlantWorkflow {
       }
     });
   }
-  executor(base: OperationalExecutor, current: () => Promise<PlantIdentity>): OperationalExecutor {
+  executor(base: OperationalExecutor, current: () => Promise<PlantIdentity>, writer?: CloudCmmsWriter): OperationalExecutor {
+    const change = (action: Action) => action.name !== "create_work_order"
+      && PLANT_CMMS_WRITES.includes(action.name as typeof PLANT_CMMS_WRITES[number]);
     return {
       internalRequests: true,
+      cmmsWrites: !!writer,
       stock: async id => { await this.members.require(await current()); return base.stock(id); },
       partRecordId: base.partRecordId ? id => base.partRecordId!(id) : undefined,
       machineRecordId: base.machineRecordId ? id => base.machineRecordId!(id) : undefined,
@@ -151,9 +162,17 @@ export class PlantWorkflow {
         await this.members.require(await current());
         return base.cmmsRead!(query);
       } : undefined,
-      unsupported: action => requestKinds.includes(action.name) && !action.note && !action.edit && !action.effect
-        ? null : "Only internal review requests are available. MaintainX remains read-only.",
-      execute: async (action, opts) => this.create(await current(), action, opts.idemKey),
+      ...(writer ? { prepareNote: writer.prepareNote, prepareEdit: writer.prepareEdit, prepareEffect: writer.prepareEffect } : {}),
+      unsupported: action => (requestKinds.includes(action.name) && !action.note && !action.edit && !action.effect) || writer && change(action)
+        ? null : writer ? "Only internal requests or scoped, confirmed engineer CMMS edits are available. Nothing was changed."
+          : "Only internal review requests are available. MaintainX remains read-only.",
+      execute: async (action, opts) => {
+        if (writer && change(action)) {
+          await this.members.require(await current(), "cmms:write");
+          return writer.execute(action, opts);
+        }
+        return this.create(await current(), action, opts.idemKey);
+      },
     };
   }
 }

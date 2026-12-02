@@ -6,11 +6,14 @@ import type { OperationalExecutor } from "./executor.js";
 import type { PlantMemberships } from "./plantMembership.js";
 import type { PlantWorkflow } from "./plantWorkflow.js";
 import type { PlantReview } from "./plantReview.js";
+import type { PlantCmmsWrites } from "./plantCmmsWrites.js";
+import { CmmsError } from "./maintainx.js";
 
 export async function handlePlant(req: http.IncomingMessage, res: http.ServerResponse, url: URL, options: {
   members: PlantMemberships; workflow: PlantWorkflow; identity(): Promise<PlantIdentity>;
   executor: OperationalExecutor; triggerAdmission(): Promise<void>;
   review?: PlantReview;
+  writes?: PlantCmmsWrites;
 }): Promise<void> {
   try {
     const identity = await options.identity(), route = url.pathname.slice("/api/v1/plant".length);
@@ -31,6 +34,27 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
       await send({ ...await options.members.context(identity), admissionNotice: admissionMessage });
     } else if (route === "/requests" && req.method === "GET") {
       await send(await options.workflow.list(identity, url.searchParams.get("status") ?? "all"));
+    } else if (route === "/cmms/write/status" && req.method === "GET") {
+      await options.members.require(await options.identity(), "cmms:write");
+      await send(options.writes ? await options.writes.status(options.identity)
+        : { enabled: false, syntheticOnly: true, internalRequestsRequireIndependentApproval: true, operations: [] });
+    } else if (route === "/cmms/write/preview" && req.method === "POST" && options.writes) {
+      await send(await options.writes.prepare(options.identity, await readJson(req)));
+    } else if (route === "/cmms/write/submit" && req.method === "POST" && options.writes) {
+      await send(await options.writes.edit(options.identity, await readJson(req)));
+    } else if (route === "/cmms/write/reconcile" && req.method === "POST" && options.writes) {
+      await send(await options.writes.reconcileEdit(options.identity, await readJson(req)));
+    } else if (route === "/cmms/write/operations" && req.method === "GET" && options.writes) {
+      await send(await options.writes.operations(options.identity));
+    } else if (/^\/requests\/[1-9]\d*\/cmms\/(preview|submit|reconcile)$/.test(route) && options.writes) {
+      const id = Number(route.split("/")[2]), action = route.split("/")[4];
+      if (action === "preview" && req.method === "GET") await send(await options.writes.preview(options.identity, id));
+      else if (action === "submit" && req.method === "POST") await send(await options.writes.submit(options.identity, id, await readJson(req)));
+      else if (action === "reconcile" && req.method === "POST") {
+        const body = await readJson(req);
+        if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) throw new KnowledgeError("invalid_request", "Reconcile uses only the request ID.");
+        await send(await options.writes.reconcile(options.identity, id));
+      } else await send({ code: "not_found" }, 404);
     } else if (route === "/enterprise/status" && req.method === "GET" && options.review) {
       await send(await options.review.status(await options.identity()));
     } else if (/^\/requests\/[1-9]\d*\/review$/.test(route) && req.method === "POST" && options.review) {
@@ -85,7 +109,8 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
     } else await send({ code: "not_found" }, 404);
   } catch (error) {
     const known = error instanceof KnowledgeError;
-    json(res, { code: known ? error.code : "plant_operation_failed",
-      message: known ? error.message : "Plant operation failed. Refresh before retrying." }, known ? error.httpStatus : 503);
+    const cmms = error instanceof CmmsError;
+    json(res, { code: known || cmms ? error.code : "plant_operation_failed",
+      message: known || cmms ? error.message : "Plant operation failed. Refresh before retrying." }, known ? error.httpStatus : 503);
   }
 }

@@ -280,6 +280,12 @@ export class Chaukas {
       && this.executor.internalRequests === true && INTERNAL_REQUESTS.has(name)
       && (!action || (!action.note && !action.edit && !action.effect && !!action.machineId));
   }
+  private cloudCmmsChange(session: Session, name: string): boolean {
+    return this.cfg.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled && this.cfg.maintainxWritesEnabled
+      && this.executor.cmmsWrites === true && !!session.authorise && session.identity?.role === "engineer"
+      && ["manage_cmms", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician",
+        "update_pm_schedule", "reserve_parts", "consume_parts"].includes(name);
+  }
 
   private internalReply(out: Out): Out {
     if (out.internalRequest) return out;
@@ -580,7 +586,7 @@ export class Chaukas {
     await this.authoriseSession(session);
     if (this.cfg.deploymentMode === "cloud-run" && !["set_number_speech", "query_assets", "browse_machines",
       "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_plant_knowledge", "read_request_updates"].includes(name)
-      && !this.internalRequest(name)) {
+      && !this.internalRequest(name) && !this.cloudCmmsChange(session, name)) {
       return say("blocked", "Operational changes are disabled for this restricted cloud pilot. Nothing was changed.");
     }
     if (name === "read_request_updates") return session.pending || session.replayable
@@ -1301,7 +1307,7 @@ export class Chaukas {
       }
       const idem = sha256Hex(`${session.id}:${p.fingerprint}`).slice(0, 20);
       const internal = this.internalRequest(p.action.name, p.action);
-      if (this.cfg.deploymentMode === "cloud-run" && (!internal || p.tier !== tierFor(p.action.name,
+      if (this.cfg.deploymentMode === "cloud-run" && ((!internal && !this.cloudCmmsChange(session, p.action.name)) || p.tier !== tierFor(p.action.name,
         { maxQty: this.cfg.maxVoiceQty, quantities: p.action.parts.map(part => part.qty) })))
         return say("blocked", "Operational changes are disabled for this restricted cloud pilot.");
       const generation = session.requestGeneration;

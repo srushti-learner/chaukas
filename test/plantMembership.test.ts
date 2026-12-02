@@ -257,6 +257,11 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
   expect(await locationRejected).toMatchObject({ status: "error", message: "Weather and browser location are disabled in this plant workspace." });
   expect(setWeatherLocation).not.toHaveBeenCalled();
   expect((await call("/config", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).body).toMatchObject({ uploadsEnabled: true, decisionsEnabled: true, cmmsWritesEnabled: false });
+  expect((await call("/api/v1/plant/cmms/write/status", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).body)
+    .toMatchObject({ enabled: false, syntheticOnly: true });
+  for (const [actor, email, cookie] of [[worker, "worker@example.com", workerCookie], [admin, "admin@example.com", adminCookie]] as const) {
+    expect((await call("/api/v1/plant/cmms/write/status", actor, email, "GET", undefined, cookie)).status).toBe(403);
+  }
   expect((await call("/api/v1/plant/people", worker, "worker@example.com", "GET", undefined, workerCookie)).status).toBe(403);
   expect((await call("/api/v1/plant/cmms?operation=asset_details&assetId=A", worker, "worker@example.com", "GET", undefined, workerCookie)).status).toBe(403);
   expect(read).not.toHaveBeenCalled();

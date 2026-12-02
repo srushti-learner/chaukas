@@ -162,6 +162,12 @@ describe("PostgreSQL storage contract", () => {
       runtimeUrl.password = "";
       runtime = connectLoopbackPostgres(runtimeUrl.toString());
       await checkPostgresSchema(runtime);
+      expect(await runtime.get({ sqlite: "", postgres: `SELECT
+        (has_table_privilege(current_user,'chaukas.plant_cmms_dispatch','SELECT')
+          AND has_table_privilege(current_user,'chaukas.plant_cmms_dispatch','INSERT')
+          AND has_table_privilege(current_user,'chaukas.plant_cmms_dispatch','UPDATE')) AS dispatch_allowed,
+        has_table_privilege(current_user,'chaukas.plant_cmms_dispatch','DELETE') AS dispatch_delete` }))
+        .toMatchObject({ dispatch_allowed: true, dispatch_delete: false });
       await runtime.run({ sqlite: "", postgres: "INSERT INTO audit(ts,kind) VALUES(1,'pilot_integration')" });
       await expect(runtime.run({ sqlite: "", postgres: "CREATE TABLE forbidden(id INTEGER)" })).rejects.toThrow(/permission denied/);
       await expect(runtime.run({ sqlite: "", postgres: "UPDATE cloud_policy SET version='forbidden'" })).rejects.toThrow(/permission denied/);
