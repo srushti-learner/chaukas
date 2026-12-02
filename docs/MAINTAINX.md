@@ -96,9 +96,9 @@ Ticket details expose the attached part set for review; attach/correct it in the
 before requesting the full-set operation if it is absent or wrong.
 
 Each part must match its scoped mapping and location, have one unambiguous stock location and
-known nonnegative available/in-stock/reserved quantities. Critical/safety-labelled parts are blocked,
+known bounded nonnegative integer on-hand/reserved/kitted/staged quantities. Critical/safety-labelled parts are blocked,
 including local specification labels. Insufficient stock blocks; reorder thresholds are not stock.
-The complete affected set, quantities, original available/in-stock/reserved values, location and
+The complete affected set, quantities, original net available/in-stock/reserved/kitted/staged values, location and
 stage change are read back together before exact ticket-ID confirmation.
 `ASSIGNED -> RESERVED` commits every listed quantity; `ASSIGNED -> ISSUED` issues every quantity;
 `RESERVED -> ISSUED` consumes the existing reservation without subtracting availability twice.
@@ -107,6 +107,32 @@ The sole mutation is `PATCH /workorders/{id}/partStatus`; the result is verified
 the unchanged complete set, target stage and exact expected stock deltas. A conflicting or unknown
 postcondition remains unknown, even if the vendor returned success. Issuing stock records is not
 proof that a part was installed or physical work occurred.
+
+The vendor location field `availableQuantity` means **on-hand**, not uncommitted
+availability. All scoped stock/storage reads, selected imports and inventory
+preflight/reconciliation calculate **Available = location on-hand - reserved -
+kitted - staged**, matching [MaintainX part availability](https://help.getmaintainx.com/part-statuses-and-part-availability).
+All three `committedQuantities` counters are required; missing/malformed,
+fractional, negative, overcommitted or greater-than-2,147,483,647 values fail
+closed. Assigned quantities are not committed. Deprecated part-level
+`availableQuantity` and location `reservedQuantity` are not substitutes.
+Scoped reads never use global `inStockQuantity` as that location's on-hand.
+Mutations still require exactly one stock location and matching global/scoped
+on-hand, never merging locations. Reserving one from raw on-hand 24 leaves raw
+24, reserved 1, net 23; issuing that reservation leaves raw 23, reserved 0, net
+23, with kitted/staged unchanged.
+
+New immutable operation payloads include `stock.semantics:"location-on-hand-v1"`
+and before on-hand/kitted/staged alongside net `available`, `inStock`, `reserved`.
+No schema, grants, stored payload backfill or legacy ledger rewrite is needed.
+Read-only reconciliation supports the old `ASSIGNED -> RESERVED` profile only
+when saved `available == inStock`, saved reserved is zero, fresh kitted/staged
+are explicitly zero, and exact normalized availability, on-hand, reserved and
+complete-order postconditions match. Other ambiguous legacy profiles stay
+unknown; absent saved counters are never silently defaulted. Payload/marker/
+request identity and earlier failed entries remain intact. Standard verified
+state/receipt bookkeeping and claim release happen only after proof, not by
+manual clearing; reconciliation never PATCHes or replays the reservation.
 
 All these writes use the same local serialization/durable ledger/no-replay rules as ticket edits.
 PM resources have separate ledger lock keys. A fresh preflight is **not an atomic stock guarantee**:

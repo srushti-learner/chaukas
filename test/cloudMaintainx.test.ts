@@ -34,7 +34,8 @@ async function fixture(imported = true) {
   raw.exec("DELETE FROM cmms_scope");
   const db = asStorage(raw);
   const asset = { id: 12, name: "Synthetic compressor", organizationId: 55, locationId: 77 };
-  const part = { id: 25, name: "Synthetic bearing", organizationId: 55, locations: [{ locationId: 77, availableQuantity: 3 }] };
+  const part = { id: 25, name: "Synthetic bearing", organizationId: 55, inStockQuantity: 3,
+    locations: [{ locationId: 77, availableQuantity: 3, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } }] };
   const ticket = { id: 123, organizationId: 55, locationId: 77, assetId: 12, asset: { id: 12 },
     status: "OPEN", priority: "HIGH", title: "Synthetic ticket", updatedAt: "2026-12-01T00:00:00Z", parts: [] as { id: number; locationId: number }[] };
   const fetcher = vi.fn<typeof fetch>(async (url, init) => {
@@ -127,6 +128,24 @@ test("scoped cloud reads use fresh vendor values and keep exact record identity 
   expect(await f.executor.cmmsRead!({ operation: "pm_schedules", machineId: "MX-A-12" })).toMatchObject({ speech: { count: 1 } });
   f.fetcher.mockResolvedValueOnce(new Response("private vendor error", { status: 503 }));
   await expect(f.executor.stock("MX-P-25")).rejects.toMatchObject({ code: "request_rejected", httpStatus: 503 });
+});
+
+test("selected import, scoped stock and storage reads subtract all commitments from location on-hand, not global stock", async () => {
+  const f = await fixture(false);
+  f.part.inStockQuantity = 100;
+  f.part.locations[0].availableQuantity = 24;
+  f.part.locations[0].committedQuantities = { reserved: 1, kitted: 2, staged: 3 };
+  Object.assign(f.part.locations[0].committedQuantities, { assigned: 999 });
+  f.part.locations.push({ locationId: 88, availableQuantity: 76, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } });
+  Object.assign(f.part, { availableQuantity: 999 });
+  Object.assign(f.part.locations[0], { reservedQuantity: 999 });
+  await importMaintainXSelection(f.db, f.client, cfg(), selection());
+  expect(f.raw.prepare("SELECT stock FROM parts WHERE id='MX-P-25'").get()?.stock).toBe(18);
+  expect(await f.executor.stock("MX-P-25")).toBe(18);
+  expect(await f.executor.cmmsRead!({ operation: "part_storage", partId: "MX-P-25" }))
+    .toMatchObject({ speech: { available: 18 }, fields: expect.arrayContaining([{ label: "availableQuantity", value: "18" }]) });
+  expect(f.part.locations[1].availableQuantity).toBe(76);
+  expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
 });
 
 test("cloud bootstrap requires an already-imported SQL binding and a fresh vendor scope, never auto-binds or falls back", async () => {

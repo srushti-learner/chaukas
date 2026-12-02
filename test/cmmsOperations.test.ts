@@ -11,7 +11,7 @@ import { renderOperationalReply } from "../src/operationalReply.js";
 import { receipt } from "../src/workStatus.js";
 import { pcm } from "./helpers.js";
 import { acousticEvidence } from "../src/acoustic.js";
-import { spokenWorkOrderId, spokenDigits, readbackSteps, challengeFor } from "../src/readback.js";
+import { spokenWorkOrderId, spokenDigits, readbackSteps, challengeFor, sha256Hex } from "../src/readback.js";
 import { cmmsReadSpeechMatches } from "../src/cmmsSpeech.js";
 import { LiveBridge } from "../src/liveBridge.js";
 import { LiveServerMessage } from "@google/genai";
@@ -62,8 +62,8 @@ async function fixture() {
   const db = connect();
   const asset = { id: 12, name: "Compressor 12", locationId: 77, description: "Synthetic only" };
   const part = { id: 25, name: "Bearing 6205", inStockQuantity: 8, description: "Synthetic only", partTypes: [] as string[], locations: [
-    { locationId: 77, availableQuantity: 0, minimumQuantity: 5, area: "R1/BIN-01", committedQuantities: { reserved: 0 } },
-    { locationId: 88, availableQuantity: 999, area: "OTHER", committedQuantities: { reserved: 0 } },
+    { locationId: 77, availableQuantity: 0, minimumQuantity: 5, area: "R1/BIN-01", committedQuantities: { reserved: 0, kitted: 0, staged: 0 } },
+    { locationId: 88, availableQuantity: 999, area: "OTHER", committedQuantities: { reserved: 0, kitted: 0, staged: 0 } },
   ] };
   const ticket = { id: 123, organizationId: 55, locationId: 77, assetId: 12, status: "OPEN", priority: "HIGH",
     title: "Synthetic ticket", updatedAt: "2026-11-30T00:00:00Z",
@@ -105,8 +105,9 @@ async function fixture() {
         const quantity = ticket.parts[0].quantityUsed, wasReserved = ticket.partStatus === "RESERVED";
         ticket.partStatus = body.partStatus;
         if (!mode.stockMismatch) {
-          if (!wasReserved) part.locations[0].availableQuantity -= quantity;
-          if (body.partStatus === "ISSUED") part.inStockQuantity -= quantity;
+          if (body.partStatus === "ISSUED") {
+            part.locations[0].availableQuantity -= quantity; part.inStockQuantity -= quantity;
+          }
           part.locations[0].committedQuantities.reserved += body.partStatus === "RESERVED" ? quantity : wasReserved ? -quantity : 0;
         }
       }
@@ -499,13 +500,151 @@ test.each(["2027-12-02T09:00:00", "2027-12-02T09:00:00+05:30", "2099-02-30T09:00
 test("issuing a reserved full set consumes stock without subtracting availability twice", async () => {
   const f = await effectFixture();
   f.ticket.partStatus = "RESERVED";
-  f.part.locations[0].availableQuantity = 6;
+  f.part.locations[0].availableQuantity = 8;
   f.part.locations[0].committedQuantities.reserved = 2;
   const action = await f.executor.prepareEffect(inventoryRequest("consume_parts"));
   expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: true, kind: "inventory_update" });
   expect(f.part.inStockQuantity).toBe(6);
   expect(f.part.locations[0]).toMatchObject({ availableQuantity: 6, committedQuantities: { reserved: 0 } });
   f.db.close();
+});
+
+test.each([{ reserved: 0, kitted: 0, staged: 0 }, { reserved: 2, kitted: 3, staged: 4 }])(
+  "reservation and reserved issue preserve real raw-on-hand semantics with $reserved/$kitted/$staged commitments", async counters => {
+    const f = await effectFixture();
+    try {
+      f.part.inStockQuantity = f.part.locations[0].availableQuantity = 24;
+      f.part.locations[0].committedQuantities = { ...counters };
+      f.ticket.parts[0].quantityUsed = 1;
+      const available = 24 - counters.reserved - counters.kitted - counters.staged;
+      for (const operation of ["reserve_parts", "consume_parts"] as const) {
+        const request = { ...inventoryRequest(operation), parts: [{ id: 25, quantity: 1 }] };
+        const action = await f.executor.prepareEffect(request);
+        expect(action.effect).toMatchObject({ parts: [{ available: operation === "reserve_parts" ? available : available - 1,
+          inStock: 24, stock: { semantics: "location-on-hand-v1", onHand: 24, kitted: counters.kitted, staged: counters.staged } }] });
+        const outcome = await f.executor.execute(action, { ...f.opts, idemKey: operation });
+        expect(outcome).toMatchObject({ ok: true, kind: "inventory_update" });
+        expect(outcome.say).toContain(operation === "reserve_parts" ? "in stock twenty four" : "in stock twenty three");
+        expect(f.part.locations[0]).toMatchObject({ availableQuantity: operation === "reserve_parts" ? 24 : 23,
+          committedQuantities: { ...counters, reserved: counters.reserved + (operation === "reserve_parts" ? 1 : 0) } });
+        expect(f.part.inStockQuantity).toBe(operation === "reserve_parts" ? 24 : 23);
+        expect(await f.executor.stock("MX-P-25")).toBe(available - 1);
+        expect(await f.executor.cmmsRead({ operation: "part_storage", partId: "MX-P-25" }))
+          .toMatchObject({ speech: { available: available - 1 } });
+      }
+      expect(f.writes).toEqual([{ partStatus: "RESERVED" }, { partStatus: "ISSUED" }]);
+    } finally { f.db.close(); }
+  });
+
+test.each(["reserved", "kitted", "staged"] as const)("missing or malformed %s never becomes zero stock commitment", async counter => {
+  const f = await effectFixture();
+  try {
+    for (const invalid of [undefined, null, "0", -1, .5, 2147483648]) {
+      Object.assign(f.part.locations[0].committedQuantities, { [counter]: invalid });
+      await expect(f.executor.stock("MX-P-25")).rejects.toBeInstanceOf(Error);
+      await expect(f.executor.cmmsRead({ operation: "part_storage", partId: "MX-P-25" })).rejects.toBeInstanceOf(Error);
+      await expect(f.executor.prepareEffect(inventoryRequest())).rejects.toBeInstanceOf(Error);
+    }
+    expect(f.writes).toHaveLength(0);
+  } finally { f.db.close(); }
+});
+
+test.each(["overcommitted", "no-free-stock", "global-mismatch", "missing-commitments", "overflow-on-hand"])(
+  "inventory %s is blocked without clamping, global substitution or a vendor write", async condition => {
+    const f = await effectFixture();
+    try {
+      f.part.inStockQuantity = f.part.locations[0].availableQuantity = 24;
+      if (condition === "overcommitted") f.part.locations[0].committedQuantities = { reserved: 23, kitted: 1, staged: 1 };
+      if (condition === "no-free-stock") f.part.locations[0].committedQuantities = { reserved: 22, kitted: 1, staged: 1 };
+      if (condition === "global-mismatch") f.part.inStockQuantity = 100;
+      if (condition === "missing-commitments") Reflect.deleteProperty(f.part.locations[0], "committedQuantities");
+      if (condition === "overflow-on-hand") f.part.inStockQuantity = f.part.locations[0].availableQuantity = 2147483648;
+      await expect(f.executor.prepareEffect(inventoryRequest())).rejects.toBeInstanceOf(Error);
+      expect(f.writes).toHaveLength(0);
+    } finally { f.db.close(); }
+  });
+
+async function legacyReservationFixture() {
+  const f = await effectFixture();
+  f.part.inStockQuantity = f.part.locations[0].availableQuantity = 24;
+  f.ticket.parts[0].quantityUsed = 1;
+  const action = await f.executor.prepareEffect({ ...inventoryRequest(), parts: [{ id: 25, quantity: 1 }] });
+  if (!action.effect || action.effect.operation === "update_pm_schedule") throw new Error("Missing inventory fixture");
+  for (const part of action.effect.parts) delete part.stock;
+  action.issue = effectText(action.effect);
+  const payload = JSON.stringify(action), marker = `chaukas-effect-${sha256Hex("55:77:legacy-reservation")}`;
+  f.db.prepare("INSERT INTO cmms_operations(marker,request_id,payload,ticket_id,state,error,created_at,updated_at) VALUES(?,?,?,123,'unknown','postcondition',1,1)")
+    .run(marker, "legacy-reservation", payload);
+  for (const resource of ["ticket:123", "part:25", "asset:12"]) {
+    f.db.prepare("INSERT INTO cmms_resource_claims(resource,owner) VALUES(?,?)").run(`55:77:${resource}`, marker);
+  }
+  f.db.prepare("INSERT INTO cmms_operations(marker,request_id,payload,ticket_id,state,error,created_at,updated_at) VALUES('earlier-failed','earlier-request',?,123,'failed','request_deadline',1,1)")
+    .run(payload);
+  f.ticket.partStatus = "RESERVED"; f.part.locations[0].committedQuantities.reserved = 1;
+  f.fetcher.mockClear();
+  return { ...f, marker, payload };
+}
+
+test("the old available24/reserved0 snapshot reconciles the applied reserve read-only without replacing its ledger payload", async () => {
+  const f = await legacyReservationFixture();
+  try {
+    const original = f.db.prepare("SELECT * FROM cmms_operations WHERE marker=?").get(f.marker)!;
+    const failed = f.db.prepare("SELECT * FROM cmms_operations WHERE marker='earlier-failed'").get()!;
+    const restarted = new MaintainXExecutor(f.db, f.client, 55, 77, true);
+    expect(await restarted.reconcileOperation(f.marker)).toMatchObject({ ok: true, kind: "inventory_update" });
+    expect(await restarted.reconcileOperation(f.marker)).toMatchObject({ ok: true });
+    const verified = f.db.prepare("SELECT * FROM cmms_operations WHERE marker=?").get(f.marker)!;
+    expect(verified).toMatchObject({ payload: original.payload, marker: original.marker, request_id: original.request_id,
+      created_at: original.created_at, state: "verified", receipt_id: 123 });
+    expect(f.db.prepare("SELECT * FROM cmms_operations WHERE marker='earlier-failed'").get()).toEqual(failed);
+    expect(f.part.locations[0]).toMatchObject({ availableQuantity: 24, committedQuantities: { reserved: 1, kitted: 0, staged: 0 } });
+    expect(f.part.inStockQuantity).toBe(24);
+    expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+    expect(f.writes).toHaveLength(0);
+  } finally { f.db.close(); }
+});
+
+test.each(["missing-reserved", "missing-kitted", "missing-staged", "kitted", "staged", "legacy-reserved", "unknown-semantics", "saved-kitted", "saved-staged"])(
+  "legacy reconciliation remains unknown on %s and never invents counters or replays the reservation", async condition => {
+    const f = await legacyReservationFixture();
+    try {
+      if (condition.startsWith("missing-")) Reflect.deleteProperty(f.part.locations[0].committedQuantities, condition.slice(8));
+      if (condition === "kitted") f.part.locations[0].committedQuantities.kitted = 1;
+      if (condition === "staged") f.part.locations[0].committedQuantities.staged = 1;
+      if (condition === "legacy-reserved" || condition === "unknown-semantics" || condition.startsWith("saved-")) {
+        const action = JSON.parse(f.payload);
+        if (condition === "legacy-reserved") action.effect.parts[0].reserved = 1;
+        else {
+          action.effect.parts[0].stock = { semantics: condition === "unknown-semantics" ? "unknown" : "location-on-hand-v1",
+            onHand: 24, kitted: 0, staged: 0 };
+          if (condition.startsWith("saved-")) delete action.effect.parts[0].stock[condition.slice(6)];
+        }
+        f.db.prepare("UPDATE cmms_operations SET payload=? WHERE marker=?").run(JSON.stringify(action), f.marker);
+      }
+      const before = f.db.prepare("SELECT payload FROM cmms_operations WHERE marker=?").get(f.marker);
+      expect(await f.executor.reconcileOperation(f.marker)).toMatchObject({ ok: false, kind: "unknown" });
+      expect(f.db.prepare("SELECT payload FROM cmms_operations WHERE marker=?").get(f.marker)).toEqual(before);
+      expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims WHERE owner=?").get(f.marker)?.n).toBe(3);
+      expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+      expect(f.writes).toHaveLength(0);
+    } finally { f.db.close(); }
+  });
+
+test("unchanged net stock cannot hide changed kitted/staged commitments when reconciling a new snapshot", async () => {
+  const f = await effectFixture();
+  try {
+    f.part.locations[0].committedQuantities = { reserved: 0, kitted: 1, staged: 1 };
+    const action = await f.executor.prepareEffect(inventoryRequest());
+    f.mode.stockMismatch = true;
+    expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: false, kind: "unknown" });
+    const entry = f.db.prepare("SELECT marker,payload FROM cmms_operations").get()!;
+    f.part.locations[0].committedQuantities = { reserved: 2, kitted: 2, staged: 0 };
+    expect(await f.executor.stock("MX-P-25")).toBe(4);
+    expect(await f.executor.reconcileOperation(String(entry.marker))).toMatchObject({ ok: false, kind: "unknown" });
+    expect(f.db.prepare("SELECT payload FROM cmms_operations").get()?.payload).toBe(entry.payload);
+    expect(f.writes).toHaveLength(1);
+    expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims").get()?.n).toBe(3);
+  } finally { f.db.close(); }
 });
 
 const demoPartDisclaimer = "SYNTHETIC DEMO ONLY. Fictional data for Chaukas testing; not operational or safety instructions. Compatibility with linked demo asset is fictional.";
@@ -522,7 +661,7 @@ test.each((["reserve_parts", "consume_parts"] as const).flatMap(operation =>
       expect(f.writes).toHaveLength(0);
       expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: true, kind: "inventory_update" });
       expect(f.writes).toEqual([{ partStatus: operation === "reserve_parts" ? "RESERVED" : "ISSUED" }]);
-      expect(f.part.locations[0]).toMatchObject({ availableQuantity: 6,
+      expect(f.part.locations[0]).toMatchObject({ availableQuantity: operation === "reserve_parts" ? 8 : 6,
         committedQuantities: { reserved: operation === "reserve_parts" ? 2 : 0 } });
       expect(f.part.inStockQuantity).toBe(operation === "reserve_parts" ? 8 : 6);
       expect(f.part.description).toBe(demoPartDisclaimer);

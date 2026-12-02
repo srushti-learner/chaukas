@@ -1,5 +1,5 @@
 import type { Config } from "./config.js";
-import { CmmsError, MaintainXClient, verifyMaintainXScope } from "./maintainx.js";
+import { CmmsError, MaintainXClient, maintainXLocationStock, verifyMaintainXScope } from "./maintainx.js";
 import { bumpStorageVersion, type Storage } from "./storage.js";
 
 interface SelectedRecord { id: number; name: string }
@@ -61,9 +61,7 @@ export async function importMaintainXSelection(db: Storage, client: MaintainXCli
         if (!Array.isArray(row.locations)) throw new CmmsError("part_location_missing");
         const locations = row.locations.map(object).filter(location => location.locationId === manifest.locationId);
         if (locations.length !== 1) throw new CmmsError("part_location_missing");
-        const quantity = locations[0].availableQuantity;
-        if (typeof quantity !== "number" || !Number.isSafeInteger(quantity) || quantity < 0 || quantity > 2147483647) throw new CmmsError("invalid_stock");
-        stock = quantity;
+        stock = maintainXLocationStock(locations[0]).available;
       }
       staged.push({ kind, row: expected, stock });
     }

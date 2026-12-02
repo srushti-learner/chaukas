@@ -101,7 +101,8 @@ describe("PostgreSQL storage contract", () => {
       const body = path === "/v1/organizations" ? { organizations: [{ id: 55 }], nextCursor: null }
         : path === "/v1/locations" ? { locations: [{ id: 77 }], nextCursor: null }
         : path === "/v1/assets/901" ? { asset: { id: 901, name: "Synthetic selected motor", locationId: 77 } }
-        : path === "/v1/parts/902" ? { part: { id: 902, name: "Synthetic selected bearing", locations: [{ locationId: 77, availableQuantity: 4 }] } }
+        : path === "/v1/parts/902" ? { part: { id: 902, name: "Synthetic selected bearing", inStockQuantity: 4,
+          locations: [{ locationId: 77, availableQuantity: 4, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } }] } }
         : undefined;
       if (!body) throw new Error("Unapproved synthetic request");
       return new Response(JSON.stringify(body));

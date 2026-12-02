@@ -281,7 +281,15 @@ clock matching the requested timestamp; a different time/timezone fails closed.
 Inventory remains a complete existing order
 part set, at most three synthetic/noncritical single-location parts and quantity
 1–20 each, with explicit ALL-parts/location/quantity evidence and fresh before/
-after available, in-stock and reserved checks. No implicit one-line issue,
+after net available, on-hand, reserved, kitted and staged checks. Raw vendor
+location `availableQuantity` is on-hand; true available subtracts all three
+required commitment counters, with no missing-field defaults or negative clamps.
+Scoped reads/imports use that same calculation; writes require a single location
+whose on-hand matches global `inStockQuantity`. Versioned action snapshots retain
+all counters. The narrow legacy zero-reserved `ASSIGNED -> RESERVED` snapshot
+can reconcile read-only against exact normalized postconditions without
+rewriting its payload or replaying a PATCH; see [stock semantics](MAINTAINX.md#synthetic-pm-and-full-order-inventory-contracts).
+No implicit one-line issue,
 compatibility inference or silent stock default. Checklist completion, terminal
 status/cancel, deletes and cross-organization part transfer remain unavailable.
 Only the exact full known Chaukas synthetic non-authority disclaimer is excluded

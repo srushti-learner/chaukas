@@ -52,7 +52,7 @@ async function fixture() {
     status: "OPEN", priority: "LOW", updatedAt: "2026-12-01T00:00:00Z", partStatus: "ASSIGNED",
     teamIds: [], assigneeIds: [] as number[], parts: [{ id: 25, name: "Synthetic bearing", quantityUsed: 2, locationId: 77 }] };
   const part = { id: 25, name: "Synthetic bearing", organizationId: 55, inStockQuantity: 10,
-    locations: [{ locationId: 77, availableQuantity: 10, committedQuantities: { reserved: 0 } }] };
+    locations: [{ locationId: 77, availableQuantity: 10, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } }] };
   const plan = { id: 99, organizationId: 55, name: "[SYNTHETIC DEMO] Annual plan", archivedAt: null, assets: [{ assetId: 12 }],
     recurrence: { type: "YEARLY", interval: 1 }, triggerType: "CALENDAR", startDate: "2027-12-01T00:00:00.000Z",
     planningHorizon: { value: 1, unit: "DAY" } };
@@ -86,9 +86,11 @@ async function fixture() {
       if (path === "/workorders/123/partStatus") {
         const quantity = 2, before = ticket.partStatus, reserve = body.partStatus === "RESERVED";
         ticket.partStatus = body.partStatus;
-        if (before === "ASSIGNED") part.locations[0].availableQuantity -= quantity;
         if (reserve) part.locations[0].committedQuantities.reserved += quantity;
-        else { part.inStockQuantity -= quantity; if (before === "RESERVED") part.locations[0].committedQuantities.reserved -= quantity; }
+        else {
+          part.locations[0].availableQuantity -= quantity; part.inStockQuantity -= quantity;
+          if (before === "RESERVED") part.locations[0].committedQuantities.reserved -= quantity;
+        }
         return response({});
       }
       if (path === "/workorders/123/status") { ticket.status = body.status; return response({}); }
@@ -153,7 +155,7 @@ test.each([
   expect((await f.workflow.list(f.engineer)).requests).toHaveLength(0);
   if ("allParts" in input) {
     expect(preview.preview.effect).toMatchObject({ parts: [{ id: 25, quantity: 2, available: 10, inStock: 10, reserved: 0 }] });
-    expect(f.part.locations[0].availableQuantity).toBe(8);
+    expect(f.part.locations[0].availableQuantity).toBe(input.operation === "consume_parts" ? 8 : 10);
     expect(f.part.inStockQuantity).toBe(input.operation === "consume_parts" ? 8 : 10);
   }
 });

@@ -2,7 +2,7 @@ import type { Action } from "./actions.js";
 import type { Db } from "./db.js";
 import { asStorage, claimResources, releaseResources, type Storage } from "./storage.js";
 import type { ExecResult } from "./executor.js";
-import { CmmsError, type MaintainXClient } from "./maintainx.js";
+import { CmmsError, maintainXLocationStock, type MaintainXClient } from "./maintainx.js";
 import { sha256Hex, spokenDigits, spokenEquipment, spokenQuantity } from "./readback.js";
 import { calendarNumberDate, DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
 import { DIGIT_WORDS } from "./normalize.js";
@@ -65,6 +65,7 @@ export interface TicketEdit {
 export interface EffectPart {
   id: number; localId: string; name: string; quantity: number;
   available: number; inStock: number; reserved: number;
+  stock?: { semantics: "location-on-hand-v1"; onHand: number; kitted: number; staged: number };
 }
 export type CmmsEffect =
   | { operation: "update_pm_schedule"; id: number; locationId: number; before: string; after: string;
@@ -93,7 +94,8 @@ export function effectText(effect: CmmsEffect, spoken = false, numbers: Readonly
       + "This changes future demo scheduling, not inspection completion or engineer approval.";
   }
   return `Ticket ${id(effect.id)}. ALL attached parts at location ${id(effect.locationId)}: `
-    + effect.parts.map(p => `${spoken ? spokenDigits(p.name, numbers.identifierLanguage) : p.name}, part ID ${id(p.id)}, quantity ${quantity(p.quantity)}, before available ${quantity(p.available)}, before in stock ${quantity(p.inStock)}, before reserved ${quantity(p.reserved)}`).join("; ")
+    + effect.parts.map(p => `${spoken ? spokenDigits(p.name, numbers.identifierLanguage) : p.name}, part ID ${id(p.id)}, quantity ${quantity(p.quantity)}, before available ${quantity(p.available)}, before in stock ${quantity(p.inStock)}, before reserved ${quantity(p.reserved)}`
+      + (p.stock ? `, before kitted ${quantity(p.stock.kitted)}, before staged ${quantity(p.stock.staged)}` : "")).join("; ")
     + `. Entire order part status from ${effect.before} to ${effect.after}. `
     + (effect.after === "RESERVED" ? "This commits all listed quantities and reduces available stock."
       : "This issues all listed quantities and reduces physical in-stock records; it does not prove installation or physical work.")
@@ -107,7 +109,8 @@ export function effectReceiptText(effect: CmmsEffect, numbers: Readonly<NumberSp
     : `Entire order part status is ${effect.after}. ` + effect.parts.map(p =>
       `${spokenDigits(p.name, numbers.identifierLanguage)}, part ID ${id(p.id)}, quantity ${quantity(p.quantity)}; now available ${quantity(p.available - (effect.before === "RESERVED" ? 0 : p.quantity))}, `
       + `in stock ${quantity(p.inStock - (effect.after === "ISSUED" ? p.quantity : 0))}, `
-      + `reserved ${quantity(p.reserved + (effect.after === "RESERVED" ? p.quantity : effect.before === "RESERVED" ? -p.quantity : 0))}.`).join(" ");
+      + `reserved ${quantity(p.reserved + (effect.after === "RESERVED" ? p.quantity : effect.before === "RESERVED" ? -p.quantity : 0))}`
+      + (p.stock ? `, kitted ${quantity(p.stock.kitted)}, staged ${quantity(p.stock.staged)}` : "") + ".").join(" ");
   return `${effect.operation === "update_pm_schedule" ? "Synthetic schedule" : "Full-order inventory change on ticket"} ${id(effect.id)} verified. ${summary} Not physical-work verification or engineer approval.`;
 }
 export function effectHeard(effect: CmmsEffect, transcript: string, parts: [string, number | null][]): boolean {
@@ -299,8 +302,7 @@ export class CmmsOperations {
       if (part.id !== mapped.id || part.name !== mapped.name) throw new CmmsError("part_changed_sync");
       const locations = list(part.locations).filter(l => l.locationId === this.locationId);
       if (locations.length !== 1) throw new CmmsError("part_location_missing");
-      const location = locations[0], available = location.availableQuantity;
-      if (typeof available !== "number" || !Number.isSafeInteger(available) || available < 0) throw new CmmsError("invalid_stock");
+      const location = locations[0], { available } = maintainXLocationStock(location);
       const area = typeof location.area === "string" && location.area.trim() ? location.area : null;
       view.subject = text(part.name);
       view.headline = `CMMS ID ${part.id}; available ${available}; storage ${area ?? "not recorded"}`;
@@ -460,12 +462,14 @@ export class CmmsOperations {
           || /critical|safety|lockout|hazard|सुरक्षा|गंभीर/iu.test(classification)) throw new CmmsError("critical_or_non_demo_part_blocked");
         const locations = list(part.locations);
         if (locations.length !== 1 || locations[0].locationId !== this.locationId) throw new CmmsError("single_scoped_stock_location_required");
-        const available = nonnegative(locations[0].availableQuantity), inStock = nonnegative(part.inStockQuantity);
-        const reserved = nonnegative(row(locations[0].committedQuantities).reserved);
+        const { onHand, available, reserved, kitted, staged } = maintainXLocationStock(locations[0]);
+        if (part.inStockQuantity !== onHand) throw new CmmsError("stock_scope_mismatch");
+        const inStock = onHand;
         if (inStock < quantity || before === "ASSIGNED" && available < quantity || before === "RESERVED" && reserved < quantity) {
           throw new CmmsError("insufficient_verified_stock");
         }
-        parts.push({ id, localId: localPart, name: mapped.name, quantity, available, inStock, reserved });
+        parts.push({ id, localId: localPart, name: mapped.name, quantity, available, inStock, reserved,
+          stock: { semantics: "location-on-hand-v1", onHand, kitted, staged } });
       }
       effect = { operation: request.operation, id: request.id, locationId: this.locationId, before,
         after: request.operation === "reserve_parts" ? "RESERVED" : "ISSUED", parts, snapshot: JSON.stringify(ticket) };
@@ -557,10 +561,23 @@ export class CmmsOperations {
           for (const p of effect.parts) {
             const part = row((await this.client.request(`/parts/${p.id}`)).part), locations = list(part.locations);
             if (part.id !== p.id || part.name !== p.name || locations.length !== 1 || locations[0].locationId !== effect.locationId) return this.unknownNote(marker);
-            const location = locations[0], reserve = effect.after === "RESERVED", alreadyReserved = effect.before === "RESERVED";
-            if (nonnegative(location.availableQuantity) !== p.available - (alreadyReserved ? 0 : p.quantity)
-              || nonnegative(part.inStockQuantity) !== p.inStock - (reserve ? 0 : p.quantity)
-              || nonnegative(row(location.committedQuantities).reserved) !== p.reserved + (reserve ? p.quantity : alreadyReserved ? -p.quantity : 0)) return this.unknownNote(marker);
+            const stock = maintainXLocationStock(locations[0]), reserve = effect.after === "RESERVED", alreadyReserved = effect.before === "RESERVED";
+            if (Object.hasOwn(p, "stock")) {
+              const saved = row(p.stock);
+              if (saved.semantics !== "location-on-hand-v1") return this.unknownNote(marker);
+              const baseline = maintainXLocationStock({ availableQuantity: saved.onHand,
+                committedQuantities: { reserved: p.reserved, kitted: saved.kitted, staged: saved.staged } });
+              if (baseline.available !== p.available || baseline.onHand !== p.inStock
+                || stock.kitted !== baseline.kitted || stock.staged !== baseline.staged) return this.unknownNote(marker);
+            } else {
+              // Legacy ASSIGNED reserves require equal saved on-hand and no fresh kitted/staged commitments.
+              if (effect.operation !== "reserve_parts" || effect.before !== "ASSIGNED" || !reserve || p.reserved !== 0
+                || !Number.isSafeInteger(p.available) || p.available !== p.inStock
+                || stock.kitted !== 0 || stock.staged !== 0) return this.unknownNote(marker);
+            }
+            if (stock.available !== p.available - (alreadyReserved ? 0 : p.quantity)
+              || stock.onHand !== p.inStock - (reserve ? 0 : p.quantity) || part.inStockQuantity !== stock.onHand
+              || stock.reserved !== p.reserved + (reserve ? p.quantity : alreadyReserved ? -p.quantity : 0)) return this.unknownNote(marker);
           }
         }
         await this.verified(marker, effect.id);

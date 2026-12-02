@@ -185,12 +185,21 @@ async function bindStorage(conn: Storage, organizationId: number, locationId: nu
   });
 }
 
+export function maintainXLocationStock(location: RecordValue) {
+  const quantity = (value: unknown): number => {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 2147483647) throw new CmmsError("invalid_stock");
+    return value;
+  };
+  // The location API calls on-hand stock "availableQuantity"; it is not free stock.
+  const onHand = quantity(location.availableQuantity), committed = object(location.committedQuantities);
+  const reserved = quantity(committed.reserved), kitted = quantity(committed.kitted), staged = quantity(committed.staged);
+  if (reserved + kitted + staged > onHand) throw new CmmsError("overcommitted_stock");
+  return { onHand, available: onHand - reserved - kitted - staged, reserved, kitted, staged };
+}
 function stockAt(part: RecordValue, locationId: number): number {
   const locations = array(part.locations).map(object).filter((x) => x.locationId === locationId);
   if (locations.length !== 1) throw new CmmsError("part_location_missing");
-  const quantity = locations[0].availableQuantity;
-  if (typeof quantity !== "number" || !Number.isSafeInteger(quantity) || quantity < 0) throw new CmmsError("invalid_stock");
-  return quantity;
+  return maintainXLocationStock(locations[0]).available;
 }
 
 export async function syncMaintainX(conn: Db | Storage, client: MaintainXClient, organizationId: number, locationId: number,
