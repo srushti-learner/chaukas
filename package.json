@@ -15,6 +15,7 @@
     "test:postgres": "vitest run --config vitest.postgres.config.ts",
     "migrate:postgres": "node --disable-warning=ExperimentalWarning --import tsx scripts/migrate-postgres.ts",
     "qualify:model": "node --import tsx scripts/cloud-model-smoke.ts",
+    "qualify:rag": "node --import tsx scripts/qualify-multilingual-rag.ts",
     "typecheck": "tsc --noEmit",
     "bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/bench.ts",
     "fake-worker": "node --disable-warning=ExperimentalWarning --import tsx scripts/fakeWorker.ts",

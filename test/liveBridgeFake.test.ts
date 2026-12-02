@@ -47,6 +47,41 @@ const call = (id: string, name: string, args: Record<string, unknown>) =>
 const content = (sc: Record<string, unknown>) => ({ serverContent: sc }) as unknown as LiveServerMessage;
 const settle = (b: LiveBridge) => Promise.all([...b.calls.values()].map((c) => c.done));
 
+test("opt-in document assistance receives the actual typed native question, not Live's English rewrite or machine envelope", async () => {
+  const env = setup();
+  const { c, s } = env.make();
+  c.cfg.ragQueryAssistance = true;
+  const knowledge = new Knowledge(env.conn, env.index, new DemoKnowledgeProvider());
+  const query = vi.spyOn(knowledge, "ask");
+  const { Chaukas } = await import("../src/pipeline.js");
+  const gateway = new Chaukas(c.cfg, env.conn, env.index, c.sl, c.stats, knowledge);
+  s.identity = demoReader;
+  const b = new LiveBridge(c.cfg, gateway, s, () => {}, null);
+  b.live = new FakeLive();
+  const question = "மோட்டாரில் உள்ள லேபிளின் நிறம் என்ன?";
+  try {
+    b.sendText(`Question: ${question}\nMachine context, only if relevant to the question: press 4`);
+    await b.onMessage(call("original", "ask_plant_knowledge", { machine: "press 4", query: "What color is motor 99's label?" }));
+    await settle(b);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0][2]).toBe(question);
+    expect(query.mock.calls[0][4]).toEqual(expect.any(Function));
+    expect(query.mock.calls[0][5]).toBe(true);
+    b.sendText("refresh");
+    await b.onMessage(call("refresh", "answer_with_sources", { action: "refresh" }));
+    await settle(b);
+    expect(query.mock.calls.at(-1)?.[2]).toBe(question);
+    expect(query.mock.calls.at(-1)?.[5]).toBe(true);
+    b.sendText(`${question} latest public research`);
+    await b.onMessage(call("mixed", "answer_with_sources", { action: "ask", requests: [
+      { source: "documents", machine: "press 4", question: "Where is the label?" },
+      { source: "web", question: "latest public research" },
+    ] }));
+    await settle(b);
+    expect(query.mock.calls.at(-1)?.[5]).toBe(false);
+  } finally { b.close(); env.conn.close(); }
+});
+
 const BREAKDOWN = { machine: "press 14", issue: "hydraulic leak", parts: [{ part: "bearing 6205", quantity: 2 }] };
 
 test.each(["browse_machines", "ask_general_question", "read_cmms", "read_record", "list_work_orders", "check_stock"])(

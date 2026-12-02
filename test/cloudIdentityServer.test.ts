@@ -207,7 +207,7 @@ test("private PDF output preserves the existing upload size range behind the fin
 });
 
 test("every HTTP route and asset authenticates and cloud pilot cannot onboard, upload, approve or infer engineer", async () => {
-  const { get, knowledge } = await serve();
+  const { get, knowledge, expire } = await serve();
   for (const route of ["/", "/config", "/stats", "/audit/turn", "/api/v1/health", "/api/v1/knowledge/context", "/audio/rnnoise-worklet.js"]) {
     expect((await get(route)).status).toBe(401);
   }
@@ -222,7 +222,12 @@ test("every HTTP route and asset authenticates and cloud pilot cannot onboard, u
     expect((await get("/api/v1/knowledge" + route, signed, "POST", { asset: "FORGED", role: "engineer" })).status).toBe(403);
   }
   expect((await get("/api/v1/knowledge/query", signed, "POST", { machine: "PRESS-1", query: "label?" })).status).toBe(200);
-  expect(knowledge.ask).toHaveBeenCalledWith(expect.objectContaining({ assets: ["PRESS-1"], role: "reader" }), "PRESS-1", "label?");
+  expect(knowledge.ask).toHaveBeenCalledWith(expect.objectContaining({ assets: ["PRESS-1"], role: "reader" }),
+    "PRESS-1", "label?", undefined, expect.any(Function));
+  const authorise = vi.mocked(knowledge.ask).mock.calls[0][4]!;
+  expect(await authorise()).toMatchObject({ assets: ["PRESS-1"], role: "reader" });
+  expire();
+  await expect(authorise()).rejects.toThrow("authorised");
 });
 
 test("knowledge reauthorises after async work and never returns scoped output after expiry", async () => {

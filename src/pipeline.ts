@@ -551,7 +551,8 @@ export class Chaukas {
       if (!this.knowledge) return say("blocked", "Plant document retrieval is not enabled.");
       const identity = await this.authoriseSession(session);
       const result = await trace.stageAsync("knowledge", () => this.knowledge!.ask(identity,
-        typeof a.machine === "string" ? a.machine : "", typeof a.query === "string" ? a.query : "", signal));
+        typeof a.machine === "string" ? a.machine : "", typeof a.query === "string" ? a.query : "", signal,
+        () => this.authoriseSession(session), a.query_assistance_allowed !== false));
       if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
       await this.authoriseSession(session);
       const status = result.status === "error" ? "error" : result.status === "ambiguous_machine" ? "clarify"

@@ -18,7 +18,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { handleAdmin } from "./admin/routes.js";
 import { type Config, configFromEnv, validateDeploymentConfig, validateVoice, validateVoiceStyle, VOICE_CHOICES } from "./config.js";
 import * as dbm from "./db.js";
-import { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials } from "./genai.js";
+import { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials, makeClient } from "./genai.js";
 import { type Bridge, LiveBridge, type ToClient } from "./liveBridge.js";
 import { Chaukas, Session } from "./pipeline.js";
 import { AliasIndex } from "./resolve.js";
@@ -37,6 +37,7 @@ import type { OriginalStore } from "./originalStore.js";
 import { MaintainXClient, MaintainXExecutor } from "./maintainx.js";
 import { parseLanguage } from "./language.js";
 import { modelUsage } from "./modelUsage.js";
+import { googleQueryAssistant, type QueryAssistant } from "./queryAssistance.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
 
@@ -50,6 +51,7 @@ export interface AppOptions {
   secondListener?: SecondListener | null | "auto";
   conn?: dbm.Db;
   knowledgeProvider?: KnowledgeProvider;
+  queryAssistant?: QueryAssistant;
   localDemo?: boolean;
   localDemoLive?: boolean;
   cloudRuntime?: {
@@ -81,7 +83,7 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
     const { GcsOriginalStore } = await import("./originalStore.js");
     const knowledge = new Knowledge(storage, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(storage, {
       model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
-    }), 15_000, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix));
+    }), 15_000, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
     const app = createApp({ ...opts, cfg, cloudRuntime: { storage, index, knowledge, identities } });
     const close = app.close;
     app.close = async () => { try { await close(); } finally { if (!opts.storage) await storage.close(); } };
@@ -93,6 +95,14 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
 }
 
 const log = (...a: unknown[]) => console.log("[chaukas]", ...a);
+function queryAssistant(cfg: Config, opts: AppOptions): QueryAssistant | undefined {
+  if (!cfg.ragQueryAssistance) return undefined;
+  if (opts.localDemo && !opts.localDemoLive) throw new Error("Offline demos cannot enable remote question assistance.");
+  if (opts.queryAssistant) return opts.queryAssistant;
+  if (!hasCredentials(cfg)) throw new Error("Question assistance requires explicitly configured Google credentials.");
+  return googleQueryAssistant(makeClient({ ...cfg, vertexLocation: cfg.replyTranslationLocation }),
+    cfg.replyTranslationModel, cfg.useVertex ? cfg.replyTranslationLocation : undefined);
+}
 
 function guardCloudResponse(res: http.ServerResponse, identities: CloudIdentityService, principal: CloudPrincipal, draining: () => boolean): void {
   const writeHead = res.writeHead.bind(res), end = res.end.bind(res);
@@ -151,6 +161,7 @@ export function createApp(opts: AppOptions = {}): App {
   if (cfg.cmmsProvider === "maintainx" && (cfg.dbPath === ":memory:" || opts.localDemo)) {
     throw new Error("MaintainX requires a dedicated persistent database, not a synthetic fixture server.");
   }
+  const assistance = cloud ? undefined : queryAssistant(cfg, opts);
   const localConn = cloud ? undefined : opts.conn ?? dbm.connect(cfg.dbPath);
   const conn = opts.cloudRuntime?.storage ?? localConn!;
   if (!protectedEnvironment && cfg.cmmsProvider === "local") seed(localConn!);
@@ -162,7 +173,7 @@ export function createApp(opts: AppOptions = {}): App {
   const stats = new LatencyStats();
   const knowledge = opts.cloudRuntime?.knowledge ?? (cfg.ragEnabled ? new Knowledge(localConn!, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(localConn!, {
     model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
-  })) : undefined);
+  }), 15_000, undefined, assistance) : undefined);
   const plant = cloud ? undefined : new LocalPlant(localConn!, cfg.plantTenant, cfg.plantSite);
   const chaukas = new Chaukas(cfg, conn, index, sl, stats, knowledge, executor);
   const bridgeFactory = opts.bridgeFactory ?? defaultBridgeFactory;
@@ -241,6 +252,7 @@ export function createApp(opts: AppOptions = {}): App {
         generalAnswersEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         webAnswersEnabled: cfg.webAnswersEnabled && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         documentVoiceSharingApproved: cfg.ragTransferApproved,
+        questionAssistanceEnabled: cfg.ragQueryAssistance,
         voice: cfg.voice, voiceStyle: cfg.voiceStyle, voiceChoices: VOICE_CHOICES,
         turnDetection: { startSensitivity: cfg.vadStartSensitivity, endSensitivity: cfg.vadEndSensitivity,
           silenceMs: cfg.vadSilenceMs, prefixMs: cfg.vadPrefixMs },

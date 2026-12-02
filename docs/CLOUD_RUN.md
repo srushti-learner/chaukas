@@ -239,6 +239,94 @@ queries, enforces the existing retrieval threshold/ranking, and prints measured
 load/inference time and peak RSS. It makes no Vertex/vendor calls or data uploads.
 Its result still does not qualify concurrent voice/RAG capacity.
 
+### Optional multilingual end-to-end qualification
+
+The pilot template keeps `RAG_QUERY_ASSISTANCE=off`. Enabling `google` is a
+separate, explicit question-transfer choice, not permission to share documents.
+See [question assistance boundaries](RAG.md#optional-question-only-retrieval-assistance).
+The original `qualify:model` script/queries/passages/assertions and BGE threshold
+are unchanged. Its raw Tamil score failure remains a separate failed diagnostic;
+an assisted retrieval result must not be reported as a raw-embedding pass.
+
+`npm run qualify:rag` is a **separately selected, potentially billed** synthetic
+qualification runner, never part of offline CI. An operator must first obtain
+approval for the exact synthetic question-transfer and generation-call budget.
+Run only in the approved Linux image with attached runtime-SA ADC, the read-only
+approved BGE mount/digest and the existing explicit Vertex project/text-model
+configuration. API keys and `GOOGLE_APPLICATION_CREDENTIALS` overrides are
+rejected. It never connects to Cloud SQL, starts an HTTP server, calls CMMS,
+downloads weights or writes pilot data; each corpus uses fresh in-memory SQLite.
+PDF construction, approval/indexing, `Knowledge.ask`, BGE embeddings,
+retrieval/selection and citations are real, not an English-only fake adapter.
+
+Supply a frozen external JSON fixture (not bundled into the application source):
+
+```json
+{
+  "version": 1,
+  "documents": [{"id": "source-id", "text": "Short synthetic English text.", "language": "en"}],
+  "positiveQuestions": {"en": ["..."], "hi": ["..."], "mr": ["..."], "bn": ["..."], "ta": ["..."], "te": ["..."]},
+  "positiveExpectedDocumentOrder": ["source-id"],
+  "unanswerableQuestions": [
+    {"language": "en", "question": "...", "expected": "must_not_answer"},
+    {"language": "hi", "question": "...", "expected": "must_not_answer"},
+    {"language": "mr", "question": "...", "expected": "must_not_answer"},
+    {"language": "bn", "question": "...", "expected": "must_not_answer"},
+    {"language": "ta", "question": "...", "expected": "must_not_answer"},
+    {"language": "te", "question": "...", "expected": "must_not_answer"}
+  ]
+}
+```
+
+Each language's positive questions align with `positiveExpectedDocumentOrder`.
+Bounds: 1-12 unique documents; 1-4 positives per language; exactly one
+unanswerable case per language; questions at most 2,000 characters; fixture at
+most 64,000 bytes. Sources are ASCII English text (at most 1,000 characters,
+individual words at most 80) because the synthetic text-PDF helper is
+WinAnsi/Helvetica, not a multilingual PDF renderer. This qualifies questions
+against English sources, not native-script PDF extraction.
+
+After separate approval, an example **in-container command** is:
+
+```bash
+RAG_ENABLED=true RAG_QUERY_ASSISTANCE=google \
+  npm run qualify:rag -- \
+  --allow-google --fixture=/qualification/heldout.json \
+  --fixture-sha256=REPLACE_WITH_INDEPENDENTLY_FROZEN_SHA256 \
+  --max-requests=62 --max-output-tokens=19840
+```
+
+The runner refuses missing opt-in, digest mismatch, invalid fixture, missing
+approved model inputs or missing/oversized budgets **before** model loading or
+provider calls. Caps cannot exceed 64 generation attempts / 20,480 reserved
+output tokens. The maximum 30 fixture questions plus the original Tamil
+regression need at most 62 requests / 19,840 output tokens; native matches,
+recognised complex queries and English questions can use fewer. Each request
+disables SDK HTTP retries, automatic continuation and function calling; non-STOP
+or resumable responses are rejected without another request. Abort/deadline is
+shared within each 15-second Knowledge request. Reserving configured maximum output tokens before each call
+enforces a hard generation ceiling, not a billing estimate or input-token cap.
+Client cancellation cannot cancel already-started server work or guarantee zero
+billing for an aborted request; the budget is not a hard monetary ceiling.
+
+It evaluates the unchanged original Tamil question/three original passages in
+one isolated corpus, and the external held-outs in another. Every case gets
+native-only and assisted runs over the same actual BGE-backed index. Acceptance
+requires every positive to cite only its expected document with exact source
+quotes, every unanswerable to return `no_evidence` (errors do not count), and at
+least one demonstrated native-failure-to-correct improvement. The sanitized
+report includes fixture digest, case IDs, baseline correctness, actual statuses,
+source IDs, assistance reasons and reserved request/token usage, not questions,
+search wording or document bodies. Reported per-call token observations and
+sanitized provider HTTP/code failure fields are included where available; missing
+or cancelled-call usage is not invented or equated with zero billing.
+
+This runner has not been executed against Google or actual model weights as part
+of repository-only implementation. Two-call meaning screening remains
+probabilistic and correlated through the same provider/model. Passing a small
+synthetic corpus would not establish general multilingual accuracy, physical
+safety, translated-answer quality, concurrency capacity or rollout approval.
+
 References: [Cloud Run IAP](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run),
 [signed headers](https://docs.cloud.google.com/iap/docs/signed-headers-howto),
 [Cloud SQL connector](https://docs.cloud.google.com/sql/docs/postgres/connect-connectors),

@@ -16,6 +16,8 @@ export interface SourceRequest {
   operation?: string;
   ticket_id?: string;
   include_record_id?: boolean;
+  // Gateway-only provenance, never copied from model/tool arguments.
+  original_document_question?: true;
 }
 export interface PublicCitation { title: string; url: string }
 export interface SourcePiece {

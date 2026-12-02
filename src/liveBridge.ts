@@ -1044,6 +1044,14 @@ export class LiveBridge implements Bridge {
       if (new Set(requests.map(request => request.source)).size !== requests.length) throw new Error("Use one request per source, with at most four sources.");
       if (requests.length === 1 && requests[0].source === "web") requests[0].question = workerText;
       if (requests.length === 1 && requests[0].source === "cmms" && workerText.trim()) requests[0].question = workerText;
+      if (this.cfg.ragQueryAssistance && requests.length === 1 && requests[0].source === "documents") {
+        const original = !this.session.requireAudioEvidence && workerText === this.typedInput
+          ? workerText.replace(/^Question: /, "").replace(/\nMachine context, only if relevant to the question: [^\r\n]*$/u, "")
+          : workerText;
+        if (!original.trim() || original.length > 2000) throw new Error("Repeat the original document question before using question assistance.");
+        requests[0].question = original;
+        requests[0].original_document_question = true;
+      }
     }
     this.chaukas.beginRequest(this.session, trace);
     this.toClient("event", { type: "interrupted" });
@@ -1064,7 +1072,8 @@ export class LiveBridge implements Bridge {
           language, signal, undefined, this.session.timeZone) };
         else if (request.source === "documents") {
           out = this.chaukas.knowledge ? await this.chaukas.propose(this.session, "ask_plant_knowledge",
-            { machine: request.machine ?? "", query: request.question }, trace, signal) : await this.documentSource({}, language, signal);
+            { machine: request.machine ?? "", query: request.question,
+              query_assistance_allowed: request.original_document_question === true }, trace, signal) : await this.documentSource({}, language, signal);
           if (!this.chaukas.knowledge && out.operation?.kind === "sourced_answer") return out.operation.sources[0];
           if (!this.cfg.ragTransferApproved && out.knowledge && typeof out.knowledge === "object"
             && "status" in out.knowledge && out.knowledge.status === "success") {

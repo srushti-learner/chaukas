@@ -9,6 +9,7 @@ import { Audit } from "./audit.js";
 import type { AliasIndex } from "./resolve.js";
 import { normalize } from "./normalize.js";
 import { unsafeKnowledgeText } from "./language.js";
+import { QueryAssistanceError, type QueryAssistant, type RetrievalAssistance } from "./queryAssistance.js";
 
 export interface PlantIdentity {
   subject: string;
@@ -78,7 +79,7 @@ export interface Citation {
   source: string;
 }
 
-type Base = { request_id: string; say: string };
+type Base = { request_id: string; say: string; retrieval?: RetrievalAssistance };
 export type KnowledgeResult = Base & (
   | { status: "success"; answer: string; evidence: Citation[]; resolved_machine: { asset_id: string; model: string }; retrieved_at: string }
   | { status: "no_evidence"; reason: "missing" | "insufficient" | "unsupported_safety" | "unknown_machine"; evidence: []; escalate: boolean }
@@ -191,7 +192,7 @@ export class Knowledge {
   private store: Storage;
   private repository: KnowledgeRepository;
   constructor(conn: Db | Storage, private index: AliasIndex, private provider: KnowledgeProvider, private timeoutMs = 15_000,
-    private originals?: OriginalStore) {
+    private originals?: OriginalStore, private queryAssistant?: QueryAssistant) {
     if (!("dialect" in conn)) initKnowledge(conn);
     this.store = asStorage(conn);
     this.repository = new KnowledgeRepository(this.store);
@@ -352,11 +353,15 @@ export class Knowledge {
       source_ref: `/api/v1/knowledge/pdfs/${chunk.id}#page=${chunk.page}`, quote };
   }
 
-  async ask(identity: PlantIdentity | undefined, machine: string, query: string, signal?: AbortSignal): Promise<KnowledgeResult> {
+  async ask(identity: PlantIdentity | undefined, machine: string, query: string, signal?: AbortSignal,
+    refreshIdentity?: () => PlantIdentity | undefined | Promise<PlantIdentity | undefined>,
+    allowQueryAssistance = true): Promise<KnowledgeResult> {
     const request_id = randomUUID();
     const absent = (reason: "missing" | "insufficient" | "unsupported_safety" | "unknown_machine", say: string): Extract<KnowledgeResult, { status: "no_evidence" }> =>
       ({ request_id, status: "no_evidence", reason, say, evidence: [], escalate: reason === "unsupported_safety" });
     let result: KnowledgeResult;
+    let retrieval: RetrievalAssistance | undefined;
+    let assistanceStarted = false;
     try {
       if (!identity) throw new KnowledgeError("missing_context", "A local plant context is required for document questions.", 403);
       if (!query.trim() || query.length > 2000 || !machine.trim() || machine.length > 500) throw new KnowledgeError("invalid_request", "Provide a machine and a question.");
@@ -383,7 +388,40 @@ export class Knowledge {
         else {
           const files = Object.assign({}, ...docs.map((d) => d.files)) as Record<string, string>;
           const abort = signal ? AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs);
-          const evidence = await bounded(this.provider.retrieve(query, files, abort), abort);
+          let evidence = await bounded(this.provider.retrieve(query, files, abort), abort);
+          let checkAssistanceContext: (() => Promise<void>) | undefined;
+          if (this.queryAssistant) {
+            retrieval = { mode: "native", status: "not_used", original_question: query,
+              reason: evidence.length ? "native_match" : allowQueryAssistance ? "no_english_sources" : "unverified_question" };
+            const englishIds = new Set(docs.filter(d => d.manifest.language === "en").map(d => d.id));
+            if (!evidence.length && englishIds.size && allowQueryAssistance) {
+              assistanceStarted = true;
+              let currentFiles: Record<string, string> = {};
+              const scope = (value: PlantIdentity) => JSON.stringify([value.subject, value.tenant, value.site, value.role,
+                [...value.groups].sort(), [...value.assets].sort(), [...(value.parts ?? [])].sort()]);
+              const expectedScope = scope(identity);
+              checkAssistanceContext = async () => {
+                abort.throwIfAborted();
+                const fresh = await refreshIdentity?.();
+                abort.throwIfAborted();
+                if (!fresh || scope(fresh) !== expectedScope) throw new QueryAssistanceError("context_changed");
+                const currentModel = await this.repository.model(fresh, asset);
+                const applicable = (await this.documents(fresh)).filter(d => englishIds.has(d.id)
+                  && this.eligible(d, fresh, asset) && d.manifest.language === "en" && d.manifest.model === row?.model);
+                if (currentModel?.model !== row?.model || !applicable.length || evidence.some(candidate =>
+                  !applicable.some(doc => doc.chunks.some(chunk => chunk.id === candidate.chunkId
+                    && normal(chunk.text).includes(normal(candidate.quote)))))) throw new QueryAssistanceError("context_changed");
+                currentFiles = Object.assign({}, ...applicable.map(d => d.files)) as Record<string, string>;
+                abort.throwIfAborted();
+              };
+              const assisted = await bounded(this.queryAssistant.assist(query, abort, checkAssistanceContext), abort);
+              await bounded(checkAssistanceContext(), abort);
+              if (assisted.status === "ready") {
+                retrieval = { mode: "assisted", status: "used", original_question: query, search_question: assisted.query };
+                evidence = await bounded(this.provider.retrieve(assisted.query, currentFiles, abort), abort);
+              } else retrieval.reason = assisted.reason;
+            }
+          }
           const stillEligible = (await this.documents(identity)).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
           for (const e of evidence) {
             const doc = stillEligible.find((d) => d.chunks.some((c) => c.id === e.chunkId));
@@ -420,6 +458,7 @@ export class Knowledge {
             result = { request_id, status: "success", answer, say: `The approved document says: ${citations[0].quote} Source: ${citations[0].title}, page ${citations[0].page_start}.`,
               evidence: citations, resolved_machine: { asset_id: asset, model: row!.model }, retrieved_at: new Date().toISOString() };
           }
+          if (checkAssistanceContext) await bounded(checkAssistanceContext(), abort);
         }
       }
     } catch (e) {
@@ -427,10 +466,16 @@ export class Knowledge {
         await this.audit.log(request_id, "knowledge_cancelled", { subject: identity?.subject, tenant: identity?.tenant });
         throw e;
       }
-      const code = e instanceof KnowledgeError ? e.code : "retrieval_unavailable";
-      const message = e instanceof Error ? e.message : String(e);
+      const assistanceError = e instanceof QueryAssistanceError;
+      if (retrieval && assistanceStarted) retrieval = { mode: "native", status: "failed", original_question: query,
+        reason: assistanceError ? e.reason : "unavailable" };
+      const code = assistanceError ? `query_assistance_${e.reason}`
+        : e instanceof KnowledgeError ? e.code : assistanceStarted ? "query_assistance_unavailable" : "retrieval_unavailable";
+      const message = assistanceError || assistanceStarted && !(e instanceof KnowledgeError)
+        ? "Question retrieval assistance could not be completed safely." : e instanceof Error ? e.message : String(e);
       result = { request_id, status: "error", say: "Plant knowledge is unavailable. No document answer was produced.", code, message, retryable: !(e instanceof KnowledgeError && e.httpStatus < 500) };
     }
+    if (retrieval) result = { ...result, retrieval };
     await this.audit.log(request_id, "knowledge_result", { status: result.status, subject: identity?.subject, tenant: identity?.tenant,
       ...(result.status === "error" ? { code: result.code, message: result.message } : {}) });
     return result;

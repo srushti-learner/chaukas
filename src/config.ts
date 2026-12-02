@@ -111,6 +111,7 @@ export interface Config {
   ragLocalModel: string;
   ragLocalModelDirectory: string;
   ragTransferApproved: boolean;
+  ragQueryAssistance: boolean;
 }
 
 export function defaultConfig(overrides: Partial<Config> = {}): Config {
@@ -173,6 +174,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     ragLocalModel: "bge-m3",
     ragLocalModelDirectory: ".cache/embeddings",
     ragTransferApproved: false,
+    ragQueryAssistance: false,
     ...overrides,
   };
 }
@@ -261,11 +263,15 @@ export function configFromEnv(): Config {
   d.ragLocalModel = s("RAG_LOCAL_MODEL", d.ragLocalModel);
   d.ragLocalModelDirectory = s("RAG_LOCAL_MODEL_DIR", d.ragLocalModelDirectory);
   d.ragTransferApproved = b("RAG_TRANSFER_APPROVED", d.ragTransferApproved);
+  const assistance = s("RAG_QUERY_ASSISTANCE", "off");
+  if (assistance !== "off" && assistance !== "google") throw new Error("RAG_QUERY_ASSISTANCE must be off or google.");
+  d.ragQueryAssistance = assistance === "google";
   validateDeploymentConfig(d);
   return d;
 }
 
 export function validateDeploymentConfig(cfg: Config): void {
+  if (cfg.ragQueryAssistance && !cfg.ragEnabled) throw new Error("Question assistance requires RAG_ENABLED=true.");
   if (cfg.deploymentMode !== "cloud-run") return;
   if (cfg.environment !== "production") throw new Error("Cloud Run requires CHAUKAS_ENV=production.");
   let origin: URL;

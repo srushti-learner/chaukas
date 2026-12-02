@@ -368,12 +368,21 @@ function appendKnowledgeEvidence(evidence) {
     d.append(link, quote); $("knowledge-sources").append(d);
   }
 }
+function appendRetrievalAssistance(retrieval) {
+  if (!retrieval) return;
+  const note = document.createElement("p");
+  note.textContent = retrieval.status === "used"
+    ? `Question-only search assistance: ${retrieval.search_question}. Original: ${retrieval.original_question}. Search wording is not evidence.`
+    : `Native search; question assistance ${retrieval.status}: ${retrieval.reason}. Rephrase or clarify the question if needed.`;
+  $("knowledge-sources").append(note);
+}
 function showKnowledge(m) {
   $("knowledge").hidden = false;
   $("knowledge-answer").textContent = `Approved plant sources (${m.status}): ${m.message || ""}`;
   if (!useGeminiAnswers) say("chaukas", m.answer || m.say || m.message || "No supported answer was found.");
   if (useGeminiAnswers) { $("gemini-answer").hidden = false; $("gemini-answer").textContent = "Gemini: "; }
   $("knowledge-sources").textContent = "";
+  appendRetrievalAssistance(m.retrieval);
   appendKnowledgeEvidence(m.evidence);
 }
 function showAnswerSource(m) {
@@ -400,6 +409,7 @@ function showAnswerSource(m) {
     const heading = document.createElement("p");
     heading.textContent = `${component.source}: ${component.status}${component.retrieved_at ? "; checked " + component.retrieved_at : ""}`;
     $("knowledge-sources").append(heading);
+    if (component.source === "documents") appendRetrievalAssistance(component.record?.retrieval);
     const localEvidence = component.source === "documents" && component.record?.status === "success" ? component.record.evidence : undefined;
     if (localEvidence) appendKnowledgeEvidence(localEvidence);
     for (const citation of localEvidence ? [] : component.citations || []) {

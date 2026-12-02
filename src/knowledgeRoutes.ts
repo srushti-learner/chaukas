@@ -68,7 +68,7 @@ export async function handleKnowledge(req: http.IncomingMessage, res: http.Serve
       const body = bodyObject(await readJson(req));
       if (typeof body.machine !== "string" || typeof body.query !== "string") throw new KnowledgeError("invalid_request", "Supply machine and query.");
       const currentIdentity = await plant.identity();
-      const result = await knowledge.ask(currentIdentity, body.machine, body.query);
+      const result = await knowledge.ask(currentIdentity, body.machine, body.query, undefined, () => plant.identity());
       await send(result, result.status === "error" ? 503 : 200);
     } else json(res, { error: "not_found" }, 404);
   } catch (e) {
