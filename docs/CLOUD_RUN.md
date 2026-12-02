@@ -12,8 +12,17 @@ should be copied into this pilot.
 The pilot service is `chaukas-pilot`, project `project-9b338242-e38a-43db-820`
 (number `453264103690`), region `us-central1`. Runtime binds `0.0.0.0:$PORT`
 only after cloud configuration validation. All HTTP routes, assets and `/ws`
-require signed IAP; there is no anonymous HTTP health endpoint. Use TCP startup
-and liveness probes. HTTP/2 end-to-end must remain **off** for WebSockets.
+require signed IAP; there is no anonymous HTTP health endpoint. Use a TCP startup
+probe. Cloud Run CLI liveness probes support HTTP/gRPC, not TCP, so this example
+does not configure liveness or introduce anonymous health. HTTP/2 end-to-end must
+remain **off** for WebSockets.
+
+An external top-level `GET /` document navigation is permitted for OAuth returns
+only with `Sec-Fetch-Site: cross-site`, `Sec-Fetch-Mode: navigate` and
+`Sec-Fetch-Dest: document`. Exact canonical Host, absent-or-canonical Origin,
+signed IAP and live policy checks still apply. Cross-site APIs, assets, mutations,
+WebSockets, iframe navigation and other request targets remain rejected;
+legacy requests without fetch metadata retain their existing handling.
 
 The initial pilot is read-only: onboarding, CSV import, document upload/decisions,
 mock CMMS mutations, MaintainX calls and all operational submissions are disabled,
@@ -201,7 +210,16 @@ To explicitly install/replace policy in the same separately approved job, add
 compare-and-set requires inspecting the live version before another attempt.
 Never pass policy bodies as shell history or committed environment files.
 
-Deployment inputs, after migration/model/IAP qualification, are:
+For first service creation, `--no-traffic` is unsupported. Omit it and bootstrap
+with IAP, no unauthenticated invocation, and an intentionally nonmatching
+`CANONICAL_ORIGIN` such as `https://bootstrap.invalid` in the reviewed environment.
+This denies all application HTTP/WS requests while TCP startup remains available.
+Retrieve the actual service URL and verify IAP/IAM before preparing the canonical
+origin environment and a qualified follow-up revision. Do not expose a health
+route or permit anonymous access to bypass bootstrap.
+
+Subsequent revision deployment inputs for the **existing service**, after
+migration/model/IAP qualification, are:
 
 ```bash
 gcloud run deploy chaukas-pilot --project=project-9b338242-e38a-43db-820 \
@@ -211,7 +229,6 @@ gcloud run deploy chaukas-pilot --project=project-9b338242-e38a-43db-820 \
   --execution-environment=gen2 --cpu=4 --memory=8Gi \
   --concurrency=2 --min-instances=0 --max-instances=1 --timeout=3600 \
   --startup-probe=tcpSocket.port=8080,periodSeconds=10,timeoutSeconds=1,failureThreshold=24 \
-  --liveness-probe=tcpSocket.port=8080,periodSeconds=30,timeoutSeconds=1,failureThreshold=3 \
   --add-volume=mount-path=/models,type=cloud-storage,bucket=chaukas-pilot-models-453264103690,readonly=true,mount-options=only-dir=bundles/431fdd3f0129b3dfc2bead6b2bdc975b73d996a23cd583a4e36959727e8b36a4 \
   --env-vars-file="$REVIEWED_ENV_FILE" --no-traffic
 ```

@@ -38,8 +38,8 @@ async function token(claims: Record<string, unknown> = {}, kid = "known-key") {
   return new SignJWT({ sub: "accounts.google.com:123", iss: issuer, aud: audience,
     iat: now, exp: now + 600, ...claims }).setProtectedHeader({ alg: "ES256", kid }).sign(pair.privateKey);
 }
-function request(headers: http.IncomingHttpHeaders = {}, method = "GET") {
-  return { headers: { host: "pilot.example", ...headers }, method } as http.IncomingMessage;
+function request(headers: http.IncomingHttpHeaders = {}, method = "GET", url = "/") {
+  return { headers: { host: "pilot.example", ...headers }, method, url } as http.IncomingMessage;
 }
 const apps: App[] = [];
 beforeEach(() => {
@@ -159,6 +159,30 @@ test("canonical authority, exact origin, JSON and fetch metadata are enforced wi
   expect(() => checkCloudRequest(request(), cfg, true)).toThrow();
 });
 
+const externalNavigation = { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+test("OAuth return permits only exact-root top-level navigation while retaining canonical host and allowed Origin", () => {
+  for (const headers of [externalNavigation, { ...externalNavigation, origin }]) {
+    expect(() => checkCloudRequest(request(headers), config())).not.toThrow();
+  }
+  for (const headers of [
+    { ...externalNavigation, host: "attacker.example", "x-forwarded-host": "pilot.example" },
+    { ...externalNavigation, origin: "https://accounts.google.com" },
+    { ...externalNavigation, "sec-fetch-mode": "cors" },
+    { ...externalNavigation, "sec-fetch-mode": undefined },
+    { ...externalNavigation, "sec-fetch-dest": "iframe" },
+    { ...externalNavigation, "sec-fetch-dest": undefined },
+    { ...externalNavigation, "sec-fetch-site": "same-site" },
+  ]) expect(() => checkCloudRequest(request(headers), config())).toThrow();
+  for (const method of ["HEAD", "POST", "PUT", "DELETE", "OPTIONS"]) {
+    expect(() => checkCloudRequest(request(externalNavigation, method), config())).toThrow();
+  }
+  expect(() => checkCloudRequest(request(externalNavigation), config(), true)).toThrow();
+});
+test.each(["/config", "/api/v1/knowledge/query", "/audio/rnnoise-worklet.js", "/ws", "/index.html", "/?next=1", "/%2e/"])(
+  "spoofed external navigation metadata cannot admit another target: %s", path => {
+    expect(() => checkCloudRequest(request(externalNavigation, "GET", path), config())).toThrow();
+  });
+
 function policyRow(policy: string) {
   return { version: createHash("sha256").update(policy).digest("hex"), policy };
 }
@@ -197,6 +221,23 @@ async function serve(cfg = config(), bridgeFactory?: BridgeFactory, storage: Sto
   }
   return { base, get, knowledge, expire: () => { authNow = Date.now() + 700_000; } };
 }
+
+test("external root navigation still requires a valid signed IAP identity and current enabled policy", async () => {
+  const storage = fakeStorage(), { get } = await serve(config(), undefined, storage);
+  expect((await get("/", undefined, "GET", undefined, externalNavigation)).status).toBe(401);
+  expect((await get("/", "unsigned-assertion", "GET", undefined, externalNavigation)).status).toBe(401);
+  const now = Math.floor(Date.now() / 1000);
+  expect((await get("/", await token({ iat: now - 120, exp: now - 60 }), "GET", undefined, externalNavigation)).status).toBe(401);
+  const signed = await token();
+  expect((await get("/", signed, "GET", undefined, externalNavigation)).status).toBe(200);
+  for (const route of ["/config", "/audio/rnnoise-worklet.js", "/api/v1/knowledge/context", "/ws"]) {
+    expect((await get(route, signed, "GET", undefined, externalNavigation)).status).toBe(403);
+  }
+  expect((await get("/", signed, "GET", undefined, { ...externalNavigation, "sec-fetch-dest": "iframe" })).status).toBe(403);
+  expect((await get("/api/v1/knowledge/query", signed, "POST", { machine: "PRESS-1", query: "label?" }, externalNavigation)).status).toBe(403);
+  storage.policy = policyRow(JSON.stringify({ version: 1, bindings: {} }));
+  expect((await get("/", signed, "GET", undefined, externalNavigation)).status).toBe(401);
+});
 
 test("private PDF output preserves the existing upload size range behind the final policy fence", async () => {
   const instance = await serve();

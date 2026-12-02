@@ -128,9 +128,12 @@ export class CloudIdentityService {
 
 export function checkCloudRequest(req: http.IncomingMessage, cfg: Config, websocket = false): void {
   const origin = new URL(cfg.canonicalOrigin);
+  const externalRootNavigation = !websocket && req.method === "GET" && req.url === "/"
+    && req.headers["sec-fetch-site"] === "cross-site" && req.headers["sec-fetch-mode"] === "navigate"
+    && req.headers["sec-fetch-dest"] === "document";
   if (req.headers.host !== origin.host || (req.headers.origin !== undefined && req.headers.origin !== origin.origin)
     || (req.headers["sec-fetch-site"] !== undefined && req.headers["sec-fetch-site"] !== "same-origin"
-      && req.headers["sec-fetch-site"] !== "none")) throw new KnowledgeError("forbidden", "Canonical same-origin access required.", 403);
+      && req.headers["sec-fetch-site"] !== "none" && !externalRootNavigation)) throw new KnowledgeError("forbidden", "Canonical same-origin access required.", 403);
   const mutation = !["GET", "HEAD"].includes(req.method ?? "");
   if ((mutation || websocket) && (req.headers.origin !== origin.origin
     || (mutation && (req.headers["sec-fetch-site"] !== "same-origin"
