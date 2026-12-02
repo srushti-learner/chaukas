@@ -119,6 +119,9 @@ test("single-account synthetic demo is visibly labelled only from server-owned s
 test("engineer CMMS controls require an exact preview and explicit confirmation, not internal-request approval", async () => {
   const client = fixture("engineer"); client.writeStatus.enabled = true;
   await client.init();
+  client.run('boardTab("cmms")');
+  expect(client.element("workspace-description").textContent).toContain("Engineer writes are separately gated");
+  expect(client.element("workspace-description").textContent).not.toContain("No vendor writes");
   client.route(url => ({ body: url.endsWith("/preview")
     ? { input: { operation: "set_ticket_priority", ticketId: "123", value: "HIGH" }, digest: "server-digest",
       preview: { operation: "set_ticket_priority", before: "LOW", after: "HIGH" }, message: "Preview only" }

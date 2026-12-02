@@ -284,6 +284,10 @@ part set, at most three synthetic/noncritical single-location parts and quantity
 after available, in-stock and reserved checks. No implicit one-line issue,
 compatibility inference or silent stock default. Checklist completion, terminal
 status/cancel, deletes and cross-organization part transfer remain unavailable.
+Only the exact full known Chaukas synthetic non-authority disclaimer is excluded
+from free-text vendor descriptions/imported specs during inventory classification;
+structured safety classifications and all other critical/safety/lockout/hazard
+wording remain blocked. This does not change stored/vendor text or grant authority.
 Inventory/PM require additional manifest operations/resource pins **and separate
 live target approval**; do not activate them for the initial new-ticket demo.
 

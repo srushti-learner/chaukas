@@ -454,7 +454,8 @@ export class CmmsOperations {
         }
         const mapped = await this.mapping("part", localPart), part = row((await this.client.request(`/parts/${id}`)).part);
         const local = await this.db.get({ sqlite: "SELECT spec FROM parts WHERE id=?", postgres: "SELECT spec FROM parts WHERE id=$1" }, [localPart]);
-        const classification = JSON.stringify([part.name, part.description, part.partTypes, part.extraFields, local?.spec]);
+        const classification = JSON.stringify([part.name, withoutDemoDisclaimer(part.description),
+          part.partTypes, part.extraFields, withoutDemoDisclaimer(local?.spec)]);
         if (part.id !== id || part.name !== mapped.name || line.name !== mapped.name || !synthetic(mapped.name)
           || /critical|safety|lockout|hazard|सुरक्षा|गंभीर/iu.test(classification)) throw new CmmsError("critical_or_non_demo_part_blocked");
         const locations = list(part.locations);
@@ -799,6 +800,9 @@ function listIds(value: unknown): number[] {
   return [...new Set(value.map(positive))].sort((a, b) => a - b);
 }
 const synthetic = (value: string): boolean => /\b(?:synthetic|demo|fictional|software-only)\b/i.test(value);
+const DEMO_DISCLAIMER = "SYNTHETIC DEMO ONLY. Fictional data for Chaukas testing; not operational or safety instructions. Compatibility with linked demo asset is fictional.";
+// Only this exact free-text disclaimer is exempt; structured classifications remain untouched.
+const withoutDemoDisclaimer = (value: unknown): unknown => typeof value === "string" ? value.replaceAll(DEMO_DISCLAIMER, "") : value;
 function nonnegative(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw new CmmsError("unknown_or_negative_stock");
   return value;

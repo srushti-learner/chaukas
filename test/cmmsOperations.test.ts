@@ -508,6 +508,54 @@ test("issuing a reserved full set consumes stock without subtracting availabilit
   f.db.close();
 });
 
+const demoPartDisclaimer = "SYNTHETIC DEMO ONLY. Fictional data for Chaukas testing; not operational or safety instructions. Compatibility with linked demo asset is fictional.";
+test.each((["reserve_parts", "consume_parts"] as const).flatMap(operation =>
+  ["text", "json"].map(format => ({ operation, format }))))(
+  "inventory $operation accepts the exact demo disclaimer in vendor description and $format imported spec without changing stock controls", async ({ operation, format }) => {
+    const f = await effectFixture();
+    try {
+      f.part.description = demoPartDisclaimer;
+      const spec = format === "text" ? demoPartDisclaimer : JSON.stringify({ description: demoPartDisclaimer });
+      f.db.prepare("UPDATE parts SET spec=? WHERE id='MX-P-25'").run(spec);
+      const action = await f.executor.prepareEffect(inventoryRequest(operation));
+      expect(action.effect).toMatchObject({ operation, parts: [{ quantity: 2, available: 8, inStock: 8, reserved: 0 }] });
+      expect(f.writes).toHaveLength(0);
+      expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: true, kind: "inventory_update" });
+      expect(f.writes).toEqual([{ partStatus: operation === "reserve_parts" ? "RESERVED" : "ISSUED" }]);
+      expect(f.part.locations[0]).toMatchObject({ availableQuantity: 6,
+        committedQuantities: { reserved: operation === "reserve_parts" ? 2 : 0 } });
+      expect(f.part.inStockQuantity).toBe(operation === "reserve_parts" ? 8 : 6);
+      expect(f.part.description).toBe(demoPartDisclaimer);
+      expect(f.db.prepare("SELECT spec FROM parts WHERE id='MX-P-25'").get()?.spec).toBe(spec);
+    } finally { f.db.close(); }
+  });
+
+test.each(["name", "description", "partTypes", "extraFields", "spec", "partTypes-disclaimer", "extraFields-disclaimer", "near-disclaimer", "generic-negation"])(
+  "demo disclaimer does not exempt safety classification in %s", async source => {
+    const f = await effectFixture();
+    try {
+      f.part.description = demoPartDisclaimer;
+      f.db.prepare("UPDATE parts SET spec=? WHERE id='MX-P-25'").run(demoPartDisclaimer);
+      if (source === "name") {
+        f.part.name = "Demo safety bearing";
+        f.ticket.parts[0].name = f.part.name;
+        f.db.prepare("UPDATE cmms_entities SET name=? WHERE kind='part'").run(f.part.name);
+        f.db.prepare("UPDATE parts SET name=? WHERE id='MX-P-25'").run(f.part.name);
+      }
+      if (source === "description") f.part.description += " Hazardous lockout component.";
+      if (source === "partTypes") f.part.partTypes = ["Safety critical"];
+      if (source === "extraFields") Object.assign(f.part, { extraFields: [{ name: "Classification", value: "Safety critical" }] });
+      if (source === "partTypes-disclaimer") f.part.partTypes = [demoPartDisclaimer];
+      if (source === "extraFields-disclaimer") Object.assign(f.part, { extraFields: [{ name: "Classification", value: demoPartDisclaimer }] });
+      if (source === "spec") f.db.prepare("UPDATE parts SET spec=? WHERE id='MX-P-25'")
+        .run(JSON.stringify({ description: demoPartDisclaimer, classification: "Safety critical" }));
+      if (source === "near-disclaimer") f.part.description = demoPartDisclaimer.replace("not operational or safety instructions", "operational safety instructions");
+      if (source === "generic-negation") f.part.description = "Synthetic part, not safety critical.";
+      await expect(f.executor.prepareEffect(inventoryRequest())).rejects.toMatchObject({ code: "critical_or_non_demo_part_blocked" });
+      expect(f.writes).toHaveLength(0);
+    } finally { f.db.close(); }
+  });
+
 test.each(["partial", "quantity", "location", "duplicate", "implicit", "empty", "large", "critical", "stock", "unknown", "terminal", "issued", "real"])(
   "inventory %s is blocked before dispatch", async failure => {
     const f = await effectFixture(), request = inventoryRequest();
