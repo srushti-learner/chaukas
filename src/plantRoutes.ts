@@ -44,7 +44,7 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
       await options.members.retryAdmission(await options.identity(), route.split("/")[2]);
       await send(await trigger(route.split("/")[2]), 202);
     } else if (route === "/cmms" && req.method === "GET") {
-      await options.members.require(identity, "cmms:read");
+      const current = await options.members.require(identity, "cmms:read");
       const operation = CMMS_READS.find(value => value === url.searchParams.get("operation"));
       if (!operation || operation === "technicians" || !options.executor.cmmsRead) throw new KnowledgeError("invalid_request", "Select an available scoped CMMS read.");
       const query: CmmsQuery = { operation };
@@ -54,6 +54,9 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
       }
       if (url.searchParams.has("assetId")) query.machineId = url.searchParams.get("assetId")!;
       if (url.searchParams.has("partId")) query.partId = url.searchParams.get("partId")!;
+      if (query.machineId && !current.assets.includes(query.machineId) || query.partId && !current.parts?.includes(query.partId)) {
+        throw new KnowledgeError("forbidden", "The requested equipment or part is outside this plant.", 403);
+      }
       if (url.searchParams.has("ticketId")) {
         const id = exactCmmsId(url.searchParams.get("ticketId"));
         if (id === null) throw new KnowledgeError("invalid_request", "Use an exact ticket ID.");

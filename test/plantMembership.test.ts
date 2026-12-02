@@ -42,14 +42,14 @@ async function fixture() {
   const db = asStorage(sqlite); stores.push(db);
   const policy = JSON.stringify({ version: 1, bindings: {} }), version = createHash("sha256").update(policy).digest("hex");
   await db.run(statement("INSERT INTO cloud_policy VALUES(1,?,?)", ""), [version, policy]);
-  sqlite.exec("INSERT INTO machines(id,name) VALUES('A','Motor A'),('B','Motor B'); INSERT INTO parts(id,name,stock) VALUES('P','Bearing',5);");
+  sqlite.exec("INSERT INTO machines(id,name) VALUES('A','Motor A'),('B','Motor B'),('C','Other plant motor'); INSERT INTO parts(id,name,stock) VALUES('P','Bearing',5),('Q','Other plant part',5);");
   await bootstrapPlant(db, JSON.stringify({ version: 1, tenant: "plant", site: "site", assets: ["A", "B"], parts: ["P"], groups: ["operators"], adminEmail: "admin@example.com" }));
   const members = new PlantMemberships(db, "plant", "site");
   const grant = (email: string) => db.run(statement("UPDATE plant_admissions SET applied_version=desired_version,state='granted' WHERE email=?", ""), [email]);
   await grant("admin@example.com");
   const admin = await members.authenticate(issuer, "accounts.google.com:admin", "admin@example.com");
-  async function add(email: string, role: "worker" | "engineer" | "admin", assets = ["A"], parts = ["P"]) {
-    const saved = await members.save(admin, { email, role, engineer: false, assets, parts });
+  async function add(email: string, role: "worker" | "engineer" | "admin") {
+    await members.save(admin, { email, role, engineer: false });
     await grant(email);
     return members.authenticate(issuer, `accounts.google.com:${email.split("@")[0]}`, email);
   }
@@ -66,25 +66,51 @@ test("operator bootstrap is explicit and bounded; signed Google email binds once
   await expect(bootstrapPlant(db, JSON.stringify({ version: 1, tenant: "other", site: "other", assets: ["FOREIGN"], parts: [], groups: [], adminEmail: "other@example.com" }))).rejects.toThrow("registry");
   expect((await members.context(admin)).permissions).toMatchObject({ peopleManage: true, requestsReview: false, documentsUpload: false });
 });
-test("membership changes respect plant/equipment ceilings, admitted last-admin protection and shared revocation", async () => {
+test("membership changes retain plant isolation, admitted last-admin protection and shared revocation", async () => {
   const { db, members, admin, add } = await fixture();
   const worker = await add("worker@example.com", "worker");
-  await expect(members.save(worker, { email: "rogue@example.com", role: "admin", engineer: false, assets: [], parts: [] })).rejects.toThrow();
+  await expect(members.save(worker, { email: "rogue@example.com", role: "admin", engineer: false })).rejects.toThrow();
   await expect(members.save(admin, { email: "rogue@example.com", role: "engineer", engineer: false, assets: ["FOREIGN"], parts: [] })).rejects.toThrow();
-  await expect(members.save(admin, { version: admin.membershipVersion, role: "worker", engineer: false, enabled: true, assets: ["A"], parts: [] }, admin.membershipId)).rejects.toThrow("administrator");
-  await members.save(admin, { email: "pending-admin@example.com", role: "admin", engineer: false, assets: ["A"], parts: [] });
-  await expect(members.save(admin, { version: admin.membershipVersion, role: "worker", engineer: false, enabled: true, assets: ["A"], parts: [] }, admin.membershipId)).rejects.toThrow("admitted");
+  await expect(members.save(admin, { version: admin.membershipVersion, role: "worker", engineer: false, enabled: true }, admin.membershipId)).rejects.toThrow("administrator");
+  await members.save(admin, { email: "pending-admin@example.com", role: "admin", engineer: false });
+  await expect(members.save(admin, { version: admin.membershipVersion, role: "worker", engineer: false, enabled: true }, admin.membershipId)).rejects.toThrow("admitted");
   await db.run(statement("INSERT INTO cloud_sessions VALUES('session',?,?)", ""), [worker.subject, Date.now() + 100_000]);
-  await members.save(admin, { version: worker.membershipVersion, role: "worker", engineer: false, enabled: false, assets: ["A"], parts: ["P"] }, worker.membershipId);
+  await members.save(admin, { version: worker.membershipVersion, role: "worker", engineer: false, enabled: false }, worker.membershipId);
   await expect(members.require(worker)).rejects.toThrow();
   await expect(new PlantMemberships(db, "plant", "site").require(worker)).rejects.toThrow();
   expect(await db.get(statement("SELECT id FROM cloud_sessions WHERE subject=?", ""), [worker.subject])).toBeUndefined();
   expect((await members.people(admin)).people.find(p => p.id === worker.membershipId)?.status).toBe("suspended");
   await expect(new PlantMemberships(db, "other", "site").require(admin)).rejects.toThrow();
 });
+test("legacy member scopes are not hidden restrictions or authority; stale narrower principals and old scope edits fail closed", async () => {
+  const { db, members, admin, add, workflow } = await fixture();
+  const worker = await add("worker@example.com", "worker");
+  await db.run(statement("UPDATE plant_members SET assets=?,parts=? WHERE id=?", ""), ['["A"]', "[]", worker.membershipId]);
+  const current = await new PlantMemberships(db, "plant", "site").authenticate(issuer, worker.subject, "worker@example.com");
+  expect(current).toMatchObject({ assets: ["A", "B"], parts: ["P"], groups: ["operators"], maintenanceEngineer: false });
+  expect((await members.context(current)).assets.map(asset => asset.id)).toEqual(["A", "B"]);
+  expect((await members.people(admin)).people.find(person => person.id === worker.membershipId))
+    .toMatchObject({ assets: ["A", "B"], parts: ["P"], scopeMode: "plant" });
+  await expect(members.require({ ...current, assets: ["A"], parts: [] })).rejects.toThrow();
+  await db.run(statement("UPDATE plant_members SET assets=?,parts=? WHERE id=?", ""), ['["C"]', '["Q"]', worker.membershipId]);
+  expect(await members.require(current)).toMatchObject({ assets: ["A", "B"], parts: ["P"] });
+  await expect(workflow.create(current, newAction("request_lockout", { machineId: "B", machineLabel: "Motor B" }), "f".repeat(20))).resolves.toMatchObject({ ok: true });
+  await expect(workflow.create(current, newAction("request_lockout", { machineId: "C", machineLabel: "Other plant motor" }), "e".repeat(20))).rejects.toThrow();
+  await expect(workflow.create(current, newAction("request_part", { machineId: "B", parts: [{ partId: "P", partLabel: "Bearing", qty: 1 }] }),
+    "c".repeat(20))).resolves.toMatchObject({ ok: true });
+  await expect(workflow.create(current, newAction("request_part", { machineId: "B", parts: [{ partId: "Q", partLabel: "Other plant part", qty: 1 }] }),
+    "d".repeat(20))).rejects.toThrow();
+  await expect(members.save(admin, { role: "worker", engineer: false, version: current.membershipVersion, enabled: true, assets: ["A"], parts: [] },
+    current.membershipId)).rejects.toMatchObject({ code: "plant_scope_only" });
+  expect((await members.require(current)).membershipVersion).toBe(current.membershipVersion);
+  await members.save(admin, { role: "engineer", engineer: false, version: current.membershipVersion, enabled: true }, current.membershipId);
+  await expect(members.require(current)).rejects.toThrow();
+  const engineer = await members.authenticate(issuer, current.subject, "worker@example.com");
+  expect(engineer).toMatchObject({ assets: ["A", "B"], parts: ["P"], maintenanceEngineer: true });
+});
 test("pending and failed IAM admission stay fail-closed; runtime launch failure is persisted and retryable", async () => {
   const { db, members, admin, grant } = await fixture();
-  const saved = await members.save(admin, { email: "pending@example.com", role: "engineer", engineer: false, assets: ["A"], parts: [] });
+  const saved = await members.save(admin, { email: "pending@example.com", role: "engineer", engineer: false });
   await expect(members.authenticate(issuer, "accounts.google.com:pending", "pending@example.com")).rejects.toThrow();
   await members.recordAdmissionDispatch(saved.id, "admission_job_unavailable");
   expect((await members.people(admin)).people.find(p => p.id === saved.id)).toMatchObject({ status: "pending_admission", admissionError: "admission_job_unavailable" });
@@ -99,7 +125,7 @@ test("pending and failed IAM admission stay fail-closed; runtime launch failure 
 test("internal requests retain scoped own history, require another engineer/reason/version and never invoke vendor writes", async () => {
   const { db, members, workflow, admin, add } = await fixture();
   const worker = await add("worker@example.com", "worker"), otherWorker = await add("other@example.com", "worker");
-  const engineer = await add("engineer@example.com", "engineer"), wrongScope = await add("wrong@example.com", "engineer", ["B"], []);
+  const engineer = await add("engineer@example.com", "engineer"), wrongScope = { ...engineer, tenant: "other" };
   const execute = vi.fn(async () => { throw new Error("Vendor writes must not run"); });
   const cmmsRead = vi.fn(async () => ({ kind: "cmms" as const, title: "Scoped voice history", subject: "Motor A", headline: "Synthetic only", fields: [], rows: [] }));
   const base: OperationalExecutor = { stock: () => 5, openWorkOrders: () => [], openDuplicatePartRequest: () => null, execute, cmmsRead };
@@ -114,7 +140,7 @@ test("internal requests retain scoped own history, require another engineer/reas
   expect((await executor.execute(action, { idemKey: "a".repeat(20), user: "another forged actor", tier: Tier.READ })).created).toBe(false);
   expect(execute).not.toHaveBeenCalled();
   expect((await workflow.list(otherWorker)).requests).toEqual([]);
-  expect((await workflow.list(wrongScope)).requests).toEqual([]);
+  await expect(workflow.list(wrongScope)).rejects.toThrow();
   expect((await workflow.list(admin)).requests).toEqual([]);
   const id = Number(result.id);
   await expect(workflow.decide(worker, id, { decision: "approved", reason: "Reviewed", version: 1 })).rejects.toThrow();
@@ -134,7 +160,7 @@ test("internal requests retain scoped own history, require another engineer/reas
   const self = await workflow.create(engineer, action, "b".repeat(20));
   await expect(workflow.decide(engineer, Number(self.id), { decision: "approved", reason: "Self", version: 1 })).rejects.toThrow("different");
   await expect(workflow.create(worker, newAction("set_ticket_status", { machineId: "A" }), "c".repeat(20))).rejects.toThrow();
-  await members.save(admin, { role: "worker", engineer: false, assets: [], parts: [], enabled: true, version: worker.membershipVersion }, worker.membershipId);
+  await members.save(admin, { role: "worker", engineer: false, enabled: true, version: worker.membershipVersion }, worker.membershipId);
   await expect(executor.execute(action, { idemKey: "d".repeat(20), user: worker.subject, tier: Tier.WRITE })).rejects.toThrow();
 });
 test("operator root policy changes fence newly authenticated memberships as well as existing principals", async () => {
@@ -223,20 +249,27 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
   expect((await call("/api/v1/plant/cmms?operation=asset_details&assetId=A", worker, "worker@example.com", "GET", undefined, workerCookie)).status).toBe(403);
   expect(read).not.toHaveBeenCalled();
   expect((await call("/api/v1/plant/cmms?operation=asset_details&assetId=A", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).status).toBe(200);
+  expect((await call("/api/v1/plant/cmms?operation=asset_details&assetId=B", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).status).toBe(200);
+  expect((await call("/api/v1/plant/cmms?operation=asset_details&assetId=C", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).status).toBe(403);
+  expect((await call("/api/v1/plant/cmms?operation=part_storage&partId=Q", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).status).toBe(403);
   const created = await workflow.create(worker, newAction("request_lockout", { machineId: "A", machineLabel: "Motor A" }), "e".repeat(20));
   expect((await call(`/api/v1/plant/requests/${created.id}/decision`, worker, "worker@example.com", "POST",
     { decision: "approved", reason: "forged role", version: 1 }, workerCookie)).status).toBe(403);
   expect((await call(`/api/v1/plant/requests/${created.id}/decision`, engineer, "engineer@example.com", "POST",
     { decision: "approved", reason: "Reviewed internal request only", version: 1 }, engineerCookie)).status).toBe(200);
+  expect(await call("/api/v1/plant/people", admin, "admin@example.com", "POST",
+    { email: "legacy@example.com", role: "worker", engineer: false, assets: ["A"], parts: [] }, adminCookie))
+    .toMatchObject({ status: 400, body: { code: "plant_scope_only" } });
+  expect(trigger).not.toHaveBeenCalled();
   expect((await call("/api/v1/plant/people", admin, "admin@example.com", "POST",
-    { email: "new@example.com", role: "worker", engineer: false, assets: ["A"], parts: [] }, adminCookie)).body)
+    { email: "new@example.com", role: "worker", engineer: false }, adminCookie)).body)
     .toMatchObject({ admissionJob: "not_started", admissionError: "admission_job_unavailable" });
   expect(trigger).toHaveBeenCalledTimes(1);
   expect((await members.people(admin)).people.find(p => p.email === "new@example.com")?.admissionError).toBe("admission_job_unavailable");
   expect((await call("/api/v1/plant/people", admin, "admin@example.com", "POST", {}, adminCookie, { origin: "https://attacker.example" })).status).toBe(403);
   expect((await call("/api/v1/plant/context", worker, "worker@example.com")).status).toBe(401);
   expect((await call(`/api/v1/plant/people/${worker.membershipId}`, admin, "admin@example.com", "PATCH",
-    { version: worker.membershipVersion, role: "worker", engineer: false, assets: ["A"], parts: ["P"], enabled: false }, adminCookie)).status).toBe(200);
+    { version: worker.membershipVersion, role: "worker", engineer: false, enabled: false }, adminCookie)).status).toBe(200);
   expect(await socketClosed).toBe(4401);
   expect([401, 403]).toContain((await call("/api/v1/plant/context", worker, "worker@example.com", "GET", undefined, workerCookie)).status);
 });

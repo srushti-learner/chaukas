@@ -177,10 +177,10 @@
       <p class="muted">Pending admission requires separate Google/IAP operator admission. Creating a row does not grant IAP access. An IAM grant alone is not active membership: the person's first verified Google entry with matching email/subject must be recorded. Assignments are always limited to this authenticated plant.</p>
       <button id="board-people-refresh" class="secondary">Refresh people</button><div id="board-people-list"></div>
       <h3 id="board-person-heading">Add plant assignment</h3><p id="board-person-plant"></p>
+      <p class="muted">Equipment and part access follows plant membership and role, within the operator-approved plant boundary. No individual equipment or part grants are needed.</p>
       <div class="plant-grid"><label>Email<input id="board-person-email" type="email" maxlength="500"></label>
       <label>Role<select id="board-person-role"><option value="worker">Worker</option><option value="engineer">Engineer</option><option value="admin">Admin</option></select></label>
-      <label id="board-engineer-option" hidden><span>Additional engineer authority (admin only)</span><input id="board-person-engineer" type="checkbox"></label>
-      <label>Equipment scope<select id="board-person-assets" multiple></select></label><label>Part scope<select id="board-person-parts" multiple></select></label></div>
+      <label id="board-engineer-option" hidden><span>Additional engineer authority (admin only)</span><input id="board-person-engineer" type="checkbox"></label></div>
       <button id="board-person-save">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button>
     </section>
     <p class="muted">Gemini Enterprise is not connected here. A separately authorised enterprise search integration could complement approved plant documents; it must not bypass plant scope, engineer review or maintenance safety gates.</p>
@@ -735,7 +735,7 @@ const boardTextIds = ["board-identity", "board-scope", "board-google-admission",
   "board-admission-notice", "board-people-list", "board-person-plant"];
 const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
   "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
-const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups", "board-person-assets", "board-person-parts"];
+const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
 function clearPlantBoard() {
   clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined; boardTabName = undefined; boardPollRemaining = 20;
   boardGeneration++; boardRefresh++; boardDocumentRefresh++; boardPeopleRefresh++; boardReviewSequence++; boardCmmsSequence++;
@@ -814,7 +814,6 @@ async function initPlantBoard(config) {
   }
   if (tabs.length) boardTab(tabs[0][0]);
   boardOptions("board-cmms-asset", context.assets); boardOptions("board-cmms-part", context.parts);
-  boardOptions("board-person-assets", context.assets); boardOptions("board-person-parts", context.parts);
   $("board-person-plant").textContent = `Fixed plant: ${context.tenant} / ${context.site}`;
   $("board-admission-notice").textContent = context.admissionNotice;
   if (context.role === "worker" || boardEngineer()) await refreshBoardRequests();
@@ -909,7 +908,6 @@ function resetBoardPerson() {
   boardPerson = undefined; $("board-person-email").value = ""; $("board-person-email").disabled = false;
   $("board-person-role").value = "worker"; $("board-person-engineer").checked = false;
   $("board-engineer-option").hidden = true; $("board-person-heading").textContent = "Add plant assignment";
-  boardOptions("board-person-assets", boardContext.assets); boardOptions("board-person-parts", boardContext.parts);
 }
 async function refreshBoardPeople() {
   const generation = boardGeneration, sequence = ++boardPeopleRefresh;
@@ -921,7 +919,7 @@ async function refreshBoardPeople() {
     for (const person of result.people) {
       const row = boardNode("article", undefined, "plant-record");
       row.append(boardNode("h3", `${person.email} · ${person.role}${person.role === "admin" && person.engineer ? " + engineer" : ""}`),
-        boardNode("p", `${person.status} · ${person.enabled ? "Assignment enabled" : "Assignment suspended"} · Equipment: ${person.assets.join(", ") || "none"} · Parts: ${person.parts.join(", ") || "none"}`),
+        boardNode("p", `${person.status} · ${person.enabled ? "Assignment enabled" : "Assignment suspended"} · Plant-wide access according to role`),
         boardNode("p", `Google/IAP admission: ${person.admission || "not reported"}`));
       if (person.status === "pending_admission") row.append(boardNode("p", person.admission === "granted"
         ? "Backend reports an IAP grant, not active membership. Waiting for the first verified Google entry with matching email/subject; account/Workspace restrictions are not verified here."
@@ -936,15 +934,13 @@ async function refreshBoardPeople() {
         $("board-person-email").value = person.email; $("board-person-email").disabled = true;
         $("board-person-role").value = person.role; $("board-person-engineer").checked = person.role === "admin" && person.engineer === true;
         $("board-engineer-option").hidden = person.role !== "admin";
-        boardOptions("board-person-assets", boardContext.assets, person.assets);
-        boardOptions("board-person-parts", boardContext.parts, person.parts);
       }, row);
       boardButton(person.enabled ? "Suspend assignment" : "Enable assignment", async () => {
         if (!boardActive(generation)) return;
         try {
           const result = await requestJson(`/api/v1/plant/people/${encodeURIComponent(person.id)}`, { version: person.version,
             role: person.role, engineer: person.role === "admin" && person.engineer === true,
-            assets: person.assets, parts: person.parts, enabled: !person.enabled }, "PATCH");
+            enabled: !person.enabled }, "PATCH");
           if (boardActive(generation)) {
             $("board-status").textContent = `${person.enabled ? "Plant assignment suspended. Verify Google/IAP grant removal separately." : "Plant assignment enabled, not proof of verified Google entry."} ${boardAdmissionResult(result)}`;
             resetBoardPerson(); await refreshBoardPeople();
@@ -985,9 +981,7 @@ $("board-person-save").onclick = async () => {
   if (!boardActive(generation) || boardContext.role !== "admin" || !boardContext.permissions.peopleManage) return;
   try {
     const role = $("board-person-role").value;
-    const body = { role, engineer: role === "admin" && $("board-person-engineer").checked,
-      assets: boardSelected("board-person-assets"), parts: boardSelected("board-person-parts") };
-    if (body.assets.includes("*") || body.parts.includes("*")) throw new Error("Choose explicit equipment and parts, not wildcards.");
+    const body = { role, engineer: role === "admin" && $("board-person-engineer").checked };
     $("board-person-save").disabled = true;
     let result;
     if (boardPerson) result = await requestJson(`/api/v1/plant/people/${encodeURIComponent(boardPerson.id)}`,

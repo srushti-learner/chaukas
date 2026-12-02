@@ -111,11 +111,12 @@ test("plain admin only receives People / Plant access, and engineer authority is
   client.element("board-person-role").value = "admin";
   client.element("board-person-role").onchange?.();
   expect(client.element("board-person-engineer").checked).toBe(false);
-  client.element("board-person-assets").children[0].selected = true;
   await client.element("board-person-save").onclick?.();
   const create = client.calls.find(call => call.init.method === "POST")!;
-  expect(create.body).toEqual({ email: "new@example.test", role: "admin", engineer: false, assets: ["MCH-1"], parts: [] });
+  expect(create.body).toEqual({ email: "new@example.test", role: "admin", engineer: false });
   expect(create.body).not.toHaveProperty("tenant");
+  expect(html).not.toMatch(/board-person-assets|board-person-parts/);
+  expect(client.element("board-people-list").textContent).toContain("Plant-wide access according to role");
 });
 
 test("request and history dates convert API epoch seconds to contemporary local dates", async () => {
@@ -150,7 +151,7 @@ test("engineer decisions send exact version and reason, with conflicts and self-
   expect(approve.disabled).toBe(false);
 });
 
-test("people updates use scoped explicit selections, versioned PATCH and surface last-admin failures", async () => {
+test("people updates use plant role and versioned PATCH without individual grants, and surface last-admin failures", async () => {
   const client = fixture("admin");
   await client.init();
   await buttons(client.element("board-people-list").children[0])[0].onclick?.();
@@ -161,7 +162,7 @@ test("people updates use scoped explicit selections, versioned PATCH and surface
   await client.element("board-person-save").onclick?.();
   expect(client.calls.at(-1)?.url).toBe("/api/v1/plant/people/person%2F1");
   expect(client.calls.at(-1)?.init.method).toBe("PATCH");
-  expect(client.calls.at(-1)?.body).toEqual({ role: "admin", engineer: true, assets: ["MCH-1"], parts: ["PART-1"], enabled: true, version: 6 });
+  expect(client.calls.at(-1)?.body).toEqual({ role: "admin", engineer: true, enabled: true, version: 6 });
   expect(client.element("board-status").textContent).toContain("last admin");
 });
 

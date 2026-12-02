@@ -269,11 +269,13 @@ describe("PostgreSQL storage contract", () => {
       const members = new PlantMemberships(runtime, tenant, "site"), restarted = new PlantMemberships(second, tenant, "site");
       const admin = await members.authenticate("https://cloud.google.com/iap", `accounts.google.com:admin-${suffix}`, `admin-${suffix}@example.com`);
       const add = async (email: string, role: "worker" | "engineer") => {
-        await members.save(admin, { email, role, engineer: false, assets: ["MX-A-901"], parts: ["MX-P-902"] });
+        await members.save(admin, { email, role, engineer: false });
         await grant(email);
         return members.authenticate("https://cloud.google.com/iap", `accounts.google.com:${email.split("@")[0]}`, email);
       };
       const worker = await add(`worker-${suffix}@example.com`, "worker"), engineer = await add(`engineer-${suffix}@example.com`, "engineer");
+      await runtime.run({ sqlite: "", postgres: "UPDATE plant_members SET assets='[]',parts='[]' WHERE id=$1" }, [worker.membershipId]);
+      expect(await restarted.require(worker)).toMatchObject({ assets: ["MX-A-901"], parts: ["MX-P-902"] });
       const workflow = new PlantWorkflow(runtime, members), reopened = new PlantWorkflow(second, restarted);
       const action = newAction("request_lockout", { machineId: "MX-A-901", machineLabel: "Synthetic selected motor" });
       const created = await workflow.create(worker, action, suffix);
@@ -285,7 +287,7 @@ describe("PostgreSQL storage contract", () => {
       expect(await reopened.pendingNotices(worker)).toHaveLength(0);
       const sessions = new CloudSessions(runtime);
       await sessions.create({ headers: {} } as http.IncomingMessage, worker.subject);
-      await members.save(admin, { role: "worker", engineer: false, enabled: false, assets: [], parts: [], version: worker.membershipVersion }, worker.membershipId);
+      await members.save(admin, { role: "worker", engineer: false, enabled: false, version: worker.membershipVersion }, worker.membershipId);
       await expect(restarted.require(worker)).rejects.toThrow();
       expect(await second.get({ sqlite: "", postgres: "SELECT id FROM cloud_sessions WHERE subject=$1" }, [worker.subject])).toBeUndefined();
       await expect(runtime.run({ sqlite: "", postgres: "UPDATE plant_access SET assets='[]'" })).rejects.toThrow(/permission denied/);
@@ -296,7 +298,7 @@ describe("PostgreSQL storage contract", () => {
       await expect(admission.run({ sqlite: "", postgres: "SELECT * FROM cloud_sessions" })).rejects.toThrow(/permission denied/);
       expect((await reconcilePlantAdmissions(admission, admissionOptions, transport)).errors).toBe(0);
       const unknownEmail = `unknown-${suffix}@example.com`;
-      await members.save(admin, { email: unknownEmail, role: "worker", engineer: false, assets: ["MX-A-901"], parts: [] });
+      await members.save(admin, { email: unknownEmail, role: "worker", engineer: false });
       loseResponse = true;
       expect((await reconcilePlantAdmissions(admission, admissionOptions, transport)).errors).toBe(1);
       expect(await admission.get({ sqlite: "", postgres:

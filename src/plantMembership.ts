@@ -22,7 +22,7 @@ interface Member {
 interface Ceiling { tenant: string; site: string; assets: string; parts: string; groups_json: string; version: number }
 interface Admission { desired_version: number; applied_version: number; state: string; error: string | null; dispatch_error: string | null; mutation_token: string | null }
 export const statement = (sqlite: string, postgres: string): Statement => ({ sqlite, postgres });
-const denied = () => new KnowledgeError("forbidden", "Current plant membership and equipment permission are required.", 403);
+const denied = () => new KnowledgeError("forbidden", "Current plant membership and role permission are required.", 403);
 export const admissionNotice = "Google/IAP admission is separately controlled. Pending or failed admission does not grant access; account or Workspace restrictions may still apply.";
 export function plantEmail(value: unknown): string {
   try { return validatedEmail(value); }
@@ -68,9 +68,8 @@ export class PlantMemberships {
       "SELECT a.* FROM plant_access a JOIN cloud_policy p ON p.singleton=1 AND p.version=a.policy_version WHERE a.tenant=$1 AND a.site=$2"), [this.tenant, this.site]);
   }
   private identity(row: Member, ceiling: Ceiling): ManagedIdentity {
-    const assets = storedList(row.assets), parts = storedList(row.parts);
-    if (!row.enabled || !row.subject || row.issuer !== "https://cloud.google.com/iap" || assets.some(id => !storedList(ceiling.assets).includes(id))
-      || parts.some(id => !storedList(ceiling.parts).includes(id))) throw denied();
+    const assets = storedList(ceiling.assets), parts = storedList(ceiling.parts);
+    if (!row.enabled || !row.subject || row.issuer !== "https://cloud.google.com/iap") throw denied();
     const engineer = row.role === "engineer" || (row.role === "admin" && row.engineer === 1);
     return { subject: row.subject, user: row.subject, tenant: row.tenant, site: row.site,
       role: engineer ? "engineer" : "reader", groups: storedList(ceiling.groups_json), assets, parts,
@@ -115,6 +114,8 @@ export class PlantMemberships {
       "SELECT * FROM plant_admissions WHERE email=$1"), [row.email]);
     if (!admission || admission.mutation_token !== null || admission.state !== "granted" || admission.applied_version !== admission.desired_version) throw denied();
     const current = this.identity(row, ceiling);
+    if (JSON.stringify([...old.assets].sort()) !== JSON.stringify([...current.assets].sort())
+      || JSON.stringify([...(old.parts ?? [])].sort()) !== JSON.stringify([...(current.parts ?? [])].sort())) throw denied();
     if (permission && !hasPlantPermission(current, permission)) throw denied();
     return current;
   }
@@ -131,14 +132,14 @@ export class PlantMemberships {
         peopleManage: current.plantRole === "admin", cmmsRead: current.maintenanceEngineer }, admissionNotice };
   }
   async people(identity: PlantIdentity) {
-    await this.require(identity, "people:manage");
+    const current = await this.require(identity, "people:manage");
     const rows = await this.db.all<Member>(statement("SELECT * FROM plant_members WHERE tenant=? AND site=? ORDER BY created_at,id LIMIT 200",
       "SELECT * FROM plant_members WHERE tenant=$1 AND site=$2 ORDER BY created_at,id LIMIT 200"), [identity.tenant, identity.site]);
     const people = [];
     for (const row of rows) {
       const admission = await this.db.get<Admission>(statement("SELECT * FROM plant_admissions WHERE email=?", "SELECT * FROM plant_admissions WHERE email=$1"), [row.email]);
       people.push({ id: row.id, email: row.email, role: row.role, engineer: row.engineer === 1,
-        enabled: row.enabled === 1, version: row.version, assets: storedList(row.assets), parts: storedList(row.parts),
+        enabled: row.enabled === 1, version: row.version, assets: current.assets, parts: current.parts, scopeMode: "plant",
         status: !row.enabled ? "suspended" : row.subject && admission?.mutation_token === null && admission.state === "granted"
           && admission.applied_version === admission.desired_version ? "active" : "pending_admission",
         admission: admission && admission.applied_version === admission.desired_version ? admission.state : "pending",
@@ -150,18 +151,20 @@ export class PlantMemberships {
   async save(identity: PlantIdentity, input: unknown, id?: string): Promise<{ id: string; admissionPending: boolean }> {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new KnowledgeError("invalid_request", "Expected membership fields.");
     const body = input as Record<string, unknown>;
-    const keys = id ? ["version", "role", "engineer", "assets", "parts", "enabled"] : ["email", "role", "engineer", "assets", "parts"];
+    if ("assets" in body || "parts" in body) {
+      throw new KnowledgeError("plant_scope_only", "Equipment and part access now follows plant membership. Reload before editing people.");
+    }
+    const keys = id ? ["version", "role", "engineer", "enabled"] : ["email", "role", "engineer"];
     if (Object.keys(body).some(key => !keys.includes(key)) || !["worker", "engineer", "admin"].includes(String(body.role))
       || typeof body.engineer !== "boolean" || (body.role !== "admin" && body.engineer)
       || (id && (!Number.isSafeInteger(body.version) || typeof body.enabled !== "boolean"))) {
-      throw new KnowledgeError("invalid_request", "Supply an explicit role, dual capability, equipment scope and current version.");
+      throw new KnowledgeError("invalid_request", "Supply an explicit role, dual capability and current version.");
     }
-    const assets = list(body.assets), parts = list(body.parts);
     const email = id ? undefined : plantEmail(body.email);
     return this.db.transaction(async tx => {
       await lockPlant(tx, this.tenant, this.site);
       const actor = await this.require(identity, "people:manage", tx);
-      if (assets.some(a => !actor.assets.includes(a)) || parts.some(p => !actor.parts?.includes(p))) throw denied();
+      const assets = actor.assets, parts = actor.parts ?? [];
       const existing = id ? await tx.get<Member>(statement("SELECT * FROM plant_members WHERE id=?",
         "SELECT * FROM plant_members WHERE id=$1"), [id]) : undefined;
       if (id && (!existing || existing.tenant !== actor.tenant || existing.site !== actor.site)) throw denied();

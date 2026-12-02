@@ -527,6 +527,32 @@ authority. An explicitly assigned admin + engineer has both capabilities.
 Role, plant and equipment scope come from the server, never a browser role field,
 unsigned email header, document instructions or generated search wording.
 
+People administration assigns **plant membership and role**, not individual
+equipment or part grants. Every enabled member's effective equipment and parts
+come from that plant's existing operator-approved ceiling; legacy narrower member
+rows are not hidden restrictions. Worker/engineer/admin and explicit admin +
+engineer authority remain separate. Tenant/site isolation, document groups and
+equipment/model/revision applicability still apply. Equipment and part selectors
+used to identify requests, document applicability and CMMS lookups remain.
+
+This simplification needs **no schema migration or existing-row rewrite**.
+The v3 `plant_members.assets/parts` columns remain compatibility snapshots, never
+authorization inputs; new/updated rows store the server-derived plant ceiling.
+People responses retain effective `assets/parts` arrays for read compatibility
+and identify `scopeMode: "plant"`. New People forms send no arrays. Scope-bearing
+legacy POST/PATCH requests fail explicitly with `plant_scope_only` and a reload
+message, without changing membership or launching admission; reload cached clients
+before editing people. Clients cannot select another plant or expand its ceiling.
+
+Fresh HTTP authentication derives the current plant scope even for an existing
+app-session cookie; cookies do not contain equipment grants. Captured narrower
+principals fail fresh authorization rather than retaining stale socket/index
+scope. Role or suspension changes still increment membership version and revoke
+the subject's app sessions, with existing HTTP/WS fences. Retire old revisions and
+their sockets at cutover: old code can still impose per-person restrictions.
+Rollback must preserve these plant-derived semantics, not silently restore the
+removed access-administration granularity.
+
 ## Migration, bootstrap and cutover
 
 The v3 migration adds `plant_access`, `plant_guard`, `plant_members`,
@@ -568,7 +594,8 @@ it pins the **current** root policy version without reinstalling it.
 version pin. Runtime receives SELECT only. Runtime receives UPDATE on
 `plant_guard` to serialize membership changes and internal decisions; member and
 request SELECT/INSERT/UPDATE; and restricted admission queue-column access.
-Membership changes are scoped to the acting admin's plant and equipment ceiling.
+Membership changes are scoped to the acting admin's plant; its operator-owned
+equipment/part ceiling supplies effective access for every member.
 They increment membership version and revoke that subject's app sessions;
 HTTP response and socket authorization fences reject stale principals across
 instances. Last-admin protection requires another **admitted**, enabled admin,
