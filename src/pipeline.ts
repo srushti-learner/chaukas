@@ -124,6 +124,7 @@ export class Session {
   identity?: PlantIdentity;
   authorise?: () => PlantIdentity | Promise<PlantIdentity>;
   authoriseInternalRequest?: () => Promise<void>;
+  helpCapabilities?: () => Promise<{ requests: boolean; cmmsWrites: boolean }>;
   requestUpdates?: (includeSent?: boolean) => Promise<PlantRequestNotice[]>;
   markRequestUpdates?: (ids: number[]) => Promise<void>;
   requestGeneration = 0;

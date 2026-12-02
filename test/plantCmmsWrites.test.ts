@@ -285,7 +285,8 @@ test("only the pinned current admin+engineer can approve then explicitly dispatc
   const f = await fixture(), actor = await enableSelfReview(f), current = async () => actor, writes = f.service();
   const request = Number((await f.workflow.create(actor, newAction("report_breakdown", {
     machineId: "MX-A-12", machineLabel: "Synthetic pump", issue: "[SYNTHETIC DEMO] Software-only record" }), "b".repeat(32))).id);
-  expect((await f.workflow.list(actor)).requests[0]).toMatchObject({ demoSelfReviewEligible: true });
+  expect((await f.workflow.list(actor)).requests[0]).toMatchObject({ demoSelfReviewEligible: true,
+    decisionEligibility: { approve: true, reject: false, message: expect.stringContaining("not independent review") } });
   expect(await writes.status(current)).toMatchObject({ singleAccountSyntheticDemo: true });
   await expect(f.workflow.decide(actor, request, { decision: "rejected", reason: "Synthetic self-rejection still blocked", version: 1 }))
     .rejects.toMatchObject({ code: "self_approval" });
@@ -305,7 +306,8 @@ test.each(["", "Real bearing vibration"])("empty/ordinary self-request issue %j 
   const f = await fixture(), actor = await enableSelfReview(f);
   const request = Number((await f.workflow.create(actor, newAction("report_breakdown", {
     machineId: "MX-A-12", machineLabel: "Synthetic pump", issue }), "b".repeat(32))).id);
-  expect((await f.workflow.list(actor)).requests[0]).toMatchObject({ demoSelfReviewEligible: false });
+  expect((await f.workflow.list(actor)).requests[0]).toMatchObject({ demoSelfReviewEligible: false,
+    decisionEligibility: { approve: false, reject: false, message: expect.stringContaining("different authorised engineer") } });
   await expect(f.workflow.decide(actor, request, { decision: "approved", reason: "Cannot exempt ordinary report", version: 1 }))
     .rejects.toMatchObject({ code: "self_approval" });
   expect(f.mutations()).toHaveLength(0);

@@ -458,6 +458,20 @@ export function createApp(opts: AppOptions = {}): App {
     } : () => plant!.identity();
     if (workflow && memberships) {
       session.authoriseInternalRequest = async () => { await memberships.require(await session.authorise!(), "requests:create"); };
+      session.helpCapabilities = async () => {
+        const actor = await memberships.require(await session.authorise!());
+        let cmmsWrites = false;
+        if (hasPlantPermission(actor, "cmms:write") && cfg.maintainxWritesEnabled && opts.cloudRuntime!.maintainx?.writer) {
+          const writes = new PlantCmmsWrites(cfg, opts.cloudRuntime!.storage, memberships,
+            current => opts.cloudRuntime!.maintainx!.writer!(current));
+          try { cmmsWrites = (await writes.status(async () => session.authorise!())).operations.length > 0; }
+          catch (error) {
+            if (!(error instanceof KnowledgeError) || error.code !== "cmms_write_forbidden") throw error;
+          }
+        }
+        await session.authorise!();
+        return { requests: hasPlantPermission(actor, "requests:create"), cmmsWrites };
+      };
       session.requestUpdates = async includeSent => workflow.pendingNotices(await session.authorise!(), includeSent);
       session.markRequestUpdates = async ids => workflow.markNoticesSent(await session.authorise!(), ids);
     }

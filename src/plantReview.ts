@@ -28,6 +28,27 @@ export class PlantReview {
         ? "Server-configured synthetic qualification only. Each request must match transfer pins and pass live Engine/Assistant checks; general plant transfer is not enabled."
         : "Gemini Enterprise review is not configured. Existing voice and local document retrieval remain separate." };
   }
+  async eligibility(identity: PlantIdentity, requests: { id: number; status: string }[]) {
+    await this.members.require(identity, "requests:review");
+    const result = new Map<number, { eligible: boolean; message: string }>();
+    for (const request of requests) {
+      let eligible = false;
+      if (request.status === "pending" && this.reviewer && this.qualification?.requests.some(pin => pin.id === request.id)) {
+        try {
+          await this.assemble(identity, request.id);
+          eligible = true;
+        } catch (error) {
+          if (!(error instanceof KnowledgeError) || !["enterprise_transfer_not_approved", "enterprise_source_conflict",
+            "enterprise_source_limit", "enterprise_input_limit", "invalid_request", "conflict"].includes(error.code)) throw error;
+        }
+      }
+      result.set(request.id, { eligible, message: eligible
+        ? "Eligible for synthetic qualification preflight only. Live provider checks still apply; the result is a draft, not approval."
+        : "Enterprise draft unavailable: only an exact operator-approved pending synthetic request and applicable sources qualify. General plant transfer is not enabled; human review remains separate." });
+    }
+    await this.members.require(identity, "requests:review");
+    return result;
+  }
   private async assemble(identity: PlantIdentity, id: number) {
     const actor = await this.members.require(identity, "requests:review"), pin = this.qualification;
     if (!pin || actor.tenant !== pin.tenant || actor.site !== pin.site || actor.plantVersion !== pin.plantVersion) throw notApproved();

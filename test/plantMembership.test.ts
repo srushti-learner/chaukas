@@ -18,6 +18,7 @@ import { Knowledge } from "../src/knowledge.js";
 import { DemoKnowledgeProvider } from "../scripts/ragFixtures.js";
 import type { OperationalExecutor } from "../src/executor.js";
 import { Tier } from "../src/risk.js";
+import type { Session } from "../src/pipeline.js";
 
 const issuer = "https://cloud.google.com/iap", origin = "https://plant.example";
 const audience = "/projects/453264103690/locations/us-central1/services/chaukas-pilot";
@@ -143,10 +144,14 @@ test("internal requests retain scoped own history, require another engineer/reas
   await expect(workflow.list(wrongScope)).rejects.toThrow();
   expect((await workflow.list(admin)).requests).toEqual([]);
   const id = Number(result.id);
+  expect((await workflow.list(worker)).requests[0]).toMatchObject({ decisionEligibility: { approve: false, reject: false } });
+  expect((await workflow.list(engineer)).requests[0]).toMatchObject({ decisionEligibility: { approve: true, reject: true } });
   await expect(workflow.decide(worker, id, { decision: "approved", reason: "Reviewed", version: 1 })).rejects.toThrow();
   await expect(workflow.decide(wrongScope, id, { decision: "approved", reason: "Reviewed", version: 1 })).rejects.toThrow();
   await expect(workflow.decide(engineer, id, { decision: "approved", reason: "", version: 1 })).rejects.toThrow();
   await workflow.decide(engineer, id, { decision: "approved", reason: "Inspect before any physical work", version: 1 });
+  expect((await workflow.list(engineer)).requests[0]).toMatchObject({ status: "approved", vendor_ticket_id: null,
+    cmms: null, decisionEligibility: { approve: false, reject: false } });
   await expect(workflow.decide(engineer, id, { decision: "rejected", reason: "Changed", version: 1 })).rejects.toThrow("already");
   expect((await workflow.list(worker)).requests[0]).toMatchObject({ status: "approved", vendor_ticket_id: null, notice_status: "unannounced" });
   expect(await workflow.pendingNotices(otherWorker)).toEqual([]);
@@ -214,8 +219,12 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
     execute: async () => { throw new Error("read_only"); }, cmmsRead: read };
   const trigger = vi.fn(async () => { throw new Error("no cloud calls"); });
   const setWeatherLocation = vi.fn();
+  let voiceSession: Session | undefined;
   const app = createApp({ cfg, secondListener: null, admissionTrigger: trigger,
-    bridgeFactory: () => ({ start: async () => {}, close() {}, sendAudio() {}, sendText() {}, onPlaybackDone() {}, setWeatherLocation }),
+    bridgeFactory: (_cfg, _gateway, session) => {
+      voiceSession = session;
+      return { start: async () => {}, close() {}, sendAudio() {}, sendText() {}, onPlaybackDone() {}, setWeatherLocation };
+    },
     cloudRuntime: { storage: db, index, knowledge, identities, maintainx: { executor: () => base } } });
   apps.push(app);
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
@@ -244,6 +253,7 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
   } });
   await new Promise<void>((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
   const socketClosed = new Promise<number>(resolve => socket.once("close", code => resolve(code)));
+  expect(await voiceSession?.helpCapabilities?.()).toEqual({ requests: true, cmmsWrites: false });
   expect((await call("/config", worker, "worker@example.com", "GET", undefined, workerCookie)).body).toMatchObject({ plantDemoEnabled: true, uploadsEnabled: false, cmmsWritesEnabled: false, weatherLocationEnabled: false });
   const locationRejected = new Promise<Record<string, unknown>>(resolve => {
     const listener = (data: WebSocket.RawData) => {
@@ -270,6 +280,11 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
   expect((await call("/api/v1/plant/cmms?operation=asset_details&assetId=C", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).status).toBe(403);
   expect((await call("/api/v1/plant/cmms?operation=part_storage&partId=Q", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).status).toBe(403);
   const created = await workflow.create(worker, newAction("request_lockout", { machineId: "A", machineLabel: "Motor A" }), "e".repeat(20));
+  expect((await call("/api/v1/plant/requests?status=all", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).body)
+    .toMatchObject({ requests: [{ id: created.id, decisionEligibility: { approve: true, reject: true }, enterpriseReview: { eligible: false } }] });
+  const ownRequests = (await call("/api/v1/plant/requests?status=all", worker, "worker@example.com", "GET", undefined, workerCookie)).body;
+  expect(ownRequests).toMatchObject({ requests: [{ decisionEligibility: { approve: false, reject: false } }] });
+  expect(JSON.stringify(ownRequests)).not.toContain("enterpriseReview");
   expect((await call("/api/v1/plant/enterprise/status", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).body)
     .toMatchObject({ status: "unconfigured", syntheticOnly: true, draftOnly: true });
   for (const [actor, email, cookie] of [[worker, "worker@example.com", workerCookie], [admin, "admin@example.com", adminCookie]] as const) {

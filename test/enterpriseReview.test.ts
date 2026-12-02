@@ -251,6 +251,36 @@ test("real scoped request/evidence assembly exports only consented synthetic con
   expect(f.knowledgeProvider.retrieve).not.toHaveBeenCalled();
   expect((await f.workflow.list(f.engineer)).requests[0]).toMatchObject({ status: "pending", version: 1, vendor_ticket_id: null });
 });
+test("local-only eligibility admits only the pinned pending payload and applicable sources without exposing pins or contacting a provider", async () => {
+  const f = await fixture();
+  const other = await f.workflow.create(f.worker, newAction("report_breakdown", {
+    machineId: "A", issue: "Private report, not approved for transfer" }), "d".repeat(20));
+  const requests = (await f.workflow.list(f.engineer)).requests;
+  const result = await f.service.eligibility(f.engineer, requests);
+  expect(result.get(f.requestId)).toMatchObject({ eligible: true });
+  expect(result.get(Number(other.id))).toMatchObject({ eligible: false, message: expect.stringContaining("General plant transfer is not enabled") });
+  const response = JSON.stringify(Array.from(result));
+  expect(response).not.toContain(f.pins.rootPolicySha256);
+  expect(response).not.toContain(f.pins.requests[0].payloadSha256);
+  expect(response).not.toContain(f.pins.documents[0].id);
+  expect(response).not.toContain(f.pins.runtimeServiceAccount);
+  await f.db.run(statement("UPDATE knowledge_documents SET status='revoked'", ""));
+  expect((await f.service.eligibility(f.engineer, requests)).get(f.requestId)?.eligible).toBe(false);
+  expect(f.http).not.toHaveBeenCalled();
+  await expect(f.service.eligibility(f.worker, requests)).rejects.toMatchObject({ code: "forbidden" });
+});
+test("eligibility rejects changed text/decided requests and surfaces unexpected storage failures", async () => {
+  const f = await fixture(), requests = (await f.workflow.list(f.engineer)).requests;
+  await f.db.run(statement("UPDATE plant_requests SET payload=? WHERE id=?", ""), [JSON.stringify({
+    ...f.request.payload, issue: "Unconsented changed text" }), f.requestId]);
+  expect((await f.service.eligibility(f.engineer, requests)).get(f.requestId)?.eligible).toBe(false);
+  await f.db.run(statement("UPDATE plant_requests SET payload=? WHERE id=?", ""), [JSON.stringify(f.request.payload), f.requestId]);
+  vi.spyOn(f.knowledge, "reviewEvidence").mockRejectedValueOnce(new Error("storage unavailable"));
+  await expect(f.service.eligibility(f.engineer, requests)).rejects.toThrow("storage unavailable");
+  await f.workflow.decide(f.engineer, f.requestId, { decision: "approved", reason: "Human review", version: 1 });
+  expect((await f.service.eligibility(f.engineer, (await f.workflow.list(f.engineer)).requests)).get(f.requestId)?.eligible).toBe(false);
+  expect(f.http).not.toHaveBeenCalled();
+});
 test("worker/admin/disabled configuration and unapproved request text fail before any Google call", async () => {
   const f = await fixture(), signal = new AbortController().signal;
   for (const actor of [f.worker, f.admin]) {

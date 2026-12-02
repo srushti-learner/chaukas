@@ -971,6 +971,50 @@ plain admins have People only, unless explicitly assigned engineer authority.
 There is no prototype persona/scenario switcher. Review never routes worker or
 engineer voice through the slower StreamAssist operation.
 
+Engineer review keeps pending requests and approved/rejected history on the same
+page. Per-request, live-region feedback survives refresh; a denied decision
+remains pending, not silently approved. The server supplies advisory
+`decisionEligibility`, including the existing different-person rule and exact
+synthetic self-review exception. POST decisions still recheck current authority,
+version, reason and policy. Approval never auto-dispatches: the reviewed request
+contains the existing exact CMMS preview and separate confirmation when
+`create_work_order` is enabled. Handover links back to that action; verified
+receipts offer a scoped ticket read. Not-dispatched, dispatching, verified,
+unknown and failed linkage states are distinct from internal approval.
+Labelled colour badges and a legend describe workflow only, not priority,
+ticket type or physical-work clearance.
+
+The scoped engineer request list also reports local-only Enterprise eligibility
+without exposing qualification hashes, source pins or runtime identities.
+Unpinned requests and unavailable/inapplicable sources are explained and
+disabled before a review POST. Eligibility makes no provider call and is not
+transfer authority: each POST retains full fresh assembly, consent, membership,
+source and live Engine/Assistant checks. No general/private-plant review or
+automatic decision is enabled.
+
+Successful People saves show persistent form-local confirmation and reset the
+form. The admission-result formatter is shared with save,
+instead of being inaccessible inside the list renderer. A duplicate create
+points to explicit Edit on the existing row, never an automatic upsert; stale
+selected versions require reselection. Single-flight saves avoid duplicate
+clicks. A saved assignment can still be pending Google/IAP admission and first
+verified entry: no client feedback or retry grants membership or IAM access.
+
+Voice identity and capabilities are distinct from greetings. Previously every
+`converse` call used the same greeting template, including “who are you?” and
+“what can you do?”. The tool now carries an explicit topic and original text;
+bounded English/Hindi/Hinglish self-questions also recover locally when routed
+to general Q&A. Chaukas/चौकस introduces its plant-helper purpose in the selected
+language. Capability replies name scoped records, approved-document questions
+when configured, and maintenance requests only when the current membership can
+create them. Synthetic engineer CMMS capabilities are mentioned only after the
+existing write-status authorization succeeds; disabled, worker, plain-admin and
+unconfigured sessions receive no such promise. This advisory read makes no
+provider or vendor call and grants no operation authority. Pending confirmation
+or in-flight submission takes precedence: help neither replaces the readback
+nor confirms, executes or clears its action. No Enterprise access, autonomous
+repair or physical clearance is promised.
+
 The authenticated plant workspace hides the prototype Weather location privacy
 and Advanced / Developer tools panels, including during Conversation navigation.
 Technical DOM controls remain for existing voice wiring but the developer panel

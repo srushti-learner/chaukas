@@ -6,6 +6,7 @@ import { LiveServerMessage } from "@google/genai";
 import { expect, test, vi } from "vitest";
 import { count, bumpDataVersion } from "../src/db.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
+import { Chaukas } from "../src/pipeline.js";
 import type { Hint, SecondListenResult } from "../src/secondListen.js";
 import { freshDb, pcm, setup, silence, sleep } from "./helpers.js";
 import { Knowledge, type KnowledgeResult } from "../src/knowledge.js";
@@ -70,6 +71,119 @@ const call = (id: string, name: string, args: Record<string, unknown>) =>
   ({ toolCall: { functionCalls: [{ id, name, args }] } }) as unknown as LiveServerMessage;
 const content = (sc: Record<string, unknown>) => ({ serverContent: sc }) as unknown as LiveServerMessage;
 const settle = (b: LiveBridge) => Promise.all([...b.calls.values()].map((c) => c.done));
+
+test.each([
+  ["Who are you?", "en", "Chaukas"],
+  ["who are u", "en", "Chaukas"],
+  ["तुम कौन हो?", "hi", "मैं चौकस हूँ"],
+  ["aap kaun hain", "hi", "हमसफ़र"],
+] as const)("identity question %s uses Chaukas purpose, not the generic greeting", async (text, language, expected) => {
+  const translate = vi.fn<TranslateReply>(async () => { throw new Error("Identity must not need a model"); });
+  const questions = vi.fn<Answerer>(async () => { throw new Error("Identity is not an external fact"); });
+  const { b, live, conn } = makeBridge(undefined, translate, questions);
+  try {
+    b.sendText(text);
+    await b.onMessage(call("identity", "converse", { reply_language: language })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "conversation", say: expect.stringContaining(expected) });
+    expect(live.toolResponses.at(-1)?.response.say).not.toContain("क्या मदद चाहिए");
+    expect(translate).not.toHaveBeenCalled(); expect(questions).not.toHaveBeenCalled();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([
+  ["what can u do", "en", "approved plant documents", "engineer review"],
+  ["tum kya kar sakti ho", "hi", "अनुमोदित प्लांट दस्तावेज़ों", "इंजीनियर समीक्षा"],
+  ["आप क्या कर सकती हैं?", "hi", "मौजूदा दर्ज स्टॉक", "इंजीनियर समीक्षा"],
+] as const)("capability question %s uses current local gates without promising writes or Enterprise", async (text, language, documents, requests) => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true; c.cfg.maintainxWritesEnabled = true;
+  const capabilities = vi.fn(async () => ({ requests: true, cmmsWrites: false }));
+  s.helpCapabilities = capabilities;
+  const gateway = new Chaukas(
+    c.cfg, conn, c.index, c.sl, c.stats, new Knowledge(conn, c.index, new DemoKnowledgeProvider()));
+  const bridge = new LiveBridge(c.cfg, gateway, s, () => {}, null); bridge.live = live;
+  try {
+    bridge.sendText(text);
+    await bridge.onMessage(call("help", "converse", { reply_language: language })); await settle(bridge);
+    const say = String(live.toolResponses.at(-1)?.response.say);
+    expect(say).toContain(documents); expect(say).toContain(requests);
+    expect(say).not.toMatch(/This engineer session|इस इंजीनियर सत्र|Enterprise/);
+    expect(capabilities).toHaveBeenCalledOnce();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { bridge.close(); b.close(); conn.close(); }
+});
+
+test("known assistant questions misrouted to general are local, while substantive questions keep their source", async () => {
+  const questions = vi.fn<Answerer>(async () => ({ status: "answer", say: "A bearing supports a rotating shaft.",
+    answerSource: { workflow: "general", status: "answer", text: "A bearing supports a rotating shaft." } }));
+  const { b, c, s, live, conn } = makeBridge(undefined, undefined, questions);
+  c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true;
+  s.helpCapabilities = vi.fn(async () => ({ requests: false, cmmsWrites: false }));
+  try {
+    for (const text of ["Who are you?", "What can you do?"]) {
+      b.sendText(text);
+      await b.onMessage(call(text, "ask_general_question", { question: text, reply_language: "en" })); await settle(b);
+    }
+    expect(questions).not.toHaveBeenCalled();
+    expect(live.toolResponses[0].response.say).toContain("I'm Chaukas");
+    expect(live.toolResponses[1].response.say).not.toMatch(/approved plant documents|maintenance request|engineer session/);
+    b.sendText("What is a bearing?");
+    await b.onMessage(call("fact", "ask_general_question", { question: "What is a bearing?", reply_language: "en" })); await settle(b);
+    expect(questions).toHaveBeenCalledOnce();
+  } finally { b.close(); conn.close(); }
+});
+
+test("only current enabled engineer capabilities describe synthetic CMMS changes, and failures stay explicit", async () => {
+  const { b, c, s, live, conn, sent } = makeBridge();
+  c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true;
+  let allowed = true;
+  s.helpCapabilities = vi.fn(async () => ({ requests: true, cmmsWrites: allowed }));
+  try {
+    for (const expected of [true, false]) {
+      allowed = expected; b.sendText("What can you do?");
+      await b.onMessage(call(String(expected), "converse", { topic: "capabilities", reply_language: "en" })); await settle(b);
+      expect(String(live.toolResponses.at(-1)?.response.say).includes("enabled synthetic CMMS changes")).toBe(expected);
+    }
+    s.helpCapabilities = async () => { throw new Error("Current membership could not be read"); };
+    await b.onMessage(call("failed", "converse", { topic: "capabilities", reply_language: "en" })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("error");
+    expect(sent.some(([, event]) => (event as { type?: string }).type === "error")).toBe(true);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["identity", "capabilities"] as const)("explicit %s survives missing early speech transcript in every supported language", async topic => {
+  const translate = vi.fn<TranslateReply>(async () => { throw new Error("Help must use reviewed native templates"); });
+  const { b, s, live, conn } = makeBridge(undefined, translate);
+  s.requireAudioEvidence = true;
+  try {
+    for (const language of ["en", "hi", "mr", "bn", "ta", "te"] as const) {
+      await b.onMessage(call(language, "converse", { topic, reply_language: language })); await settle(b);
+      expect(hasLanguageScript(String(live.toolResponses.at(-1)?.response.say), language)).toBe(true);
+    }
+    expect(translate).not.toHaveBeenCalled(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("identity/help cannot interrupt a pending readback, count as confirmation or change its action", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    await b.onMessage(call("fault", "report_breakdown", BREAKDOWN)); await settle(b);
+    const pending = s.pending;
+    expect(pending).not.toBeNull();
+    s.helpCapabilities = vi.fn(async () => ({ requests: true, cmmsWrites: true }));
+    for (const topic of ["identity", "capabilities"]) {
+      await b.onMessage(call(topic, "converse", { topic, text: topic === "identity" ? "who are you" : "what can you do" })); await settle(b);
+      expect(live.toolResponses.at(-1)?.response.say).toBe("");
+      expect(s.pending).toBe(pending); expect(s.readbackPlayed).toBe(false);
+    }
+    s.pending = null; s.executing = true;
+    await b.onMessage(call("in-flight", "converse", { topic: "capabilities" })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toBe("");
+    expect(s.helpCapabilities).not.toHaveBeenCalled(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
 
 test.each(["error", "no_evidence", "conflicting_source"] as const)(
   "non-success document %s retains only assistance metadata in SourcePieces without transferring private diagnostics", async status => {

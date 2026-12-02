@@ -57,8 +57,15 @@ export class PlantWorkflow {
     for (const row of rows.filter(row => visibleParts(row, actor)).slice(0, 200)) {
       const dispatch = await this.db.get<{ state: string; result: string | null }>(statement(
         "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=?", "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=$1"), [row.id]);
+      const demoSelfReview = row.status === "pending" && await permitsSyntheticSelfReview(this.cfg, this.db, actor, row);
+      const reviewer = row.status === "pending" && hasPlantPermission(actor, "requests:review"), own = row.requester === actor.subject;
       requests.push({ ...rowView(row),
-        demoSelfReviewEligible: row.status === "pending" && await permitsSyntheticSelfReview(this.cfg, this.db, actor, row),
+        demoSelfReviewEligible: demoSelfReview,
+        decisionEligibility: { approve: reviewer && (!own || demoSelfReview), reject: reviewer && !own,
+          message: !reviewer ? "No pending decision is available for your current role."
+            : own ? demoSelfReview ? "Single-account synthetic demo approval only; not independent review. A different engineer must reject this request."
+              : "A different authorised engineer must decide your own request. This request is not eligible for the pinned synthetic self-review exception."
+              : "A decision reason is required. Internal approval does not submit a CMMS work order." },
         reviewMode: row.decided_by === row.requester ? "single-account-synthetic-demo" : "independent",
         cmms: dispatch ? { state: dispatch.state, receipt: dispatch.result ? JSON.parse(dispatch.result) as unknown : null } : null });
     }

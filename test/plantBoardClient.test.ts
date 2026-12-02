@@ -6,7 +6,7 @@ const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf
 const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
 const controller = script.slice(0, script.lastIndexOf("\ninitLocalApp().catch"));
 type ResponseValue = { status?: number; body: unknown };
-type Route = (url: string, init: RequestInit) => ResponseValue | Promise<ResponseValue>;
+type Route = (url: string, init: RequestInit) => ResponseValue | undefined | Promise<ResponseValue | undefined>;
 class Element {
   private text = "";
   children: Element[] = [];
@@ -18,6 +18,7 @@ class Element {
   open = false;
   inert = false;
   tagName: string;
+  className = "";
   files: File[] = [];
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
@@ -52,7 +53,10 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
     status: "pending", reason: null as string | null, decided_by: null as string | null, created_at: 1700000000, decided_at: null as number | null,
-    payload: { issue: "<img src=x onerror=alert(1)>" }, version: 3, notice_status: "unannounced", vendor_ticket_id: null,
+    payload: { issue: "<img src=x onerror=alert(1)>" }, version: 3, notice_status: "unannounced", vendor_ticket_id: null as number | null,
+    cmms: null as { state: string; receipt: { say: string; ok?: boolean } | null } | null,
+    decisionEligibility: { approve: true, reject: true, message: "An engineer reason is required." },
+    enterpriseReview: { eligible: false, message: "Not eligible for the current synthetic qualification." },
     demoSelfReviewEligible: false, reviewMode: "independent" }];
   const person = { id: "person/1", email: "worker@example.test", role: "worker", engineer: false,
     assets: ["MCH-1"], parts: ["PART-1"], enabled: true, version: 6, status: "pending_admission",
@@ -66,7 +70,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     document: { getElementById: element, createElement: (tag: string) => new Element(tag), body: new Element("body") },
     fetch: async (url: string, init: RequestInit = {}) => {
       calls.push({ url, init, body: init.body ? JSON.parse(String(init.body)) : undefined });
-      const result = override ? await override(url, init) : {
+      const result = (override ? await override(url, init) : undefined) ?? {
         body: url === "/config" ? config : url === "/api/v1/plant/context" ? plant
           : url === "/api/v1/knowledge/context" ? knowledge
           : url.startsWith("/api/v1/plant/requests?") ? { requests }
@@ -76,7 +80,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
           : url === "/api/v1/knowledge/documents" ? { documents: [{ ...reviewed, document_id: "doc-1" }] }
           : url === "/api/v1/knowledge/documents/doc-1" ? reviewed : { status: "indexing" },
       };
-      return { status: result.status || 200, ok: (result.status || 200) < 400, json: async () => result.body };
+      return { status: result.status || 200, ok: (result.status || 200) < 400, json: async () => JSON.parse(JSON.stringify(result.body)) };
     },
     AbortController, AbortSignal, URL, URLSearchParams, Date, setTimeout, clearTimeout, btoa,
     location: { protocol: "https:", host: "plant.test" }, WebSocket: { OPEN: 1 },
@@ -225,9 +229,202 @@ test("engineer decisions send exact version and reason, with conflicts and self-
   row.children.find(child => child.tagName === "LABEL")!.children[0].value = "Reviewed scope and issue";
   client.route(() => ({ status: 409, body: { message: "Self approval prohibited or revision changed." } }));
   await approve.onclick?.();
-  expect(client.calls.at(-1)?.body).toEqual({ decision: "approved", reason: "Reviewed scope and issue", version: 3 });
+  expect(client.calls.find(call => call.url.endsWith("/decision"))?.body).toEqual({ decision: "approved", reason: "Reviewed scope and issue", version: 3 });
   expect(client.element("board-status").textContent).toContain("Self approval prohibited or revision changed");
   expect(approve.disabled).toBe(false);
+});
+
+test("approval stays visible on Engineer review, and CMMS dispatch still needs its own fresh preview and confirmation", async () => {
+  const client = fixture("engineer"); client.writeStatus.enabled = true;
+  client.writeStatus.operations.push("create_work_order");
+  await client.init();
+  client.route((url, init) => {
+    if (url.endsWith("/decision")) {
+      Object.assign(client.requests[0], { status: "approved", version: 4, reason: "Human reviewed", decided_by: "engineer", decided_at: 1700000020 });
+      return { body: { id: 8, status: "approved", message: "Internal review only. No CMMS change." } };
+    }
+    if (url.endsWith("/cmms/preview")) return { body: { preview: { name: "create_work_order" }, digest: "fresh-exact-digest", message: "Preview only" } };
+    if (url.endsWith("/cmms/submit")) {
+      client.requests[0].cmms = { state: "verified", receipt: { ok: true, say: "MaintainX work order 123 verified" } };
+      client.requests[0].vendor_ticket_id = 123;
+      return { body: { ok: true, say: "MaintainX work order 123 verified" } };
+    }
+    if (url.startsWith("/api/v1/plant/cmms?")) return { body: { title: "Ticket", subject: "123", headline: "ON_HOLD; HIGH", rows: [],
+      fields: [{ label: "status", value: "ON_HOLD" }, { label: "priority", value: "HIGH" }, { label: "type", value: "PREVENTIVE" }] } };
+    return undefined;
+  });
+  const pending = client.element("board-request-list").children[0];
+  pending.children.find(child => child.tagName === "LABEL")!.children[0].value = "Human reviewed";
+  await buttons(pending)[0].onclick?.();
+  expect(client.element("workspace-view").textContent).toBe("Engineer review");
+  expect(client.element("board-request-list").textContent).not.toContain("Request 8");
+  expect(client.element("board-reviewed-list").textContent).toContain("Approved internally");
+  expect(client.element("board-reviewed-list").textContent).toContain("CMMS dispatch: Not dispatched");
+  expect(client.element("board-reviewed-list").textContent).toContain("Request 8 approved internally");
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(1);
+  const row = client.element("board-reviewed-list").children[0];
+  await buttons(row).find(button => button.textContent.includes("Preview approved"))!.onclick?.();
+  const controls = row.children.find(child => child.tagName === "DIV")!;
+  await buttons(controls)[0].onclick?.();
+  expect(client.calls.filter(call => call.url.endsWith("/cmms/submit"))).toHaveLength(0);
+  controls.children.find(child => child.tagName === "LABEL")!.children[0].checked = true;
+  await buttons(controls)[0].onclick?.();
+  expect(client.calls.find(call => call.url.endsWith("/cmms/submit"))?.body).toEqual({ digest: "fresh-exact-digest", confirmed: true });
+  expect(client.element("board-reviewed-list").textContent).toContain("CMMS dispatch: Verified");
+  expect(client.element("board-reviewed-list").textContent).toContain("MaintainX work order 123 verified");
+  const linked = buttons(client.element("board-reviewed-list").children[0]).find(button => button.textContent.includes("Read linked"))!;
+  await linked.onclick?.();
+  expect(client.element("board-cmms-state").children[0].className).toContain("state-pending");
+  expect(client.element("board-cmms-state").textContent).toBe("CMMS ticket: On hold");
+  expect(client.element("board-cmms-result").textContent).toContain("priority: HIGH");
+  expect(client.element("board-cmms-result").textContent).toContain("type: PREVENTIVE");
+});
+
+test("an enabled edit policy does not advertise work-order dispatch when create_work_order is absent", async () => {
+  const client = fixture("engineer"); client.writeStatus.enabled = true;
+  Object.assign(client.requests[0], { status: "approved", reason: "Reviewed", decided_by: "engineer" });
+  await client.init();
+  const row = client.element("board-reviewed-list").children[0];
+  expect(row.textContent).toContain("unavailable in the current write configuration");
+  expect(buttons(row).some(button => button.textContent.includes("Preview approved"))).toBe(false);
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(0);
+});
+
+test("denied decisions remain visibly pending with persistent server feedback after refresh; self-review is disabled from server advice", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  client.route(url => url.endsWith("/decision") ? { status: 403, body: { message: "A different engineer must decide your request" } } : undefined);
+  const row = client.element("board-request-list").children[0];
+  row.children.find(child => child.tagName === "LABEL")!.children[0].value = "Requested review";
+  await buttons(row)[0].onclick?.();
+  await client.run("refreshBoardRequests()");
+  expect(client.element("board-request-list").textContent).toContain("Pending review");
+  expect(client.element("board-request-list").textContent).toContain("decision not saved: A different engineer");
+  expect(client.element("board-reviewed-list").textContent).not.toContain("Request 8");
+  client.requests[0].decisionEligibility = { approve: false, reject: false, message: "Your own request is not eligible for synthetic self-review." };
+  await client.run("refreshBoardRequests()");
+  expect(client.element("board-request-list").textContent).toContain("not eligible for synthetic self-review");
+  expect(buttons(client.element("board-request-list").children[0]).every(button => button.disabled)).toBe(true);
+  const posts = client.calls.filter(call => call.init.method === "POST").length;
+  await buttons(client.element("board-request-list").children[0])[0].onclick?.();
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(posts);
+});
+
+test("a saved decision with a failed refresh reports the saved state without repeating the decision", async () => {
+  const client = fixture("engineer"); await client.init();
+  client.route(url => url.endsWith("/decision") ? { body: { status: "rejected", message: "Internal decision saved" } }
+    : url.startsWith("/api/v1/plant/requests?") ? { status: 503, body: { message: "List unavailable" } } : undefined);
+  const row = client.element("board-request-list").children[0];
+  row.children.find(child => child.tagName === "LABEL")!.children[0].value = "Need more evidence";
+  const reject = buttons(row)[1];
+  await reject.onclick?.(); await reject.onclick?.();
+  expect(client.element("board-status").textContent).toContain("decision saved as rejected, but the list could not refresh");
+  expect(reject.disabled).toBe(true);
+  expect(client.calls.filter(call => call.url.endsWith("/decision"))).toHaveLength(1);
+});
+
+test.each(["not_dispatched", "dispatching", "verified", "unknown", "failed"])("labelled workflow badges render %s separately from internal approval and type", async state => {
+  const client = fixture("engineer");
+  client.requests[0].status = "approved";
+  if (state !== "not_dispatched") client.requests[0].cmms = { state, receipt: null };
+  await client.init();
+  const row = client.element("board-reviewed-list").children[0], badges = row.children.filter(child => child.tagName === "SPAN");
+  expect(badges[0].textContent).toBe("Internal request: Approved internally");
+  expect(badges[0].className).toContain("state-approved");
+  expect(badges[1].textContent).toContain("CMMS dispatch:");
+  expect(badges[1].className).toContain(`state-${state === "not_dispatched" ? "neutral" : state}`);
+  expect(html).toContain("Workflow colour key:");
+  expect(html).toContain("Colours do not represent priority, ticket type or physical-work clearance");
+});
+
+test("ineligible Enterprise choices are labelled/disabled and cannot POST even if selected programmatically", async () => {
+  const client = fixture("engineer");
+  client.enterpriseStatus.status = "synthetic_qualification";
+  await client.init();
+  expect(client.element("enterprise-request").children[0].disabled).toBe(true);
+  expect(client.element("enterprise-request").children[0].textContent).toContain("not eligible");
+  expect(client.element("enterprise-status").textContent).toContain("No loaded pending request is eligible");
+  expect(client.element("board-request-list").textContent).toContain("Not eligible for the current synthetic qualification");
+  client.element("enterprise-request").value = "8";
+  client.element("enterprise-request").onchange?.();
+  await client.element("enterprise-prepare").onclick?.();
+  expect(client.element("enterprise-prepare").disabled).toBe(true);
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(0);
+});
+
+test("successful assignment creation resets the form and keeps pending-admission feedback instead of a formatter exception or duplicate save", async () => {
+  const client = fixture("admin"); await client.init();
+  client.route((url, init) => {
+    if (url === "/api/v1/plant/people" && init.method === "POST") {
+      client.person.email = "new@example.test";
+      return { status: 201, body: { id: "new-person", admissionJob: "not_started", admissionError: "operator approval needed" } };
+    }
+    return undefined;
+  });
+  client.element("board-person-email").value = "new@example.test";
+  await client.element("board-person-save").onclick?.();
+  expect(client.element("board-person-status").textContent).toContain("Plant assignment saved");
+  expect(client.element("board-person-status").textContent).toContain("Admission job not confirmed");
+  expect(client.element("board-person-status").textContent).not.toContain("not defined");
+  expect(client.element("board-person-email").value).toBe("");
+  expect(client.element("board-person-heading").textContent).toBe("Add plant assignment");
+  expect(client.element("board-people-list").textContent).toContain("new@example.test");
+  expect(client.element("board-people-list").textContent).toContain("Separate Google/IAP operator admission required");
+  await client.element("board-person-save").onclick?.();
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(1);
+});
+
+test("duplicate create points to explicit Edit and stale selected versions disable save until reselected", async () => {
+  const client = fixture("admin"); await client.init();
+  client.route((url, init) => url === "/api/v1/plant/people" && init.method === "POST"
+    ? { status: 409, body: { message: "This email already has a plant membership." } } : undefined);
+  client.element("board-person-email").value = client.person.email;
+  await client.element("board-person-save").onclick?.();
+  expect(client.element("board-person-status").textContent).toContain("Select Edit assignment");
+  expect(client.element("board-person-email").value).toBe("");
+  expect(client.calls.some(call => call.init.method === "PATCH")).toBe(false);
+  await buttons(client.element("board-people-list").children[0])[0].onclick?.();
+  client.person.version = 7;
+  await client.element("board-people-refresh").onclick?.();
+  expect(client.element("board-person-save").disabled).toBe(true);
+  expect(client.element("board-person-status").textContent).toContain("selected assignment changed");
+  await client.element("board-person-save").onclick?.();
+  expect(client.calls.some(call => call.init.method === "PATCH")).toBe(false);
+  await buttons(client.element("board-people-list").children[0])[0].onclick?.();
+  expect(client.element("board-person-save").disabled).toBe(false);
+});
+
+test("assignment save is single-flight and all local feedback is cleared on logout", async () => {
+  const client = fixture("admin"); await client.init();
+  let release!: (value: ResponseValue) => void;
+  client.route((url, init) => url === "/api/v1/plant/people" && init.method === "POST"
+    ? new Promise(resolve => { release = resolve; }) : undefined);
+  client.element("board-person-email").value = "new@example.test";
+  const first = client.element("board-person-save").onclick?.();
+  await client.element("board-person-save").onclick?.();
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(1);
+  release({ status: 201, body: { admissionJob: "requested" } }); await first;
+  expect(client.element("board-person-status").textContent).toContain("not proof of a completed IAP grant");
+  client.run("stopForLogout()");
+  expect(client.element("board-person-status").textContent).toBe("");
+  expect(client.element("board-reviewed-list").textContent).toBe("");
+  expect(client.run("boardRequestMessages.size + enterpriseEligibility.size")).toBe(0);
+});
+
+test("a failed in-flight assignment save does not re-enable a version invalidated by refresh", async () => {
+  const client = fixture("admin"); await client.init();
+  await buttons(client.element("board-people-list").children[0])[0].onclick?.();
+  let release!: (value: ResponseValue) => void;
+  client.route((url, init) => url.startsWith("/api/v1/plant/people/") && init.method === "PATCH"
+    ? new Promise(resolve => { release = resolve; }) : undefined);
+  const save = client.element("board-person-save").onclick?.();
+  client.person.version++;
+  await client.element("board-people-refresh").onclick?.();
+  release({ status: 503, body: { message: "Save unavailable; refresh before retrying." } }); await save;
+  expect(client.element("board-person-save").disabled).toBe(true);
+  expect(client.element("board-person-status").textContent).toContain("choose Edit assignment");
+  await client.element("board-person-save").onclick?.();
+  expect(client.calls.filter(call => call.init.method === "PATCH")).toHaveLength(1);
 });
 
 test("engineer conversation is the same voice layer and navigation never fabricates an Enterprise invocation", async () => {
@@ -266,6 +463,7 @@ test.each(["worker", "engineer"] as const)("cloud %s workspace never reveals pro
 test("Enterprise review sends only a request ID, renders a synthetic-only draft as text and never performs a decision", async () => {
   const client = fixture("engineer");
   client.enterpriseStatus.status = "synthetic_qualification";
+  client.requests[0].enterpriseReview.eligible = true;
   await client.init();
   expect(client.element("enterprise-prepare").disabled).toBe(false);
   expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(0);
@@ -293,6 +491,7 @@ test("Enterprise review sends only a request ID, renders a synthetic-only draft 
 test("Enterprise errors and late logout results cannot retain or reveal a stale draft", async () => {
   const client = fixture("engineer");
   client.enterpriseStatus.status = "synthetic_qualification";
+  client.requests[0].enterpriseReview.eligible = true;
   await client.init();
   client.element("enterprise-request").value = "8";
   client.element("enterprise-draft").textContent = "stale draft";
@@ -323,6 +522,7 @@ test("engineer handover uses only loaded real request states and retains pending
   expect(client.element("board-handover-pending").textContent).not.toContain("Request 9");
   expect(client.element("board-history-list").textContent).toContain("Internal review only");
   expect(client.element("board-history-list").textContent).toContain("More evidence required");
+  expect(client.element("board-reviewed-list").textContent).toContain("Rejected internally");
   expect(client.element("board-handover-loaded").textContent).toContain("no Enterprise synthesis or CMMS condition verification");
   client.run("stopForLogout()");
   for (const id of ["workspace-plant", "workspace-role", "board-handover-total", "board-handover-pending", "board-history-list"]) {
@@ -340,9 +540,9 @@ test("people updates use plant role and versioned PATCH without individual grant
   client.element("board-person-engineer").checked = true;
   client.route(() => ({ status: 409, body: { message: "Cannot suspend or remove the last admin." } }));
   await client.element("board-person-save").onclick?.();
-  expect(client.calls.at(-1)?.url).toBe("/api/v1/plant/people/person%2F1");
-  expect(client.calls.at(-1)?.init.method).toBe("PATCH");
-  expect(client.calls.at(-1)?.body).toEqual({ role: "admin", engineer: true, enabled: true, version: 6 });
+  const patch = client.calls.find(call => call.init.method === "PATCH")!;
+  expect(patch.url).toBe("/api/v1/plant/people/person%2F1");
+  expect(patch.body).toEqual({ role: "admin", engineer: true, enabled: true, version: 6 });
   expect(client.element("board-status").textContent).toContain("last admin");
 });
 

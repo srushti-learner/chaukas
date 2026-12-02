@@ -33,7 +33,11 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
     if (route === "/context" && req.method === "GET") {
       await send({ ...await options.members.context(identity), admissionNotice: admissionMessage });
     } else if (route === "/requests" && req.method === "GET") {
-      await send(await options.workflow.list(identity, url.searchParams.get("status") ?? "all"));
+      const result = await options.workflow.list(identity, url.searchParams.get("status") ?? "all");
+      const eligibility = identity.role === "engineer" && options.review
+        ? await options.review.eligibility(identity, result.requests) : undefined;
+      await send({ requests: result.requests.map(request => ({ ...request, ...(eligibility
+        ? { enterpriseReview: eligibility.get(request.id) } : {}) })) });
     } else if (route === "/cmms/write/status" && req.method === "GET") {
       await options.members.require(await options.identity(), "cmms:write");
       await send(options.writes ? await options.writes.status(options.identity)
