@@ -5,6 +5,7 @@ import type { Config } from "./config.js";
 import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
 import type { Storage } from "./storage.js";
 import { CloudSessions } from "./cloudSessions.js";
+import { PlantMemberships, hasPlantPermission } from "./plantMembership.js";
 
 export type CloudCapability = "read" | "voice" | "diagnostics" | "admin";
 export interface CloudPrincipal {
@@ -57,17 +58,23 @@ export function validateCloudIdentityPolicy(raw: string): void {
 /** Every operation reads the shared policy; neither mappings nor revocation results are cached. */
 export class CloudIdentityService {
   readonly sessions: CloudSessions;
+  readonly memberships?: PlantMemberships;
   private readonly key: JWTVerifyGetKey;
   private readonly audience: string;
   constructor(readonly cfg: Config, private readonly storage: Storage, options: { key?: JWTVerifyGetKey; now?: () => number } = {}) {
     this.now = options.now ?? Date.now;
     this.sessions = new CloudSessions(storage, this.now);
+    if (cfg.plantDemoEnabled) this.memberships = new PlantMemberships(storage, cfg.plantTenant, cfg.plantSite);
     this.audience = `/projects/453264103690/locations/us-central1/services/${cfg.iapService}`;
     this.key = options.key ?? createRemoteJWKSet(new URL("https://www.gstatic.com/iap/verify/public_key-jwk"), {
       timeoutDuration: 3000, cooldownDuration: 30_000, cacheMaxAge: 300_000,
     });
   }
   private readonly now: () => number;
+
+  private async requireLegacyModeUnbootstrapped(): Promise<void> {
+    if (await this.storage.get({ sqlite: "SELECT tenant FROM plant_access LIMIT 1", postgres: "SELECT tenant FROM plant_access LIMIT 1" })) throw denied();
+  }
 
   private async policy(): Promise<{ version: string; digest: string; bindings: Record<string, Binding> }> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -104,6 +111,14 @@ export class CloudIdentityService {
         || payload.exp - payload.iat > 660 || now - payload.iat > 690
         || payload.aud !== this.audience) throw denied();
       const policy = await this.policy();
+      if (this.memberships) {
+        const identity = await this.memberships.authenticate(String(payload.iss), payload.sub, payload.email);
+        if (this.now() >= payload.exp * 1000) throw denied();
+        return { identity, expiresAt: Math.min(payload.exp * 1000, this.now() + 600_000),
+          capabilities: hasPlantPermission(identity, "requests:create") ? ["read", "voice"] : ["read"],
+          policyVersion: policy.version, policyDigest: policy.digest };
+      }
+      await this.requireLegacyModeUnbootstrapped();
       const binding = policy.bindings[payload.sub];
       if (!binding?.enabled || !binding.capabilities.includes("read")) throw denied();
       if (this.now() >= payload.exp * 1000) throw denied();
@@ -121,6 +136,15 @@ export class CloudIdentityService {
   async authorise(principal: CloudPrincipal, capability: CloudCapability = "read"): Promise<PlantIdentity> {
     if (this.now() >= principal.expiresAt) throw denied();
     const policy = await this.policy();
+    if (this.memberships) {
+      if (this.now() >= principal.expiresAt || policy.version !== principal.policyVersion || policy.digest !== principal.policyDigest) throw denied();
+      const current = await this.memberships.require(principal.identity);
+      if (!principal.capabilities.includes(capability)) throw new KnowledgeError("forbidden", "This capability is not granted by membership.", 403);
+      if (principal.appSession) await this.sessions.require(principal.appSession, current.subject);
+      if (this.now() >= principal.expiresAt) throw denied();
+      return current;
+    }
+    await this.requireLegacyModeUnbootstrapped();
     const b = policy.bindings[principal.identity.subject];
     if (this.now() >= principal.expiresAt || policy.version !== principal.policyVersion
       || policy.digest !== principal.policyDigest || !b?.enabled || !b.capabilities.includes("read")) throw denied();

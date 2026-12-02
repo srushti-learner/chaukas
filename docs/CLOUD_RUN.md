@@ -254,7 +254,8 @@ is installed.
 
 Private originals use immutable creation preconditions and generation-pinned
 reads with length/SHA256 verification. No signed/public original URLs are emitted.
-Cloud onboarding remains disabled; object writes need separate future approval.
+Default cloud mode keeps onboarding and object writes disabled. The separately
+approved role-aware plant demo below adds scoped engineer uploads only.
 If future onboarding is authorized, an upload interrupted before metadata commit
 can leave an unreferenced private object: reconcile those by metadata reference,
 never expose/list them to users or delete unreviewed objects automatically.
@@ -510,3 +511,221 @@ References: [Cloud Run IAP](https://docs.cloud.google.com/run/docs/securing/iden
 [signed headers](https://docs.cloud.google.com/iap/docs/signed-headers-howto),
 [Cloud SQL connector](https://docs.cloud.google.com/sql/docs/postgres/connect-connectors),
 [read-only model volumes](https://docs.cloud.google.com/run/docs/configuring/services/cloud-storage-volume-mounts).
+# Role-aware plant demo (explicit opt-in)
+
+`PLANT_DEMO_ENABLED=true` switches cloud authorization to operator-bootstrapped
+plant memberships. It requires the existing read-only MaintainX provider, signed
+Google IAP assertions, shared app sessions, and schema v3. It does not enable
+MaintainX writes, remote query assistance, document transfers to Gemini, or
+anonymous routes. Local mode and the pre-bootstrap, default-off cloud pilot retain
+their existing behavior.
+
+The worker board has voice, transcript, citations and the worker's own internal
+requests. Engineers additionally have Requests, CMMS, History and Documents.
+Plant administrators have People / Plant Access, **not** maintenance engineering
+authority. An explicitly assigned admin + engineer has both capabilities.
+Role, plant and equipment scope come from the server, never a browser role field,
+unsigned email header, document instructions or generated search wording.
+
+## Migration, bootstrap and cutover
+
+The v3 migration adds `plant_access`, `plant_guard`, `plant_members`,
+`plant_admissions` and `plant_requests`. Existing sessions, policy hash, selected
+registry, documents and vendor data are not rewritten.
+
+Use the reviewed image's existing `npm run migrate:postgres` entry point in the
+separately permissioned migrator job with the existing Cloud SQL IAM inputs:
+
+```text
+CHAUKAS_MIGRATION=apply
+RUNTIME_IAM_USER=<existing application SQL IAM username>
+ADMISSION_IAM_USER=chaukas-pilot-admission@project-9b338242-e38a-43db-820.iam
+CHAUKAS_PLANT_BOOTSTRAP=apply
+CHAUKAS_PLANT_BOOTSTRAP_JSON=<approved JSON below>
+```
+
+```json
+{
+  "version": 1,
+  "tenant": "pilot",
+  "site": "pilot",
+  "assets": ["MX-A-<selected-existing-id>"],
+  "parts": ["MX-P-<selected-existing-id>"],
+  "groups": ["<approved-document-group>"],
+  "adminEmail": "<existing-authorized-Google-account-email>"
+}
+```
+
+Populate the arrays from the exact selected registry already imported into SQL;
+no wildcard, new vendor entity, private manual or SQLite database import occurs.
+The first admin is explicitly created by this operator action, never by the first
+visitor. Bootstrap is one-shot and transactionally refuses an existing plant.
+Remove bootstrap inputs after success. Schema/grants alone remain repeatable.
+Do not pass `CHAUKAS_POLICY_ACTION` or `CLOUD_IDENTITY_POLICY` to this bootstrap:
+it pins the **current** root policy version without reinstalling it.
+
+`plant_access` is the operator-owned equipment/group ceiling and root-policy
+version pin. Runtime receives SELECT only. Runtime receives UPDATE on
+`plant_guard` to serialize membership changes and internal decisions; member and
+request SELECT/INSERT/UPDATE; and restricted admission queue-column access.
+Membership changes are scoped to the acting admin's plant and equipment ceiling.
+They increment membership version and revoke that subject's app sessions;
+HTTP response and socket authorization fences reject stale principals across
+instances. Last-admin protection requires another **admitted**, enabled admin,
+not merely a pending email row.
+
+Admission SQL permissions are separate: schema USAGE, SELECT on
+`schema_migrations`, `plant_members`, `plant_admissions`, and UPDATE only on
+`applied_version,state,error,managed,mutation_token,updated_at` in `plant_admissions`.
+No admission access to app sessions, documents, policy, member mutations or DDL.
+Application SQL cannot mark an admission granted: it can only SELECT, enqueue
+`email,desired_version,updated_at`, and update queue version/time/dispatch error.
+Keep application and admission IAM database users distinct.
+
+After migration/bootstrap, reconcile the first admin's admission using the job
+below, then deploy with `PLANT_DEMO_ENABLED=true` and unchanged
+`PLANT_TENANT=pilot`, `PLANT_SITE=pilot`, read-only CMMS and RAG/model settings.
+The admitted Google email is matched against the **signed IAP** Google-account
+assertion and bound once to stable issuer/subject. Another subject cannot reuse
+that email row. A row is not shown active until both IAM reconciliation and
+verified Google entry have occurred.
+
+**Forward-only boundary:** the deployed `002de719` image expects the v2 ledger and
+cannot cold-start after v3 is appended. Warm pre-membership revisions must also
+be retired, including their sockets and tagged routes, because their policy-only
+authorization cannot enforce membership suspension. Route only the qualified
+membership-aware revision. The new image deliberately refuses to disable
+`PLANT_DEMO_ENABLED` once any plant is bootstrapped; turning a flag off is not a
+safe rollback. Future rollback must retain v3 and membership enforcement.
+Changing the operator root policy hash fences the pinned plant for **new and
+existing** principals; recovery/ceiling changes require separate operator review,
+not a runtime policy reinstall or hidden ledger/checksum change.
+
+## Narrow Google/IAP admission job
+
+The runtime image ships `npm run provision:plant-access`
+(`scripts/provision-plant-access.ts`). Create the exact Cloud Run job
+`chaukas-pilot-admission`, one task, with separate attached SA
+`chaukas-pilot-admission@project-9b338242-e38a-43db-820.iam.gserviceaccount.com`.
+Use these non-secret inputs plus its existing Cloud SQL connector/IAM settings:
+
+The CLI has a 120-second total deadline, processes at most 200 candidates and
+bounds each IAM HTTP leg to five seconds. There are at most three definitive etag
+conflict attempts; ambiguous mutations are never retried automatically.
+
+```text
+CHAUKAS_ADMISSION_RECONCILE=apply
+GOOGLE_CLOUD_PROJECT=project-9b338242-e38a-43db-820
+GOOGLE_CLOUD_PROJECT_NUMBER=453264103690
+IAP_REGION=us-central1
+IAP_SERVICE=chaukas-pilot
+CLOUD_SQL_INSTANCE=<existing instance>
+PGDATABASE=<existing database>
+PGUSER=chaukas-pilot-admission@project-9b338242-e38a-43db-820.iam
+```
+
+The job needs only Cloud SQL connect/instance login, the admission SQL grants
+above, and custom IAM permissions `iap.webServices.getIamPolicy` and
+`iap.webServices.setIamPolicy` on this **exact** resource:
+
+```text
+//iap.googleapis.com/projects/453264103690/iap_web/cloud_run-us-central1/services/chaukas-pilot
+```
+
+Application runtime additionally needs only `run.jobs.run` on the exact admission
+job. It sends `POST .../jobs/chaukas-pilot-admission:run` with `{}`, no overrides,
+no `run.jobs.runWithOverrides`, no project-wide IAM administration. Both paths use
+attached metadata ADC; no OAuth secrets, key files or client-supplied resource,
+project, role, URL or member type. Existing service admission is not broadened
+to `allUsers`, `allAuthenticatedUsers`, domains or groups.
+
+The provisioner reads persisted admin-authorized membership changes and manages
+only unconditional `roles/iap.httpsResourceAccessor` entries for validated
+`user:<email>` members. It preserves unrelated members, conditions, roles,
+policy version and etag. Etag conflicts have at most three bounded attempts.
+It recomputes whether **any** enabled plant membership needs the email and uses
+desired/applied version CAS so stale work cannot activate a changed membership.
+It removes only grants this job originally added, not pre-existing operator or
+group/conditional access. `removed` means the managed direct grant was removed
+or no longer needed, not that every independent Google grant disappeared.
+Before an IAM mutation, a unique `mutation_token` is durably committed. A verified
+SET response with changed etag and intended member effect is required to clear
+it and apply authority. A crash, lost response, storage failure or stale intent
+after dispatch leaves `iam_mutation_unknown`/pending, never an adopted
+"pre-existing" grant or automatic replay. Such outcomes require an operator to
+inspect live IAM and persisted intent, establish grant ownership, then explicitly
+repair/reconcile the token/state. The ordinary admin Retry control cannot clear
+this marker or take over uncertain/pre-existing access.
+
+Member creation/re-enabling/suspension queues reconciliation and triggers this
+fixed job; explicit Retry admission is available. App access is denied immediately
+on suspension, even if Google removal fails. Job-launch failures are persisted as
+sanitized dispatch errors; IAM failures remain error/pending, never active.
+Re-run the same fixed job after transient errors; reconciliation is idempotent.
+No automatic repeated calls or scheduled service is introduced.
+
+The existing OAuth flow requests identity-only `openid email`. Google documents
+an identity-only exemption from Testing test-user requirements; lack of Publish
+alone is **not** an established blocker or an application rejection gate.
+Keep OAuth scopes/settings unchanged. Special account/Workspace restrictions and
+actual second-account browser admission still require independent qualification.
+
+## Requests, decisions and engineer documents
+
+Workers create internal requests only through the existing voice/keyboard
+proposal, independent verification, readback/playback and fresh confirmation
+gates. Supported types are breakdown, scoped part and lockout requests. Reconnect
+does not restore pending confirmation or replay a request. A confirmed request
+is a durable idempotent **internal pending review**, not a MaintainX ticket.
+Engineer decisions require current plant/equipment/part scope, current version,
+a reason and a different stable requester subject. Decisions never execute a
+vendor mutation. Approval is not physical clearance, work completion or proof a
+human heard a notice. Requester-only spoken updates record `sent_to_voice` after
+accepted voice transport, not human-heard/playback completion; history remains.
+Workers retain their existing equipment-scoped read-only CMMS voice queries;
+only the structured engineer dashboard requires the engineer CMMS capability.
+Explicit request-update reads can repeat the latest five own decisions, including
+previously sent notices, after disconnect/reconnect. Provider enqueue never
+consumes the only spoken copy and never replays the underlying maintenance action.
+
+Engineers can select one authorized PDF, its existing equipment/model, immutable
+revision, language and applicability metadata; review extracted pages/checksum;
+and explicitly approve/index, reject or revoke with a reason. No cloud bulk
+auto-approval or new-asset creation is enabled. Upload/review/indexing uses the
+existing bounded extraction and local BGE-M3 pipeline, original checksums, durable
+index claims and approved-only source/citation checks. Approve/reindex keeps its
+bounded HTTP request active until indexing completes and returns the actual
+result; other requests can read the durable indexing status meanwhile. This
+preserves request-based Cloud Run CPU billing without relying on browser polling,
+always-allocated CPU or a new queue. Shutdown cancels/drains tracked work. A lost
+request or expired abandoned claim needs an explicit reviewed retry, not an
+automatic background replay.
+
+Original object creation is limited to the configured private document prefix:
+`<ORIGINAL_PREFIX><document-record-UUID>/<sha256>.pdf`, CRC32C,
+`ifGenerationMatch=0`, followed by metadata get to pin generation.
+Grant only `storage.objects.create` on the **document** bucket/prefix plus the
+existing required `storage.objects.get`; no delete, overwrite, list, public ACL
+or model-bucket write is used. SQL and generation-pinned source reads retain
+tenant/site/equipment/group and approved/effective/revision applicability.
+Uploads do not enable excerpt transfer to Gemini; `RAG_TRANSFER_APPROVED` remains
+an independent boundary. Query assistance stays off and evidence thresholds and
+supported languages are unchanged.
+
+Offline acceptance covers role/plant/equipment API fences, actual signed-IAP HTTP
+and WS/session boundaries, internal review/history, failed admission, IAM etag
+retries, client teardown and scoped document/index statuses. The opt-in existing
+PostgreSQL gate additionally exercises durable membership/request state and
+separate runtime/admission grants. No offline mock establishes deployed Google,
+browser, actual model recall or vendor success.
+
+## Gemini Enterprise boundary
+
+This release uses Vertex Gemini Live plus the existing local BGE-M3 retrieval
+pipeline. It is **not Gemini Enterprise**. A future, separately approved Gemini
+Enterprise integration could use StreamAssist / Discovery Engine and an
+existing Enterprise application for governed enterprise search and cross-system
+knowledge. That needs explicit API/product entitlement, data/source/ACL mapping,
+cost and access approval, applicability/citation evaluation and a failure-safe
+adapter before replacing or augmenting retrieval. No Enterprise API activation,
+purchase, backend, document transfer or new service is included here.

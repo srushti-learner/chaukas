@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { connectLoopbackPostgres, checkPostgresSchema, migratePostgres } from "../src/postgres.js";
 import { claimResources, releaseResources, readDataVersion, bumpStorageVersion } from "../src/storage.js";
-import { grantRuntimeAccess } from "../src/storage/grants.js";
+import { grantRuntimeAccess, grantAdmissionAccess } from "../src/storage/grants.js";
+import { bootstrapPlant, PlantMemberships } from "../src/plantMembership.js";
+import { PlantWorkflow } from "../src/plantWorkflow.js";
+import { newAction } from "../src/actions.js";
+import { reconcilePlantAdmissions, type AdmissionHttp } from "../src/plantAdmission.js";
 import { KnowledgeRepository } from "../src/knowledgeStorage.js";
 import { AliasIndex } from "../src/resolve.js";
 import { Knowledge } from "../src/knowledge.js";
@@ -224,5 +228,93 @@ describe("PostgreSQL storage contract", () => {
       await expect(installCloudPolicy(db, '{"version":1,"bindings":{}}', first)).rejects.toThrow("Concurrent");
       expect(await db.get({ sqlite: "", postgres: "SELECT version FROM cloud_policy WHERE singleton=1" })).toEqual({ version: next });
     } finally { await db.close(); }
+  });
+  test("plant memberships, review history and separate admission grants persist across actual PostgreSQL roles and pools", async () => {
+    const db = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
+    const suffix = randomUUID().replaceAll("-", ""), tenant = `demo-${suffix}`;
+    const runtimeRole = `plant_runtime_${suffix}`, admissionRole = `plant_admit_${suffix}`;
+    let runtime: ReturnType<typeof connectLoopbackPostgres> | undefined;
+    let admission: ReturnType<typeof connectLoopbackPostgres> | undefined;
+    try {
+      for (const role of [runtimeRole, admissionRole]) await db.run({ sqlite: "", postgres: `CREATE ROLE "${role}" LOGIN` });
+      await grantRuntimeAccess(db, runtimeRole);
+      await grantAdmissionAccess(db, admissionRole);
+      const roleDb = (role: string) => {
+        const target = new URL(url); target.username = role; target.password = "";
+        return connectLoopbackPostgres(target.toString());
+      };
+      runtime = roleDb(runtimeRole); admission = roleDb(admissionRole);
+      const rootBefore = await db.all({ sqlite: "", postgres: "SELECT * FROM cloud_policy" });
+      await bootstrapPlant(db, JSON.stringify({ version: 1, tenant, site: "site", assets: ["MX-A-901"],
+        parts: ["MX-P-902"], groups: ["operators"], adminEmail: `admin-${suffix}@example.com` }));
+      const admissionOptions = { projectId: "project-9b338242-e38a-43db-820", projectNumber: "453264103690",
+        region: "us-central1", service: "chaukas-pilot" };
+      let policy = { etag: "initial", version: 3, bindings: [{ role: "roles/iap.httpsResourceAccessor", members: ["user:preexisting@example.com"] }] };
+      let etag = 0, loseResponse = false;
+      const transport = vi.fn<AdmissionHttp>(async request => {
+        if (request.url.endsWith(":getIamPolicy")) return { status: 200, data: structuredClone(policy) };
+        expect(request.url).toMatch(/:setIamPolicy$/);
+        const proposed = request.data as { policy: typeof policy };
+        expect(proposed.policy.etag).toBe(policy.etag);
+        policy = structuredClone(proposed.policy); policy.etag = `etag-${++etag}`;
+        if (loseResponse) throw new Error("Synthetic lost response after IAM side effect");
+        return { status: 200, data: structuredClone(policy) };
+      });
+      const grant = async (email: string) => {
+        expect((await reconcilePlantAdmissions(admission!, admissionOptions, transport)).errors).toBe(0);
+        expect(await admission!.get({ sqlite: "", postgres:
+          "SELECT state,mutation_token FROM plant_admissions WHERE email=$1" }, [email])).toEqual({ state: "granted", mutation_token: null });
+      };
+      await grant(`admin-${suffix}@example.com`);
+      const members = new PlantMemberships(runtime, tenant, "site"), restarted = new PlantMemberships(second, tenant, "site");
+      const admin = await members.authenticate("https://cloud.google.com/iap", `accounts.google.com:admin-${suffix}`, `admin-${suffix}@example.com`);
+      const add = async (email: string, role: "worker" | "engineer") => {
+        await members.save(admin, { email, role, engineer: false, assets: ["MX-A-901"], parts: ["MX-P-902"] });
+        await grant(email);
+        return members.authenticate("https://cloud.google.com/iap", `accounts.google.com:${email.split("@")[0]}`, email);
+      };
+      const worker = await add(`worker-${suffix}@example.com`, "worker"), engineer = await add(`engineer-${suffix}@example.com`, "engineer");
+      const workflow = new PlantWorkflow(runtime, members), reopened = new PlantWorkflow(second, restarted);
+      const action = newAction("request_lockout", { machineId: "MX-A-901", machineLabel: "Synthetic selected motor" });
+      const created = await workflow.create(worker, action, suffix);
+      expect((await reopened.create(worker, action, suffix)).created).toBe(false);
+      await reopened.decide(engineer, Number(created.id), { decision: "approved", reason: "Synthetic internal review only", version: 1 });
+      expect((await workflow.list(worker)).requests[0]).toMatchObject({ status: "approved", vendor_ticket_id: null });
+      expect(await workflow.pendingNotices(worker)).toHaveLength(1);
+      await workflow.markNoticesSent(worker, [Number(created.id)]);
+      expect(await reopened.pendingNotices(worker)).toHaveLength(0);
+      const sessions = new CloudSessions(runtime);
+      await sessions.create({ headers: {} } as http.IncomingMessage, worker.subject);
+      await members.save(admin, { role: "worker", engineer: false, enabled: false, assets: [], parts: [], version: worker.membershipVersion }, worker.membershipId);
+      await expect(restarted.require(worker)).rejects.toThrow();
+      expect(await second.get({ sqlite: "", postgres: "SELECT id FROM cloud_sessions WHERE subject=$1" }, [worker.subject])).toBeUndefined();
+      await expect(runtime.run({ sqlite: "", postgres: "UPDATE plant_access SET assets='[]'" })).rejects.toThrow(/permission denied/);
+      await expect(runtime.run({ sqlite: "", postgres: "UPDATE plant_admissions SET state='granted'" })).rejects.toThrow(/permission denied/);
+      await expect(runtime.run({ sqlite: "", postgres: "UPDATE plant_admissions SET mutation_token=NULL" })).rejects.toThrow(/permission denied/);
+      await expect(admission.run({ sqlite: "", postgres: "UPDATE plant_members SET role='admin'" })).rejects.toThrow(/permission denied/);
+      await expect(admission.run({ sqlite: "", postgres: "UPDATE plant_admissions SET desired_version=999" })).rejects.toThrow(/permission denied/);
+      await expect(admission.run({ sqlite: "", postgres: "SELECT * FROM cloud_sessions" })).rejects.toThrow(/permission denied/);
+      expect((await reconcilePlantAdmissions(admission, admissionOptions, transport)).errors).toBe(0);
+      const unknownEmail = `unknown-${suffix}@example.com`;
+      await members.save(admin, { email: unknownEmail, role: "worker", engineer: false, assets: ["MX-A-901"], parts: [] });
+      loseResponse = true;
+      expect((await reconcilePlantAdmissions(admission, admissionOptions, transport)).errors).toBe(1);
+      expect(await admission.get({ sqlite: "", postgres:
+        "SELECT state,error,mutation_token FROM plant_admissions WHERE email=$1" }, [unknownEmail]))
+        .toMatchObject({ state: "error", error: "iam_mutation_unknown", mutation_token: expect.any(String) });
+      const calls = transport.mock.calls.length;
+      expect((await reconcilePlantAdmissions(admission, admissionOptions, transport)).errors).toBe(1);
+      expect(transport).toHaveBeenCalledTimes(calls);
+      await expect(members.authenticate("https://cloud.google.com/iap", `accounts.google.com:unknown-${suffix}`, unknownEmail)).rejects.toThrow();
+      expect(policy.bindings.flatMap(binding => binding.members)).toContain("user:preexisting@example.com");
+      expect(await db.all({ sqlite: "", postgres: "SELECT * FROM cloud_policy" })).toEqual(rootBefore);
+    } finally {
+      await runtime?.close(); await admission?.close(); await second.close();
+      for (const role of [runtimeRole, admissionRole]) {
+        await db.run({ sqlite: "", postgres: `DROP OWNED BY "${role}"` });
+        await db.run({ sqlite: "", postgres: `DROP ROLE "${role}"` });
+      }
+      await db.close();
+    }
   });
 });

@@ -22,6 +22,8 @@ export interface PlantIdentity {
   role: "reader" | "engineer";
 }
 
+export type RefreshPlantIdentity = () => PlantIdentity | Promise<PlantIdentity>;
+
 export class KnowledgeError extends Error {
   constructor(readonly code: string, message: string, readonly httpStatus = 400) {
     super(message);
@@ -194,6 +196,10 @@ export class Knowledge {
   private audit: Audit;
   private store: Storage;
   private repository: KnowledgeRepository;
+  private indexing = new Map<Promise<void>, AbortController>();
+  private decisions = new Set<Promise<StoredDocument>>();
+  private closing = false;
+  private closePromise?: Promise<void>;
   constructor(conn: Db | Storage, private index: AliasIndex, private provider: KnowledgeProvider, private timeoutMs = 15_000,
     private originals?: OriginalStore, private queryAssistant?: QueryAssistant) {
     if (!("dialect" in conn)) initKnowledge(conn);
@@ -202,31 +208,60 @@ export class Knowledge {
     this.audit = new Audit(conn);
   }
 
-  async close(): Promise<void> { await this.provider.close?.(); }
+  close(): Promise<void> {
+    if (this.closePromise) return this.closePromise;
+    this.closing = true;
+    this.closePromise = (async () => {
+      for (const controller of this.indexing.values()) controller.abort();
+      // Include decisions awaiting a durable claim when shutdown began.
+      await Promise.allSettled([...this.decisions]);
+      for (const controller of this.indexing.values()) controller.abort();
+      await Promise.allSettled([...this.indexing.keys()]);
+      await this.provider.close?.();
+    })();
+    return this.closePromise;
+  }
 
   private engineer(identity: PlantIdentity): void {
     if (identity.role !== "engineer") throw new KnowledgeError("forbidden", "Document administration requires an engineer.", 403);
   }
 
-  async registerAsset(identity: PlantIdentity, asset: string, model: string, definition?: { displayName: string; line: string }): Promise<void> {
+  private async refresh(identity: PlantIdentity, refreshIdentity?: RefreshPlantIdentity): Promise<PlantIdentity> {
+    const current = refreshIdentity ? await refreshIdentity() : identity;
+    if (current.subject !== identity.subject || current.tenant !== identity.tenant || current.site !== identity.site
+        || (identity.role === "engineer" && current.role !== "engineer")
+        || !identity.assets.every(asset => current.assets.includes(asset))
+        || !identity.groups.every(group => current.groups.includes(group))) {
+      throw new KnowledgeError("forbidden", "Plant authorization changed; reload your assigned scope.", 403);
+    }
+    return current;
+  }
+
+  async registerAsset(identity: PlantIdentity, asset: string, model: string, definition?: { displayName: string; line: string },
+    options?: { existingOnly?: boolean; refreshIdentity?: RefreshPlantIdentity }): Promise<void> {
     this.engineer(identity);
+    await this.refresh(identity, options?.refreshIdentity);
     asset = text(asset, "asset");
     if (!identity.assets.includes(asset)) {
       throw new KnowledgeError("forbidden", "Asset is not in the engineer's assigned scope.", 403);
     }
     const known = !!await this.repository.asset(asset);
+    if (options?.existingOnly && !known) throw new KnowledgeError("forbidden", "Cloud registration requires an existing assigned asset.", 403);
     const record = definition ? { name: text(definition.displayName, "displayName"), line: text(definition.line, "line") } : undefined;
     if (!known && !record) throw new KnowledgeError("invalid_request", "New assets require displayName and line from an authorised asset CSV.");
     model = text(model, "model");
     const existing = await this.repository.model(identity, asset);
     if (existing && existing.model !== model) throw new KnowledgeError("conflict", "Asset model cannot change while documents may refer to it.", 409);
+    await this.refresh(identity, options?.refreshIdentity);
     await this.repository.register(identity, asset, model, known ? undefined : record);
     await this.index.refreshFromStorage(this.store);
     await this.audit.log(randomUUID(), "knowledge_asset_registered", { asset, model, subject: identity.subject, tenant: identity.tenant });
+    await this.refresh(identity, options?.refreshIdentity);
   }
 
-  async ingest(identity: PlantIdentity, input: unknown, bytes: Buffer): Promise<StoredDocument> {
+  async ingest(identity: PlantIdentity, input: unknown, bytes: Buffer, refreshIdentity?: RefreshPlantIdentity): Promise<StoredDocument> {
     this.engineer(identity);
+    await this.refresh(identity, refreshIdentity);
     const manifest = parseManifest(input);
     if (manifest.tenant !== identity.tenant || manifest.site !== identity.site || !manifest.assets.every((a) => identity.assets.includes(a))
         || !manifest.groups.every((g) => identity.groups.includes(g))) {
@@ -255,11 +290,14 @@ export class Knowledge {
       id: randomUUID(), manifest, checksum: createHash("sha256").update(bytes).digest("hex"),
       status: "awaiting_approval", chunks, files: {}, error: null,
     };
+    await this.refresh(identity, refreshIdentity);
     const reference = await this.originals?.put(document.id, bytes);
+    await this.refresh(identity, refreshIdentity);
     const inserted = await this.repository.insert(document.id, manifest, document.checksum, chunks,
       reference ? Buffer.alloc(0) : bytes, reference ? JSON.stringify(reference) : null);
     if (!inserted.changes) throw new KnowledgeError("conflict", "This immutable document revision was concurrently uploaded.", 409);
     await this.audit.log(document.id, "knowledge_ingested", { subject: identity.subject, checksum: document.checksum, pages: pages.length });
+    await this.refresh(identity, refreshIdentity);
     return document;
   }
 
@@ -282,19 +320,40 @@ export class Knowledge {
     return doc;
   }
 
+  async list(identity: PlantIdentity): Promise<{ document_id: string; manifest: Manifest; checksum: string;
+    status: StoredDocument["status"]; error: string | null; pages: number }[]> {
+    this.engineer(identity);
+    return (await this.documents(identity)).filter(doc => this.authorised(doc, identity)).map(doc => ({
+      document_id: doc.id, manifest: doc.manifest, checksum: doc.checksum, status: doc.status, error: doc.error,
+      pages: new Set(doc.chunks.map(chunk => chunk.page)).size,
+    }));
+  }
+
   private eligible(doc: StoredDocument, identity: PlantIdentity, asset?: string): boolean {
     const now = Date.now();
     return doc.status === "ready" && this.authorised(doc, identity) && doc.manifest.effectiveAt <= now
       && (doc.manifest.expiresAt === undefined || doc.manifest.expiresAt > now) && (!asset || doc.manifest.assets.includes(asset));
   }
 
-  async decide(identity: PlantIdentity, id: string, checksum: string, decision: string, reason: string): Promise<StoredDocument> {
+  decide(identity: PlantIdentity, id: string, checksum: string, decision: string, reason: string,
+    options?: { refreshIdentity?: RefreshPlantIdentity }): Promise<StoredDocument> {
+    if (this.closing) return Promise.reject(new KnowledgeError("retrieval_unavailable", "Knowledge indexing is shutting down.", 503));
+    const work = this.decideDocument(identity, id, checksum, decision, reason, options);
+    this.decisions.add(work);
+    void work.then(() => this.decisions.delete(work), () => this.decisions.delete(work));
+    return work;
+  }
+
+  private async decideDocument(identity: PlantIdentity, id: string, checksum: string, decision: string, reason: string,
+    options?: { refreshIdentity?: RefreshPlantIdentity }): Promise<StoredDocument> {
     this.engineer(identity);
+    await this.refresh(identity, options?.refreshIdentity);
     if (!reason.trim()) throw new KnowledgeError("invalid_request", "A decision reason is required.");
     const doc = await this.get(identity, id);
     if (checksum !== doc.checksum) throw new KnowledgeError("conflict", "Checksum changed; review the exact extracted revision.", 409);
     if (decision === "rejected" || decision === "revoked") {
       if (doc.status === "indexing") throw new KnowledgeError("conflict", "Indexing is in progress; retry the decision after it finishes.", 409);
+      await this.refresh(identity, options?.refreshIdentity);
       await this.repository.decision(id, doc.status, decision);
     } else if (decision === "approved" || decision === "reindex") {
       if (decision === "reindex" ? !["ready", "failed", "indexing"].includes(doc.status)
@@ -306,28 +365,58 @@ export class Knowledge {
       }
       const files = decision === "reindex" ? {} : { ...doc.files };
       const leaseMs = Math.max(this.timeoutMs * 3, 45_000);
+      if (this.closing) throw new KnowledgeError("retrieval_unavailable", "Knowledge indexing is shutting down.", 503);
+      await this.refresh(identity, options?.refreshIdentity);
+      if (this.closing) throw new KnowledgeError("retrieval_unavailable", "Knowledge indexing is shutting down.", 503);
       const claim = await this.repository.claim(id, doc.status, files, leaseMs);
-      const signal = AbortSignal.timeout(this.timeoutMs);
-      try {
-        for (const chunk of doc.chunks) {
-          if (!files[chunk.id]) {
-            await this.repository.checkpoint(claim, files, leaseMs);
-            files[chunk.id] = await bounded(this.provider.upload(chunk, signal, decision === "reindex", claim), signal);
-            if (!files[chunk.id]) throw new KnowledgeError("retrieval_unavailable", "Provider omitted the indexed file ID.", 503);
-            await this.repository.checkpoint(claim, files, leaseMs);
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.timeoutMs)]);
+      const work = (async () => {
+        let published = false;
+        try {
+          if (this.closing) controller.abort();
+          await this.refresh(identity, options?.refreshIdentity);
+          signal.throwIfAborted();
+          for (const chunk of doc.chunks) {
+            await this.refresh(identity, options?.refreshIdentity);
+            signal.throwIfAborted();
+            if (!files[chunk.id]) {
+              await this.repository.checkpoint(claim, files, leaseMs);
+              await this.refresh(identity, options?.refreshIdentity);
+              signal.throwIfAborted();
+              files[chunk.id] = await bounded(this.provider.upload(chunk, signal, decision === "reindex", claim), signal);
+              await this.refresh(identity, options?.refreshIdentity);
+              if (!files[chunk.id]) throw new KnowledgeError("retrieval_unavailable", "Provider omitted the indexed file ID.", 503);
+              await this.repository.checkpoint(claim, files, leaseMs);
+            }
           }
+          signal.throwIfAborted();
+          const current = await this.refresh(identity, options?.refreshIdentity);
+          signal.throwIfAborted();
+          await this.repository.publish(claim, current, doc.manifest);
+          published = true;
+          await this.refresh(identity, options?.refreshIdentity);
+          await this.audit.log(id, "knowledge_decision", { decision, reason, subject: identity.subject });
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          if (published) {
+            await this.repository.decision(id, "ready", "revoked").catch(error => {
+              if (!(error instanceof KnowledgeError) || error.code !== "conflict") throw error;
+            });
+          }
+          await this.repository.fail(claim, message);
+          await this.audit.log(id, "knowledge_index_failed", { message });
+          throw e instanceof KnowledgeError ? e : new KnowledgeError("retrieval_unavailable", message, 503);
         }
-        signal.throwIfAborted();
-        await this.repository.publish(claim, identity, doc.manifest);
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        await this.repository.fail(claim, message);
-        await this.audit.log(id, "knowledge_index_failed", { message });
-        throw e instanceof KnowledgeError ? e : new KnowledgeError("retrieval_unavailable", message, 503);
-      }
+      })();
+      this.indexing.set(work, controller);
+      // Observe settlement immediately while shutdown may be draining this request.
+      void work.then(() => this.indexing.delete(work), () => this.indexing.delete(work));
+      await work;
+      return this.get(await this.refresh(identity, options?.refreshIdentity), id);
     } else throw new KnowledgeError("invalid_request", "Unknown document decision.");
     await this.audit.log(id, "knowledge_decision", { decision, reason, subject: identity.subject });
-    return this.get(identity, id);
+    return this.get(await this.refresh(identity, options?.refreshIdentity), id);
   }
 
   async source(identity: PlantIdentity, chunkId: string): Promise<Citation> {
@@ -337,16 +426,19 @@ export class Knowledge {
     return this.citation(doc, chunk, chunk.text);
   }
 
-  async pdf(identity: PlantIdentity, chunkId: string): Promise<Buffer> {
+  async pdf(identity: PlantIdentity, chunkId: string, refreshIdentity?: RefreshPlantIdentity): Promise<Buffer> {
+    await this.refresh(identity, refreshIdentity);
     const citation = await this.source(identity, chunkId);
-    const row = await this.repository.original(identity, citation.document_id, citation.revision);
+    const row = await this.repository.original(await this.refresh(identity, refreshIdentity), citation.document_id, citation.revision);
     if (!row) throw new KnowledgeError("not_found", "Source not found.", 404);
     let bytes: Buffer;
     if (row.original_ref) {
       if (!this.originals) throw new KnowledgeError("original_unavailable", "Private original storage is not configured.", 503);
+      await this.refresh(identity, refreshIdentity);
+      await this.source(identity, chunkId);
       bytes = await this.originals.get(JSON.parse(row.original_ref) as OriginalReference);
     } else bytes = Buffer.from(row.original);
-    await this.source(identity, chunkId);
+    await this.source(await this.refresh(identity, refreshIdentity), chunkId);
     return bytes;
   }
 

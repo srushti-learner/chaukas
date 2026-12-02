@@ -1,0 +1,346 @@
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { expect, test } from "vitest";
+
+const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
+const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+const controller = script.slice(0, script.lastIndexOf("\ninitLocalApp().catch"));
+type ResponseValue = { status?: number; body: unknown };
+type Route = (url: string, init: RequestInit) => ResponseValue | Promise<ResponseValue>;
+class Element {
+  private text = "";
+  children: Element[] = [];
+  value = "";
+  checked = false;
+  selected = false;
+  disabled = false;
+  hidden = false;
+  open = false;
+  inert = false;
+  tagName: string;
+  files: File[] = [];
+  dataset: Record<string, string> = {};
+  attributes: Record<string, string> = {};
+  style = {};
+  onclick?: () => unknown;
+  onchange?: () => unknown;
+  onkeydown?: (event: unknown) => unknown;
+  classList = { add: () => {} };
+  constructor(tag = "div") { this.tagName = tag.toUpperCase(); }
+  get textContent(): string { return this.text + this.children.map(child => child.textContent).join(""); }
+  set textContent(text: string) { this.text = text; this.children = []; }
+  get options() { return this.children; }
+  get selectedOptions() { return this.children.filter(child => child.selected); }
+  append(...children: Element[]) { this.children.push(...children); }
+  setAttribute(name: string, value: string) { this.attributes[name] = value; }
+  focus() {}
+}
+function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = role === "engineer") {
+  const elements = new Map<string, Element>();
+  const element = (id: string) => {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id)!;
+  };
+  const plant = { role, engineer, tenant: "plant-a", site: "site-a",
+    assets: [{ id: "MCH-1", name: "Press <one>" }], parts: [{ id: "PART-1", name: "Bearing" }],
+    permissions: { requestsCreate: role === "worker", requestsReview: engineer, documentsUpload: engineer,
+      documentsApprove: engineer, peopleManage: role === "admin", cmmsRead: engineer },
+    admissionNotice: "Separate operator admission required." };
+  const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true };
+  const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
+  const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
+    status: "pending", reason: null, decided_by: null, created_at: 1700000000000, decided_at: null,
+    payload: { issue: "<img src=x onerror=alert(1)>" }, version: 3, notice_status: "unannounced", vendor_ticket_id: null }];
+  const person = { id: "person/1", email: "worker@example.test", role: "worker", engineer: false,
+    assets: ["MCH-1"], parts: ["PART-1"], enabled: true, version: 6, status: "pending_admission",
+    admission: "pending", admissionError: null as string | null };
+  const manifest = { title: "Plant <manual>", revision: "2", documentId: "manual" };
+  const reviewed = { id: "doc-1", manifest, checksum: "sha256-reviewed", status: "awaiting_approval",
+    chunks: [{ page: 1, text: "<script>unsafe()</script> extracted plant text" }] };
+  const calls: { url: string; init: RequestInit; body?: Record<string, unknown> }[] = [];
+  let override: Route | undefined;
+  const context = vm.createContext({
+    document: { getElementById: element, createElement: (tag: string) => new Element(tag), body: new Element("body") },
+    fetch: async (url: string, init: RequestInit = {}) => {
+      calls.push({ url, init, body: init.body ? JSON.parse(String(init.body)) : undefined });
+      const result = override ? await override(url, init) : {
+        body: url === "/config" ? config : url === "/api/v1/plant/context" ? plant
+          : url === "/api/v1/knowledge/context" ? knowledge
+          : url.startsWith("/api/v1/plant/requests?") ? { requests }
+          : url === "/api/v1/plant/people" ? { people: [person], admissionNotice: plant.admissionNotice }
+          : url === "/api/v1/knowledge/documents" ? { documents: [{ ...reviewed, document_id: "doc-1" }] }
+          : url === "/api/v1/knowledge/documents/doc-1" ? reviewed : { status: "indexing" },
+      };
+      return { status: result.status || 200, ok: (result.status || 200) < 400, json: async () => result.body };
+    },
+    AbortController, AbortSignal, URL, URLSearchParams, Date, setTimeout, clearTimeout, btoa,
+    location: { protocol: "https:", host: "plant.test" }, WebSocket: { OPEN: 1 },
+  });
+  vm.runInContext(controller, context);
+  return { context, element, calls, plant, config, requests, person, reviewed,
+    run: (source: string) => vm.runInContext(source, context),
+    route: (route: Route) => { override = route; },
+    init: () => vm.runInContext("cloudMode = plantDemoEnabled = true; initPlantBoard({documentsEnabled:true});", context) };
+}
+const buttons = (element: Element) => element.children.filter(child => child.tagName === "BUTTON");
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test("worker board keeps voice, transcript and safe request proposals, without maintenance or admin controls", async () => {
+  const client = fixture();
+  await client.init();
+  expect(client.element("board-tabs").textContent).toBe("Requests");
+  expect(client.element("transcript-panel").open).toBe(true);
+  expect(client.element("board-request-list").textContent).toContain("<img src=x onerror=alert(1)>");
+  expect(client.element("board-request-list").textContent).toContain("not a MaintainX ticket or physical clearance");
+  expect(buttons(client.element("board-request-list").children[0])).toHaveLength(0);
+  expect(client.calls.map(call => call.url)).not.toContain("/api/v1/plant/people");
+  expect(client.calls.every(call => !call.init.method)).toBe(true);
+  expect(html).toContain('id="start"');
+  expect(html).toContain('id="knowledge-ask"');
+  expect(html).toContain('id="knowledge-sources"');
+});
+
+test("plain admin only receives People / Plant access, and engineer authority is explicit for admin", async () => {
+  const client = fixture("admin");
+  await client.init();
+  expect(client.element("board-tabs").textContent).toBe("People / Plant access");
+  expect(client.calls.some(call => call.url.startsWith("/api/v1/plant/requests"))).toBe(false);
+  expect(client.element("board-people-list").textContent).toContain("Separate Google/IAP operator admission required");
+  expect(client.element("board-person-plant").textContent).toBe("Fixed plant: plant-a / site-a");
+  client.element("board-person-email").value = "new@example.test";
+  client.element("board-person-role").value = "admin";
+  client.element("board-person-role").onchange?.();
+  expect(client.element("board-person-engineer").checked).toBe(false);
+  client.element("board-person-assets").children[0].selected = true;
+  await client.element("board-person-save").onclick?.();
+  const create = client.calls.find(call => call.init.method === "POST")!;
+  expect(create.body).toEqual({ email: "new@example.test", role: "admin", engineer: false, assets: ["MCH-1"], parts: [] });
+  expect(create.body).not.toHaveProperty("tenant");
+});
+
+test("engineer decisions send exact version and reason, with conflicts and self-approval errors visible", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  expect(client.element("board-tabs").textContent).toBe("RequestsCMMSHistoryDocuments");
+  const row = client.element("board-request-list").children[0], approve = buttons(row)[0];
+  await approve.onclick?.();
+  expect(client.calls.some(call => call.init.method === "POST")).toBe(false);
+  expect(client.element("board-status").textContent).toContain("reason");
+  row.children.find(child => child.tagName === "LABEL")!.children[0].value = "Reviewed scope and issue";
+  client.route(() => ({ status: 409, body: { message: "Self approval prohibited or revision changed." } }));
+  await approve.onclick?.();
+  expect(client.calls.at(-1)?.body).toEqual({ decision: "approved", reason: "Reviewed scope and issue", version: 3 });
+  expect(client.element("board-status").textContent).toContain("Self approval prohibited or revision changed");
+  expect(approve.disabled).toBe(false);
+});
+
+test("people updates use scoped explicit selections, versioned PATCH and surface last-admin failures", async () => {
+  const client = fixture("admin");
+  await client.init();
+  await buttons(client.element("board-people-list").children[0])[0].onclick?.();
+  expect(client.element("board-person-email").disabled).toBe(true);
+  client.element("board-person-role").value = "admin";
+  client.element("board-person-engineer").checked = true;
+  client.route(() => ({ status: 409, body: { message: "Cannot suspend or remove the last admin." } }));
+  await client.element("board-person-save").onclick?.();
+  expect(client.calls.at(-1)?.url).toBe("/api/v1/plant/people/person%2F1");
+  expect(client.calls.at(-1)?.init.method).toBe("PATCH");
+  expect(client.calls.at(-1)?.body).toEqual({ role: "admin", engineer: true, assets: ["MCH-1"], parts: ["PART-1"], enabled: true, version: 6 });
+  expect(client.element("board-status").textContent).toContain("last admin");
+});
+
+test("admission notice is prominent without inventing OAuth testing or publication blockers, and IAM-only rows stay pending", async () => {
+  const client = fixture("admin");
+  client.plant.admissionNotice = "IAM + membership readiness required; account/Workspace restrictions and second-account qualification are unverified.";
+  client.person.admission = "granted";
+  await client.init();
+  expect(client.element("board-google-admission").textContent).toBe(client.plant.admissionNotice);
+  expect(client.element("board-admission-notice").textContent).toBe(client.plant.admissionNotice);
+  expect(client.element("board-people-list").textContent).toContain("pending_admission");
+  expect(client.element("board-people-list").textContent).toContain("first verified Google entry with matching email/subject");
+  expect(client.element("board-people-list").textContent).not.toContain("active ·");
+  expect(html).not.toMatch(/PLANT_GOOGLE_ADMISSION_READY|test-user|External\/Testing|publish the OAuth/i);
+});
+
+test("admission retry sends only the exact person endpoint and empty JSON, surfacing provisioner errors without claiming admission", async () => {
+  const client = fixture("admin");
+  client.person.admissionError = "<operator job unavailable>";
+  await client.init();
+  expect(client.element("board-people-list").textContent).toContain("Admission error: <operator job unavailable>");
+  const retry = buttons(client.element("board-people-list").children[0]).find(button => button.textContent === "Retry Google/IAP admission")!;
+  client.route(url => ({ body: url.endsWith("/admission") ? { admissionJob: "not_started", admissionError: "admission_job_unavailable",
+    message: "Retry or contact operator." } : { people: [client.person], admissionNotice: client.plant.admissionNotice } }));
+  await retry.onclick?.();
+  const call = client.calls.find(value => value.url.endsWith("/admission"))!;
+  expect(call.url).toBe("/api/v1/plant/people/person%2F1/admission");
+  expect(call.body).toEqual({});
+  expect(call.init.method).toBe("POST");
+  expect(client.element("board-status").textContent).toContain("admission_job_unavailable");
+  expect(client.element("board-status").textContent).toContain("not confirmed");
+  expect(client.element("board-people-list").textContent).toContain("pending_admission");
+  expect(retry.disabled).toBe(false);
+});
+
+test("suspended assignments expose grant-removal retry until backend confirms removal", async () => {
+  const client = fixture("admin");
+  client.person.enabled = false; client.person.status = "suspended"; client.person.admission = "pending";
+  await client.init();
+  const retry = buttons(client.element("board-people-list").children[0]).find(button => button.textContent === "Retry Google/IAP grant removal")!;
+  expect(client.element("board-people-list").textContent).toContain("grant removal is not yet confirmed");
+  client.route(url => ({ body: url.endsWith("/admission") ? { admissionJob: "requested" }
+    : { people: [client.person], admissionNotice: client.plant.admissionNotice } }));
+  await retry.onclick?.();
+  expect(client.element("board-status").textContent).toContain("not proof");
+  expect(client.element("board-people-list").textContent).toContain("suspended");
+  client.person.admission = "removed";
+  await client.element("board-people-refresh").onclick?.();
+  expect(client.element("board-people-list").textContent).toContain("Backend reports the Google/IAP grant removed");
+  expect(buttons(client.element("board-people-list").children[0]).some(button => button.textContent.startsWith("Retry"))).toBe(false);
+});
+
+test("CMMS reads require explicit scoped IDs and safely display ticket details/comments", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  client.element("board-cmms-operation").value = "ticket_details";
+  await client.element("board-cmms-read").onclick?.();
+  expect(client.element("board-status").textContent).toContain("exact positive ticket ID");
+  client.element("board-cmms-ticket").value = "123";
+  client.route(() => ({ body: { kind: "cmms", title: "ticket_details", subject: "Ticket 123", headline: "Open",
+    fields: [{ label: "Comment", value: "<script>not executable</script>" }], rows: [] } }));
+  await client.element("board-cmms-read").onclick?.();
+  expect(client.calls.at(-1)?.url).toBe("/api/v1/plant/cmms?operation=ticket_details&ticketId=123");
+  expect(client.calls.at(-1)?.init.method).toBeUndefined();
+  expect(client.element("board-cmms-result").textContent).toContain("<script>not executable</script>");
+  client.element("board-cmms-operation").value = "part_storage"; client.element("board-cmms-part").value = "PART-1";
+  await client.element("board-cmms-read").onclick?.();
+  expect(client.calls.at(-1)?.url).toBe("/api/v1/plant/cmms?operation=part_storage&partId=PART-1");
+  client.element("board-cmms-operation").value = "pm_schedules"; client.element("board-cmms-asset").value = "MCH-1";
+  await client.element("board-cmms-read").onclick?.();
+  expect(client.calls.at(-1)?.url).toBe("/api/v1/plant/cmms?operation=pm_schedules&assetId=MCH-1");
+});
+
+test("documents require explicit extracted text/checksum review and reason; indexing is not claimed ready", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  await client.element("board-document-approve").onclick?.();
+  expect(client.calls.some(call => call.init.method === "POST")).toBe(false);
+  await buttons(client.element("board-document-list").children[0])[0].onclick?.();
+  expect(client.element("board-extracted-text").textContent).toContain("<script>unsafe()</script>");
+  expect(client.element("board-reviewed-meta").textContent).toContain("sha256-reviewed");
+  client.element("board-doc-reviewed").checked = true;
+  client.element("board-doc-reason").value = "Checked revision, scope and extracted text";
+  await client.element("board-document-approve").onclick?.();
+  const decision = client.calls.find(call => call.url.endsWith("/decision"))!;
+  expect(decision.body).toEqual({ checksum: "sha256-reviewed", decision: "approved", reason: "Checked revision, scope and extracted text" });
+  expect(client.element("board-status").textContent).toContain("indexing");
+  expect(client.element("board-status").textContent).not.toContain("ready");
+  expect(client.element("board-doc-reviewed").checked).toBe(false);
+  expect(client.run("boardReview")).toBeUndefined();
+});
+
+test("cloud uploads derive tenant/site/groups from authenticated context and never auto-approve", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  const fields: Record<string, string> = { asset: "MCH-1", model: "PRESS-1", id: "manual", title: "Safe <manual>",
+    revision: "2", language: "en", effective: "2026-01-01T10:00" };
+  for (const [field, value] of Object.entries(fields)) client.element("board-doc-" + field).value = value;
+  client.element("board-doc-pdf").files = [new File(["%PDF-1.4 synthetic text"], "manual.pdf")];
+  client.route((url, init) => ({ body: url === "/api/v1/knowledge/assets" ? { ok: true }
+    : url === "/api/v1/knowledge/documents" && init.method === "POST" ? { document_id: "doc-1", checksum: "sha256-reviewed", status: "awaiting_approval" }
+    : url === "/api/v1/knowledge/documents" ? { documents: [] } : client.reviewed }));
+  await client.element("board-document-upload").onclick?.();
+  const writes = client.calls.filter(call => call.init.method === "POST");
+  expect(writes.map(call => call.url)).toEqual(["/api/v1/knowledge/assets", "/api/v1/knowledge/documents"]);
+  expect(writes[0].body).toEqual({ asset: "MCH-1", model: "PRESS-1" });
+  expect(writes[1].body?.manifest).toMatchObject({ tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] });
+  expect(client.element("board-status").textContent).toContain("not approved");
+  expect(client.element("board-doc-reviewed").checked).toBe(false);
+  client.element("board-doc-pdf").files = [new File([new Uint8Array(4 * 1024 * 1024 + 1)], "large.pdf")];
+  const count = client.calls.length;
+  await client.element("board-document-upload").onclick?.();
+  expect(client.calls).toHaveLength(count);
+  expect(client.element("board-status").textContent).toContain("4 MiB");
+});
+
+test("document indexing polls backend status only while Documents is visible and stops on terminal status or teardown", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  const scheduled = new Map<number, () => Promise<void>>();
+  let sequence = 0;
+  client.context.setTimeout = (handler: () => Promise<void>) => { scheduled.set(++sequence, handler); return sequence; };
+  client.context.clearTimeout = (id: number) => { scheduled.delete(id); };
+  client.reviewed.status = "indexing";
+  await client.run('boardTabName = "documents"; refreshBoardDocuments()');
+  expect(scheduled.size).toBe(1);
+  expect(client.element("board-document-list").textContent).toContain("Not ready for answers");
+  client.reviewed.status = "ready";
+  const [id, poll] = [...scheduled.entries()][0]; scheduled.delete(id); await poll();
+  expect(client.calls.at(-2)?.url).toBe("/api/v1/knowledge/documents/doc-1");
+  expect(client.element("board-document-list").textContent).toContain("Backend reports ready");
+  expect(scheduled.size).toBe(0);
+  client.reviewed.status = "indexing";
+  await client.run("refreshBoardDocuments()");
+  expect(scheduled.size).toBe(1);
+  client.run('boardTab("requests")');
+  expect(scheduled.size).toBe(0);
+  await client.run('boardTabName = "documents"; refreshBoardDocuments()');
+  client.run("stopForLogout()");
+  expect(scheduled.size).toBe(0);
+});
+
+test.each(["stopForLogout()", 'authenticationBlocked = true; clearPlantBoard(); pageAbort?.abort()'])(
+  "teardown aborts requests, clears all new sensitive state, and suppresses late people results: %s", async teardown => {
+    const client = fixture("admin");
+    await client.init();
+    let resolve!: (value: ResponseValue) => void;
+    client.route(() => new Promise<ResponseValue>(done => { resolve = done; }));
+    const pending = client.run("refreshBoardPeople()");
+    client.element("board-person-email").value = "secret@example.test";
+    client.element("board-doc-reason").value = "private review reason";
+    const signal = client.calls.at(-1)!.init.signal!;
+    client.run(teardown);
+    expect(signal.aborted).toBe(true);
+    resolve({ body: { people: [client.person], admissionNotice: "private admission" } });
+    await pending;
+    expect(client.element("board-people-list").textContent).toBe("");
+    expect(client.element("board-person-email").value).toBe("");
+    expect(client.element("board-doc-reason").value).toBe("");
+    expect(client.element("plant-board").hidden).toBe(true);
+    expect(client.run("boardContext || boardPerson || boardKnowledge || boardReview")).toBeUndefined();
+  });
+
+test("blocked authentication clears board and prevents new requests even for a successful late response", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  client.route(() => ({ status: 401, body: { code: "authentication_required", message: "Sign in again." } }));
+  await client.element("board-documents-refresh").onclick?.();
+  expect(client.run("authenticationBlocked")).toBe(true);
+  expect(client.element("board-document-list").textContent).toBe("");
+  expect(client.element("board-request-list").textContent).toBe("");
+  expect(client.element("plant-board").hidden).toBe(true);
+  const count = client.calls.length;
+  await expect(client.run('requestJson("/api/v1/plant/context")')).rejects.toThrow("ended");
+  expect(client.calls).toHaveLength(count);
+});
+
+test("websocket access denial tears down sensitive board state without allowing late callbacks", async () => {
+  const client = fixture("admin");
+  await client.init();
+  const edit = buttons(client.element("board-people-list").children[0])[0];
+  client.run('onServer({data:JSON.stringify({type:"access_denied",message:"Session access ended"})})');
+  expect(client.element("board-people-list").textContent).toBe("");
+  expect(client.element("board-person-email").value).toBe("");
+  expect(client.run("boardContext")).toBeUndefined();
+  await edit.onclick?.();
+  expect(client.element("board-person-email").value).toBe("");
+});
+
+test("feature disabled keeps legacy local document controls and does not request plant board APIs", async () => {
+  const client = fixture();
+  client.config.mode = "local"; client.config.plantDemoEnabled = false;
+  await client.run("initLocalApp()");
+  expect(client.calls.some(call => call.url.startsWith("/api/v1/plant/"))).toBe(false);
+  expect(client.element("knowledge-admin").hidden).toBe(false);
+  expect(client.run("boardContext")).toBeUndefined();
+  await tick();
+});

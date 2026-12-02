@@ -25,6 +25,7 @@ export function validateVoiceStyle(style: string): "conversational" | "steady" {
 
 export interface Config {
   deploymentMode: "local" | "cloud-run";
+  plantDemoEnabled: boolean;
   databaseUrl: string;
   cloudSqlInstance: string;
   postgresDatabase: string;
@@ -120,6 +121,7 @@ export interface Config {
 export function defaultConfig(overrides: Partial<Config> = {}): Config {
   return {
     deploymentMode: "local",
+    plantDemoEnabled: false,
     databaseUrl: "",
     cloudSqlInstance: "",
     postgresDatabase: "",
@@ -199,6 +201,7 @@ export function configFromEnv(): Config {
   const mode = s("DEPLOYMENT_MODE", "local");
   if (mode !== "local" && mode !== "cloud-run") throw new Error("DEPLOYMENT_MODE must be local or cloud-run.");
   d.deploymentMode = mode;
+  d.plantDemoEnabled = b("PLANT_DEMO_ENABLED", false);
   d.databaseUrl = s("DATABASE_URL", "");
   d.cloudSqlInstance = s("CLOUD_SQL_INSTANCE", "");
   d.postgresDatabase = s("PGDATABASE", "");
@@ -280,6 +283,9 @@ export function configFromEnv(): Config {
 }
 
 export function validateDeploymentConfig(cfg: Config): void {
+  if (cfg.plantDemoEnabled && (cfg.deploymentMode !== "cloud-run" || cfg.cmmsProvider !== "maintainx")) {
+    throw new Error("The plant demo requires authenticated Cloud Run with read-only MaintainX.");
+  }
   if (cfg.ragQueryAssistance && !cfg.ragEnabled) throw new Error("Question assistance requires RAG_ENABLED=true.");
   if (cfg.deploymentMode !== "cloud-run") return;
   if (cfg.environment !== "production") throw new Error("Cloud Run requires CHAUKAS_ENV=production.");

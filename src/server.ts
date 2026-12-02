@@ -39,6 +39,10 @@ import { createCloudMaintainX, type CloudMaintainX } from "./cloudMaintainx.js";
 import { parseLanguage } from "./language.js";
 import { modelUsage } from "./modelUsage.js";
 import { googleQueryAssistant, type QueryAssistant } from "./queryAssistance.js";
+import { PlantWorkflow } from "./plantWorkflow.js";
+import { handlePlant } from "./plantRoutes.js";
+import { hasPlantPermission, checkPlantDeployment } from "./plantMembership.js";
+import { triggerAdmissionJob, admissionOptionsFromEnv } from "./plantAdmission.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
 
@@ -55,6 +59,7 @@ export interface AppOptions {
   queryAssistant?: QueryAssistant;
   localDemo?: boolean;
   localDemoLive?: boolean;
+  admissionTrigger?: () => Promise<void>;
   cloudRuntime?: {
     storage: Storage; index: AliasIndex; knowledge: Knowledge; identities: CloudIdentityService;
     maintainx?: CloudMaintainX;
@@ -80,6 +85,7 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
   });
   try {
     await checkPostgresSchema(storage);
+    await checkPlantDeployment(storage, cfg);
     const identities = new CloudIdentityService(cfg, storage);
     const maintainx = cfg.cmmsProvider === "maintainx" ? await createCloudMaintainX(cfg, storage) : undefined;
     const index = await AliasIndex.fromStorage(storage);
@@ -197,6 +203,8 @@ export function createApp(opts: AppOptions = {}): App {
   let draining = false;
   const invalidateSessions = new Set<() => void>();
   const identities = opts.cloudRuntime?.identities;
+  const memberships = identities?.memberships;
+  const workflow = memberships ? new PlantWorkflow(memberships.db, memberships) : undefined;
   const principals = new WeakMap<http.IncomingMessage, CloudPrincipal>();
   const scopedIndices = new WeakMap<http.IncomingMessage, AliasIndex>();
   const processors = new Set<Chaukas>([chaukas]);
@@ -262,6 +270,8 @@ export function createApp(opts: AppOptions = {}): App {
     const principal = principals.get(req);
     const requestPlant: KnowledgeRequestContext = cloud ? {
       cloud: true,
+      plantDemo: !!memberships,
+      authorise: memberships ? async capability => memberships.require(await identities!.authorise(principal!), capability) : undefined,
       identity: () => {
         if (draining) throw new Error("Server is draining.");
         return identities!.authorise(principal!);
@@ -273,7 +283,10 @@ export function createApp(opts: AppOptions = {}): App {
     } : plant!;
     if (url.pathname === "/config" && req.method === "GET") {
       json(res, { mode: cloud ? "cloud-run" : "local", role: principal?.identity.role ?? "engineer",
-        capabilities: principal?.capabilities, onboardingEnabled: !cloud, uploadsEnabled: !cloud, decisionsEnabled: !cloud,
+        plantDemoEnabled: !!memberships,
+        capabilities: principal?.capabilities, onboardingEnabled: !cloud,
+        uploadsEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
+        decisionsEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:approve"),
         plant: await requestPlant.context(), documentsEnabled: !!knowledge,
         cmms: cfg.cmmsProvider, cmmsWritesEnabled: !cloud && (cfg.cmmsProvider === "local" || cfg.maintainxWritesEnabled),
         voiceEnabled: hasCredentials(cfg) && (!cloud || principal!.capabilities.includes("voice")) && (!opts.localDemo || !!opts.localDemoLive),
@@ -289,6 +302,17 @@ export function createApp(opts: AppOptions = {}): App {
           silenceMs: cfg.vadSilenceMs, prefixMs: cfg.vadPrefixMs },
         liveCustomVocabularyEnabled: cfg.liveVocabularyEnabled, audioReplyEvidenceRequired: true,
         denoisingCandidateEnabled: cfg.denoisingCandidateEnabled, automaticProgressInterruption: false });
+      return;
+    }
+    if (memberships && workflow && url.pathname.startsWith("/api/v1/plant/")) {
+      await handlePlant(req, res, url, {
+        members: memberships, workflow, identity: () => identities!.authorise(principal!),
+        executor: opts.cloudRuntime!.maintainx!.executor(() => identities!.authorise(principal!)),
+        triggerAdmission: opts.admissionTrigger ?? (async () => {
+          const result = await triggerAdmissionJob(admissionOptionsFromEnv());
+          if (!result.ok) throw new KnowledgeError(result.code, "The Google/IAP admission job could not be started.", 503);
+        }),
+      });
       return;
     }
     if (knowledge && url.pathname.startsWith("/api/v1/knowledge/")) {
@@ -367,9 +391,12 @@ export function createApp(opts: AppOptions = {}): App {
   });
 
   wss.on("connection", (ws, req) => {
+    const principal = principals.get(req);
+    const current = () => identities!.authorise(principal!, "voice");
+    const cloudExecutor = cloud ? opts.cloudRuntime!.maintainx?.executor(current) ?? executor : undefined;
     const connectionChaukas = cloud
       ? new Chaukas(cfg, conn, scopedIndices.get(req)!, sl, stats, knowledge,
-        opts.cloudRuntime!.maintainx?.executor(() => identities!.authorise(principals.get(req)!, "voice")) ?? executor)
+        workflow && cloudExecutor ? workflow.executor(cloudExecutor, current) : cloudExecutor)
       : chaukas;
     processors.add(connectionChaukas);
     if (cloud) ws.once("close", () => {
@@ -388,7 +415,6 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     const params = new URL(req.url ?? "/ws", "http://localhost").searchParams;
-    const principal = principals.get(req);
     const session = new Session({ user: principal?.identity.user ?? "Local operator" });
     session.identity = cloud ? principal!.identity : plant!.identity();
     let active = true;
@@ -420,6 +446,11 @@ export function createApp(opts: AppOptions = {}): App {
       try { return await identities!.authorise(principal!, "voice"); }
       catch (error) { endSession("Session policy changed. Start a fresh authorised session."); throw error; }
     } : () => plant!.identity();
+    if (workflow && memberships) {
+      session.authoriseInternalRequest = async () => { await memberships.require(await session.authorise!(), "requests:create"); };
+      session.requestUpdates = async includeSent => workflow.pendingNotices(await session.authorise!(), includeSent);
+      session.markRequestUpdates = async ids => workflow.markNoticesSent(await session.authorise!(), ids);
+    }
     const pumpOutput = async () => {
       if (outputPumping) return;
       outputPumping = true;

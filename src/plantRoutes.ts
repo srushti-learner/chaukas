@@ -1,0 +1,73 @@
+import type http from "node:http";
+import { json, readJson } from "./admin/routes.js";
+import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
+import { CMMS_READS, exactCmmsId, type CmmsQuery } from "./cmmsOperations.js";
+import type { OperationalExecutor } from "./executor.js";
+import type { PlantMemberships } from "./plantMembership.js";
+import type { PlantWorkflow } from "./plantWorkflow.js";
+
+export async function handlePlant(req: http.IncomingMessage, res: http.ServerResponse, url: URL, options: {
+  members: PlantMemberships; workflow: PlantWorkflow; identity(): Promise<PlantIdentity>;
+  executor: OperationalExecutor; triggerAdmission(): Promise<void>;
+}): Promise<void> {
+  try {
+    const identity = await options.identity(), route = url.pathname.slice("/api/v1/plant".length);
+    const send = async (value: unknown, status = 200) => { await options.identity(); json(res, value, status); };
+    const admissionMessage = "Google/IAP admission is separately controlled. An app row is not a guarantee of upstream access. Account or Workspace restrictions may still apply.";
+    const trigger = async (id: string) => {
+      try {
+        await options.triggerAdmission();
+        await options.members.recordAdmissionDispatch(id, null);
+        return { admissionJob: "requested" };
+      } catch {
+        await options.members.recordAdmissionDispatch(id, "admission_job_unavailable");
+        return { admissionJob: "not_started", admissionError: "admission_job_unavailable",
+          message: "Membership saved; Google/IAP admission remains pending. Retry admission or contact the operator." };
+      }
+    };
+    if (route === "/context" && req.method === "GET") {
+      await send({ ...await options.members.context(identity), admissionNotice: admissionMessage });
+    } else if (route === "/requests" && req.method === "GET") {
+      await send(await options.workflow.list(identity, url.searchParams.get("status") ?? "all"));
+    } else if (/^\/requests\/[1-9]\d*\/decision$/.test(route) && req.method === "POST") {
+      await send(await options.workflow.decide(await options.identity(), Number(route.split("/")[2]), await readJson(req)));
+    } else if (route === "/people" && req.method === "GET") {
+      await send({ ...await options.members.people(identity), admissionNotice: admissionMessage });
+    } else if (route === "/people" && req.method === "POST") {
+      const saved = await options.members.save(await options.identity(), await readJson(req));
+      await send({ ...saved, ...await trigger(saved.id) }, 201);
+    } else if (/^\/people\/[a-f0-9-]{36}$/.test(route) && req.method === "PATCH") {
+      const saved = await options.members.save(await options.identity(), await readJson(req), route.split("/")[2]);
+      await send({ ...saved, ...(saved.admissionPending ? await trigger(saved.id) : {}) });
+    } else if (/^\/people\/[a-f0-9-]{36}\/admission$/.test(route) && req.method === "POST") {
+      await readJson(req);
+      await options.members.retryAdmission(await options.identity(), route.split("/")[2]);
+      await send(await trigger(route.split("/")[2]), 202);
+    } else if (route === "/cmms" && req.method === "GET") {
+      await options.members.require(identity, "cmms:read");
+      const operation = CMMS_READS.find(value => value === url.searchParams.get("operation"));
+      if (!operation || operation === "technicians" || !options.executor.cmmsRead) throw new KnowledgeError("invalid_request", "Select an available scoped CMMS read.");
+      const query: CmmsQuery = { operation };
+      if (url.searchParams.has("openOnly")) {
+        if (!["true", "false"].includes(url.searchParams.get("openOnly")!)) throw new KnowledgeError("invalid_request", "openOnly must be true or false.");
+        query.openOnly = url.searchParams.get("openOnly") === "true";
+      }
+      if (url.searchParams.has("assetId")) query.machineId = url.searchParams.get("assetId")!;
+      if (url.searchParams.has("partId")) query.partId = url.searchParams.get("partId")!;
+      if (url.searchParams.has("ticketId")) {
+        const id = exactCmmsId(url.searchParams.get("ticketId"));
+        if (id === null) throw new KnowledgeError("invalid_request", "Use an exact ticket ID.");
+        query.ticketId = id;
+      }
+      if (["asset_details", "asset_history", "find_tickets", "pm_schedules"].includes(operation) && !query.machineId
+        || operation === "part_storage" && !query.partId || ["ticket_details", "checklist"].includes(operation) && !query.ticketId) {
+        throw new KnowledgeError("invalid_request", "Select an authorized asset, part or exact ticket.");
+      }
+      await send(await options.executor.cmmsRead(query));
+    } else await send({ code: "not_found" }, 404);
+  } catch (error) {
+    const known = error instanceof KnowledgeError;
+    json(res, { code: known ? error.code : "plant_operation_failed",
+      message: known ? error.message : "Plant operation failed. Refresh before retrying." }, known ? error.httpStatus : 503);
+  }
+}
