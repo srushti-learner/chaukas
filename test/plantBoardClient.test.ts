@@ -49,7 +49,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
   const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true };
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
-    status: "pending", reason: null, decided_by: null, created_at: 1700000000, decided_at: null as number | null,
+    status: "pending", reason: null as string | null, decided_by: null as string | null, created_at: 1700000000, decided_at: null as number | null,
     payload: { issue: "<img src=x onerror=alert(1)>" }, version: 3, notice_status: "unannounced", vendor_ticket_id: null }];
   const person = { id: "person/1", email: "worker@example.test", role: "worker", engineer: false,
     assets: ["MCH-1"], parts: ["PART-1"], enabled: true, version: 6, status: "pending_admission",
@@ -88,7 +88,11 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 test("worker board keeps voice, transcript and safe request proposals, without maintenance or admin controls", async () => {
   const client = fixture();
   await client.init();
-  expect(client.element("board-tabs").textContent).toBe("Requests");
+  expect(client.element("board-tabs").textContent).toBe("ConversationMy requests");
+  expect(client.element("assistant-panel").hidden).toBe(false);
+  expect(client.element("workspace-plant").textContent).toBe("plant-a / site-a");
+  client.run('boardTab("history")');
+  expect(client.element("workspace-view").textContent).toBe("Conversation");
   expect(client.element("transcript-panel").open).toBe(true);
   expect(client.element("board-request-list").textContent).toContain("<img src=x onerror=alert(1)>");
   expect(client.element("board-request-list").textContent).toContain("not a MaintainX ticket or physical clearance");
@@ -104,6 +108,9 @@ test("plain admin only receives People / Plant access, and engineer authority is
   const client = fixture("admin");
   await client.init();
   expect(client.element("board-tabs").textContent).toBe("People / Plant access");
+  expect(client.element("assistant-panel").hidden).toBe(true);
+  client.run('boardTab("conversation")');
+  expect(client.element("assistant-panel").hidden).toBe(true);
   expect(client.calls.some(call => call.url.startsWith("/api/v1/plant/requests"))).toBe(false);
   expect(client.element("board-people-list").textContent).toContain("Separate Google/IAP operator admission required");
   expect(client.element("board-person-plant").textContent).toBe("Fixed plant: plant-a / site-a");
@@ -117,6 +124,11 @@ test("plain admin only receives People / Plant access, and engineer authority is
   expect(create.body).not.toHaveProperty("tenant");
   expect(html).not.toMatch(/board-person-assets|board-person-parts/);
   expect(client.element("board-people-list").textContent).toContain("Plant-wide access according to role");
+  const dual = fixture("admin", true);
+  await dual.init();
+  expect(dual.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSShift handoverDocumentsPeople / Plant access");
+  dual.run('boardTab("conversation")');
+  expect(dual.element("assistant-panel").hidden).toBe(false);
 });
 
 test("request and history dates convert API epoch seconds to contemporary local dates", async () => {
@@ -138,7 +150,7 @@ test("request and history dates convert API epoch seconds to contemporary local 
 test("engineer decisions send exact version and reason, with conflicts and self-approval errors visible", async () => {
   const client = fixture("engineer");
   await client.init();
-  expect(client.element("board-tabs").textContent).toBe("RequestsCMMSHistoryDocuments");
+  expect(client.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSShift handoverDocuments");
   const row = client.element("board-request-list").children[0], approve = buttons(row)[0];
   await approve.onclick?.();
   expect(client.calls.some(call => call.init.method === "POST")).toBe(false);
@@ -149,6 +161,47 @@ test("engineer decisions send exact version and reason, with conflicts and self-
   expect(client.calls.at(-1)?.body).toEqual({ decision: "approved", reason: "Reviewed scope and issue", version: 3 });
   expect(client.element("board-status").textContent).toContain("Self approval prohibited or revision changed");
   expect(approve.disabled).toBe(false);
+});
+
+test("engineer conversation is the same voice layer and navigation never fabricates an Enterprise invocation", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  expect(client.element("workspace-view").textContent).toBe("Engineer review");
+  expect(client.element("assistant-panel").hidden).toBe(true);
+  expect(client.element("developer-tools").hidden).toBe(true);
+  expect(client.element("enterprise-prepare").disabled).toBe(true);
+  const start = client.element("start"), before = client.calls.length;
+  client.run('voiceEnabled = true; boardTab("conversation")');
+  expect(client.element("assistant-panel").hidden).toBe(false);
+  expect(client.element("developer-tools").hidden).toBe(false);
+  expect(client.element("plant-board").hidden).toBe(true);
+  expect(client.element("workspace-view").textContent).toBe("Conversation");
+  client.run('boardTab("requests")');
+  expect(client.run("voiceEnabled")).toBe(true);
+  expect(client.element("start")).toBe(start);
+  expect(client.calls).toHaveLength(before);
+  expect(html).not.toMatch(/Atlas Works|DEMO-1042|DOC-DEMO-017|LK-200|data-scenario|data-view=/);
+});
+
+test("engineer handover uses only loaded real request states and retains pending reports separately from decisions", async () => {
+  const client = fixture("engineer");
+  client.requests.push({ ...client.requests[0], id: 9, status: "approved", reason: "Internal review only", decided_by: "engineer-b", decided_at: 1700000020 },
+    { ...client.requests[0], id: 10, status: "rejected", reason: "More evidence required", decided_by: "engineer-c", decided_at: 1700000030 });
+  await client.init();
+  client.run('boardTab("history")');
+  expect(client.element("board-handover-total").textContent).toBe("3");
+  expect(client.element("board-handover-open").textContent).toBe("1");
+  expect(client.element("board-handover-reviewed").textContent).toBe("2");
+  expect(client.element("board-handover-pending").textContent).toContain("Request 8");
+  expect(client.element("board-handover-pending").textContent).not.toContain("Request 9");
+  expect(client.element("board-history-list").textContent).toContain("Internal review only");
+  expect(client.element("board-history-list").textContent).toContain("More evidence required");
+  expect(client.element("board-handover-loaded").textContent).toContain("no Enterprise synthesis or CMMS condition verification");
+  client.run("stopForLogout()");
+  for (const id of ["workspace-plant", "workspace-role", "board-handover-total", "board-handover-pending", "board-history-list"]) {
+    expect(client.element(id).textContent).toBe("");
+  }
+  expect(client.element("workspace-sidebar").hidden).toBe(true);
 });
 
 test("people updates use plant role and versioned PATCH without individual grants, and surface last-admin failures", async () => {
@@ -335,6 +388,8 @@ test("blocked authentication clears board and prevents new requests even for a s
   expect(client.element("board-document-list").textContent).toBe("");
   expect(client.element("board-request-list").textContent).toBe("");
   expect(client.element("plant-board").hidden).toBe(true);
+  expect(client.element("assistant-panel").hidden).toBe(false);
+  expect(client.element("workspace-sidebar").hidden).toBe(true);
   const count = client.calls.length;
   await expect(client.run('requestJson("/api/v1/plant/context")')).rejects.toThrow("ended");
   expect(client.calls).toHaveLength(count);

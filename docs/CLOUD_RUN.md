@@ -782,3 +782,26 @@ knowledge. That needs explicit API/product entitlement, data/source/ACL mapping,
 cost and access approval, applicability/citation evaluation and a failure-safe
 adapter before replacing or augmenting retrieval. No Enterprise API activation,
 purchase, backend, document transfer or new service is included here.
+
+The enterprise-style workspace is a presentation layer, not a claim of Gemini
+Enterprise connectivity. Navigation comes from the authenticated plant role:
+workers have Conversation and their own requests; engineers retain the same
+existing voice/conversation layer alongside review, CMMS, handover and documents;
+plain admins have People only, unless explicitly assigned engineer authority.
+There is no prototype persona/scenario switcher.
+
+Handover is a bounded snapshot of the existing authorized internal-request API
+(up to 200 loaded records), with pending reports separate from internal decisions.
+Its counts are not all-plant metrics, a verified shift report, job completion or
+an agent-generated brief. Existing sources/citations and read-only CMMS remain
+separate. No synthetic prototype claims, records, sources or brief are served.
+The Maintenance Review Agent card is disabled and explicitly not connected.
+
+This presentation phase needs no migration or new API. A future Enterprise
+backend must be separately verified and approved at a server-authorized provider
+boundary: supported invocation and product access, minimum permitted context
+transfer, plant/group/applicability enforcement, exact source and live-record
+provenance, explicit unavailable/error/no-support outcomes, and no mutation
+authority. Current Vertex/BGE output must never be relabeled Enterprise. No
+speculative provider payload, automatic document transfer or answerability
+upgrade is implemented by the workspace shell.

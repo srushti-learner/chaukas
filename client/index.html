@@ -72,14 +72,9 @@
   @keyframes orbit { to { transform: rotate(360deg); } }
   @media(prefers-reduced-motion: reduce) { .voice-orb, .voice-orb::before { animation: none !important; transition: none; transform: none !important; } }
   @media(max-width: 600px) { main { padding: 18px 12px; } .card { padding: 20px; } .composer { flex-wrap: wrap; } .composer label { flex-basis: 100%; } .composer button { width: 100%; } }
-  body.plant-demo main { max-width: 1440px; display: grid; grid-template-columns: minmax(320px, .9fr) minmax(420px, 1.3fr); gap: 24px; align-items: start; }
-  body.plant-demo #assistant-panel { grid-column: 1; background: white; border: 1px solid #dbe4ee; border-radius: 20px; padding: 24px; }
-  body.plant-demo #developer-tools { grid-column: 1 / -1; margin-top: 0; }
+  body.plant-demo #developer-tools { max-width: 960px; margin: 24px auto; }
   body.plant-demo .voice-stage { padding: 32px 0 16px; }
-  body.plant-demo #welcome-heading { font-size: 30px; }
   #plant-board { min-width: 0; }
-  .plant-banner { background: #142e4c; color: white; border-radius: 16px; padding: 20px; margin-bottom: 18px; }
-  .plant-banner p { line-height: 1.6; margin-bottom: 0; }
   .plant-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
   .plant-tabs button { background: #e6edf4; color: #172b46; padding: 10px 16px; }
   .plant-tabs button[aria-selected="true"] { background: #087c85; color: white; }
@@ -94,12 +89,56 @@
   #plant-board button { margin: 4px 4px 4px 0; }
   #plant-board [role="status"] { white-space: pre-wrap; overflow-wrap: anywhere; }
   select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 3px solid #008c95; outline-offset: 3px; }
-  @media(max-width: 960px) { body.plant-demo main { display: block; } body.plant-demo #assistant-panel { margin-bottom: 20px; } }
   @media(max-width: 600px) { .plant-grid { grid-template-columns: 1fr; } body.plant-demo #assistant-panel { padding: 18px; } .plant-tabs button { flex: 1; } }
+  body.plant-demo { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; background: #f2f5f8; font-size: 14px; }
+  #workspace-sidebar { grid-column: 1; grid-row: 1 / 3; background: #142e4c; color: #e2ebf5; padding: 30px 19px; display: flex; flex-direction: column; gap: 28px; }
+  .workspace-logo { font-size: 25px; font-weight: 800; letter-spacing: -.7px; color: white; }
+  .workspace-logo span { color: #69d7cc; }
+  #workspace-sidebar p { font-size: 12px; line-height: 1.7; color: #a6bad0; }
+  .workspace-plant { padding: 13px; border: 1px solid #ffffff25; background: #ffffff08; border-radius: 10px; overflow-wrap: anywhere; }
+  .workspace-foot { margin-top: auto; border-top: 1px solid #ffffff25; padding-top: 18px; }
+  .workspace-eyebrow { text-transform: uppercase; letter-spacing: 1.5px; font-weight: 750; font-size: 10px; color: #607184; }
+  #workspace-sidebar .workspace-eyebrow { color: #9cb0c4; }
+  body.plant-demo > header { grid-column: 2; background: white; color: #142e4c; border-bottom: 1px solid #dce5ed; padding: 17px 32px; }
+  body.plant-demo > header > .brand { display: none; }
+  body.plant-demo header .secondary, body.plant-demo #logout { background: #edf2f7; color: #142e4c; border: 1px solid #dce5ed; }
+  #workspace-location { color: #607184; font-size: 12px; }
+  #workspace-role { background: #e6f3f1; color: #076b70; border-radius: 30px; padding: 7px 12px; font-size: 12px; margin-left: auto; }
+  body.plant-demo main { grid-column: 2; display: block; width: 100%; max-width: 1450px; padding: 31px 32px; }
+  body.plant-demo #assistant-panel { max-width: 960px; margin: auto; border-radius: 14px; background: white; border: 1px solid #dbe4ee; padding: 24px; }
+  body.plant-demo .voice-orb { width: 100px; height: 100px; margin-bottom: 28px; }
+  body.plant-demo #welcome-heading { font-size: 30px; letter-spacing: -.9px; }
+  body.plant-demo .card { border-radius: 14px; box-shadow: 0 3px 8px #18365003; }
+  body.plant-demo button { min-height: 42px; border-radius: 9px; font-size: 14px; }
+  body.plant-demo button:not(.secondary):not(:disabled) { background: #087f83; }
+  #workspace-sidebar .plant-tabs { display: grid; gap: 7px; }
+  #workspace-sidebar .plant-tabs button { text-align: left; background: transparent; color: #b8c8d9; margin: 0; padding: 12px; }
+  #workspace-sidebar .plant-tabs button[aria-selected="true"] { background: #ffffff17; color: white; border-left: 3px solid #65d1c6; padding-left: 9px; }
+  .workspace-page-header { margin-bottom: 22px; }
+  .workspace-page-header h1 { font-size: 30px; letter-spacing: -.9px; margin: 10px 0; }
+  .workspace-page-header p { color: #607184; line-height: 1.7; max-width: 760px; }
+  .workspace-review-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
+  .workspace-worker-requests .workspace-review-grid { grid-template-columns: 1fr; }
+  .workspace-agent-header { background: linear-gradient(100deg, #eaf5f3, #f3effc); padding: 20px; margin: -24px -24px 20px; border-bottom: 1px solid #e0e8ed; border-radius: 14px 14px 0 0; }
+  .workspace-agent-header h2 { font-size: 18px; margin: 0 0 8px; }
+  .workspace-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 18px 0; }
+  .workspace-metric { padding: 18px; border: 1px solid #dce5ed; border-radius: 11px; background: white; }
+  .workspace-metric strong { display: block; font-size: 25px; margin-top: 8px; }
+  #board-handover-pending .plant-record { border-left: 3px solid #c78d2b; }
+  #logout-panel { grid-column: 1 / -1; margin: 30px auto; padding: 24px; }
+  @media(max-width: 1050px) { body.plant-demo { grid-template-columns: 185px minmax(0, 1fr); } #workspace-sidebar { padding: 25px 14px; } body.plant-demo main { padding: 25px 22px; } .workspace-review-grid { grid-template-columns: 1fr; } }
+  @media(max-width: 650px) { body.plant-demo { display: block; } #workspace-sidebar { padding: 18px; gap: 14px; } .workspace-plant, .workspace-foot, #workspace-sidebar .workspace-tagline, #workspace-sidebar .workspace-eyebrow { display: none; } #workspace-sidebar .plant-tabs { display: flex; flex-wrap: wrap; margin: 0; } #workspace-sidebar .plant-tabs button { flex: auto; padding: 9px; } body.plant-demo main { padding: 24px 16px; } body.plant-demo > header { padding: 12px 16px; } .workspace-metrics { gap: 7px; } .workspace-metric { padding: 12px; } }
+  @media(max-width: 600px) { body.plant-demo #assistant-panel { padding: 18px; } .workspace-agent-header { margin: -20px -20px 20px; } }
 </style>
 </head>
 <body>
-<header><span class="brand">Chaukas <small id="plant-brand" hidden> / Plant workspace</small></span><a id="upload-link" href="#knowledge-admin" style="color:white">Upload documents</a><button id="logout" hidden>Logout</button></header>
+<aside id="workspace-sidebar" hidden aria-label="Plant workspace navigation">
+  <div><div class="workspace-logo">chaukas<span>.</span></div><p class="workspace-tagline">Plant intelligence, in your language.</p></div>
+  <div class="workspace-plant"><div class="workspace-eyebrow">Current plant</div><p id="workspace-plant"></p></div>
+  <div><p class="workspace-eyebrow">Your workspace</p><nav class="plant-tabs" id="board-tabs" aria-label="Plant workspace sections" role="tablist" aria-orientation="vertical"></nav></div>
+  <div class="workspace-foot"><p>Plant + role access.<br>No person-level equipment grants.</p><p>Knowledge informs review. Only authorised people decide.</p></div>
+</aside>
+<header><span class="brand">Chaukas <small id="plant-brand" hidden> / Plant workspace</small></span><span id="workspace-location" hidden>Workspace / <strong id="workspace-view"></strong></span><span id="workspace-role" hidden></span><a id="upload-link" href="#knowledge-admin" style="color:white">Upload documents</a><button id="logout" hidden>Logout</button></header>
 <section id="logout-panel" hidden aria-live="polite"><h1>Chaukas session stopped</h1><p id="logout-status"></p><button id="logout-retry" hidden>Retry logout</button></section>
 <main id="application">
   <section id="assistant-panel">
@@ -143,13 +182,17 @@
   </details>
   </section>
   <section id="plant-board" hidden aria-label="Plant workspace">
-    <div class="plant-banner"><strong id="board-identity"></strong><p id="board-scope"></p></div>
-    <p id="board-google-admission" class="plant-note" role="status"></p>
-    <p class="plant-note">Internal requests are pending engineer review, not MaintainX writes, physical clearance or completion. Use voice or the keyboard alternative to propose and confirm a request.</p>
-    <nav class="plant-tabs" id="board-tabs" aria-label="Plant workspace sections" role="tablist"></nav>
+    <div class="workspace-page-header"><div class="workspace-eyebrow" id="board-identity"></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p><p id="board-scope"></p></div>
+    <details><summary>Google / plant admission status</summary><p id="board-google-admission" class="plant-note" role="status"></p></details>
     <div id="board-status" role="status" aria-live="polite"></div>
-    <section id="board-requests" class="card" hidden><h2 id="board-requests-heading">Requests</h2><button id="board-requests-refresh" class="secondary">Refresh requests</button><div id="board-request-list"></div></section>
-    <section id="board-history" class="card" hidden><h2>Request history</h2><button id="board-history-refresh" class="secondary">Refresh history</button><div id="board-history-list"></div></section>
+    <section id="board-requests" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. An internal request is not a MaintainX ticket or permission to work.</p><button id="board-requests-refresh" class="secondary">Refresh requests</button><div id="board-request-list"></div></article>
+      <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Maintenance Review Agent</h2><span class="muted">Gemini Enterprise &middot; not connected</span></div><p>No Enterprise review brief is available. Current approved documents and live read-only CMMS remain separate Chaukas sources.</p><button id="enterprise-prepare" disabled>Enterprise review unavailable</button><p class="muted">No agent or provider is called by this card. Product access, supported invocation and source permissions still require verification.</p></article>
+      <article class="card"><h2>Evidence desk</h2><p class="muted">Real citations appear in your conversation after a document question. A related exact quote is not proof that the question was answered.</p><button id="workspace-open-conversation" class="secondary">Open conversation and citations</button><p class="plant-note">Verify applicability and unresolved facts. No brief, quote or internal approval provides physical-work clearance.</p></article></aside>
+    </div></section>
+    <section id="board-history" hidden><p class="muted">A bounded request-history snapshot for engineer handover, not an Enterprise-generated brief or a verified shift report. Counts cover only the loaded requests (up to 200), not all plant work.</p>
+      <div class="workspace-metrics"><div class="workspace-metric">Loaded requests<strong id="board-handover-total">Not loaded</strong></div><div class="workspace-metric">Loaded pending<strong id="board-handover-open">Not loaded</strong></div><div class="workspace-metric">Loaded reviewed<strong id="board-handover-reviewed">Not loaded</strong></div></div>
+      <button id="board-history-refresh" class="secondary">Refresh handover snapshot</button><p id="board-handover-loaded" class="muted"></p><div class="workspace-review-grid"><article class="card"><h2>Carry forward unresolved requests</h2><p class="muted">Worker reports, not verified findings. Pending requests still need another authorised engineer's review.</p><div id="board-handover-pending"></div></article><article class="card"><h2>Internal decision history</h2><p class="muted">Approval or rejection is not job completion, a CMMS change or proof a human heard an update.</p><div id="board-history-list"></div></article></div>
+    </section>
     <section id="board-cmms" class="card" hidden><h2>CMMS · read-only</h2><p class="muted">Scoped live MaintainX reads. These controls never change a ticket or stock.</p>
       <div class="plant-grid"><label>Equipment<select id="board-cmms-asset"></select></label><label>Part<select id="board-cmms-part"></select></label>
       <label>Read operation<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Exact ticket details / comments</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Exact ticket checklist</option></select></label>
@@ -732,7 +775,9 @@ async function initLocalApp() {
 
 const boardTextIds = ["board-identity", "board-scope", "board-google-admission", "board-tabs", "board-status", "board-request-list", "board-history-list",
   "board-cmms-result", "board-document-scope", "board-document-list", "board-reviewed-meta", "board-extracted-text",
-  "board-admission-notice", "board-people-list", "board-person-plant"];
+  "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
+  "workspace-heading", "workspace-description", "board-handover-total", "board-handover-open", "board-handover-reviewed",
+  "board-handover-loaded", "board-handover-pending"];
 const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
   "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
 const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
@@ -749,6 +794,10 @@ function clearPlantBoard() {
   $("board-person-heading").textContent = "Add plant assignment";
   $("board-person-email").disabled = false;
   $("plant-board").hidden = true; $("board-document-review").hidden = true;
+  $("assistant-panel").hidden = false;
+  $("developer-tools").hidden = true;
+  $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = true;
+  $("workspace-review-aside").hidden = true;
 }
 const boardActive = generation => generation === boardGeneration && !!boardContext && !loggingOut && !authenticationBlocked;
 function boardError(error, generation) {
@@ -771,48 +820,72 @@ function boardOptions(id, choices, selected = []) {
 }
 const boardSelected = id => Array.from($(id).selectedOptions || []).map(option => option.value);
 function boardTab(name) {
+  if (!boardActive(boardGeneration)) return;
+  const active = Array.from($("board-tabs").children).find(tab => tab.dataset.panel === name);
+  if (!active) return;
   clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined;
   boardTabName = name; boardPollRemaining = 20;
   for (const tab of $("board-tabs").children) {
     const selected = tab.dataset.panel === name;
     tab.setAttribute("aria-selected", String(selected)); tab.tabIndex = selected ? 0 : -1;
-    $("board-" + tab.dataset.panel).hidden = !selected;
+    if (tab.dataset.panel !== "conversation") $("board-" + tab.dataset.panel).hidden = !selected;
   }
+  $("assistant-panel").hidden = name !== "conversation";
+  $("developer-tools").hidden = name !== "conversation";
+  $("plant-board").hidden = name === "conversation";
+  $("workspace-view").textContent = active.textContent;
+  $("workspace-heading").textContent = name === "requests" && boardEngineer()
+    ? "A second pair of eyes. Not a second decision-maker." : active.textContent;
+  $("workspace-description").textContent = ({
+    requests: "Keep reported conditions, evidence and unknowns separate. A different authorised engineer makes the internal decision.",
+    history: "Start the next shift with context. Carry forward unresolved requests, not inferred outcomes.",
+    cmms: "Fresh authorised records, read separately from document search. No vendor writes.",
+    documents: "Review approved plant knowledge, applicability and exact source revisions.",
+    people: "Plant membership and role, without individual equipment or part grants.",
+  })[name] || "";
   if (name === "documents" && boardKnowledge) void refreshBoardDocuments();
 }
+$("workspace-open-conversation").onclick = () => boardTab("conversation");
 async function initPlantBoard(config) {
   const generation = boardGeneration;
   const context = await requestJson("/api/v1/plant/context");
   if (generation !== boardGeneration || loggingOut || authenticationBlocked) return;
   boardContext = context;
   document.body?.classList.add("plant-demo");
+  $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = false;
+  $("workspace-plant").textContent = `${context.tenant} / ${context.site}`;
+  $("workspace-role").textContent = `${context.role}${context.role === "admin" && context.engineer ? " + engineer" : ""}`;
   $("plant-brand").hidden = false; $("upload-link").hidden = true; $("plant-board").hidden = false;
+  $("workspace-review-aside").hidden = !boardEngineer();
+  $("enterprise-prepare").disabled = true;
+  $("board-requests").className = boardEngineer() ? "" : "workspace-worker-requests";
   $("transcript-panel").open = true;
-  $("welcome-heading").textContent = context.role === "worker" ? "Your plant voice assistant" : "Your plant workspace";
+  $("welcome-heading").textContent = "Ask naturally. See the evidence.";
   $("assignment-context").textContent = "Speak in your language. Approved sources and confirmation gates stay in place.";
   $("board-identity").textContent = `${context.role}${context.role === "admin" && context.engineer === true ? " + engineer" : ""} workspace`;
   $("board-scope").textContent = `${context.tenant} / ${context.site} · ${context.assets.length} authorised equipment`;
   $("board-google-admission").textContent = context.admissionNotice;
   $("board-requests-heading").textContent = context.role === "worker" ? "Your internal request updates" : "Internal requests";
   const tabs = [];
-  if (context.role === "worker" || boardEngineer()) tabs.push(["requests", "Requests"]);
+  if (context.role === "worker" || boardEngineer()) tabs.push(["conversation", "Conversation"],
+    ["requests", boardEngineer() ? "Engineer review" : "My requests"]);
   if (context.engineer === true && context.permissions.cmmsRead) tabs.push(["cmms", "CMMS"]);
-  if (boardEngineer()) tabs.push(["history", "History"]);
+  if (boardEngineer()) tabs.push(["history", "Shift handover"]);
   if (context.permissions.documentsUpload || context.permissions.documentsApprove) tabs.push(["documents", "Documents"]);
   if (context.role === "admin" && context.permissions.peopleManage) tabs.push(["people", "People / Plant access"]);
   for (const [panel, label] of tabs) {
     const button = boardButton(label, () => boardTab(panel), $("board-tabs"));
-    button.dataset.panel = panel; button.setAttribute("role", "tab"); button.setAttribute("aria-controls", "board-" + panel);
+    button.dataset.panel = panel; button.setAttribute("role", "tab"); button.setAttribute("aria-controls", panel === "conversation" ? "assistant-panel" : "board-" + panel);
     button.onkeydown = event => {
-      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
       const buttons = Array.from($("board-tabs").children), index = buttons.indexOf(button);
       const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-        : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+        : (index + (["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : -1) + buttons.length) % buttons.length;
       boardTab(buttons[next].dataset.panel); buttons[next].focus();
     };
   }
-  if (tabs.length) boardTab(tabs[0][0]);
+  if (tabs.length) boardTab(boardEngineer() ? "requests" : tabs[0][0]);
   boardOptions("board-cmms-asset", context.assets); boardOptions("board-cmms-part", context.parts);
   $("board-person-plant").textContent = `Fixed plant: ${context.tenant} / ${context.site}`;
   $("board-admission-notice").textContent = context.admissionNotice;
@@ -846,6 +919,7 @@ async function refreshBoardRequests() {
     const result = await requestJson("/api/v1/plant/requests?status=all");
     if (!boardActive(generation) || sequence !== boardRefresh) return;
     $("board-request-list").textContent = ""; $("board-history-list").textContent = "";
+    $("board-handover-pending").textContent = "";
     for (const request of result.requests) {
       const row = boardNode("article", undefined, "plant-record");
       row.append(boardNode("h3", `Request ${request.id} · ${request.kind} · ${request.status}`),
@@ -872,6 +946,23 @@ async function refreshBoardRequests() {
       }
       const target = request.status === "pending" || boardContext.role === "worker" ? "board-request-list" : "board-history-list";
       $(target).append(row);
+      if (boardEngineer() && request.status === "pending") {
+        const pending = boardNode("article", undefined, "plant-record");
+        pending.append(boardNode("h3", `Request ${request.id} · ${request.asset}`),
+          boardNode("p", `Reported by ${request.requester} · ${new Date(request.created_at * 1000).toLocaleString()}`),
+          boardNode("pre", JSON.stringify(request.payload, null, 2)),
+          boardNode("p", "Pending internal review. Reported condition and equipment clearance are not verified."));
+        $("board-handover-pending").append(pending);
+      }
+    }
+    if (boardEngineer()) {
+      const pending = result.requests.filter(request => request.status === "pending").length;
+      const reviewed = result.requests.filter(request => ["approved", "rejected"].includes(request.status)).length;
+      $("board-handover-total").textContent = String(result.requests.length);
+      $("board-handover-open").textContent = String(pending);
+      $("board-handover-reviewed").textContent = String(reviewed);
+      $("board-handover-loaded").textContent = `Loaded at ${new Date().toLocaleString()}. Internal request snapshot only; no Enterprise synthesis or CMMS condition verification.`;
+      if (!pending) $("board-handover-pending").textContent = "No pending requests in this loaded snapshot.";
     }
     if (!$("board-request-list").children.length) $("board-request-list").textContent = "No requests in this scope.";
     if (!$("board-history-list").children.length) $("board-history-list").textContent = "No decided requests in this scope.";
