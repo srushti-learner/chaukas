@@ -49,7 +49,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
   const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true };
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
-    status: "pending", reason: null, decided_by: null, created_at: 1700000000000, decided_at: null,
+    status: "pending", reason: null, decided_by: null, created_at: 1700000000, decided_at: null as number | null,
     payload: { issue: "<img src=x onerror=alert(1)>" }, version: 3, notice_status: "unannounced", vendor_ticket_id: null }];
   const person = { id: "person/1", email: "worker@example.test", role: "worker", engineer: false,
     assets: ["MCH-1"], parts: ["PART-1"], enabled: true, version: 6, status: "pending_admission",
@@ -116,6 +116,22 @@ test("plain admin only receives People / Plant access, and engineer authority is
   const create = client.calls.find(call => call.init.method === "POST")!;
   expect(create.body).toEqual({ email: "new@example.test", role: "admin", engineer: false, assets: ["MCH-1"], parts: [] });
   expect(create.body).not.toHaveProperty("tenant");
+});
+
+test("request and history dates convert API epoch seconds to contemporary local dates", async () => {
+  const client = fixture("engineer");
+  const created = Date.UTC(2026, 11, 2, 12, 30) / 1000, decided = created + 120;
+  client.requests[0].created_at = created;
+  await client.init();
+  const createdText = `Created ${new Date(created * 1000).toLocaleString()}`;
+  expect(client.element("board-request-list").textContent).toContain(createdText);
+  expect(client.element("board-request-list").textContent).not.toContain("1970");
+  client.requests[0].status = "approved";
+  client.requests[0].decided_at = decided;
+  await client.run("refreshBoardRequests()");
+  expect(client.element("board-history-list").textContent)
+    .toContain(`${createdText} · Decided ${new Date(decided * 1000).toLocaleString()}`);
+  expect(client.element("board-history-list").textContent).not.toContain("1970");
 });
 
 test("engineer decisions send exact version and reason, with conflicts and self-approval errors visible", async () => {

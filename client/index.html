@@ -851,7 +851,7 @@ async function refreshBoardRequests() {
       const row = boardNode("article", undefined, "plant-record");
       row.append(boardNode("h3", `Request ${request.id} · ${request.kind} · ${request.status}`),
         boardNode("p", `${request.asset} · Requested by ${request.requester}`),
-        boardNode("p", `Created ${new Date(request.created_at).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at).toLocaleString() : ""}`),
+        boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`),
         boardNode("pre", JSON.stringify(request.payload, null, 2)),
         boardNode("p", `${request.reason || "No decision yet."}${request.decided_by ? " · Reviewer: " + request.decided_by : ""}`),
         boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal request only; not a MaintainX ticket or physical clearance.`));
