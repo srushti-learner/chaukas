@@ -435,13 +435,15 @@ export function createApp(opts: AppOptions = {}): App {
       bridgeClosed = true;
       bridge.close();
     };
-    const outputQueue: { data: Buffer | string; bytes: number }[] = [];
+    const outputQueue: { data: Buffer | string; bytes: number; closeAfterSend: boolean }[] = [];
     const inputQueue: { data: import("ws").RawData; binary: boolean; bytes: number }[] = [];
     let outputBytes = 0, outputPumping = false;
     let inputBytes = 0, inputPumping = false;
+    let voiceChangeDeadline: ReturnType<typeof setTimeout> | undefined;
     const endSession = (reason: string) => {
       if (!active) return;
       active = false;
+      clearTimeout(voiceChangeDeadline);
       outputQueue.length = 0;
       outputBytes = 0;
       inputQueue.length = 0;
@@ -490,21 +492,33 @@ export function createApp(opts: AppOptions = {}): App {
           if (!active) return;
           outputQueue.shift();
           outputBytes -= frame.bytes;
+          if (frame.closeAfterSend) {
+            clearTimeout(voiceChangeDeadline);
+            ws.close();
+            return;
+          }
         }
       } catch {
         endSession("Authorisation ended or output could not be delivered. Start a fresh session.");
       } finally { outputPumping = false; }
     };
-    const toClient: ToClient = (kind, payload) => {
+    const toClient = (kind: "audio" | "event", payload: Buffer | Record<string, unknown>, closeAfterSend = false) => {
       if (!active || draining || (cloud && Date.now() >= principal!.expiresAt) || ws.readyState !== WebSocket.OPEN) return;
-      if (!cloud) { ws.send(kind === "audio" ? (payload as Buffer) : JSON.stringify(payload)); return; }
+      if (!cloud) {
+        ws.send(kind === "audio" ? (payload as Buffer) : JSON.stringify(payload), closeAfterSend ? error => {
+          if (error) { endSession("Voice change acknowledgement could not be delivered."); return; }
+          clearTimeout(voiceChangeDeadline);
+          ws.close();
+        } : undefined);
+        return;
+      }
       const data = kind === "audio" ? Buffer.from(payload as Buffer) : JSON.stringify(payload);
       const bytes = Buffer.byteLength(data);
       if (outputQueue.length >= 128 || outputBytes + ws.bufferedAmount + bytes > 512_000) {
         endSession("Voice output exceeded the bounded queue. Start a fresh session.");
         return;
       }
-      outputQueue.push({ data, bytes });
+      outputQueue.push({ data, bytes, closeAfterSend });
       outputBytes += bytes;
       void pumpOutput();
     };
@@ -562,6 +576,7 @@ export function createApp(opts: AppOptions = {}): App {
     expiry?.unref();
     const onMessage = (data: import("ws").RawData, isBinary: boolean) => {
       if (!active || draining || (cloud && Date.now() >= principal!.expiresAt)) { endSession("Session is no longer active."); return; }
+      if (bridgeClosed) return;
       if (isBinary) {
         if (voiceCfg.voiceAudition) {
           toClient("event", { type: "error", message: "Voice samples do not accept microphone audio." });
@@ -605,9 +620,10 @@ export function createApp(opts: AppOptions = {}): App {
           return;
         }
         connectionChaukas.resetSession(session, "voice_changed");
+        voiceChangeDeadline = setTimeout(() => endSession("Voice change acknowledgement could not be delivered. Start a fresh session."), 5000);
+        voiceChangeDeadline.unref();
         closeBridge();
-        toClient("event", { type: "voice_change_ready" });
-        ws.close();
+        toClient("event", { type: "voice_change_ready" }, true);
       }
       else if (ctrl.type === "voice_sample") {
         try {
@@ -676,6 +692,7 @@ export function createApp(opts: AppOptions = {}): App {
     });
     ws.on("close", () => {
       active = false;
+      clearTimeout(voiceChangeDeadline);
       outputQueue.length = 0;
       outputBytes = 0;
       inputQueue.length = 0;

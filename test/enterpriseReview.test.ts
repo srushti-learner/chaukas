@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { REVIEW_ENGINE, REVIEW_ASSISTANT, GoogleEnterpriseReviewer, parseReviewFrames, parseReviewQualification,
   reviewHash, type ReviewQualification, type ReviewContext, type ReviewHttp, type ReviewDraft } from "../src/enterpriseReview.js";
 import { migrations } from "../src/storage/migrations.js";
@@ -12,6 +12,8 @@ import { KnowledgeRepository } from "../src/knowledgeStorage.js";
 import { AliasIndex } from "../src/resolve.js";
 import { newAction } from "../src/actions.js";
 import { defaultConfig, validateDeploymentConfig } from "../src/config.js";
+
+beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); });
 
 const instruction = "Operator-reviewed synthetic-only review instruction\n";
 const qualification: ReviewQualification = { version: 1, syntheticOnly: true, tenant: "synthetic", site: "qualification",
@@ -146,20 +148,45 @@ test("review transport accepts documented metadata frames without retrying or re
   expect(http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
 });
 test.each([
-  { reason: "enterprise_invalid_response", response: [{ answer: null, assistToken: "PRIVATE TOKEN" }, ...frames()] },
-  { reason: "enterprise_incomplete", response: [{ assistToken: "PRIVATE TOKEN" }] },
-  { reason: "enterprise_invalid_citation", response: frames({ ...draft,
+  { code: "enterprise_invalid_response", reason: "frames", response: null },
+  { code: "enterprise_invalid_response", reason: "frame_structure", response: [null] },
+  { code: "enterprise_invalid_response", reason: "answer_structure", response: [{ answer: null, assistToken: "PRIVATE TOKEN" }, ...frames()] },
+  { code: "enterprise_incomplete", reason: "terminal_required", response: [{ assistToken: "PRIVATE TOKEN" }] },
+  { code: "enterprise_terminal_failure", reason: "answer_state", response: [{ answer: { state: "FAILED" } }] },
+  { code: "enterprise_invalid_response", reason: "content_structure", response: [{ answer: { state: "SUCCEEDED",
+    replies: [{ groundedContent: { content: "PRIVATE CONTENT" } }] } }] },
+  { code: "enterprise_invalid_response", reason: "draft_fields", response: frames({ ...draft, PRIVATE_KEY: "PRIVATE VALUE" }) },
+  { code: "enterprise_invalid_response", reason: "draft_status", response: frames({ ...draft, status: "PRIVATE STATUS" }) },
+  { code: "enterprise_invalid_response", reason: "summary", response: frames({ ...draft, summary: "" }) },
+  { code: "enterprise_invalid_response", reason: "draft_consistency", response: frames({ ...draft, missingEvidence: [] }) },
+  { code: "enterprise_invalid_citation", reason: "citation", response: frames({ ...draft,
     supportedFacts: [{ text: "PRIVATE TEXT", evidenceIds: ["PRIVATE EVIDENCE"] }] }) },
-  { reason: "enterprise_unexpected_tool_activity", response: [{ invocationTools: ["PRIVATE TOOL"] }, ...frames()] },
-])("response rejection logs only a fixed parser stage and $reason, without retry", async ({ reason, response }) => {
+  { code: "enterprise_unexpected_tool_activity", reason: "activity", response: [{ invocationTools: ["PRIVATE TOOL"] }, ...frames()] },
+])("response rejection logs only the fixed $reason predicate and code, without retry", async ({ code, reason, response }) => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     const { http } = transport(response);
     await expect(new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal, async () => {}))
-      .rejects.toMatchObject({ code: reason });
-    expect(log.mock.calls).toEqual([["[chaukas] enterprise response rejected:", { stage: "response_frames", code: reason }]]);
+      .rejects.toMatchObject({ code, httpStatus: 503,
+        message: "Gemini Enterprise review is unavailable. No draft or maintenance action was published." });
+    expect(log.mock.calls).toEqual([["[chaukas] enterprise response rejected:", { stage: "response_frames", code, reason }]]);
     expect(http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
   } finally { log.mockRestore(); }
+});
+test.each([
+  { format: "empty", content: " \n " },
+  { format: "json_like", content: '{"summary":"PRIVATE CONTENT"' },
+  { format: "markdown_fenced", content: "```json\n" + JSON.stringify(draft) + "\n```" },
+  { format: "other", content: "PRIVATE CONTENT" },
+])("malformed JSON logs only the fixed $format category, never its text or a repaired draft", async ({ format, content }) => {
+  const { http } = transport([{ answer: { state: "SUCCEEDED", replies: [{ groundedContent: { content: { text: content } } }] },
+    assistToken: "PRIVATE TOKEN", sessionInfo: { session: "PRIVATE SESSION" } }]);
+  await expect(new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal, async () => {}))
+    .rejects.toMatchObject({ code: "enterprise_invalid_response", httpStatus: 503,
+      message: "Gemini Enterprise review is unavailable. No draft or maintenance action was published." });
+  expect(vi.mocked(console.error).mock.calls).toEqual([["[chaukas] enterprise response rejected:",
+    { stage: "response_frames", code: "enterprise_invalid_response", reason: "json_parse", format }]]);
+  expect(http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
 });
 test("actual empty Assistant action/tool maps and omitted maps allow context-only review", async () => {
   for (const value of [{}, undefined]) {
@@ -253,7 +280,7 @@ test("wrong attached identity fails before acquiring a token or sending any Goog
 });
 
 const stores: Storage[] = [];
-afterEach(async () => { vi.unstubAllGlobals(); for (const db of stores.splice(0)) await db.close(); });
+afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); for (const db of stores.splice(0)) await db.close(); });
 async function fixture() {
   const sqlite = new DatabaseSync(":memory:");
   for (const migration of migrations) sqlite.exec(migration.sql.replaceAll("INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY", "INTEGER PRIMARY KEY AUTOINCREMENT"));

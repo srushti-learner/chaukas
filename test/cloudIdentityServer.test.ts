@@ -12,6 +12,7 @@ import type { Statement, Storage } from "../src/storage.js";
 import type { Knowledge } from "../src/knowledge.js";
 import type { ToClient } from "../src/liveBridge.js";
 import type { CloudMaintainX } from "../src/cloudMaintainx.js";
+import type { Session } from "../src/pipeline.js";
 
 const issuer = "https://cloud.google.com/iap";
 const audience = "/projects/453264103690/locations/us-central1/services/chaukas-pilot";
@@ -49,7 +50,11 @@ beforeEach(() => {
     "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "GOOGLE_AUTH_ACCESS_TOKEN", "PGHOST", "PGPASSWORD", "PGSSLMODE",
     "PGSERVICE", "PGPASSFILE"]) vi.stubEnv(name, "");
 });
-afterEach(async () => { for (const app of apps.splice(0)) await app.close(); vi.unstubAllEnvs(); });
+afterEach(async () => {
+  vi.useRealTimers(); vi.restoreAllMocks();
+  for (const app of apps.splice(0)) await app.close();
+  vi.unstubAllEnvs();
+});
 
 test("IAP requires a known ES256 signature, exact issuer/audience and bounded numeric token times", async () => {
   const service = new CloudIdentityService(config(), fakeStorage(), { key: keys });
@@ -248,8 +253,124 @@ async function serve(cfg = config(), bridgeFactory?: BridgeFactory, storage: Sto
     if (assertion && !cookies.has(assertion)) await login(assertion);
     return rawGet(route, assertion, method, body, { ...(assertion ? { cookie: cookies.get(assertion) ?? "" } : {}), ...extra });
   };
-  return { base, get, rawGet, login, knowledge, expire: () => { authNow = Date.now() + 700_000; } };
+  return { base, get, rawGet, login, knowledge, identities, expire: () => { authNow = Date.now() + 700_000; } };
 }
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+async function voiceChangeFixture(onBridgeClose = () => {}) {
+  const storage = fakeStorage();
+  let session!: Session, output!: ToClient;
+  const bridgeClose = vi.fn(onBridgeClose);
+  const sends = vi.spyOn(WebSocket.prototype, "send");
+  try {
+    const service = await serve(config(), (_cfg, _processor, current, send) => {
+      session = current; output = send;
+      return { start: async () => { send("event", { type: "ready" }); }, sendAudio() {}, close: bridgeClose };
+    }, storage);
+    const signed = await token(), cookie = await service.login(signed);
+    const socket = new WebSocket(service.base.replace("http:", "ws:") + "/ws?audition=1", {
+      headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed },
+    });
+    const events: string[] = [];
+    socket.on("message", (data, binary) => events.push(binary ? "audio" : JSON.parse(String(data)).type));
+    const closed = new Promise<number>(resolve => socket.once("close", code => { events.push("close"); resolve(code); }));
+    await new Promise<void>((resolve, reject) => { socket.once("message", () => resolve()); socket.once("error", reject); });
+    const serverSocket = sends.mock.contexts.find(value => value instanceof WebSocket && value !== socket);
+    if (!(serverSocket instanceof WebSocket)) throw new Error("Missing server-side WebSocket");
+    events.length = 0;
+    return { ...service, storage, session, output, socket, serverSocket, closed, events, bridgeClose };
+  } finally { sends.mockRestore(); }
+}
+test("cloud voice change waits for fresh asynchronous authorisation and actual acknowledgement send before close", async () => {
+  let changing = false;
+  const gate = deferred(), checking = deferred(), sent = deferred();
+  const f = await voiceChangeFixture(() => { changing = true; });
+  const authorise = f.identities.authorise.bind(f.identities);
+  vi.spyOn(f.identities, "authorise").mockImplementation(async (...args) => {
+    if (changing) { checking.resolve(); await gate.promise; }
+    return authorise(...args);
+  });
+  const send = f.serverSocket.send.bind(f.serverSocket);
+  let finishSend: (() => void) | undefined;
+  vi.spyOn(f.serverSocket, "send").mockImplementation((data, options, callback) => {
+    const done = typeof options === "function" ? options : callback;
+    send(data, typeof options === "object" ? options : {}, error => {
+      finishSend = () => { finishSend = undefined; done?.(error); };
+      sent.resolve();
+    });
+  });
+  const close = vi.spyOn(f.serverSocket, "close");
+  try {
+    f.socket.send(JSON.stringify({ type: "prepare_voice_change" }));
+    await checking.promise;
+    expect(close).not.toHaveBeenCalled();
+    expect(f.events).toEqual([]);
+    gate.resolve();
+    await sent.promise;
+    expect(close).not.toHaveBeenCalled();
+    expect(finishSend).toBeTypeOf("function");
+    finishSend!();
+    await f.closed;
+    expect(f.events).toEqual(["voice_change_ready", "close"]);
+    expect(f.bridgeClose).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalled();
+  } finally { gate.resolve(); finishSend?.(); f.socket.terminate(); }
+});
+test("cloud voice change still rejects an executing submission without closing its bridge or socket", async () => {
+  const f = await voiceChangeFixture();
+  f.session.executing = true;
+  const reply = new Promise<string>(resolve => f.socket.once("message", data => resolve(String(data))));
+  f.socket.send(JSON.stringify({ type: "prepare_voice_change" }));
+  expect(JSON.parse(await reply)).toMatchObject({ type: "voice_change_rejected", message: expect.stringContaining("submission is in flight") });
+  expect(f.bridgeClose).not.toHaveBeenCalled();
+  expect(f.serverSocket.readyState).toBe(WebSocket.OPEN);
+  expect(f.events).toEqual(["voice_change_rejected"]);
+  f.session.executing = false;
+  f.socket.close(); await f.closed;
+});
+test.each(["revoked", "peer_closed", "timeout"])("cloud voice change never sends a delayed acknowledgement after %s", async outcome => {
+  let changing = false;
+  const gate = deferred(), checking = deferred();
+  const f = await voiceChangeFixture(() => { changing = true; });
+  const authorise = f.identities.authorise.bind(f.identities);
+  const checks: ReturnType<CloudIdentityService["authorise"]>[] = [];
+  vi.spyOn(f.identities, "authorise").mockImplementation((...args) => {
+    const pending = (async () => {
+      if (changing) { checking.resolve(); await gate.promise; }
+      return authorise(...args);
+    })();
+    if (changing) checks.push(pending);
+    return pending;
+  });
+  const send = vi.spyOn(f.serverSocket, "send");
+  try {
+    if (outcome === "timeout") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    f.socket.send(JSON.stringify({ type: "prepare_voice_change" }));
+    await checking.promise;
+    if (outcome === "revoked") {
+      f.storage.policy = policyRow(JSON.stringify({ version: 1, bindings: {} }));
+      gate.resolve();
+    } else if (outcome === "peer_closed") {
+      f.socket.close();
+    } else {
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    const code = await f.closed;
+    if (outcome !== "peer_closed") expect(code).toBe(4401);
+    const count = send.mock.calls.length;
+    gate.resolve();
+    await Promise.allSettled(checks);
+    f.output("event", { type: "answer", text: "PRIVATE after close" });
+    expect(send.mock.calls).toHaveLength(count);
+    expect(f.events).not.toContain("voice_change_ready");
+    expect(f.events).not.toContain("answer");
+    expect(f.bridgeClose).toHaveBeenCalledOnce();
+  } finally { gate.resolve(); vi.useRealTimers(); f.socket.terminate(); }
+});
 
 test("IAP alone cannot access the app/data: explicit sign-in grants a revocable cookie and logout prevents replay", async () => {
   const { rawGet } = await serve(), signed = await token();

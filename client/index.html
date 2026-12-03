@@ -1568,8 +1568,8 @@ async function prepareVoiceChange() {
   let timer;
   try {
     await new Promise((resolve, reject) => {
-      voiceChange = { resolve, reject };
-      timer = setTimeout(() => reject(new Error("The server did not approve the voice change.")), 10000);
+      voiceChange = { resolve, reject, socket: ws };
+      timer = setTimeout(() => reject(new Error("Timed out waiting for the server to acknowledge the voice change.")), 10000);
       ws.send(JSON.stringify({ type: "prepare_voice_change" }));
     });
     const socket = ws; ws = undefined;
@@ -1622,6 +1622,7 @@ async function connectLive(audition = false) {
     };
     socket.onclose = event => {
       clearTimeout(timer);
+      if (voiceChange?.socket === socket) voiceChange.reject(new Error("Voice connection closed before the voice change was acknowledged. No new voice was started."));
       if (event?.code === 4401 || event?.code === 4403) {
         authenticationBlocked = true; clearPlantBoard(); pageAbort?.abort();
         stop(); setVoiceState("blocked", "Your authorised session ended. Refresh this page to sign in again.");

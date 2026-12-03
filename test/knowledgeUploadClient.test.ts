@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { demoManifest } from "../scripts/ragFixtures.js";
 
 const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
@@ -39,7 +39,7 @@ function locationFixture() {
   return { locator, requests, grant: () => success({ coords: { latitude: 18.52041, longitude: 73.85671, accuracy: 20 }, timestamp: Date.now() }),
     deny: (code: number) => failure({ code }) };
 }
-function geminiClient(fail = false, geolocation?: Locator) {
+function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: "ack" | "close" = "ack") {
   class Element {
     private text = "";
     children: Element[] = [];
@@ -79,7 +79,8 @@ function geminiClient(fail = false, geolocation?: Locator) {
     send(text: string) {
       this.sent.push(text);
       if (typeof text === "string" && JSON.parse(text).type === "prepare_voice_change") {
-        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: "voice_change_ready" }) }));
+        queueMicrotask(() => voiceChangeResponse === "close" ? this.close()
+          : this.onmessage?.({ data: JSON.stringify({ type: "voice_change_ready" }) }));
       }
     }
     close() { this.readyState = 3; queueMicrotask(() => this.onclose?.()); }
@@ -228,6 +229,27 @@ test("voice samples never request a microphone, and enabling voice afterward ope
   expect(client.sockets[1].url).not.toContain("audition=1");
   expect(vm.runInContext("voiceWanted && voiceState === 'listening'", client.context)).toBe(true);
   vm.runInContext("stop();", client.context);
+});
+
+test("voice change rejects promptly when its socket closes without acknowledgement, without opening another socket or microphone", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const client = geminiClient(false, undefined, "close");
+  try {
+    await vm.runInContext("connectLive(true);", client.context);
+    client.element("live-voice").value = "Sulafat";
+    let rejected = false;
+    const change = vm.runInContext("connectLive(true);", client.context);
+    void change.catch(() => { rejected = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rejected).toBe(true);
+    await expect(change).rejects.toThrow("closed before the voice change was acknowledged");
+    expect(client.sockets).toHaveLength(1);
+    expect(client.microphoneRequests()).toBe(0);
+  } finally {
+    vm.runInContext("stop();", client.context);
+    await vi.runOnlyPendingTimersAsync();
+    vi.useRealTimers();
+  }
 });
 
 test("pausing during dispatch stops the microphone but keeps the receipt connection, blocking a new voice until completion", async () => {

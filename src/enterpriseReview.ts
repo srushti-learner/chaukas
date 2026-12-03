@@ -107,56 +107,107 @@ export function parseReviewQualification(raw: string): ReviewQualification {
     throw new KnowledgeError("enterprise_configuration", "Supply the explicit server-owned synthetic transfer qualification pins.", 503);
   }
 }
+type ReviewRejectionReason = "frames" | "frame_structure" | "activity" | "after_terminal" | "answer_structure"
+  | "answer_state" | "replies" | "reply_structure" | "grounded_content" | "content_structure" | "thought_flag"
+  | "text_fragment" | "output_limit" | "terminal_required" | "json_parse" | "draft_structure" | "draft_fields"
+  | "draft_status" | "supported_facts" | "supported_fact_fields" | "citation" | "supported_fact_text"
+  | "missing_evidence" | "conflicts" | "draft_consistency" | "summary" | "reported_facts" | "cautions";
 export function parseReviewFrames(value: unknown, evidenceIds: Set<string>): ReviewDraft {
-  if (!Array.isArray(value) || !value.length || value.length > 256) throw failure();
-  let output = "", finished = false;
-  for (const frame of value) {
-    const envelope = reviewObject(frame);
-    contextOnlyFrame(envelope);
-    if (finished) throw failure("enterprise_terminal_failure");
-    if (!Object.hasOwn(envelope, "answer")) continue;
-    const answer = reviewObject(envelope.answer);
-    contextOnlyFrame(answer);
-    if (!["IN_PROGRESS", "SUCCEEDED"].includes(String(answer.state))) throw failure("enterprise_terminal_failure");
-    finished = answer.state === "SUCCEEDED";
-    if (answer.replies === undefined) continue;
-    if (!Array.isArray(answer.replies) || answer.replies.length > 20) throw failure();
-    for (const reply of answer.replies) {
-      const current = reviewObject(reply);
-      contextOnlyFrame(current);
-      const grounded = current.groundedContent;
-      if (grounded === undefined) continue;
-      const content = reviewObject(grounded).content;
-      if (content === undefined) continue;
-      const part = reviewObject(content);
-      if (part.thought === true) continue;
-      if (part.thought !== undefined && part.thought !== false) throw failure();
-      if (part.text !== undefined) {
-        if (typeof part.text !== "string" || part.text.length > 64000) throw failure();
-        output += part.text;
+  let reason: ReviewRejectionReason = "frames";
+  let format: "empty" | "json_like" | "markdown_fenced" | "other" | undefined;
+  try {
+    if (!Array.isArray(value) || !value.length || value.length > 256) throw failure();
+    let output = "", finished = false;
+    for (const frame of value) {
+      reason = "frame_structure";
+      const envelope = reviewObject(frame);
+      reason = "activity";
+      contextOnlyFrame(envelope);
+      reason = "after_terminal";
+      if (finished) throw failure("enterprise_terminal_failure");
+      if (!Object.hasOwn(envelope, "answer")) continue;
+      reason = "answer_structure";
+      const answer = reviewObject(envelope.answer);
+      reason = "activity";
+      contextOnlyFrame(answer);
+      reason = "answer_state";
+      if (!["IN_PROGRESS", "SUCCEEDED"].includes(String(answer.state))) throw failure("enterprise_terminal_failure");
+      finished = answer.state === "SUCCEEDED";
+      if (answer.replies === undefined) continue;
+      reason = "replies";
+      if (!Array.isArray(answer.replies) || answer.replies.length > 20) throw failure();
+      for (const reply of answer.replies) {
+        reason = "reply_structure";
+        const current = reviewObject(reply);
+        reason = "activity";
+        contextOnlyFrame(current);
+        const grounded = current.groundedContent;
+        if (grounded === undefined) continue;
+        reason = "grounded_content";
+        const content = reviewObject(grounded).content;
+        if (content === undefined) continue;
+        reason = "content_structure";
+        const part = reviewObject(content);
+        if (part.thought === true) continue;
+        reason = "thought_flag";
+        if (part.thought !== undefined && part.thought !== false) throw failure();
+        reason = "text_fragment";
+        if (part.text !== undefined) {
+          if (typeof part.text !== "string" || part.text.length > 64000) throw failure();
+          output += part.text;
+        }
+        reason = "output_limit";
+        if (output.length > 64000) throw failure();
       }
-      if (output.length > 64000) throw failure();
     }
+    reason = "terminal_required";
+    if (!finished) throw failure("enterprise_incomplete");
+    let parsed: unknown;
+    reason = "json_parse";
+    try { parsed = JSON.parse(output); } catch {
+      const trimmed = output.trim();
+      format = !trimmed ? "empty" : trimmed.startsWith("```") ? "markdown_fenced"
+        : trimmed.startsWith("{") || trimmed.startsWith("[") ? "json_like" : "other";
+      throw failure();
+    }
+    reason = "draft_structure";
+    const draft = reviewObject(parsed);
+    reason = "draft_fields";
+    exact(draft, ["status", "summary", "reportedFacts", "supportedFacts", "missingEvidence", "conflicts", "cautions"]);
+    reason = "draft_status";
+    if (!["grounded", "no_evidence", "conflict"].includes(String(draft.status))) throw failure();
+    reason = "supported_facts";
+    if (!Array.isArray(draft.supportedFacts) || draft.supportedFacts.length > 20) throw failure();
+    const supportedFacts = draft.supportedFacts.map(value => {
+      reason = "supported_fact_fields";
+      const fact = reviewObject(value);
+      exact(fact, ["text", "evidenceIds"]);
+      reason = "citation";
+      const ids = texts(fact.evidenceIds);
+      if (!ids.length || ids.some(id => !evidenceIds.has(id)) || new Set(ids).size !== ids.length) throw failure("enterprise_invalid_citation");
+      reason = "supported_fact_text";
+      return { text: text(fact.text), evidenceIds: ids };
+    });
+    reason = "missing_evidence";
+    const missingEvidence = texts(draft.missingEvidence);
+    reason = "conflicts";
+    const conflicts = texts(draft.conflicts);
+    reason = "draft_consistency";
+    if (draft.status === "grounded" && (!supportedFacts.length || conflicts.length)
+      || draft.status === "no_evidence" && !missingEvidence.length
+      || draft.status === "conflict" && !conflicts.length) throw failure();
+    reason = "summary";
+    const summary = text(draft.summary, 4000);
+    reason = "reported_facts";
+    const reportedFacts = texts(draft.reportedFacts);
+    reason = "cautions";
+    const cautions = texts(draft.cautions);
+    return { status: draft.status as ReviewDraft["status"], summary, reportedFacts, supportedFacts, missingEvidence, conflicts, cautions };
+  } catch (error) {
+    if (error instanceof KnowledgeError) console.error("[chaukas] enterprise response rejected:",
+      { stage: "response_frames", code: error.code, reason, ...(format === undefined ? {} : { format }) });
+    throw error;
   }
-  if (!finished) throw failure("enterprise_incomplete");
-  let parsed: unknown;
-  try { parsed = JSON.parse(output); } catch { throw failure(); }
-  const draft = reviewObject(parsed);
-  exact(draft, ["status", "summary", "reportedFacts", "supportedFacts", "missingEvidence", "conflicts", "cautions"]);
-  if (!["grounded", "no_evidence", "conflict"].includes(String(draft.status))
-    || !Array.isArray(draft.supportedFacts) || draft.supportedFacts.length > 20) throw failure();
-  const supportedFacts = draft.supportedFacts.map(value => {
-    const fact = reviewObject(value); exact(fact, ["text", "evidenceIds"]);
-    const ids = texts(fact.evidenceIds);
-    if (!ids.length || ids.some(id => !evidenceIds.has(id)) || new Set(ids).size !== ids.length) throw failure("enterprise_invalid_citation");
-    return { text: text(fact.text), evidenceIds: ids };
-  });
-  const missingEvidence = texts(draft.missingEvidence), conflicts = texts(draft.conflicts);
-  if (draft.status === "grounded" && (!supportedFacts.length || conflicts.length)
-    || draft.status === "no_evidence" && !missingEvidence.length
-    || draft.status === "conflict" && !conflicts.length) throw failure();
-  return { status: draft.status as ReviewDraft["status"], summary: text(draft.summary, 4000),
-    reportedFacts: texts(draft.reportedFacts), supportedFacts, missingEvidence, conflicts, cautions: texts(draft.cautions) };
 }
 export interface ReviewHttpRequest { url: string; method: "GET" | "POST"; data?: unknown; signal: AbortSignal }
 export interface ReviewHttpResponse { status: number; data: unknown }
@@ -234,13 +285,7 @@ export class GoogleEnterpriseReviewer implements EnterpriseReviewer {
       const response = await call(`${REVIEW_ASSISTANT}:streamAssist`, "POST", {
         query: { text: JSON.stringify(context) }, userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" },
       });
-      try {
-        return parseReviewFrames(response, new Set(context.evidence.map(item => item.id)));
-      } catch (error) {
-        if (error instanceof KnowledgeError) console.error("[chaukas] enterprise response rejected:",
-          { stage: "response_frames", code: error.code });
-        throw error;
-      }
+      return parseReviewFrames(response, new Set(context.evidence.map(item => item.id)));
     } catch (error) {
       if (signal.aborted) throw failure("enterprise_timeout");
       if (error instanceof KnowledgeError) throw error;

@@ -997,7 +997,11 @@ allows metadata-only frames without `answer`. The parser checks disallowed
 tool/connector/skill activity before skipping those frames; present malformed
 answers still reject. A final `SUCCEEDED` answer remains mandatory, with no
 frames allowed afterward. Frame-parse rejection diagnostics contain only the
-fixed `response_frames` stage and an error code, not provider content or metadata.
+fixed `response_frames` stage, error code and source-defined predicate label.
+JSON parse failures additionally report only `empty`, `json_like`,
+`markdown_fenced` or `other`; no content, model-supplied field names or provider
+metadata is logged, stripped or repaired. External errors and acceptance rules
+are unchanged by these diagnostics.
 Offline protocol regressions do not establish the cause of an uncaptured live
 failure or qualify app/runtime integration.
 
@@ -1044,6 +1048,15 @@ No playback-rate adjustment, custom/reference voice or additional generation
 request is introduced. Wording and scripted behavior checks do not qualify
 perceived naturalness: a separately approved native-audio audition and real
 microphone assessment remain necessary.
+
+Voice changes retain the in-flight-submission rejection and fresh session
+authorisation. The cloud output queue sends `voice_change_ready` through its
+normal per-frame fence and waits for the socket send callback before closing.
+A five-second acknowledgement deadline ends a stalled change without replay;
+revocation and disconnect still discard queued output. The browser reports a
+socket close without acknowledgement immediately, rather than describing its
+ten-second fallback timeout as a server denial. Changing voice does not start
+microphone capture or restore pending confirmation authority.
 
 A positive confirmed internal creation returns receipt kind `internal_request`,
 state/stage `recorded_for_review` and `internal_request_id`, not `needs_input`
