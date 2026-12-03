@@ -1053,6 +1053,10 @@ The later ASR variant `दर्ज मशीनों की सूची ब�
 accepted, only as that bounded generic machine-list construction. Work-order
 words are not globally treated as asset IDs; unknown category, model and
 location modifiers still cannot broaden a request to all machines.
+The actually spoken `प्रोसेस` loanword is normalised to `process` using the
+existing reviewed equipment vocabulary, so `प्रोसेस पंप 1` can resolve an
+already registered Process Pump 1. This neither registers a new asset nor
+relaxes distinct-number or current-scope matching.
 
 A bare symptom now starts a separate, ephemeral **read-only** discussion, not
 an actionable maintenance request. For noise, Chaukas asks what the worker

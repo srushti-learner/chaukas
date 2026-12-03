@@ -38,6 +38,16 @@ test("number words become digits", () => {
   expect(normalize("Bearing-6205!")).toBe("bearing 6205");
 });
 
+test("the actual Hindi Process Pump wording resolves only its registered, in-scope numeric identity", () => {
+  const ix = new AliasIndex();
+  ix.addAlias("machine", "PROCESS-1", "Process Pump 1");
+  ix.addAlias("machine", "PROCESS-12", "Process Pump 12");
+  expect(ix.resolve("machine", "प्रोसेस पंप 1")).toMatchObject({ status: "resolved", candidates: [{ id: "PROCESS-1" }] });
+  expect(ix.resolve("machine", "प्रोसेस पंप १२")).toMatchObject({ status: "resolved", candidates: [{ id: "PROCESS-12" }] });
+  ix.setScope(["PROCESS-12"], []);
+  expect(ix.resolve("machine", "प्रोसेस पंप 1").status).not.toBe("resolved");
+});
+
 test.each([
   ["প্রেস চৌদ্দ", "বেয়ারিং ছয় দুই শূন্য পাঁচ", "৬২০৫", "প্রেস চার"],
   ["பிரஸ் பதினான்கு", "பேரிங் ஆறு இரண்டு பூஜ்ஜியம் ஐந்து", "௬௨௦௫", "பிரஸ் நான்கு"],

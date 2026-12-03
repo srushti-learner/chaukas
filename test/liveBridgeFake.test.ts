@@ -407,7 +407,7 @@ test("read-only noise discussion asks sound/onset/identity, survives discovery a
     expect(subset.status).toBe("answer");
     expect(s.symptom).toBe(state); expect(state?.machine).toBeUndefined();
     expect((await turn("I don't remember the ID", "clarify_request")).say).toContain("already safely visible");
-    const grounded = await turn("press 4", "clarify_request");
+    const grounded = await turn("प्रेस चार", "clarify_request");
     expect(ask).toHaveBeenCalledOnce();
     expect(ask.mock.calls[0][1]).toBe("Hydraulic Press 4");
     expect(ask.mock.calls[0][2]).toContain("A rattling sound");
