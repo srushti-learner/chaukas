@@ -1551,7 +1551,7 @@ or consent with a browser checkbox.
 | Google-assisted retrieval questions | `RAG_QUERY_ASSISTANCE=google` with `RAG_ENABLED=true` and the existing explicit Google credentials/project/model. This sends the bounded question for retrieval assistance, not document excerpts; see [question-only assistance](RAG.md#optional-question-only-retrieval-assistance). It does not bypass local evidence/citation checks or approve Enterprise transfers. |
 | Plant weather/location | `PLANT_WEATHER_ENABLED=true` enables the existing public outdoor-weather tool and browser privacy controls in plant mode. Location is acquired only for a weather question without a city, with browser permission; fixes expire and are cleared on stop/logout. Approximate coordinates go to Chaukas/Open-Meteo, not Gemini or storage. No plant/equipment sensor reading is inferred. Default remains off. |
 | Live custom vocabulary | Existing `LIVE_CUSTOM_VOCABULARY=true` sends only bounded approved equipment/part vocabulary through the actual Live setup path. Confirm the selected Live model accepts it; `setupComplete` is not accuracy/noisy-floor qualification. Default remains off. |
-| RNNoise | `RNNOISE_CANDIDATE_ENABLED=true` exposes a Noise reduction control in authenticated cloud and local voice mode, using the pinned same-origin worklet/WASM and aligned original/selected transport. Actual 48 kHz AudioWorklet support is required; failures stop explicitly. Physical-device/noisy-floor quality remains unqualified. |
+| RNNoise | `RNNOISE_CANDIDATE_ENABLED=true` automatically applies noise reduction with voice in authenticated cloud and local mode, using the pinned same-origin worklet/WASM and aligned original/selected transport. No end-user checkbox. Actual 48 kHz AudioWorklet support is required; failures stop explicitly. Physical-device/noisy-floor quality remains unqualified. |
 | Progress interruption | `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` exposes hands-free speech interruption of announcements, using neural VAD, progress-echo rejection, bounded pre-roll and an exact server resume handshake. Default off; manual interruption and native primary-reply interruption remain available. See the audio section below for device requirements and limits. |
 | Onboarding/admission | Current-plant engineer document upload/model registration and admin membership management remain available. `/config.equipmentRegistrationEnabled` describes the former. Cross-tenant self-service onboarding remains off; operator bootstrap, scope ceilings and Google/IAP admission must not be bypassed. |
 
@@ -1625,21 +1625,21 @@ away. Prototype self-approval is labelled **not independent review**.
 
 ## Audio capture and progress interruption
 
-These are source-level, independent opt-ins; no live service configuration or
-deployment is performed by this PR:
+These are independent operator-controlled capabilities:
 
 ```dotenv
 RNNOISE_CANDIDATE_ENABLED=true
 AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true
 ```
 
-The first flag makes **Noise reduction** available beside Enable voice, including
-in cloud mode (not inside the hidden developer panel). It starts unchecked.
-The second makes **Interrupt updates by speaking** available and initially
-selected. Pause voice before changing either setting. Set either environment
-flag to `false` to disable its capability; both default off. Normal PCM voice
-remains supported. Disabling noise reduction does not disable neural speech
-detection when automatic interruption is selected: original audio is then sent
+When a flag is enabled, its processing starts automatically with **Enable voice**,
+including in cloud mode. There are no end-user noise-reduction or automatic-interruption
+options. Capture still requires the user's voice action and microphone permission;
+loading the page does not start microphone capture or a voice socket.
+Set either environment flag to `false` to disable its capability; both operator flags
+default off. Normal PCM voice remains supported when both flags are off.
+Disabling noise reduction at the server does not disable neural speech
+detection when automatic interruption is enabled: original audio is then sent
 on both selected/raw channels. Neither flag changes the output model, voice,
 delivery, pitch, playback rate or authorization.
 

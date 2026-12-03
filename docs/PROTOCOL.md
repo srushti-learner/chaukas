@@ -373,8 +373,8 @@ Explicit numbered cancellation cancels rather than treating the equipment number
 phrases, each at most 120 characters and 5000 aggregate characters. Vocabulary is a connection
 snapshot, not a live stock cache. Setup acceptance does not establish ASR improvement.
 
-`RNNOISE_CANDIDATE_ENABLED` also defaults off. It exposes the Noise reduction checkbox alongside
-voice controls in local and cloud mode. The actual synchronous RNNoise 0.2 worklet processes 480 samples at 48 kHz, then the client
+`RNNOISE_CANDIDATE_ENABLED` also defaults off at the server. When enabled, noise reduction starts
+automatically with voice in local and cloud mode, without an end-user option. The actual synchronous RNNoise 0.2 worklet processes 480 samples at 48 kHz, then the client
 resamples both selected/original frames to 16 kHz. Live and second listen receive the same selected
 PCM. Acoustic vetoes are computed on original browser-captured PCM before RNNoise (after whichever
 AEC/noise-suppression/AGC the browser applied), so the candidate cannot erase clipping/quiet/short
@@ -384,8 +384,8 @@ Actual browser settings are in collapsed Audio details, not a cloud-hidden devel
 rates/processor failures stop capture explicitly, without silently reverting to another stream.
 With automatic interruption off, progress pauses both channels and discards partial buffers; use
 the explicit interrupt control, wait for echo-tail suppression, then repeat.
-`AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` enables the optional Interrupt updates by speaking
-control, initially selected; users can disable it while voice is paused. It independently loads the
+`AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` starts automatic progress interruption with voice;
+there is no end-user option. The server flag is its independent off switch. It independently loads the
 same neural worklet for speech probability (without forcing noise suppression). At least 150 ms
 of sustained high-probability speech, an adaptive noise floor and a delay-tolerant progress-PCM echo
 check are required, not arbitrary audio energy. The echo check searches up to 650 ms of delay and

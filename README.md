@@ -50,8 +50,9 @@ MaintainX writes always require explicit machine repeat-back after complete read
 when both hearings agree. Short/quiet/clipped confirmation audio and conflicting or missing evidence
 cannot supply approval. This is not speaker authentication or proven noisy-floor reliability.
 Optional `LIVE_CUSTOM_VOCABULARY=true` adds bounded approved equipment/part vocabulary with
-verbatim transcription. `RNNOISE_CANDIDATE_ENABLED=true` exposes **Noise reduction** beside the voice
-controls in local and authenticated cloud mode. Both audio features default off and require an actual
+verbatim transcription. `RNNOISE_CANDIDATE_ENABLED=true` applies noise reduction automatically when
+voice starts in local and authenticated cloud mode. Server-enabled progress interruption also starts
+automatically; there are no end-user audio option checkboxes. Both operator flags default off and require an actual
 48 kHz AudioWorklet context; automatic interruption also requires browser echo cancellation.
 Original, delay-aligned audio remains available for safety checks. See
 [audio activation and limitations](docs/CLOUD_RUN.md#audio-capture-and-progress-interruption).

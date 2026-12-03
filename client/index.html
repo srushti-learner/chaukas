@@ -162,11 +162,7 @@
       <button id="start" disabled>Enable voice</button>
       <button id="stop" class="secondary" disabled hidden>Pause voice</button>
     </div>
-    <div id="audio-options" class="row muted" hidden>
-      <label id="rnnoise-control" hidden><input type="checkbox" id="rnnoise" disabled> Noise reduction</label>
-      <label id="automatic-progress-control" hidden><input type="checkbox" id="automatic-progress" disabled> Interrupt updates by speaking</label>
-    </div>
-    <span id="audio-capture-status" class="muted" role="status">Audio processing off</span>
+    <span id="audio-capture-status" class="muted" role="status">Voice paused</span>
     <details id="capture-diagnostics" hidden><summary>Audio details</summary>
       <p class="muted" id="capture-settings">Capture details appear after voice is enabled.</p>
     </details>
@@ -354,8 +350,6 @@ function updateVoiceControls() {
   $("live-voice").disabled = $("voice-style").disabled = voiceWanted || submissionBusy;
   $("voice-sample").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
   $("start").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
-  $("rnnoise").disabled = !denoisingAvailable || voiceWanted || submissionBusy;
-  $("automatic-progress").disabled = !automaticProgressAvailable || voiceWanted || submissionBusy;
 }
 const say = (who, t) => {
   if (lastMessage && lastSpeaker === who && who === "chaukas") { lastMessage.textContent += t; return; }
@@ -785,10 +779,7 @@ async function initLocalApp() {
   voiceEnabled = config.voiceEnabled === true;
   denoisingAvailable = config.denoisingCandidateEnabled === true;
   automaticProgressAvailable = config.automaticProgressInterruption === true;
-  $("automatic-progress").checked = automaticProgressAvailable;
-  $("rnnoise-control").hidden = !denoisingAvailable;
-  $("automatic-progress-control").hidden = !automaticProgressAvailable;
-  $("audio-options").hidden = $("capture-diagnostics").hidden = !denoisingAvailable && !automaticProgressAvailable;
+  $("capture-diagnostics").hidden = !denoisingAvailable && !automaticProgressAvailable;
   for (const choice of config.voiceChoices || []) {
     const option = document.createElement("option"); option.value = choice.name; option.textContent = choice.label; $("live-voice").append(option);
   }
@@ -1754,11 +1745,11 @@ async function start(retry = false) {
   if (!voiceEnabled) throw new Error("Voice is unavailable in this environment.");
   if (submissionBusy) throw new Error("Wait for the current CMMS submission result before restarting voice.");
   if (document.visibilityState === "hidden") throw new Error("Return to the Chaukas page before enabling voice.");
-  const denoising = denoisingAvailable && $("rnnoise").checked;
-  const automatic = automaticProgressAvailable && $("automatic-progress").checked;
+  const denoising = denoisingAvailable;
+  const automatic = automaticProgressAvailable;
   const worklet = denoising || automatic;
   if (automatic && typeof ProgressSpeechDetector !== "function")
-    throw new Error("Update speech detector could not load. Refresh or disable update interruption.");
+    throw new Error("Update speech detector could not load. Refresh the page and retry.");
   const generation = ++voiceGeneration;
   voiceWanted = true;
   updateVoiceControls();
@@ -1774,10 +1765,10 @@ async function start(retry = false) {
     stream = capture;
     const input = new AudioContext({ sampleRate: worklet ? 48000 : TARGET_RATE });
     micCtx = input;
-    if (worklet && input.sampleRate !== 48000) throw new Error("Audio processing requires 48 kHz. Disable noise reduction and update interruption to use ordinary voice.");
+    if (worklet && input.sampleRate !== 48000) throw new Error("Audio processing requires 48 kHz. Use a supported browser or audio device and retry.");
     const captureSettings = capture.getAudioTracks()[0]?.getSettings() || {};
     if (automatic && captureSettings.echoCancellation !== true)
-      throw new Error("Update interruption requires browser echo cancellation. Disable update interruption or enable echo cancellation before retrying.");
+      throw new Error("Update interruption requires browser echo cancellation. Check browser/device audio support and retry.");
     $("capture-settings").textContent = `Actual capture: ${JSON.stringify(captureSettings)}; context: ${input.sampleRate} Hz. `
       + (worklet ? "RNNoise 0.2.1: 480-sample frames; 10 ms buffering plus 10 ms algorithmic delay. " : "")
       + "Browser echo cancellation is not speaker authentication. Physical-device speech quality is unverified.";
@@ -1808,7 +1799,7 @@ async function start(retry = false) {
       if (!captureReady) { rejectReady?.(new Error(message)); return; }
       stop(); $("audio-capture-status").textContent = message; setVoiceState("error", message);
     };
-    tap.onprocessorerror = () => captureFailure("Audio processor failed. Pause voice and disable audio processing before retrying.");
+    tap.onprocessorerror = () => captureFailure("Audio processor failed. Enable voice to retry.");
     const forward = (f, raw) => {
       if (generation !== voiceGeneration || !voiceWanted || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
       buf.push(f); rawBuf.push(raw); buffered += f.length;

@@ -39,7 +39,8 @@ function locationFixture() {
   return { locator, requests, grant: () => success({ coords: { latitude: 18.52041, longitude: 73.85671, accuracy: 20 }, timestamp: Date.now() }),
     deny: (code: number) => failure({ code }) };
 }
-function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: "ack" | "close" = "ack") {
+function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: "ack" | "close" = "ack",
+  audioCapabilities: { denoisingCandidateEnabled?: boolean; automaticProgressInterruption?: boolean } = {}) {
   class Element {
     private text = "";
     children: Element[] = [];
@@ -108,14 +109,18 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
   let microphoneRequests = 0;
   const routes: string[] = [];
   const context = vm.createContext({
-    document: { getElementById: element, createElement: () => new Element(),
+    document: { getElementById: (id: string) => {
+      if (["rnnoise", "automatic-progress", "rnnoise-control", "automatic-progress-control", "audio-options"].includes(id))
+        throw new Error(`Removed audio option accessed: ${id}`);
+      return element(id);
+    }, createElement: () => new Element(),
       createTextNode: (text: string) => { const node = new Element(); node.textContent = text; return node; }, head: { append() {} } },
     location: { protocol: "http:", host: "127.0.0.1:8083" },
     WebSocket: FakeSocket, AudioContext: FakeAudio, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
     navigator: { geolocation, mediaDevices: { getUserMedia: async () => { microphoneRequests++; throw new Error("Unexpected microphone request."); } } },
     fetch: async (route: string) => {
       routes.push(route);
-      return { ok: true, json: async () => route === "/config" ? { voiceEnabled: true, documentsEnabled: true, weatherLocationEnabled: true }
+      return { ok: true, json: async () => route === "/config" ? { voiceEnabled: true, documentsEnabled: true, weatherLocationEnabled: true, ...audioCapabilities }
         : { tenant: "demo-plant", site: "demo-site", groups: ["technicians", "engineers"], assets: ["MCH-004"] } };
     },
   });
@@ -210,11 +215,35 @@ test("CMMS read panels retain all verified order IDs and zero-stock identity wit
   expect(client.sockets).toHaveLength(0);
 });
 
-test("opt-in RNNoise capture sends selected/raw pairs at 16 kHz and exposes actual capture settings", async () => {
+test.each([
+  { denoisingCandidateEnabled: false, automaticProgressInterruption: false },
+  { denoisingCandidateEnabled: true, automaticProgressInterruption: false },
+  { denoisingCandidateEnabled: false, automaticProgressInterruption: true },
+  { denoisingCandidateEnabled: true, automaticProgressInterruption: true },
+])("runtime audio capabilities start automatically with voice, without option controls: %j", async capabilities => {
+  expect(html).not.toMatch(/id="(?:rnnoise|automatic-progress|rnnoise-control|automatic-progress-control|audio-options)"/);
+  const client = geminiClient(false, undefined, "ack", capabilities), microphone = syntheticMicrophone(client);
+  await vm.runInContext("initLocalApp();", client.context);
+  expect(microphone.requests()).toBe(0);
+  expect(client.sockets).toHaveLength(0);
+  await vm.runInContext("activateHandsFree();", client.context);
+  const processing = capabilities.denoisingCandidateEnabled || capabilities.automaticProgressInterruption;
+  expect(microphone.modules).toEqual([processing ? "/audio/rnnoise-worklet.js" : "blob:synthetic-audio"]);
+  expect(vm.runInContext("progressDetection", client.context)).toBe(capabilities.automaticProgressInterruption);
+  if (!processing) {
+    microphone.nodes[0].port.onmessage?.({ data: new Float32Array(320).fill(.1) });
+    expect(typeof client.sockets[0].sent[0]).toBe("object");
+    expect(vm.runInContext("ws.sent[0].byteLength", client.context)).toBe(640);
+  }
+  vm.runInContext("stop();", client.context);
+  expect(microphone.stopped()).toBe(1);
+  expect(client.audio.every(audio => audio.state === "closed")).toBe(true);
+});
+
+test("operator-enabled RNNoise capture automatically sends selected/raw pairs at 16 kHz and exposes actual capture settings", async () => {
   const client = geminiClient(), microphone = syntheticMicrophone(client);
   await flushLocation();
-  client.element("rnnoise").disabled = false;
-  vm.runInContext('denoisingAvailable = true; $("rnnoise").checked = true;', client.context);
+  vm.runInContext('denoisingAvailable = true;', client.context);
   await vm.runInContext("activateHandsFree();", client.context);
   expect(microphone.requests()).toBe(1);
   expect(client.audio.some(audio => audio.sampleRate === 48000)).toBe(true);
@@ -235,17 +264,18 @@ test.each([
   { echoCancellation: false, reason: "echo cancellation" },
 ])("processing setup failure is explicit and cleans up instead of claiming active capture: %j", async options => {
   const client = geminiClient(), microphone = syntheticMicrophone(client, options);
-  vm.runInContext('automaticProgressAvailable = true; $("automatic-progress").checked = true;', client.context);
+  vm.runInContext('automaticProgressAvailable = true;', client.context);
   await vm.runInContext("activateHandsFree();", client.context);
   expect(microphone.stopped()).toBe(1);
   expect(client.audio.every(audio => audio.state === "closed")).toBe(true);
   expect(client.element("audio-capture-status").textContent).toContain(options.reason);
+  expect(client.element("audio-capture-status").textContent).not.toMatch(/disable/i);
   expect(vm.runInContext("!voiceWanted && !node && !stream && !progressDetection", client.context)).toBe(true);
 });
 
 test("stopping an uninitialised worklet cancels startup and ignores late ready/error events", async () => {
   const client = geminiClient(), microphone = syntheticMicrophone(client, { ready: false });
-  vm.runInContext('denoisingAvailable = true; $("rnnoise").checked = true;', client.context);
+  vm.runInContext('denoisingAvailable = true;', client.context);
   const starting = vm.runInContext("activateHandsFree();", client.context);
   await vi.waitFor(() => expect(microphone.nodes).toHaveLength(1));
   const stale = microphone.nodes[0].port.onmessage!;
@@ -259,12 +289,12 @@ test("stopping an uninitialised worklet cancels startup and ignores late ready/e
 
 test("a missing speech detector or invalid processor frame cannot report active processing or silently use ordinary audio", async () => {
   const missing = geminiClient(), noMicrophone = syntheticMicrophone(missing);
-  vm.runInContext('automaticProgressAvailable = true; $("automatic-progress").checked = true; delete globalThis.ProgressSpeechDetector;', missing.context);
+  vm.runInContext('automaticProgressAvailable = true; delete globalThis.ProgressSpeechDetector;', missing.context);
   await vm.runInContext("activateHandsFree();", missing.context);
   expect(noMicrophone.requests()).toBe(0);
   expect(missing.element("audio-capture-status").textContent).toContain("could not load");
   const client = geminiClient(), microphone = syntheticMicrophone(client);
-  vm.runInContext('denoisingAvailable = true; $("rnnoise").checked = true;', client.context);
+  vm.runInContext('denoisingAvailable = true;', client.context);
   await vm.runInContext("activateHandsFree();", client.context);
   microphone.nodes[0].port.onmessage?.({ data: {
     selected: new Float32Array(480), raw: new Float32Array(480), speech_probability: NaN,
@@ -276,7 +306,7 @@ test("a missing speech detector or invalid processor frame cannot report active 
 
 async function automaticProgressClient() {
   const client = geminiClient(), microphone = syntheticMicrophone(client);
-  vm.runInContext('denoisingAvailable = automaticProgressAvailable = true; $("rnnoise").checked = $("automatic-progress").checked = true;', client.context);
+  vm.runInContext('denoisingAvailable = automaticProgressAvailable = true;', client.context);
   await vm.runInContext("activateHandsFree();", client.context);
   const socket = client.sockets[0];
   const send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
