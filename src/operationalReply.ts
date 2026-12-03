@@ -31,7 +31,8 @@ export type OperationalReply =
   | { kind: "greeting" | "voice_sample" }
   | { kind: "assistant_help"; topic: "identity" }
   | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
-      facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean }
+      facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
+      heardMachine?: string; machineChoices?: string[]; knownMachine?: string; acknowledgedObservation?: string }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
   | { kind: "clarification"; field: MissingField; choices: string[]; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
   | { kind: "stock"; label: string; quantity: number; recordId?: string; includeRecordId?: boolean }
@@ -333,6 +334,14 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       changed: ["The session context changed. Please describe the symptom again.", "सत्र की जानकारी बदल गई है। समस्या फिर बताइए।"],
     };
     let prompt = prompts[reply.phase][hi ? 1 : 0];
+    if (reply.phase === "machine" && reply.heardMachine) {
+      const heard = spokenEquipment(reply.heardMachine, numbers.numberLanguage, false, numbers);
+      const names = reply.machineChoices?.map(name => spokenEquipment(name, numbers.numberLanguage, false, numbers)).join("; ");
+      prompt = hi ? `"${heard}" का मिलान नहीं हुआ। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कौनसा पूरा नाम है, या कोई भी नहीं?`
+        : "कोई दूसरा दर्ज नाम पहले से मालूम है?"}`
+        : `"${heard}" isn't matched. ${names ? `Other registered names: ${names}. Which full name, if any, do you mean?`
+          : "Do you already know another registered name?"}`;
+    }
     if (reply.phase === "history" && reply.canReadHistory === false)
       prompt = hi ? "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट दर्ज नहीं हुई।"
         : "You can share these observations with an engineer; no request was submitted.";
@@ -343,6 +352,12 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
     if (reply.fragment) prompt = (hi ? "बात साफ़ नहीं हुई। " : "I didn't get a clear description. ") + prompt;
     if (reply.acknowledged) prompt = (hi ? "समय नोट है: " : "Time noted: ")
       + spokenNumericText(reply.acknowledged, numbers) + " " + prompt;
+    if (reply.acknowledgedObservation) prompt = (hi ? "आपने कहा: " : "You said: ")
+      + spokenNumericText(reply.acknowledgedObservation, numbers) + " " + prompt;
+    if (reply.knownMachine) {
+      const name = spokenEquipment(reply.knownMachine, numbers.numberLanguage, false, numbers);
+      prompt = (hi ? `"${name}" की पहचान इस बातचीत के लिए हो चुकी है। ` : `"${name}" is already identified for this discussion. `) + prompt;
+    }
     const labels = hi ? ["मशीन", "आपने बताया", "समय", "और"] : ["Machine", "You described", "First noticed", "Pattern"];
     const facts = reply.facts;
     const values = facts ? [facts.machine, facts.description, facts.onset, facts.pattern] : [];

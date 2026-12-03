@@ -35,7 +35,7 @@ import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, 
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
-import { assetFocus, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, registryGroupSpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
+import { assetFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, registryGroupSpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
 import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
@@ -134,7 +134,7 @@ export class Session {
   onSubmission?: (inFlight: boolean) => void;
   requireAudioEvidence = false;
   readonly records = new RecordConversation();
-  machineBrowse?: { scope: string; page: number; expires: number; token: string; delivered: boolean; category?: AssetCategory };
+  machineBrowse?: { scope: string; page: number; expires: number; token: string; delivered: boolean; category?: AssetCategory; includeRecordId: boolean };
   lastRead?: { name: string; args: Args; scope: string; expires: number };
   private utterances: { seq: number; pcm: Buffer; rawPcm: Buffer }[] = [];
   private seq = 0;
@@ -636,9 +636,10 @@ export class Chaukas {
       ? assetFocus(str(a.spoken_question) || (name === "query_assets" ? str(a.question) : ""),
         ["query_assets", "browse_machines", "read_record"].includes(name) || name === "read_cmms" && a.operation === "asset_details") : undefined;
     if (assetRequest || name === "query_assets") return this.queryAssets(session, assetRequest, trace, signal,
-      ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_general_question"].includes(str(a.requested_tool)) ? str(a.requested_tool) : name);
+      ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_general_question"].includes(str(a.requested_tool)) ? str(a.requested_tool) : name,
+      a.include_record_id === true || assetIdsRequested(str(a.question) || str(a.spoken_question)));
     if (name === "browse_machines") {
-      const out = await this.browseMachines(session, str(a.action) || "list");
+      const out = await this.browseMachines(session, str(a.action) || "list", undefined, a.include_record_id === true ? true : undefined);
       this.recordAudit(trace.turnId, "asset_query_route", { tool: name, source: "scoped_registry", intent: "browse",
         status: out.status, category: session.machineBrowse?.category ?? null, registry_version: (await readDataVersion(asStorage(this.conn))) });
       return out;
@@ -1017,7 +1018,7 @@ export class Chaukas {
     return operational("answer", messages[1], { kind: "record_read", text: messages[1] });
   }
 
-  private async queryAssets(session: Session, request: AssetFocus | undefined, trace: TurnTrace, signal?: AbortSignal, requestedTool = "query_assets"): Promise<Out> {
+  private async queryAssets(session: Session, request: AssetFocus | undefined, trace: TurnTrace, signal?: AbortSignal, requestedTool = "query_assets", includeRecordId = false): Promise<Out> {
     await this.authoriseSession(session);
     (await this.index.refreshFromStorage(asStorage(this.conn)));
     session.requestGeneration++;
@@ -1037,7 +1038,7 @@ export class Chaukas {
       const text = registryGroupSpeech(this.index.options("machine").map(([, label]) => label), session.language);
       out = operational("answer", text, { kind: "record_read", text });
     } else if (request.kind === "category" || request.kind === "all") {
-      out = await this.browseMachines(session, "list", request.kind === "category" ? request.category : undefined);
+      out = await this.browseMachines(session, "list", request.kind === "category" ? request.category : undefined, includeRecordId);
     } else {
       session.machineBrowse = undefined;
       const match = this.index.resolve("machine", request.name);
@@ -1058,7 +1059,7 @@ export class Chaukas {
     return out;
   }
 
-  private async browseMachines(session: Session, action: string, category?: AssetCategory): Promise<Out> {
+  private async browseMachines(session: Session, action: string, category?: AssetCategory, includeRecordId?: boolean): Promise<Out> {
     if (!["list", "next", "repeat"].includes(action)) return say("clarify", "Ask to list registered machines, the next page, or repeat.");
     await this.authoriseSession(session);
     (await this.index.refreshFromStorage(asStorage(this.conn)));
@@ -1077,6 +1078,7 @@ export class Chaukas {
       return operational("clarify", phrases[5], { kind: "record_read", text: phrases[5] });
     }
     category ??= action === "list" ? undefined : previous?.category;
+    includeRecordId ??= action === "list" ? false : previous?.includeRecordId ?? false;
     const all = this.index.options("machine").filter(([, label]) => !category || categoryNameMatches(category, label));
     const number = action === "list" ? 0 : previous!.page + (action === "next"
       && (!session.requireAudioEvidence || previous!.delivered) ? 1 : 0);
@@ -1086,7 +1088,7 @@ export class Chaukas {
         const recordId = await this.executor.machineRecordId?.(id);
         return { id, label, value: recordId ? `CMMS asset ID ${recordId}` : `Registered ID ${id}` };
       }));
-      const body = rows.map(r => category ? spokenEquipment(r.label, language, false, session.numberSpeech)
+      const body = rows.map(r => !includeRecordId ? spokenEquipment(r.label, category ? language : "en", false, session.numberSpeech)
         : `${spokenEquipment(r.label, "en", false, session.numberSpeech)}, `
         + `${r.value.startsWith("CMMS asset ID ") ? "CMMS asset ID " + spokenDigits(r.value.slice(14), session.numberSpeech.identifierLanguage)
           : "Registered ID " + spokenDigits(r.id, session.numberSpeech.identifierLanguage)}`).join("; ");
@@ -1102,14 +1104,14 @@ export class Chaukas {
     }
     if (!page) return operational("answer", phrases[4], { kind: "record_read", text: phrases[4] });
     const token = sha256Hex(JSON.stringify([scope, category, number, page.text, session.numberSpeech]));
-    session.machineBrowse = { scope, page: number, expires: Date.now() + 300000, token, delivered: !session.requireAudioEvidence, category };
+    session.machineBrowse = { scope, page: number, expires: Date.now() + 300000, token, delivered: !session.requireAudioEvidence, category, includeRecordId };
     session.requestGeneration++;
     if (session.pending) this.dropPending(session, "machine_discovery", session.pending.turnId);
     session.replayable = null;
     session.discardNavigationAfter(session.clarification?.lastSeq);
     const text = category ? categoryRegistrySpeech(language, spokenQuantity(String(all.length), session.numberSpeech.numberLanguage), page.text + ".")
       + (number + 1 < pages.length ? " " + phrases[3] : "")
-      : `${phrases[0]}: ${spokenQuantity(String(all.length), session.numberSpeech.numberLanguage)}, ${phrases[1]} ${spokenQuantity(String(number + 1), session.numberSpeech.numberLanguage)}. ${phrases[2]}: `
+      : `${phrases[0]}: ${spokenQuantity(String(all.length), session.numberSpeech.numberLanguage)}, ${phrases[1]} ${spokenQuantity(String(number + 1), session.numberSpeech.numberLanguage)}. ${includeRecordId ? phrases[2] : { en: "names", hi: "नाम", mr: "नावे", bn: "নাম", ta: "பெயர்கள்", te: "పేర్లు" }[language]}: `
         + page.text + ". " + phrases[number + 1 < pages.length ? 3 : 4];
     return operational("answer", text, { kind: "record_read", text, machinePageToken: token, view: { kind: "cmms", title: "registered_machines",
       subject: category ? "Accessible name-based registry; not physical inventory" : "Authorised scoped registry", headline: `${all.length} registered; page ${number + 1} of ${pages.length}`,

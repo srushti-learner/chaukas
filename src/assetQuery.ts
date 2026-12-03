@@ -20,8 +20,23 @@ export function missingAssetId(text: string): boolean {
   return missingId.test(text.trim());
 }
 
+export function uncertainAssetIdentity(text: string): boolean {
+  return missingAssetId(text) || /^(?:(?:uh|um|ah|अह|उह)[,\s]*)?(?:(?:मुझे\s+)?(?:आईडिया|आइडिया|पता|मालूम)\s+नहीं(?:\s+है)?|(?:I\s+)?(?:have\s+)?no idea|I don['’]t know)[।.!?]*$/iu.test(text.trim());
+}
+
+export function assetIdsRequested(text: string): boolean {
+  if (/\bwithout\s+(?:asset\s+|machine\s+)?ids?\b|आईडी\s+के बिना/iu.test(text)) return false;
+  return /\b(?:with|including|and)\s+(?:their\s+)?(?:asset\s+|machine\s+)?ids?\b|\b(?:list|read|say|show|tell)\s+(?:(?:me|the|all|their|asset|machine)\s+)*ids?\b|आईडी\s*(?:के साथ|सहित|भी|बताइए|बताएं|बताओ|सुनाइए)|नाम\s+और\s+आईडी/iu.test(text);
+}
+
+export function assetNameCategory(name: string): AssetCategory | undefined {
+  const found = (Object.keys(categories) as AssetCategory[]).filter(category => categoryNameMatches(category, name));
+  return found.length === 1 ? found[0] : undefined;
+}
+
 export function assetFocus(question: string, equipmentContext = false): AssetFocus | undefined {
-  let text = question.trim();
+  let text = question.trim().replace(/\s+(?:with|without|including|and)\s+(?:their\s+)?(?:asset\s+|machine\s+)?ids?[.!?]*$/iu, "")
+    .replace(/\s+आईडी\s+(?:के साथ|सहित)/u, "");
   const misheardId = text.match(/^((?:(?:दर्ज|पंजीकृत|सभी)\s+)?मशीनों की सूची(?:\s+(?:बताएं|बताइए|बताओ|दिखाएं))?)[।.!?]\s*मुझे ऑर्डर याद नहीं[।.!?]*$/u);
   if (misheardId) text = misheardId[1];
   const aside = text.match(/^(.*?)(?:[,;]\s*|\s+)((?:मुझे|आईडी|नाम|मशीन का नाम|I |mujhe |id |naam ).*)$/iu);

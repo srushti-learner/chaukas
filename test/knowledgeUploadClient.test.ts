@@ -315,6 +315,27 @@ test("explicit interruption stops progress and resumes fresh speech, never forwa
   vm.runInContext("stop();", client.context);
 });
 
+test("ordinary primary playback keeps capture forwarding and native interruption stops queued audio without a drain acknowledgement", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  await vm.runInContext("activateHandsFree();", client.context);
+  const socket = client.sockets[0], tap = microphone.nodes[0];
+  const send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+  send({ type: "turn_complete" });
+  const stop = vi.spyOn(client.playback[0], "stop");
+  tap.port.onmessage?.({ data: new Float32Array(320).fill(.1) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(1);
+  send({ type: "interrupted" });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vm.runInContext("sources.size === 0 && !turnDone", client.context)).toBe(true);
+  client.playback[0].onended?.();
+  expect(socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value)))
+    .not.toContainEqual({ type: "playback_done" });
+  tap.port.onmessage?.({ data: new Float32Array(320).fill(.1) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(2);
+  vm.runInContext("stop();", client.context);
+});
+
 test("stale status, receipts and queued progress cannot overwrite the current query", async () => {
   const client = geminiClient();
   await client.element("knowledge-ask").onclick?.();

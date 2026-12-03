@@ -1058,6 +1058,26 @@ existing reviewed equipment vocabulary, so `प्रोसेस पंप 1` c
 already registered Process Pump 1. This neither registers a new asset nor
 relaxes distinct-number or current-scope matching.
 
+Read-only discussion retains an unmatched spoken name such as `Kirloskar pump 1`
+as **unresolved**, and clarifies it before collecting more observations. It never
+maps that brand to Process Pump 1. Up to three alternative scoped registered
+names can be offered using the existing name-based group and exact number:
+Pump 1 does not suggest Pump 12. These alternatives are not verified brand/model
+matches or a selected machine. A full registered name/ID must be supplied;
+`Yes` alone does not choose an alternative. With no relevant scoped alternatives,
+the assistant does not substitute the whole inventory. Sound/onset replies are
+retained and acknowledged even while identity remains unresolved.
+`अह, आईडिया नहीं।` remains uncertainty, not a request for all machines, even
+when Live chooses a browse tool. An already resolved read-only machine survives
+a missing-ID answer; none of this creates action or confirmation authority.
+
+Explicit machine discovery speaks scoped **names** by default. CMMS/registry
+IDs remain in the visible record metadata and can still be requested explicitly
+in English/Hindi. That spoken-ID preference carries through next/repeat pages;
+existing scope/version, expiry and delivered-before-next gates remain in force.
+A missing-ID aside is not itself a request to hear IDs, and qualified unknown
+category/location requests still cannot broaden to an unfiltered list.
+
 A bare symptom now starts a separate, ephemeral **read-only** discussion, not
 an actionable maintenance request. For noise, Chaukas asks about what the worker
 already heard, its onset and the machine, skipping facts already supplied.
@@ -1106,8 +1126,11 @@ successful HTTP request cannot establish the remaining lifetime of an older
 socket's signed upgrade assertion. Browser `#status` briefly contains the exact
 auth notice, but `stop()` or an auth close handler can overwrite it; neither
 `#trace` nor another existing client variable retains the CloseEvent reason.
-The latest human naturalness rating remains **2/5**. Offline corrections and
-diagnostic coverage are not a new live voice or deployment qualification.
+The subsequent deployed check completed four replies and genuine playback
+drains without an auth/error packet; that does not establish the earlier pause
+cause. The latest human naturalness rating is **3/5**, still reported as
+misunderstood/unhelpful. These later identity/discovery corrections have only
+offline evidence, not a new microphone or deployment qualification.
 
 Not remembering an ID offers an already safely visible name/label, **if one
 exists**, or the accessible list; it does not count as a failed asset match,
@@ -1162,8 +1185,21 @@ enable flags are added. Google's [Live best practices](https://docs.cloud.google
 warn that faster/slower prompts do not reliably control native synthesized rate.
 No playback-rate adjustment, custom/reference voice or additional generation
 request is introduced. Wording and scripted behavior checks do not qualify
-perceived naturalness. The latest human assessment remains 2/5; these subsequent
+perceived naturalness. The latest human assessment remains 3/5; these subsequent
 source-only corrections have not received another microphone assessment.
+
+Source and fake-event checks show ordinary primary playback leaves microphone
+forwarding active. A native interruption stops queued playback and clears
+completion, without manufacturing a drain acknowledgement; capture can continue.
+The latest live observer stopped its microphone at the final receipt, before
+playback drained, so that reply could not qualify physical barge-in. No product
+barge-in defect was reproduced. One configured voice feeds mono 24 kHz PCM
+playback, with no pitch/detune/playback-rate or output-gain adjustment; physical
+microphone capture/downsampling is separate. No progress audio was played in
+that check, so played progress mixing does not explain the reported pitch
+gradient. Without retained audio/timing evidence, its cause remains unconfirmed.
+The delivery prompt now requests a consistent selected vocal identity/register,
+not flat intonation; this wording is not a proven pitch fix or provider diagnosis.
 
 Voice changes retain the in-flight-submission rejection and fresh session
 authorisation. The cloud output queue sends `voice_change_ready` through its

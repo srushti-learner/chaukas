@@ -582,7 +582,10 @@ test("scoped spoken machine pagination preserves pending fault, allows new name,
     const first = await f.c.propose(f.s, "browse_machines", { action: "list" });
     expect(f.text(first)).toContain("पंजीकृत मशीनें: ten");
     expect(f.text(first)).toContain("Compressor two");
-    expect(f.text(first)).toContain("CMMS asset ID one zero one");
+    expect(f.text(first)).not.toContain("CMMS asset ID");
+    expect(first.operation?.kind === "record_read" && first.operation.view?.rows[0]).toMatchObject({
+      id: "MX-A-101", value: "CMMS asset ID 101",
+    });
     expect(f.text(first)).not.toContain("MX-A-");
     const second = await f.c.handleClarification(f.s, "next machines");
     expect(f.text(second)).toContain("Demo Motor one");
@@ -601,6 +604,36 @@ test("scoped spoken machine pagination preserves pending fault, allows new name,
     expect((await f.c.propose(f.s, "browse_machines", { action: "next" })).status).toBe("clarify");
   } finally { f.db.close(); }
 });
+
+test.each(["list all machines, I don't remember the ID", "list all machines without IDs"] as const)(
+  "missing or unwanted IDs do not turn name discovery into an ID recital (%s)", async question => {
+    const f = await setup();
+    try {
+      const out = await f.c.propose(f.s, "query_assets", { question });
+      expect(out.status).toBe("answer");
+      expect(f.text(out)).toContain("Compressor two");
+      expect(f.text(out)).not.toContain("CMMS asset ID");
+      expect(f.s.machineBrowse?.includeRecordId).toBe(false);
+    } finally { f.db.close(); }
+  });
+
+test.each(["list all machines with IDs", "दर्ज मशीनों की सूची आईडी के साथ बताएं"] as const)(
+  "explicit machine-ID discovery remains scoped, paged and repeatable (%s)", async question => {
+    const f = await setup();
+    try {
+      const first = await f.c.propose(f.s, "query_assets", { question });
+      expect(f.text(first)).toContain("CMMS asset ID one zero one");
+      expect(f.s.machineBrowse?.includeRecordId).toBe(true);
+      const next = await f.c.propose(f.s, "browse_machines", { action: "next" });
+      expect(f.text(next)).toContain("CMMS asset ID");
+      expect(f.text(await f.c.propose(f.s, "browse_machines", { action: "repeat" }))).toBe(f.text(next));
+      const qualified = await f.c.propose(f.s, "query_assets", { question: "list north pumps with IDs" });
+      expect(qualified.status).toBe("clarify");
+      expect(f.text(qualified)).not.toContain("CMMS asset ID");
+      expect(f.s.machineBrowse).toBeUndefined();
+      expect(f.writes).toEqual([]);
+    } finally { f.db.close(); }
+  });
 
 test("machine pages are source-acknowledged, bounded, and keep a long registered name without omission", async () => {
   const f = await setup();

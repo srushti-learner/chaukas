@@ -24,7 +24,7 @@ import { UtteranceBuffer } from "./vad.js";
 import { LANGUAGES, LANGUAGE_NAMES, TRANSLATION_ERROR, parseLanguage, unsafeKnowledgeText, type Language } from "./language.js";
 import { replyTranslator, type TranslateReply } from "./replyTranslation.js";
 import { spokenDigits, spokenEquipment, spokenNumericText, spokenQuantity } from "./readback.js";
-import { normalize } from "./normalize.js";
+import { normalize, numbers } from "./normalize.js";
 import { answerer, generalProvider, inventoryQuestion, sourceFailureSpeech, needsBrowserWeatherLocation, validateWeatherLocation, WEATHER_LOCATION_MAX_AGE_MS, type Answerer, type WeatherLocation } from "./answers.js";
 import { operationalSpeechLabels, renderOperationalReply } from "./operationalReply.js";
 import { WorkStatus, receipt, internalRequestId, progressText, SLOW_PROGRESS_MS, PROGRESS_COOLDOWN_MS, type WorkItem, type WorkStage } from "./workStatus.js";
@@ -33,9 +33,9 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { observeFault, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
+import { faultMachineName, observeFault, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
 import { numberPreference } from "./numberSpeech.js";
-import { assetFocus, missingAssetId } from "./assetQuery.js";
+import { assetFocus, assetIdsRequested, assetNameCategory, categoryNameMatches, missingAssetId, uncertainAssetIdentity } from "./assetQuery.js";
 import type { KnowledgeResult } from "./knowledge.js";
 import { cmmsConversationalSpeech, cmmsDetailsSpeech, RECORD_ACTIONS } from "./recordConversation.js";
 import { asStorage, readDataVersion } from "./storage.js";
@@ -340,7 +340,7 @@ export class LiveBridge implements Bridge {
   liveConfig(): LiveConnectConfig {
     const c: LiveConnectConfig = {
       responseModalities: [Modality.AUDIO],
-      systemInstruction: `${systemInstruction(this.weatherEnabled)}\nTool say text is already localized for this turn. Read it exactly; do not translate it again or add facts. Numbers are already formatted by semantic role and explicit connection-local preferences: identifiers default to English individual digits, quantities and calendar values are proper numbers. Never override their provided language or pronunciation. Keep verified names, negation, signs, decimals and leading zeros exactly as provided.\nDelivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "warm, attentive and conversational, with natural Hindi/Hinglish phrasing supplied by the gateway"}. Use natural clause pauses, without repeating words.`,
+      systemInstruction: `${systemInstruction(this.weatherEnabled)}\nTool say text is already localized for this turn. Read it exactly; do not translate it again or add facts. Numbers are already formatted by semantic role and explicit connection-local preferences: identifiers default to English individual digits, quantities and calendar values are proper numbers. Never override their provided language or pronunciation. Keep verified names, negation, signs, decimals and leading zeros exactly as provided.\nDelivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "warm, attentive and conversational, with natural Hindi/Hinglish phrasing supplied by the gateway"}. Use natural clause pauses, without repeating words. Keep the selected voice's vocal identity and pitch register consistent across turns; vary emphasis and pauses, not speaker identity or exaggerated pitch.`,
       tools: [{ functionDeclarations: (this.cfg.voiceAudition ? TOOLS.filter(([name]) => name === "audition_voice")
         : [KNOWLEDGE_TOOL, ...TOOLS.filter(([name]) => (name !== "read_request_updates"
           || this.cfg.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled)
@@ -773,12 +773,16 @@ export class LiveBridge implements Bridge {
     const explicitReport = reportBody(workerText);
     const helpTopic = assistantQuestion(workerText || (typeof args.text === "string" ? args.text : "")
       || (name === "ask_general_question" && typeof args.question === "string" ? args.question : ""));
-    const symptomNavigation = !!this.session.symptom && ["discuss_fault", "clarify_request", "user_reply"].includes(name);
+    const symptomNavigation = !!this.session.symptom && ["discuss_fault", "clarify_request", "user_reply", "browse_machines", "query_assets"].includes(name);
     const assetRequest = symptomNavigation || ["query_assets", "browse_machines", "ask_general_question", "read_cmms", "read_record", "list_work_orders", "check_stock"].includes(name)
       ? assetFocus(workerText, name === "query_assets" || name === "browse_machines" || name === "read_record"
         || name === "read_cmms" && args.operation === "asset_details" || this.session.clarification?.field === "machine" || symptomNavigation) : undefined;
     const numberLanguageRequest = name === "set_number_speech"
       || (name === "user_reply" || name === "clarify_request") && numberPreference(typeof args.text === "string" ? args.text : "").kind !== "none";
+    const browseTool = ["browse_machines", "query_assets"].includes(name);
+    const faultIdentityReply = !!this.session.symptom
+      && (uncertainAssetIdentity(workerText) && (missingAssetId(workerText) || this.session.symptom.phase === "machine" || browseTool)
+        || browseTool && !assetRequest && !/^(?:next(?: machines)?|repeat|अगली(?: मशीनें)?|दोहराओ)[.!?।]*$/iu.test(workerText.trim()));
     try {
       if (this.weatherLocation && (Date.now() - this.weatherLocation.observedAt > WEATHER_LOCATION_MAX_AGE_MS
         || this.weatherLocation.observedAt - Date.now() > 60000)) {
@@ -816,6 +820,9 @@ export class LiveBridge implements Bridge {
         } else if (topic === undefined || topic === "greeting" || topic === "language") {
           out = { status: "conversation", say: "Hello. Tell me what you need.", operation: { kind: "greeting" } };
         } else throw new Error("Invalid assistant conversation topic.");
+      } else if (this.session.symptom && !this.session.pending && !this.session.executing && !this.session.clarification
+        && faultIdentityReply) {
+        out = await this.handleFaultDiscussion(workerText, args, language, trace, parentSignal, true);
       } else if (assetRequest || name === "query_assets") {
         out = await this.chaukas.propose(this.session, "query_assets", {
           question: workerText || (!this.session.requireAudioEvidence ? args.question : ""),
@@ -870,7 +877,8 @@ export class LiveBridge implements Bridge {
           ? typeof args.text === "string" ? args.text : "" : (typeof args.text === "string" && args.text) || transcript, trace, source)
         : await this.chaukas.propose(this.session, name,
           ["read_cmms", "read_record", "browse_machines", "list_work_orders", "check_stock"].includes(name)
-            ? { ...args, spoken_question: workerText }
+            ? { ...args, spoken_question: workerText,
+              ...(name === "browse_machines" ? { include_record_id: assetIdsRequested(workerText) ? true : undefined } : {}) }
             : name === "report_breakdown" ? this.reportDraft(args, workerText) : args, trace, signal);
     } catch (e) {
       if (e instanceof Cancelled || signal.aborted) {
@@ -1069,10 +1077,11 @@ export class LiveBridge implements Bridge {
     return JSON.stringify([(await readDataVersion(asStorage(this.chaukas.conn))), identity ?? null, this.cfg.plantTenant, this.cfg.plantSite]);
   }
 
-  private faultPrompt(phase: FaultPhase, options: { fragment?: boolean; acknowledged?: string } = {}): Out {
+  private faultPrompt(phase: FaultPhase, options: { fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string } = {}): Out {
     const state = this.session.symptom;
     const operation = { kind: "fault_help" as const, phase, noise: state?.noise ?? false, ...options,
       canReadHistory: !!this.chaukas.executor.cmmsRead,
+      heardMachine: state?.unresolvedMachine, machineChoices: state?.machineChoices,
       ...(["pattern", "history"].includes(phase) && state ? {
         facts: { machine: state.machine, description: state.description, onset: state.onset, pattern: state.pattern },
         noGuidance: state.evidence === "missing",
@@ -1102,7 +1111,7 @@ export class LiveBridge implements Bridge {
   }
 
   private async handleFaultDiscussion(text: string, args: Record<string, unknown>, language: Language,
-    trace: TurnTrace, signal: AbortSignal): Promise<Out> {
+    trace: TurnTrace, signal: AbortSignal, identityReply = false): Promise<Out> {
     const generation = this.session.requestGeneration;
     await this.chaukas.authoriseSession(this.session);
     await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn));
@@ -1127,29 +1136,52 @@ export class LiveBridge implements Bridge {
     this.faultInput = input;
     let initial = false;
     if (!state) {
-      const mentions = this.chaukas.index.exactMentions("machine", text);
-      const machine = mentions.length === 1 ? this.chaukas.index.resolve("machine", mentions[0])
-        : !mentions.length && typeof args.machine === "string" && args.machine.trim()
-          && ` ${normalize(text)} `.includes(` ${normalize(args.machine)} `)
-          ? this.chaukas.index.resolve("machine", args.machine) : undefined;
       state = this.session.symptom = { symptom: text, noise: /\b(?:noise|sound|rattl)\w*|आवाज़|आवाज|शोर/iu.test(text),
-        details: [], phase: "sound", scope,
-        ...(machine?.status === "resolved" ? { machine: machine.candidates[0].label } : {}) };
+        details: [], phase: "sound", scope };
       initial = true;
     }
     state.lastInput = text;
+    if (uncertainAssetIdentity(text) && (identityReply || state.phase === "machine" || missingAssetId(text))) {
+      if (state.machine) return this.faultPrompt(state.phase, { knownMachine: state.machine });
+      state.phase = "machine";
+      if (state.unresolvedMachine) return this.faultPrompt("machine");
+      return { status: "clarify", say: "A name or existing visible label can help.",
+        operation: { kind: "clarification", field: "machine", choices: [], identificationHelp: true } };
+    }
+    const proposedName = typeof args.machine === "string" && args.machine.trim()
+      && !/^(?:machine|equipment|pump|motor|मशीन|पंप|मोटर)$/iu.test(args.machine.trim())
+      && ` ${normalize(text)} `.includes(` ${normalize(args.machine)} `) ? args.machine.trim() : undefined;
+    const spokenName = faultMachineName(text) ?? ((initial || state.phase === "machine") ? proposedName : undefined);
+    const mentions = !spokenName ? this.chaukas.index.exactMentions("machine", text) : [];
+    const match = this.chaukas.index.resolve("machine", spokenName ?? (mentions.length === 1 ? mentions[0] : ""));
+    if (match.status === "resolved" && match.candidates[0].score === 1
+      && match.candidates[0].alias === normalize(spokenName ?? mentions[0] ?? "")) {
+      if (state.machine !== match.candidates[0].label) state.evidence = undefined;
+      state.machine = match.candidates[0].label;
+      state.unresolvedMachine = undefined; state.machineChoices = undefined;
+    } else if (spokenName) {
+      state.machine = undefined;
+      state.evidence = undefined;
+      state.unresolvedMachine = spokenName;
+      // These are alternative scoped names, not a brand/model match or a selected machine.
+      const category = assetNameCategory(normalize(spokenName)), number = numbers(normalize(spokenName));
+      state.machineChoices = category ? this.chaukas.index.options("machine")
+        .filter(([, label]) => categoryNameMatches(category, normalize(label)) && (!number || numbers(normalize(label)) === number))
+        .slice(0, 3).map(([, label]) => label) : [];
+    }
     if (state.phase === "history" && state.machine && this.chaukas.executor.cmmsRead
       && /^(?:yes|sure|please|yes please|हाँ|हां|जी|सुनाइए|सुनाओ)[.!?।]*$/iu.test(text.trim())) {
       return this.chaukas.propose(this.session, "read_cmms", { operation: "asset_history", machine: state.machine }, trace, signal);
     }
-    if (state.phase === "machine") {
-      if (missingAssetId(text)) return { status: "clarify", say: "A name or existing visible label can help.",
-        operation: { kind: "clarification", field: "machine", choices: [], identificationHelp: true } };
-      const match = this.chaukas.index.resolve("machine", text);
-      if (match.status !== "resolved") return this.faultPrompt("machine");
-      state.machine = match.candidates[0].label;
+    const identityOnly = !!spokenName && normalize(text) === normalize(spokenName);
+    const observation = identityOnly ? undefined : observeFault(state, text, initial);
+    if (!state.machine && state.unresolvedMachine) {
+      state.phase = "machine";
+      return this.faultPrompt("machine", {
+        acknowledged: observation?.timingOnly ? state.onset : undefined,
+        acknowledgedObservation: !initial && state.description === text ? text : undefined,
+      });
     }
-    const observation = state.phase === "machine" ? undefined : observeFault(state, text, initial);
     if (!state.description) {
       state.phase = "sound";
       return this.faultPrompt("sound", { fragment: !initial && !observation?.accepted,

@@ -364,7 +364,8 @@ test("the actual Hindi human turns keep bare noise read-only across scoped list 
     expect(replies[0]).toContain("मैं चौकस हूँ");
     expect(replies[1]).toContain("स्टॉक");
     expect(replies[2]).toContain("कैसी थी");
-    expect(replies[3]).toContain("नाम और आईडी");
+    expect(replies[3]).toContain("नाम");
+    expect(replies[3]).not.toContain("Registered ID");
     expect(replies[4]).toContain("नामों के समूह");
     expect(replies.join(" ")).not.toContain("श्रेणी की पुष्टि नहीं");
     expect(s.clarification).toBeNull();
@@ -544,6 +545,82 @@ test.each(["rich", "uncertain"] as const)("symptom questions skip supplied obser
     expect(ask).toHaveBeenCalledOnce();
     expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); unused.close(); conn.close(); }
+});
+
+test.each([
+  ["Kirloskar pump 1", "Kirloskar pump 1 में आवाज आ रही है।"],
+  ["Kirloskar pump 12", "Kirloskar pump 12 में आवाज आ रही है।"],
+  ["North process pump 1", "North process pump 1 में आवाज आ रही है।"],
+  ["North process pump 1", "Noise from North process pump 1."],
+  ["Kirloskar pump 99", "Kirloskar pump 99 में आवाज आ रही है।"],
+  ["Foreign pump 1", "Foreign pump 1 में आवाज आ रही है।"],
+] as const)(
+  "unresolved spoken machine stays unbound across the actual observations and misrouted uncertainty (%s, %s)", async (heard, input) => {
+    const { b, c, s, conn, live } = makeBridge();
+    for (const [id, label] of [["P-1", "Process Pump 1"], ["P-12", "Process Pump 12"], ["FOREIGN-1", "Foreign Pump 1"]]) {
+      conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run(id, label, "pump");
+      conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run(id, label);
+    }
+    bumpDataVersion(conn);
+    s.identity = { ...demoReader, assets: ["P-1", "P-12"] };
+    c.cfg.deploymentMode = "cloud-run";
+    s.authorise = () => s.identity!;
+    const turn = async (text: string, name = "discuss_fault", args: Record<string, unknown> = {}) => {
+      b.sendText(text);
+      await b.onMessage(call(text, name, { ...args, text, reply_language: "hi" }));
+      await settle(b);
+      const reply = live.toolResponses.at(-1)!.response;
+      await b.onMessage(content({ turnComplete: true }));
+      return reply;
+    };
+    try {
+      const initial = await turn(input, "discuss_fault", { machine: heard });
+      expect(s.symptom).toMatchObject({ unresolvedMachine: heard, phase: "machine" });
+      expect(s.symptom?.machine).toBeUndefined();
+      expect(initial.say).toContain("मिलान नहीं");
+      expect((await turn("घिसने जैसी।")).say).toContain("घिसने जैसी");
+      expect((await turn("5 मिनट पहले से।")).say).toContain("five मिनट पहले");
+      const uncertain = await turn("अह, आईडिया नहीं।", "browse_machines", { action: "list" });
+      expect(s.symptom).toMatchObject({ unresolvedMachine: heard, description: "घिसने जैसी।", onset: "5 मिनट पहले से।" });
+      expect(s.symptom?.machine).toBeUndefined();
+      expect(s.machineBrowse).toBeUndefined();
+      expect(uncertain.say).not.toMatch(/CMMS|Registered ID|Hydraulic|पंजीकृत मशीनें/);
+      expect(s.symptom?.machineChoices).not.toContain("Foreign Pump 1");
+      if (heard.endsWith("99")) expect(uncertain.say).not.toContain("Process");
+      if (heard.endsWith("12")) expect(uncertain.say).not.toMatch(/Pump one(?:[^\p{L}]|$)/u);
+      else expect(uncertain.say).not.toContain("Pump twelve");
+      if (heard === "Kirloskar pump 1") {
+        expect(uncertain.say).toContain("Process Pump one");
+        await turn("Yes", "clarify_request");
+        expect(s.symptom?.machine).toBeUndefined();
+        await turn("Process Pump 1", "clarify_request");
+        expect(s.symptom?.machine).toBe("Process Pump 1");
+      }
+      if (heard === "Kirloskar pump 12") {
+        await turn("Process Pump 12", "clarify_request");
+        expect(s.symptom?.machine).toBe("Process Pump 12");
+      }
+      expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
+      expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
+
+test("a known read-only identity survives missing-ID speech even when Live chooses browse_machines", async () => {
+  const { b, s, conn, live } = makeBridge();
+  const turn = async (text: string, name: string) => {
+    b.sendText(text); await b.onMessage(call(text, name, { text, machine: "press 4", action: "list", reply_language: "en" }));
+    await settle(b); await b.onMessage(content({ turnComplete: true }));
+    return live.toolResponses.at(-1)!.response;
+  };
+  try {
+    await turn("Press 4 is making a noise", "discuss_fault");
+    const reply = await turn("I don't remember the ID", "browse_machines");
+    expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 4", phase: "sound", details: [] });
+    expect(reply.say).toContain("Hydraulic Press four");
+    expect(reply.say).not.toMatch(/Registered ID|CMMS|page/);
+    expect(s.machineBrowse).toBeUndefined();
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
 });
 
 test.each(["stripped-issue", "stripped-transcript", "retained", "retained-hi"] as const)(
