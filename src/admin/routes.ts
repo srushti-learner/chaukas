@@ -32,6 +32,7 @@ export const PREFIX = "/api/v1";
 
 export interface AdminContext {
   conn: Db;
+  cloud?: boolean;
 }
 
 /** Send a JSON response. */
@@ -67,6 +68,10 @@ export function handleAdmin(
   if (url.pathname !== PREFIX && !url.pathname.startsWith(PREFIX + "/")) return false;
   const route = url.pathname.slice(PREFIX.length) || "/";
   const method = req.method ?? "GET";
+  if (ctx.cloud) {
+    json(res, { code: "pilot_disabled", message: "Cloud pilot administrative mutations and global records are disabled." }, 403);
+    return true;
+  }
 
   if (route === "/health" && method === "GET") {
     json(res, {

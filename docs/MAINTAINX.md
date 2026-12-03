@@ -18,7 +18,7 @@ Supported:
 - Append-only operator notes, safe active-ticket status transitions (`OPEN`, `IN_PROGRESS`, `ON_HOLD`),
   priority edits and additive assignment of one explicitly identified existing active assignable user,
   through `manage_cmms`, with the same full-playback and independent voice gates.
-- Explicitly synthetic annual calendar-plan **first due/start date** edits at midnight UTC;
+- Explicitly synthetic annual calendar-plan **first due/start date/time** edits in exact UTC;
   whole-order reservation/issue of an exact, already attached set of demo parts, with fresh stock preflight
   and verified stage plus stock-delta postconditions.
 
@@ -71,7 +71,12 @@ lost-update guarantee is claimed.
 ### Synthetic PM and full-order inventory contracts
 
 `update_pm_schedule` accepts an exact worker-supplied `schedule_id`, `location_id` and
-`value` as `YYYY-MM-DD`, explicitly requested as the **first due date at midnight UTC**.
+`value` as `YYYY-MM-DD`, explicitly requested as the **first due date at midnight UTC**,
+or an exact UTC `YYYY-MM-DDTHH:mm:ss.SSSZ` timestamp (seconds with `Z` also accepted).
+Non-midnight time is preserved through preview, execution, receipt and reconciliation;
+no local/offset timestamp, inferred timezone or invalid calendar value is accepted.
+Independent voice hearing must include the exact date and an explicit
+`at HH:mm[:ss[.SSS]] UTC` clock for non-midnight requests; a different clock is blocked.
 It PATCHes only documented `startDate`; it does not pretend this is a next-occurrence override,
 pause/resume, or completed inspection. Only active explicitly labelled synthetic/demo annual
 `CALENDAR` plans with one to three fully mapped same-site assets qualify. The complete plan
@@ -91,9 +96,9 @@ Ticket details expose the attached part set for review; attach/correct it in the
 before requesting the full-set operation if it is absent or wrong.
 
 Each part must match its scoped mapping and location, have one unambiguous stock location and
-known nonnegative available/in-stock/reserved quantities. Critical/safety-labelled parts are blocked,
+known bounded nonnegative integer on-hand/reserved/kitted/staged quantities. Critical/safety-labelled parts are blocked,
 including local specification labels. Insufficient stock blocks; reorder thresholds are not stock.
-The complete affected set, quantities, original available/in-stock/reserved values, location and
+The complete affected set, quantities, original net available/in-stock/reserved/kitted/staged values, location and
 stage change are read back together before exact ticket-ID confirmation.
 `ASSIGNED -> RESERVED` commits every listed quantity; `ASSIGNED -> ISSUED` issues every quantity;
 `RESERVED -> ISSUED` consumes the existing reservation without subtracting availability twice.
@@ -102,6 +107,39 @@ The sole mutation is `PATCH /workorders/{id}/partStatus`; the result is verified
 the unchanged complete set, target stage and exact expected stock deltas. A conflicting or unknown
 postcondition remains unknown, even if the vendor returned success. Issuing stock records is not
 proof that a part was installed or physical work occurred.
+
+The vendor location field `availableQuantity` means **on-hand**, not uncommitted
+availability. All scoped stock/storage reads, selected imports and inventory
+preflight/reconciliation calculate **Available = location on-hand - reserved -
+kitted - staged**, matching [MaintainX part availability](https://help.getmaintainx.com/part-statuses-and-part-availability).
+All three `committedQuantities` counters are required; missing/malformed,
+fractional, negative, overcommitted or greater-than-2,147,483,647 values fail
+closed. Assigned quantities are not committed. Deprecated part-level
+`availableQuantity` and location `reservedQuantity` are not substitutes.
+Scoped reads never use global `inStockQuantity` as that location's on-hand.
+Mutations still require exactly one stock location and matching global/scoped
+on-hand, never merging locations. Reserving one from raw on-hand 24 leaves raw
+24, reserved 1, net 23; issuing that reservation leaves raw 23, reserved 0, net
+23, with kitted/staged unchanged.
+
+New immutable operation payloads include `stock.semantics:"location-on-hand-v1"`
+and before on-hand/kitted/staged alongside net `available`, `inStock`, `reserved`.
+No schema, grants, stored payload backfill or legacy ledger rewrite is needed.
+Read-only reconciliation supports the old `ASSIGNED -> RESERVED` profile only
+when saved `available == inStock`, saved reserved is zero, fresh kitted/staged
+are explicitly zero, and exact normalized availability, on-hand, reserved and
+complete-order postconditions match. Other ambiguous legacy profiles stay
+unknown; absent saved counters are never silently defaulted. Payload/marker/
+request identity and earlier failed entries remain intact. Standard verified
+state/receipt bookkeeping and claim release happen only after proof, not by
+manual clearing; reconciliation never PATCHes or replays the reservation.
+For an issue, the vendor can omit optional computed `partsAvailability` that
+was previously `"PARTS_AVAILABLE"`. Only that exact own-key omission on final
+`ISSUED` is normalized in the in-memory expected ticket, not the saved payload.
+Replacing it with explicit `null` or a different value, unrelated ticket-field
+changes (including assignees), scope/attached-set changes or any stock-counter
+mismatch still leave the operation unknown. An already-applied issue
+can therefore reconcile read-only without submitting another issue.
 
 All these writes use the same local serialization/durable ledger/no-replay rules as ticket edits.
 PM resources have separate ledger lock keys. A fresh preflight is **not an atomic stock guarantee**:

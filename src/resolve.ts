@@ -9,6 +9,7 @@
  * listen and the read-back exist for exactly that case.
  */
 import { type Db, dataVersion } from "./db.js";
+import { asStorage, readDataVersion, type Storage } from "./storage.js";
 import { extract } from "./fuzz.js";
 import { normalize, numbers, phoneticKey } from "./normalize.js";
 
@@ -37,6 +38,7 @@ export const top = (r: Resolution): Candidate | undefined => r.candidates[0];
 
 class Bucket {
   labels = new Map<string, string>();
+  aliases = new Map<string, string[]>();
   norms: string[] = [];
   phons: string[] = [];
   nums: string[] = [];
@@ -48,6 +50,9 @@ export class AliasIndex {
   private b: Record<Kind, Bucket> = { machine: new Bucket(), part: new Bucket() };
   private cmmsPartIds = false;
   private cmmsMachineIds = false;
+  private unrestricted?: Record<Kind, Bucket>;
+  private scope?: Record<Kind, ReadonlySet<string>>;
+  private refreshQueue: Promise<void> = Promise.resolve();
   /** The master-data version this index was built from. "" when it was built by hand (tests). */
   version = "";
 
@@ -61,6 +66,7 @@ export class AliasIndex {
     const n = normalize(alias);
     if (!n) return;
     if (b.exact.get(n)?.has(id)) return;
+    b.aliases.set(id, [...(b.aliases.get(id) ?? []), alias]);
     if (!b.exact.has(n)) b.exact.set(n, new Set());
     b.exact.get(n)!.add(id);
     b.norms.push(n);
@@ -115,12 +121,73 @@ export class AliasIndex {
       }
     }
     this.version = dataVersion(conn);
+    this.unrestricted = this.b;
+    this.applyScope();
   }
 
   static fromDb(conn: Db): AliasIndex {
     const idx = new AliasIndex();
     idx.load(conn);
     return idx;
+  }
+
+  static async fromStorage(conn: Storage): Promise<AliasIndex> {
+    const index = new AliasIndex();
+    await index.refreshFromStorage(conn);
+    return index;
+  }
+
+  refreshFromStorage(conn: Storage): Promise<boolean> {
+    const result = this.refreshQueue.then(() => this.loadFromStorage(conn));
+    this.refreshQueue = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private async loadFromStorage(conn: Storage): Promise<boolean> {
+    return asStorage(conn).transaction(async tx => {
+      const version = await readDataVersion(tx);
+      if (this.version !== "" && this.version === version) return false;
+      const next = new AliasIndex();
+      for (const kind of ["machine", "part"] as const) {
+        const sql = kind === "machine" ? "SELECT id,name FROM machines" : "SELECT id,name FROM parts";
+        for (const r of await tx.all<{ id: string; name: string }>({ sqlite: sql, postgres: sql })) {
+          next.setLabel(kind, r.id, r.name);
+          if (kind === "machine") next.b.machine.exact.set(normalize(r.id), new Set([r.id]));
+        }
+      }
+      const aliases = "SELECT kind,record_id,alias FROM aliases WHERE status='approved'";
+      for (const r of await tx.all<{ kind: Kind; record_id: string; alias: string }>({ sqlite: aliases, postgres: aliases })) {
+        if ((r.kind === "machine" || r.kind === "part") && next.b[r.kind].labels.has(r.record_id)) next.addAlias(r.kind, r.record_id, r.alias);
+      }
+      const exists = await tx.get({
+        sqlite: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cmms_entities'",
+        postgres: "SELECT 1 FROM information_schema.tables WHERE table_schema='chaukas' AND table_name='cmms_entities'",
+      });
+      if (exists) for (const kind of ["machine", "part"] as const) {
+        const sql = kind === "machine"
+          ? "SELECT m.id,e.external_id FROM machines m JOIN cmms_entities e ON e.kind='machine' AND e.local_id=m.id JOIN cmms_scope s ON s.singleton=1"
+          : "SELECT p.id,e.external_id FROM parts p JOIN cmms_entities e ON e.kind='part' AND e.local_id=p.id JOIN cmms_scope s ON s.singleton=1";
+        for (const r of await tx.all<{ id: string; external_id: number }>({ sqlite: sql, postgres: sql })) {
+          if (kind === "machine") next.cmmsMachineIds = true; else next.cmmsPartIds = true;
+          const keys = kind === "machine"
+            ? [String(r.external_id), `asset id ${r.external_id}`, `machine id ${r.external_id}`, `id ${r.external_id}`]
+            : [r.id, String(r.external_id), `part id ${r.external_id}`, `bearing id ${r.external_id}`, `id ${r.external_id}`];
+          for (const key of keys) {
+            const q = normalize(key), exact = next.b[kind].exact;
+            if (!exact.has(q)) exact.set(q, new Set());
+            exact.get(q)!.add(r.id);
+          }
+        }
+      }
+      next.version = version;
+      this.b = next.b;
+      this.unrestricted = next.b;
+      this.cmmsMachineIds = next.cmmsMachineIds;
+      this.cmmsPartIds = next.cmmsPartIds;
+      this.version = next.version;
+      this.applyScope();
+      return true;
+    });
   }
 
   /** Reload if the master data changed since this index was built. Returns true if it reloaded. */
@@ -131,6 +198,37 @@ export class AliasIndex {
   }
 
   // ---- lookup helpers
+  aliasesFor(kind: Kind, id: string): string[] {
+    return [...(this.b[kind].aliases.get(id) ?? [])];
+  }
+
+  setScope(assets: readonly string[], parts: readonly string[] = []): void {
+    this.scope = { machine: new Set(assets), part: new Set(parts) };
+    this.unrestricted ??= this.b;
+    this.applyScope();
+  }
+
+  private applyScope(): void {
+    if (!this.scope || !this.unrestricted) return;
+    const scoped = { machine: new Bucket(), part: new Bucket() };
+    for (const kind of ["machine", "part"] as const) {
+      const source = this.unrestricted[kind], target = scoped[kind], allowed = this.scope[kind];
+      for (const [id, label] of source.labels) if (allowed.has(id)) {
+        target.labels.set(id, label);
+        target.aliases.set(id, [...(source.aliases.get(id) ?? [])]);
+      }
+      for (let i = 0; i < source.ids.length; i++) if (allowed.has(source.ids[i])) {
+        target.ids.push(source.ids[i]); target.norms.push(source.norms[i]);
+        target.phons.push(source.phons[i]); target.nums.push(source.nums[i]);
+      }
+      for (const [key, ids] of source.exact) {
+        const kept = new Set([...ids].filter(id => allowed.has(id)));
+        if (kept.size) target.exact.set(key, kept);
+      }
+    }
+    this.b = scoped;
+  }
+
   label(kind: Kind, id: string): string {
     return this.b[kind].labels.get(id) ?? id;
   }

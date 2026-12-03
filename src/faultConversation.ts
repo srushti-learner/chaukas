@@ -1,0 +1,76 @@
+export type FaultPhase = "sound" | "onset" | "machine" | "pattern" | "history" | "report" | "changed";
+export interface FaultDiscussion {
+  symptom: string;
+  noise: boolean;
+  details: string[];
+  machine?: string;
+  unresolvedMachine?: string;
+  machineChoices?: string[];
+  phase: FaultPhase;
+  scope: string;
+  description?: string;
+  onset?: string;
+  pattern?: string;
+  lastInput?: string;
+  evidence?: "missing" | "answered" | "unavailable";
+}
+
+export function faultMachineName(text: string): string | undefined {
+  const prefix = text.match(/\bfrom\s+(.+?)[.!?।]*$/iu)?.[1]
+    ?? text.match(/^(.+?)\s+(?:में|से|is|has|started|makes?|was)\s+/iu)?.[1];
+  if (!prefix && symptomObservation(text)) return;
+  const name = (prefix ?? text).trim().replace(/^(?:(?:the|my|our|machine|मशीन)\s+)+/iu, "").replace(/[.!?।]+$/u, "");
+  if (name.length > 160 || !/\b(?:pump|motor|compressor|conveyor|fan|press|furnace|boiler|lathe)\b|पंप|पम्प|मोटर|कंप्रेसर|कन्वेयर|प्रेस|भट्टी/iu.test(name)) return;
+  if (/^(?:pump|motor|compressor|conveyor|fan|press|furnace|boiler|lathe|machine|पंप|पम्प|मोटर|मशीन)$/iu.test(name)) return;
+  return name;
+}
+
+export function observeFault(state: FaultDiscussion, text: string, initial = false): { accepted: boolean; timingOnly: boolean } {
+  const onset = /\b(?:ago|since|yesterday|today|morning|afternoon|evening|started|first noticed|just now|earlier|recently|last night)\b|\b(?:\d+|one|two|five|ten)\s+(?:seconds?|minutes?|hours?|days?)\b|पहले|सुबह|शाम|दोपहर|कल|आज|अभी|थोड़ी देर|से शुरू|[0-9०-९]+\s*(?:मिनट|घंटे?|दिन)/iu.test(text);
+  const pattern = /\b(?:continuous|continuously|intermittent|intermittently|constant|constantly|always|sometimes|occasionally|on and off|comes and goes|every few)\b|लगातार|रुक[- ]रुक|बीच[- ]बीच|कभी[- ]कभी|बार[- ]बार/iu.test(text);
+  const descriptive = /\b(?:rattl|grind|squeal|hiss|bang|knock|buzz|hum|click|scrap|metallic|loud|soft|groan|growl|clank|thump|whin|leak|vibrat|overheat)\w*|घरघर|खड़खड़|चीख|सीटी|घिस|धक|खट|भनभन|तेज़|तेज|धीमी|कंपन|रिसाव|लीक|गरम|गर्म/iu.test(text);
+  const unknown = /\b(?:not sure|don['’]?t know|cannot describe|can['’]?t describe|no idea|don['’]?t remember)\b|पता नहीं|नहीं पता|मालूम नहीं|नहीं मालूम|याद नहीं|बता नहीं/iu.test(text);
+  if (onset) state.onset = text;
+  if (pattern) state.pattern = text;
+  const meaningful = (text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0) >= 2
+    && !/^(?:(?:a|the|some|strange|weird|odd)\s+)*(?:noise|sound)[.!?।]*$/iu.test(text.trim())
+    && !/^(?:okay|ok|yes|no|sure|हाँ|हां|जी|ठीक)[.!?।]*$/iu.test(text.trim());
+  // Timing or frequency alone is not a sound description; a short ASR fragment is not an observation.
+  if (descriptive || (!initial && state.phase === "sound" && !onset && !pattern && (meaningful || unknown))) state.description = text;
+  else if (unknown && state.phase === "onset") state.onset = text;
+  else if (unknown && state.phase === "pattern") state.pattern = text;
+  state.details = [...new Set([state.description, state.onset, state.pattern].filter((value): value is string => !!value))];
+  return { accepted: onset || pattern || descriptive || unknown || (!initial && state.phase === "sound" && meaningful),
+    timingOnly: onset && !descriptive && !pattern };
+}
+
+export function reportBody(text: string): string | undefined {
+  const match = text.trim().match(/^(?:(?:(?:I (?:want|need|would like) to|(?:could|can|would) you(?: please)?|please)\s+)?report\b|(?:please\s+)?(?:create|raise|log|record)\s+(?:a\s+)?(?:maintenance\s+)?(?:request|report|ticket|breakdown)\b|(?:इसकी\s+)?(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन)\s+(?:दर्ज\s+कर(?:ो|ें| दो)|बनाओ|बना दो|करो|कर दो)|(?:report karo|request banao))[\s:,-]*(.*)$/iu);
+  if (match) return match[1].trim();
+  if (/(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|ब्रेकडाउन).{0,30}(?:दर्ज करना है|दर्ज करनी है|बनानी है|नोंदवा|नोंदवायच[ाी] आहे)|(?:রিপোর্ট|অভিযোগ).{0,20}(?:করুন|করতে চাই)|(?:புகார்|கோரிக்கை).{0,30}(?:பதிவு செய்|பதிவு செய்ய)|(?:ఫిర్యాదు|అభ్యర్థన).{0,30}(?:నమోదు చేయి|నమోదు చేయండి)/u.test(text)) return text.trim();
+  return undefined;
+}
+
+export function symptomObservation(text: string): boolean {
+  return /\b(?:machine|pump|motor|compressor|equipment)\b|मशीन|पंप|मोटर|कंप्रेसर/iu.test(text)
+    && /\b(?:noise|sound|rattl|leak|vibrat|overheat|not working)\w*|आवाज़|आवाज|शोर|कंपन|रिसाव|लीक|गरम|गर्म|खराब/iu.test(text);
+}
+
+const qualifierPatterns = [
+  /\bsynthetic\b|सिंथेटिक|कृत्रिम/iu,
+  /\bdemo\b|डेमो/iu,
+  /\bmicrophone\b|माइक्रोफोन/iu,
+  /\btest\b|टेस्ट|परीक्षण/iu,
+];
+export function reportQualifiers(text: string): number[] {
+  return qualifierPatterns.flatMap((pattern, index) => pattern.test(text) ? [index] : []);
+}
+
+/** Recover only an exact qualifier-led issue from this report's own words, never navigation or asset labels. */
+export function qualifiedReportIssue(text: string, issue: string): string | undefined {
+  const body = reportBody(text);
+  if (!body || !/^(?:synthetic\b|सिंथेटिक|कृत्रिम)/iu.test(body)) return;
+  const clean = (value: string) => value.trim().replace(/[.!?।]+$/u, "").toLowerCase();
+  if (!clean(issue) || !clean(body).endsWith(clean(issue))) return;
+  return body;
+}

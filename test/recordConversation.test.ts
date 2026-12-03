@@ -66,10 +66,10 @@ test.each(["how many motors are there in the plant", "प्लांट मे�
       const out = await f.c.propose(f.s, "read_cmms", {
         operation: "asset_details", machine: "Compressor 2", spoken_question: question,
       });
-      expect(f.text(out)).toContain("two पंजीकृत नाम");
+      expect(f.text(out)).toContain("two दर्ज नाम");
       expect(f.text(out)).toContain("Drive Motor three");
       expect(f.text(out)).toContain("Drive Motor thirteen");
-      expect(f.text(out)).toContain("पूरे प्लांट की वास्तविक गिनती नहीं");
+      expect(f.text(out)).toContain("पूरे प्लांट की असली गिनती नहीं");
       expect(f.text(out)).not.toContain("Compressor");
       expect(f.gets).not.toContain("/assets/101");
       expect(f.s.clarification).toMatchObject({ field: "machine", args: { machine: "", issue: "Synthetic rattling" } });
@@ -82,6 +82,90 @@ test.each(["how many motors are there in the plant", "प्लांट मे�
       expect(f.writes).toEqual([]);
     } finally { f.db.close(); }
   });
+
+test.each(["दर्ज मशीनों की सूची बताएं, मुझे आईडी याद नहीं।", "दर्ज मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।"])(
+  "Hindi all-machine request %s and category follow-up preserve an explicit report without choosing an asset", async question => {
+  const f = await setup();
+  const fault = "मशीन में आवाज़ आ रही है।";
+  try {
+    f.s.addUtterance(Buffer.alloc(6400, 1));
+    await f.c.propose(f.s, "report_breakdown", { machine: "", issue: fault });
+    const original = f.s.utterance?.pcm;
+    f.s.addUtterance(Buffer.alloc(6400, 2));
+    const list = await f.c.propose(f.s, "browse_machines", {
+      action: "list", spoken_question: question,
+    });
+    expect(list.status).toBe("answer");
+    expect(f.text(list)).toContain("Compressor two");
+    expect(f.text(list)).not.toContain("श्रेणी की पुष्टि नहीं");
+    const groups = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
+    expect(groups.status).toBe("answer");
+    expect(f.text(groups)).toContain("नामों से बने ग्रुप");
+    expect(f.text(groups)).toContain("पंप");
+    expect(f.text(groups)).toContain("कंप्रेसर");
+    expect(f.text(groups)).toContain("CMMS में जाँचकर तय किए गए ग्रुप");
+    expect(f.text(groups)).not.toContain("श्रेणी की पुष्टि नहीं");
+    for (const name of ["read_record", "browse_machines"]) {
+      expect(f.text(await f.c.propose(f.s, name, { action: "repeat" }))).toBe(f.text(groups));
+    }
+    bumpDataVersion(f.db);
+    expect((await f.c.propose(f.s, "read_record", { action: "repeat" })).status).toBe("clarify");
+    expect(f.s.clarification?.args.issue).toBe(fault);
+    await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
+    expect(f.s.clarification).toMatchObject({ name: "report_breakdown", field: "machine", args: { machine: "", issue: fault } });
+    expect(f.s.utterance?.pcm).toEqual(original);
+    expect(f.s.pending).toBeNull();
+    const pumps = await f.c.handleClarification(f.s, "पंप");
+    expect(f.text(pumps)).toContain("Demo Pump");
+    expect(f.text(pumps)).not.toContain("Compressor");
+    expect(f.s.clarification?.args.machine).toBe("");
+    expect((await f.c.handleClarification(f.s, "रद्द")).status).toBe("cancelled");
+    expect(f.s.clarification).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("Hindi name-group discovery uses only accessible names and never replaces an unknown category with all machines", async () => {
+  const f = await setup();
+  try {
+    f.c.index.setScope(["MX-A-103", "MX-A-104"], []);
+    const groups = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
+    expect(f.text(groups)).toContain("पंप");
+    expect(f.text(groups)).not.toMatch(/कंप्रेसर|मोटर|कन्वेयर|पंखा|Compressor|Motor/);
+    for (const question of ["दर्ज रोबोट मशीनों की सूची बताएं, मुझे आईडी याद नहीं।",
+      "इलेक्ट्रिक पंप की सूची बताएं।", "पंप की सूची बताएं, इलेक्ट्रिक वाली।",
+      "दर्ज रोबोट मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।",
+      "दर्ज मॉडल XYZ मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।",
+      "दर्ज पूर्वी कमरे की मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।"]) {
+      const unknown = await f.c.propose(f.s, "query_assets", { question });
+      expect(unknown.status).toBe("clarify");
+      expect(f.text(unknown)).toContain("रिकॉर्ड पक्का नहीं हो रहा");
+      expect(f.text(unknown)).not.toContain("Demo Pump");
+    }
+    f.db.prepare("UPDATE machines SET name='Custom Unit' WHERE id IN ('MX-A-103','MX-A-104')").run();
+    bumpDataVersion(f.db);
+    const ungrouped = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
+    expect(f.text(ungrouped)).toContain("कोई जाना हुआ ग्रुप नहीं मिला");
+    expect(f.text(ungrouped)).not.toContain("पंप");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test.each(["मुझे आईडी याद नहीं", "मुझे आईडी नहीं पता", "I don't know the ID"])(
+  "missing ID (%s) offers already-visible safe identification or the scoped list without consuming fault intent", async text => {
+  const f = await setup();
+  try {
+    await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "मशीन में आवाज़ आ रही है।" });
+    const out = await f.c.handleClarification(f.s, text);
+    expect(out.status).toBe("clarify");
+    expect(f.text(out)).toContain("पहले से");
+    expect(f.text(out)).toContain("दिख");
+    expect(f.text(out)).toContain("लिस्ट");
+    expect(f.s.clarification).toMatchObject({ field: "machine", attempts: 1, args: { machine: "", issue: "मशीन में आवाज़ आ रही है।" } });
+    expect(f.s.pending).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
 
 test("unknown equipment, relevant ambiguity, unknown categories and zero name matches are distinct", async () => {
   const f = await setup(true);
@@ -175,7 +259,7 @@ test.each(["read_cmms", "list_work_orders"])("quoted two-order search supports r
   const f = await setup();
   try {
     const summary = await f.list(name);
-    expect(f.text(summary)).toContain("two कार्य आदेश");
+    expect(f.text(summary)).toContain("two वर्क ऑर्डर");
     expect(f.text(summary)).not.toContain("स्क्रीन");
     const list = f.text(await f.follow("list"));
     expect(list).toContain(f.tickets[0].title);
@@ -183,7 +267,7 @@ test.each(["read_cmms", "list_work_orders"])("quoted two-order search supports r
     const detail = await f.follow("details", { record_number: 1 });
     expect(detail.status).toBe("answer");
     expect(f.text(detail)).toContain(f.tickets[0].description);
-    expect(f.text(detail)).toContain("उच्च");
+    expect(f.text(detail)).toContain("high");
     expect(f.text(detail)).toContain("खुला");
     expect(f.text(detail)).toContain("one three one four six seven six zero six");
     expect(f.gets).toContain("/workorders/131467606");
@@ -496,9 +580,12 @@ test("scoped spoken machine pagination preserves pending fault, allows new name,
   try {
     await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "Synthetic rattling" });
     const first = await f.c.propose(f.s, "browse_machines", { action: "list" });
-    expect(f.text(first)).toContain("पंजीकृत मशीनें: ten");
+    expect(f.text(first)).toContain("दर्ज मशीनें: ten");
     expect(f.text(first)).toContain("Compressor two");
-    expect(f.text(first)).toContain("CMMS asset ID one zero one");
+    expect(f.text(first)).not.toContain("CMMS asset ID");
+    expect(first.operation?.kind === "record_read" && first.operation.view?.rows[0]).toMatchObject({
+      id: "MX-A-101", value: "CMMS asset ID 101",
+    });
     expect(f.text(first)).not.toContain("MX-A-");
     const second = await f.c.handleClarification(f.s, "next machines");
     expect(f.text(second)).toContain("Demo Motor one");
@@ -506,7 +593,7 @@ test("scoped spoken machine pagination preserves pending fault, allows new name,
     expect(f.s.clarification?.args.issue).toBe("Synthetic rattling");
     expect(f.s.pending).toBeNull();
     for (let i = 0; i < 2; i++) await f.c.propose(f.s, "browse_machines", { action: "next" });
-    expect(f.text(await f.c.propose(f.s, "browse_machines", { action: "next" }))).toContain("सूची पूरी");
+    expect(f.text(await f.c.propose(f.s, "browse_machines", { action: "next" }))).toContain("लिस्ट पूरी");
     const named = await f.c.handleClarification(f.s, "Demo Fan 1");
     expect(named.status).not.toBe("executed");
     if (f.s.pending) expect(f.s.pending.action.issue).toBe("Synthetic rattling");
@@ -517,6 +604,36 @@ test("scoped spoken machine pagination preserves pending fault, allows new name,
     expect((await f.c.propose(f.s, "browse_machines", { action: "next" })).status).toBe("clarify");
   } finally { f.db.close(); }
 });
+
+test.each(["list all machines, I don't remember the ID", "list all machines without IDs"] as const)(
+  "missing or unwanted IDs do not turn name discovery into an ID recital (%s)", async question => {
+    const f = await setup();
+    try {
+      const out = await f.c.propose(f.s, "query_assets", { question });
+      expect(out.status).toBe("answer");
+      expect(f.text(out)).toContain("Compressor two");
+      expect(f.text(out)).not.toContain("CMMS asset ID");
+      expect(f.s.machineBrowse?.includeRecordId).toBe(false);
+    } finally { f.db.close(); }
+  });
+
+test.each(["list all machines with IDs", "दर्ज मशीनों की सूची आईडी के साथ बताएं"] as const)(
+  "explicit machine-ID discovery remains scoped, paged and repeatable (%s)", async question => {
+    const f = await setup();
+    try {
+      const first = await f.c.propose(f.s, "query_assets", { question });
+      expect(f.text(first)).toContain("CMMS asset ID one zero one");
+      expect(f.s.machineBrowse?.includeRecordId).toBe(true);
+      const next = await f.c.propose(f.s, "browse_machines", { action: "next" });
+      expect(f.text(next)).toContain("CMMS asset ID");
+      expect(f.text(await f.c.propose(f.s, "browse_machines", { action: "repeat" }))).toBe(f.text(next));
+      const qualified = await f.c.propose(f.s, "query_assets", { question: "list north pumps with IDs" });
+      expect(qualified.status).toBe("clarify");
+      expect(f.text(qualified)).not.toContain("CMMS asset ID");
+      expect(f.s.machineBrowse).toBeUndefined();
+      expect(f.writes).toEqual([]);
+    } finally { f.db.close(); }
+  });
 
 test("machine pages are source-acknowledged, bounded, and keep a long registered name without omission", async () => {
   const f = await setup();

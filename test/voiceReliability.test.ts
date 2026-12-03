@@ -48,12 +48,13 @@ test("a superseded read watchdog cannot invalidate a newer write proposal", asyn
   const env = setup(), { c, s } = env.make(null, { secondListenEnabled: false });
   const events: Record<string, unknown>[] = [];
   const bridge = new LiveBridge(c.cfg, c, s, (kind, value) => { if (kind === "event") events.push(value as Record<string, unknown>); }, null);
-  bridge.live = { sendToolResponse() {}, sendRealtimeInput() {}, close() {} };
+  bridge.live = { sendToolResponse() {}, sendRealtimeInput() {}, sendClientContent() {}, close() {} };
   try {
     for (const [name, args] of [
       ["check_stock", { part: "Bearing 6205", reply_language: "en" }],
       ["report_breakdown", { machine: "press 14", issue: "oil leak", reply_language: "en" }],
     ] as const) {
+      if (name === "report_breakdown") bridge.sendText("Report press 14, oil leak");
       await bridge.onMessage(Object.assign(new LiveServerMessage(), { toolCall: { functionCalls: [{ id: name, name, args }] } }));
       await Promise.all([...bridge.calls.values()].map(call => call.done));
     }
@@ -198,6 +199,10 @@ test("fault verification catches contradictory faults, negation and invented com
   expect(faultMismatch("Oil leak", "Abnormal vibration")).toBe(true);
   expect(faultMismatch("कंप्रेसर वाल्व से तेल लीक हो रहा है", "तेल लीक हो रहा है")).toBe(true);
   expect(faultMismatch("Oil leak", null)).toBe(true);
+  expect(faultMismatch("synthetic demo microphone test noise", "test noise")).toBe(true);
+  expect(faultMismatch("synthetic demo microphone test noise", "synthetic demo test noise")).toBe(true);
+  expect(faultMismatch("noise", "synthetic demo noise")).toBe(true);
+  expect(faultMismatch("synthetic demo microphone test noise", "सिंथेटिक डेमो माइक्रोफोन टेस्ट आवाज़")).toBe(false);
 });
 
 test("conflicting fault evidence asks for the fault again, keeping the machine and never creating a record", async () => {

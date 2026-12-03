@@ -319,6 +319,7 @@ test("bridge: no speculative second listen on a short clip or while a read-back 
   feed(b, Buffer.concat([pcm(0.2, 0), pcm(0.3, 0.3), pcm(0.4, 0)])); // ~0.8 s, a "haan"
   expect(rec.lens).toEqual([]);
   expect(s.utterance).not.toBeNull();
+  await b.onMessage({ serverContent: { inputTranscription: { text: "Report press 14, hydraulic leak", finished: true } } } as LiveServerMessage);
   await b.onMessage(call("c1", "report_breakdown", BREAKDOWN));
   await settle(b);
   expect(s.pending).not.toBeNull();
@@ -329,6 +330,7 @@ test("bridge: no speculative second listen on a short clip or while a read-back 
 
 test("bridge: after a 'details changed' re-read, the confirm counts once it has played", async () => {
   const { b, s, live, conn } = makeBridge();
+  await b.onMessage({ serverContent: { inputTranscription: { text: "Report press 14, hydraulic leak", finished: true } } } as LiveServerMessage);
   await b.onMessage(call("c1", "report_breakdown", BREAKDOWN));
   await settle(b);
   await b.onMessage(AUDIO);

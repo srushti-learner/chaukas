@@ -16,8 +16,9 @@ import { silence } from "./helpers.js";
 const ORG = 55;
 const LOCATION = 77;
 const asset = { id: 12, name: "Compressor 12", locationId: LOCATION };
-const part = { id: 25, name: "Bearing 6205", locations: [{ locationId: LOCATION, availableQuantity: 10 },
-  { locationId: 88, availableQuantity: 900 }] };
+const part = { id: 25, name: "Bearing 6205", inStockQuantity: 910, locations: [
+  { locationId: LOCATION, availableQuantity: 10, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } },
+  { locationId: 88, availableQuantity: 900, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } }] };
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const page = (key: string, rows: unknown[]) => ({ [key]: rows, nextCursor: null, nextPageUrl: null });
 
@@ -88,7 +89,8 @@ test("CMMS part record IDs resolve exactly, remain distinct from bearing models 
 
 test("a scoped CMMS part ID lookup returns its record identity and fresh zero stock, not a missing-part claim", async () => {
   const f = fixture(); await f.ready();
-  f.fetcher.mockResolvedValueOnce(response({ part: { ...part, locations: [{ locationId: LOCATION, availableQuantity: 0 }] } }));
+  f.fetcher.mockResolvedValueOnce(response({ part: { ...part, locations: [
+    { locationId: LOCATION, availableQuantity: 0, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } }] } }));
   const c = new Chaukas(defaultConfig({ cmmsProvider: "maintainx" }), f.conn, AliasIndex.fromDb(f.conn), null,
     undefined, undefined, f.executor);
   const out = await c.propose(new Session(), "check_stock", { part: "part id two five" });

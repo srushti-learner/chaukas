@@ -11,7 +11,7 @@ test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)("semantic stock roles s
   expect(text).toContain("Demo Bearing six two zero six");
   expect(text).toContain("twenty four");
   expect(text).not.toContain("two four");
-  if (language === "hi") expect(text).toBe("Demo Bearing six two zero six के twenty four पीस उपलब्ध हैं।");
+  if (language === "hi") expect(text).toBe("Demo Bearing six two zero six के twenty four पीस स्टॉक में हैं।");
 });
 
 test.each([["hi", "चौबीस"], ["mr", "चोवीस"], ["bn", "চব্বিশ"],

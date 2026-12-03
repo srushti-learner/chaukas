@@ -47,7 +47,7 @@ if (mode === "demo") {
       const [tenant, site, asset, , , model] = line.split(",");
       assert.equal(tenant, demoEngineer.tenant);
       assert.equal(site, demoEngineer.site);
-      knowledge.registerAsset(demoEngineer, asset, model);
+      await knowledge.registerAsset(demoEngineer, asset, model);
     }
     for (const document of documents) {
       if (document.error) {
@@ -59,7 +59,7 @@ if (mode === "demo") {
         await knowledge.decide(demoEngineer, stored.id, stored.checksum, "approved", "Reviewed synthetic reference.");
         if (document.manifest.expiresAt !== undefined && document.manifest.expiresAt <= Date.now()) {
           for (const chunk of stored.chunks) {
-            assert.throws(() => knowledge.source(demoReader, chunk.id),
+            await assert.rejects(knowledge.source(demoReader, chunk.id),
               (e: unknown) => e instanceof KnowledgeError && e.code === "not_found");
           }
           console.log(`Excluded ${document.name}: expired sources cannot be cited.`);

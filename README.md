@@ -10,6 +10,10 @@ Who is building what, and by when: **[PLAN.md](PLAN.md)**. Two streams, one cont
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
 Document-grounded plant knowledge: **[Plant knowledge and local setup](docs/RAG.md)**.
+Repository-only container/Cloud Build preparation (not hosted deployment):
+**[Google Cloud build foundations](docs/GOOGLE_CLOUD_CI.md)**.
+Restricted authenticated Cloud Run preparation, managed persistence and operator
+qualification inputs: **[Cloud Run pilot](docs/CLOUD_RUN.md)** (not deployed or production-qualified).
 Optional MaintainX integration: **[Setup, scope and acceptance](docs/MAINTAINX.md)**.
 The adapter supports scoped asset onboarding, live inventory/open-order reads and confirmed basic breakdown
 submissions. Local SQLite remains the default; remote writes are opt-in. A synthesized Hindi confirmation
@@ -20,7 +24,8 @@ indexing, search and quote selection run in Chaukas with no Google RAG calls.
 The optional Google/cloud retrieval adapter has been removed.
 The normal launch path is the local MVP: no user accounts or sign-in,
 persistent plant storage, and no automatic sample-data seeding. Only this computer
-can access it; remote hosting is not supported.
+can access that default mode. Explicit Cloud Run mode uses signed IAP and shared
+PostgreSQL authority; it never exposes the account-free local mode.
 Source excerpts stay out of Gemini Live unless document transfer is explicitly approved.
 The voice interface is hands-free: enable the microphone once, then
 continuous audio and Gemini activity detection handle successive spoken questions

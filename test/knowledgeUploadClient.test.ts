@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { demoManifest } from "../scripts/ragFixtures.js";
 
 const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
@@ -16,6 +16,7 @@ interface Plan {
 const plan: (files: File[]) => Promise<Plan> = vm.runInNewContext(controller + "\nplanDocumentFolder;", {
   document: { getElementById: () => ({}) },
   fetch: async () => ({ ok: true, json: async () => ({ enabled: false }) }),
+  AbortController, AbortSignal,
 });
 function file(name: string, text: string): File {
   const result = new File([text], name.split("/").at(-1)!);
@@ -38,7 +39,7 @@ function locationFixture() {
   return { locator, requests, grant: () => success({ coords: { latitude: 18.52041, longitude: 73.85671, accuracy: 20 }, timestamp: Date.now() }),
     deny: (code: number) => failure({ code }) };
 }
-function geminiClient(fail = false, geolocation?: Locator) {
+function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: "ack" | "close" = "ack") {
   class Element {
     private text = "";
     children: Element[] = [];
@@ -78,7 +79,8 @@ function geminiClient(fail = false, geolocation?: Locator) {
     send(text: string) {
       this.sent.push(text);
       if (typeof text === "string" && JSON.parse(text).type === "prepare_voice_change") {
-        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: "voice_change_ready" }) }));
+        queueMicrotask(() => voiceChangeResponse === "close" ? this.close()
+          : this.onmessage?.({ data: JSON.stringify({ type: "voice_change_ready" }) }));
       }
     }
     close() { this.readyState = 3; queueMicrotask(() => this.onclose?.()); }
@@ -109,7 +111,7 @@ function geminiClient(fail = false, geolocation?: Locator) {
     document: { getElementById: element, createElement: () => new Element(),
       createTextNode: (text: string) => { const node = new Element(); node.textContent = text; return node; }, head: { append() {} } },
     location: { protocol: "http:", host: "127.0.0.1:8083" },
-    WebSocket: FakeSocket, AudioContext: FakeAudio, URL, URLSearchParams, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
+    WebSocket: FakeSocket, AudioContext: FakeAudio, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
     navigator: { geolocation, mediaDevices: { getUserMedia: async () => { microphoneRequests++; throw new Error("Unexpected microphone request."); } } },
     fetch: async (route: string) => {
       routes.push(route);
@@ -229,6 +231,27 @@ test("voice samples never request a microphone, and enabling voice afterward ope
   vm.runInContext("stop();", client.context);
 });
 
+test("voice change rejects promptly when its socket closes without acknowledgement, without opening another socket or microphone", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const client = geminiClient(false, undefined, "close");
+  try {
+    await vm.runInContext("connectLive(true);", client.context);
+    client.element("live-voice").value = "Sulafat";
+    let rejected = false;
+    const change = vm.runInContext("connectLive(true);", client.context);
+    void change.catch(() => { rejected = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(rejected).toBe(true);
+    await expect(change).rejects.toThrow("closed before the voice change was acknowledged");
+    expect(client.sockets).toHaveLength(1);
+    expect(client.microphoneRequests()).toBe(0);
+  } finally {
+    vm.runInContext("stop();", client.context);
+    await vi.runOnlyPendingTimersAsync();
+    vi.useRealTimers();
+  }
+});
+
 test("pausing during dispatch stops the microphone but keeps the receipt connection, blocking a new voice until completion", async () => {
   const client = geminiClient(), microphone = syntheticMicrophone(client);
   await vm.runInContext("activateHandsFree();", client.context);
@@ -292,6 +315,32 @@ test("explicit interruption stops progress and resumes fresh speech, never forwa
   vm.runInContext("stop();", client.context);
 });
 
+test("ordinary primary playback keeps capture forwarding and native interruption stops queued audio without a drain acknowledgement", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  await vm.runInContext("activateHandsFree();", client.context);
+  const socket = client.sockets[0], tap = microphone.nodes[0];
+  const send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+  send({ type: "turn_complete" });
+  const stop = vi.spyOn(client.playback[0], "stop");
+  tap.port.onmessage?.({ data: new Float32Array(320).fill(.1) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(1);
+  send({ type: "interrupted" });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(vm.runInContext("sources.size === 0 && !turnDone", client.context)).toBe(true);
+  client.playback[0].onended?.();
+  expect(socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value)))
+    .not.toContainEqual({ type: "playback_done" });
+  send({ type: "error", operation_status: "answer", reply_status: "incomplete",
+    message: "The voice reply was interrupted or incomplete. Ask to repeat it before continuing. No action was submitted." });
+  expect(vm.runInContext("voiceWanted && liveReady && !authenticationBlocked", client.context)).toBe(true);
+  expect(socket.readyState).toBe(1);
+  expect(client.sockets).toHaveLength(1);
+  tap.port.onmessage?.({ data: new Float32Array(320).fill(.1) });
+  expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(2);
+  vm.runInContext("stop();", client.context);
+});
+
 test("stale status, receipts and queued progress cannot overwrite the current query", async () => {
   const client = geminiClient();
   await client.element("knowledge-ask").onclick?.();
@@ -348,6 +397,23 @@ test("weather automatically acquires location on a gateway request, not page loa
   await flushLocation();
   expect(gps.requests).toHaveLength(1);
   expect(JSON.parse(client.sockets[0].sent.at(-1)!)).toEqual({ type: "weather_location", location: null, request_id: "weather-location-next" });
+  vm.runInContext("stop();", client.context);
+});
+
+test.each([false, true])("plant workspace rejects legacy location requests and stale GPS callbacks (pending=%s)", async pending => {
+  const gps = locationFixture(), client = geminiClient(false, gps.locator);
+  await client.element("knowledge-ask").onclick?.();
+  if (pending) requestLocation(client);
+  vm.runInContext('cloudMode = plantDemoEnabled = true; clearWeatherLocation("Disabled in plant workspace", false);', client.context);
+  if (pending) gps.grant();
+  await flushLocation();
+  requestLocation(client, "legacy-plant-location");
+  await flushLocation();
+  expect(gps.requests).toHaveLength(pending ? 1 : 0);
+  expect(client.element("weather-location-controls").hidden).toBe(true);
+  expect(vm.runInContext("weatherLocation", client.context)).toBeUndefined();
+  expect(client.sockets[0].sent.map(text => JSON.parse(text)).filter(message => message.type === "weather_location")).toHaveLength(0);
+  expect(JSON.parse(client.sockets[0].sent[0])).toMatchObject({ type: "text_input" });
   vm.runInContext("stop();", client.context);
 });
 
@@ -650,7 +716,7 @@ test("connection loss retries without replaying audio and stops after three fail
   client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "error", connection_closed: true, message: "Connection ended." }) });
   expect(client.element("voice-orb").dataset.state).toBe("connecting");
   for (const delay of [1000, 2000, 3000]) {
-    const timer = [...timers].find(([, timer]) => timer.delay === delay);
+    const timer = [...timers].find(([, timer]) => timer.delay >= delay * 0.75 && timer.delay <= delay * 1.25);
     expect(timer).toBeDefined();
     timers.delete(timer![0]); timer![1].run();
     await flushLocation();
@@ -701,6 +767,33 @@ test("HTTP local-access rejection closes the voice connection and shows its reas
   await expect(vm.runInContext('api("/config");', client.context)).rejects.toThrow("Use localhost");
   expect(client.element("status").textContent).toContain("Use localhost");
   expect(client.sockets[0].readyState).toBe(3);
+});
+
+test("cloud authentication expiry stops microphone/playback and cannot auto-reconnect", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  await client.element("start").onclick?.();
+  client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "authentication_required", message: "Refresh your authorised session." }) });
+  await flushLocation();
+  expect(microphone.stopped()).toBe(1);
+  expect(client.audio.every(audio => audio.state === "closed")).toBe(true);
+  expect(client.sockets[0].readyState).toBe(3);
+  expect(client.element("start").disabled).toBe(true);
+  await expect(vm.runInContext("connectLive();", client.context)).rejects.toThrow("Refresh");
+  expect(client.sockets).toHaveLength(1);
+});
+
+test("cloud reader UI exposes mapped scope without onboarding, uploads or decisions", async () => {
+  const client = geminiClient();
+  const plant = { tenant: "plant-a", site: "site-a", groups: ["operators"], assets: ["PRESS-1"] };
+  client.context.fetch = async (route: string) => ({ ok: true, json: async () => route === "/config"
+    ? { mode: "cloud-run", role: "reader", plant, voiceEnabled: true, documentsEnabled: true } : plant });
+  await vm.runInContext("initLocalApp();", client.context);
+  expect(client.element("knowledge-admin").hidden).toBe(true);
+  for (const id of ["asset-register", "document-upload", "folder-upload", "document-approve", "document-reindex", "document-revoke"]) {
+    expect(client.element(id).disabled).toBe(true);
+  }
+  expect(client.element("plant-context").textContent).toContain("Cloud pilot (reader)");
+  expect(client.element("plant-context").textContent).toContain("plant-a / site-a");
 });
 
 test("folder planning pairs PDF and manifest within their directory and identifies ignored files and asset mappings", async () => {
@@ -786,6 +879,7 @@ test.each(["matching", "changed"])("one-click indexing binds engineer approval t
   const calls: { route: string; body?: Record<string, unknown> }[] = [];
   vm.runInNewContext(controller, {
     btoa,
+    AbortController, AbortSignal,
     document: { getElementById: element, createElement: () => new Element() },
     fetch: async (route: string, options?: { body?: string }) => {
       const body = options?.body ? JSON.parse(options.body) : undefined;
@@ -801,6 +895,7 @@ test.each(["matching", "changed"])("one-click indexing binds engineer approval t
       return { ok: true, json: async () => responses[route] };
     },
   });
+
   element("document-folder").files = [
     file("plant/manual.pdf", "%PDF-1.4"),
     file("plant/manual.manifest.json", manifest),
@@ -817,4 +912,98 @@ test.each(["matching", "changed"])("one-click indexing binds engineer approval t
     expect(approval).toBeUndefined();
     expect(element("folder-action-status").textContent).toContain("0 indexed; 1 failed");
   }
+});
+
+test("cloud logout releases capture/playback/socket, clears sensitive state and cannot reconnect or replay", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client), redirects: string[] = [];
+  client.context.location.replace = (path: string) => redirects.push(path);
+  vm.runInContext("cloudMode = true;", client.context);
+  await vm.runInContext("start();", client.context);
+  for (const id of ["chat", "receipts", "knowledge-sources", "document-content", "gemini-answer"]) {
+    client.element(id).textContent = "PRIVATE content";
+  }
+  client.element("knowledge-query").value = client.element("knowledge-machine").value = "PRIVATE input";
+  vm.runInContext("submissionBusy = true; folderPlan = {secret:'PRIVATE'}; voiceRetryTimer = setTimeout(() => connectLive(), 100);", client.context);
+  const before = client.sockets.length;
+  await vm.runInContext("logout();", client.context);
+  expect(microphone.stopped()).toBeGreaterThan(0);
+  expect(client.sockets.every(socket => socket.readyState === 3)).toBe(true);
+  expect(client.audio.every(context => context.state === "closed")).toBe(true);
+  vm.runInContext('onServer({data:JSON.stringify({type:"receipt",kind:"query",state:"unknown",request_id:"PRIVATE late output"})}); recoverVoice("late");', client.context);
+  for (const id of ["chat", "receipts", "knowledge-sources", "document-content", "gemini-answer", "knowledge-query", "knowledge-machine"]) {
+    expect(client.element(id).textContent + client.element(id).value).not.toContain("PRIVATE");
+  }
+  expect(client.element("knowledge-query").value).toBe("");
+  expect(vm.runInContext("folderPlan === undefined && authenticationBlocked && !voiceWanted && !submissionBusy", client.context)).toBe(true);
+  await expect(vm.runInContext("connectLive();", client.context)).rejects.toThrow("authorised");
+  expect(client.sockets).toHaveLength(before);
+  expect(client.routes.filter(route => route === "/auth/logout")).toHaveLength(1);
+  expect(redirects).toEqual(["/"]);
+});
+
+test("logout aborts pending APIs and releases a late microphone grant without opening a socket", async () => {
+  const client = geminiClient(), mic = syntheticMicrophone(client);
+  client.context.location.replace = () => {};
+  vm.runInContext("cloudMode = true;", client.context);
+  let grant: (capture: unknown) => void = () => {};
+  client.context.navigator.mediaDevices.getUserMedia = () => new Promise(resolve => { grant = resolve; });
+  const enabling = vm.runInContext("activateHandsFree();", client.context);
+  let signal: AbortSignal | undefined;
+  client.context.fetch = async (route: string, options: { signal: AbortSignal }) => {
+    if (route !== "/pending") return { ok: true };
+    signal = options.signal;
+    return new Promise((_resolve, reject) => signal!.addEventListener("abort", () => reject(new Error("Request aborted."))));
+  };
+  const pending = vm.runInContext('api("/pending");', client.context).catch((error: Error) => error);
+  await vm.runInContext("logout();", client.context);
+  grant(mic.capture); await enabling;
+  expect(signal?.aborted).toBe(true);
+  expect((await pending).message).toContain("aborted");
+  expect(mic.stopped()).toBe(1);
+  expect(client.sockets).toHaveLength(0);
+});
+
+test("a late manifest read cannot restore sensitive content after logout", async () => {
+  const client = geminiClient();
+  client.context.location.replace = () => {};
+  vm.runInContext("cloudMode = true;", client.context);
+  let finish: (content: string) => void = () => {};
+  Object.assign(client.element("document-manifest-file"), { files: [{ text: () => new Promise(resolve => { finish = resolve; }) }] });
+  const reading = client.element("document-manifest-file").onchange?.();
+  await vm.runInContext("logout();", client.context);
+  finish('{"secret":"PRIVATE manifest"}'); await reading;
+  expect(client.element("document-manifest").value).toBe("");
+  expect(client.element("document-status").textContent).toBe("");
+});
+
+test("failed server logout is explicit after local teardown and never claims signed out or reconnects", async () => {
+  const client = geminiClient(), redirects: string[] = [];
+  client.context.location.replace = (path: string) => redirects.push(path);
+  client.context.fetch = async () => ({ ok: false });
+  vm.runInContext("cloudMode = true;", client.context);
+  await vm.runInContext("logout();", client.context);
+  expect(client.element("logout-status").textContent).toContain("server logout could not be confirmed");
+  expect(client.element("logout-retry").hidden).toBe(false);
+  expect(redirects).toEqual([]);
+  expect(client.sockets).toHaveLength(0);
+  expect(vm.runInContext("loggingOut && authenticationBlocked", client.context)).toBe(true);
+});
+
+test("signed-out shell never signs in automatically; explicit Sign in posts once and returns to a fresh root", async () => {
+  const signedOut = readFileSync(new URL("../client/signed-out.html", import.meta.url), "utf8");
+  const script = signedOut.match(/<script>([\s\S]*?)<\/script>/)![1];
+  const controls = new Map<string, { onclick?: () => Promise<void>; disabled?: boolean; textContent?: string }>();
+  const calls: string[] = [], redirects: string[] = [];
+  vm.runInNewContext(script, {
+    document: { getElementById: (id: string) => { if (!controls.has(id)) controls.set(id, {}); return controls.get(id); } },
+    fetch: async (url: string, options: { method: string; body: string }) => {
+      expect(options).toMatchObject({ method: "POST", body: "{}" }); calls.push(url); return { ok: true };
+    },
+    location: { replace: (path: string) => redirects.push(path) },
+  });
+  expect(calls).toEqual([]);
+  await controls.get("sign-in")!.onclick!();
+  expect(calls).toEqual(["/auth/login"]);
+  expect(redirects).toEqual(["/"]);
+  expect(signedOut).toContain("does not force an account chooser");
 });
