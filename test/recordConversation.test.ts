@@ -83,6 +83,86 @@ test.each(["how many motors are there in the plant", "प्लांट मे�
     } finally { f.db.close(); }
   });
 
+test("actual Hindi all-machine request and category follow-up preserve the reported fault without choosing an asset", async () => {
+  const f = await setup();
+  const fault = "मशीन में आवाज़ आ रही है।";
+  try {
+    f.s.addUtterance(Buffer.alloc(6400, 1));
+    await f.c.propose(f.s, "report_breakdown", { machine: "", issue: fault });
+    const original = f.s.utterance?.pcm;
+    f.s.addUtterance(Buffer.alloc(6400, 2));
+    const list = await f.c.propose(f.s, "browse_machines", {
+      action: "list", spoken_question: "दर्ज मशीनों की सूची बताएं, मुझे आईडी याद नहीं।",
+    });
+    expect(list.status).toBe("answer");
+    expect(f.text(list)).toContain("Compressor two");
+    expect(f.text(list)).not.toContain("श्रेणी की पुष्टि नहीं");
+    const groups = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
+    expect(groups.status).toBe("answer");
+    expect(f.text(groups)).toContain("नामों के समूह");
+    expect(f.text(groups)).toContain("पंप");
+    expect(f.text(groups)).toContain("कंप्रेसर");
+    expect(f.text(groups)).toContain("सत्यापित श्रेणियाँ");
+    expect(f.text(groups)).not.toContain("श्रेणी की पुष्टि नहीं");
+    for (const name of ["read_record", "browse_machines"]) {
+      expect(f.text(await f.c.propose(f.s, name, { action: "repeat" }))).toBe(f.text(groups));
+    }
+    bumpDataVersion(f.db);
+    expect((await f.c.propose(f.s, "read_record", { action: "repeat" })).status).toBe("clarify");
+    expect(f.s.clarification?.args.issue).toBe(fault);
+    await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
+    expect(f.s.clarification).toMatchObject({ name: "report_breakdown", field: "machine", args: { machine: "", issue: fault } });
+    expect(f.s.utterance?.pcm).toEqual(original);
+    expect(f.s.pending).toBeNull();
+    const pumps = await f.c.handleClarification(f.s, "पंप");
+    expect(f.text(pumps)).toContain("Demo Pump");
+    expect(f.text(pumps)).not.toContain("Compressor");
+    expect(f.s.clarification?.args.machine).toBe("");
+    expect((await f.c.handleClarification(f.s, "रद्द")).status).toBe("cancelled");
+    expect(f.s.clarification).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("Hindi name-group discovery uses only accessible names and never replaces an unknown category with all machines", async () => {
+  const f = await setup();
+  try {
+    f.c.index.setScope(["MX-A-103", "MX-A-104"], []);
+    const groups = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
+    expect(f.text(groups)).toContain("पंप");
+    expect(f.text(groups)).not.toMatch(/कंप्रेसर|मोटर|कन्वेयर|पंखा|Compressor|Motor/);
+    for (const question of ["दर्ज रोबोट मशीनों की सूची बताएं, मुझे आईडी याद नहीं।",
+      "इलेक्ट्रिक पंप की सूची बताएं।", "पंप की सूची बताएं, इलेक्ट्रिक वाली।"]) {
+      const unknown = await f.c.propose(f.s, "query_assets", { question });
+      expect(unknown.status).toBe("clarify");
+      expect(f.text(unknown)).toContain("श्रेणी की पुष्टि नहीं");
+      expect(f.text(unknown)).not.toContain("Demo Pump");
+    }
+    f.db.prepare("UPDATE machines SET name='Custom Unit' WHERE id IN ('MX-A-103','MX-A-104')").run();
+    bumpDataVersion(f.db);
+    const ungrouped = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
+    expect(f.text(ungrouped)).toContain("पहचाने हुए समूह नहीं मिले");
+    expect(f.text(ungrouped)).not.toContain("पंप");
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test.each(["मुझे आईडी याद नहीं", "मुझे आईडी नहीं पता", "I don't know the ID"])(
+  "missing ID (%s) offers already-visible safe identification or the scoped list without consuming fault intent", async text => {
+  const f = await setup();
+  try {
+    await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "मशीन में आवाज़ आ रही है।" });
+    const out = await f.c.handleClarification(f.s, text);
+    expect(out.status).toBe("clarify");
+    expect(f.text(out)).toContain("पहले से");
+    expect(f.text(out)).toContain("दिख");
+    expect(f.text(out)).toContain("सूची");
+    expect(f.s.clarification).toMatchObject({ field: "machine", attempts: 1, args: { machine: "", issue: "मशीन में आवाज़ आ रही है।" } });
+    expect(f.s.pending).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
 test("unknown equipment, relevant ambiguity, unknown categories and zero name matches are distinct", async () => {
   const f = await setup(true);
   f.s.language = "en";

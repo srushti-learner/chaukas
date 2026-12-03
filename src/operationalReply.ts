@@ -30,7 +30,7 @@ export type OperationalReply =
   | { kind: "greeting" | "voice_sample" }
   | { kind: "assistant_help"; topic: "identity" }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
-  | { kind: "clarification"; field: MissingField; choices: string[]; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean }
+  | { kind: "clarification"; field: MissingField; choices: string[]; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
   | { kind: "stock"; label: string; quantity: number; recordId?: string; includeRecordId?: boolean }
   | { kind: "orders"; machine: string; orders: { id: number; issue: string | null; status?: string }[]; includeRecordId?: boolean }
   | { kind: "readback"; action: Action; step: number; challenge: Challenge | null; confirmWord: string; changed?: boolean }
@@ -60,54 +60,54 @@ const IDENTITY: Record<Language, string> = {
 function assistantHelp(reply: Extract<OperationalReply, { kind: "assistant_help" }>, language: Language): string {
   if (reply.topic === "identity") return IDENTITY[language];
   const reads: Record<Language, string> = {
-    en: "I'm Chaukas. I can look up equipment, recorded work orders and current recorded stock within your authorised scope.",
-    hi: "मैं चौकस हूँ। आपकी पहुँच वाली मशीनों, दर्ज वर्क ऑर्डर और मौजूदा दर्ज स्टॉक की जानकारी दे सकती हूँ।",
-    mr: "मी चौकस. तुमच्या अधिकृत व्याप्तीतील उपकरणे, नोंदवलेले वर्क ऑर्डर आणि सध्याचा नोंदवलेला साठा पाहू शकते.",
-    bn: "আমি চৌকস। আপনার অনুমোদিত পরিসরে যন্ত্র, নথিভুক্ত ওয়ার্ক অর্ডার ও বর্তমান নথিভুক্ত মজুতের তথ্য দিতে পারি।",
-    ta: "நான் சௌகஸ். உங்கள் அனுமதி வரம்பில் சாதனங்கள், பதிவான வேலை ஆணைகள், தற்போதைய பதிவான இருப்பைத் தேடலாம்.",
-    te: "నేను చౌకస్. మీ అనుమతి పరిధిలో పరికరాలు, నమోదైన వర్క్ ఆర్డర్లు, ప్రస్తుత నమోదైన స్టాక్ వివరాలు చూడగలను.",
+    en: "I can look up equipment, work orders and recorded stock you can access",
+    hi: "आपकी पहुँच वाली मशीनें, वर्क ऑर्डर और मौजूदा दर्ज स्टॉक खोज सकती हूँ",
+    mr: "तुमच्या व्याप्तीतील उपकरणे, वर्क ऑर्डर आणि नोंदवलेला साठा पाहू शकते",
+    bn: "আপনার অনুমোদিত যন্ত্র, ওয়ার্ক অর্ডার ও নথিভুক্ত মজুতের তথ্য খুঁজতে পারি",
+    ta: "உங்கள் அனுமதி வரம்பில் சாதனங்கள், வேலை ஆணைகள், பதிவான இருப்பைத் தேடலாம்",
+    te: "మీ అనుమతి పరిధిలో పరికరాలు, వర్క్ ఆర్డర్లు, నమోదైన స్టాక్ వివరాలు చూడగలను",
   };
   const documents: Record<Language, string> = {
-    en: "I can answer questions from accessible approved plant documents.",
-    hi: "आपकी पहुँच वाले मंज़ूर प्लांट दस्तावेज़ों से सवालों के जवाब खोज सकती हूँ।",
-    mr: "उपलब्ध मंजूर प्लांट दस्तऐवजांवरून प्रश्नांची उत्तरे देऊ शकते.",
-    bn: "আপনার অনুমোদিত প্ল্যান্টের নথি থেকে প্রশ্নের উত্তর দিতে পারি।",
-    ta: "அணுக அனுமதிக்கப்பட்ட அங்கீகரித்த ஆலை ஆவணங்களிலிருந்து பதிலளிக்கலாம்.",
-    te: "మీకు అందుబాటులో ఉన్న ఆమోదిత ప్లాంట్ పత్రాల నుంచి సమాధానాలు ఇవ్వగలను.",
+    en: ", and answers from approved plant documents",
+    hi: ", और मंज़ूर प्लांट दस्तावेज़ों से जवाब भी",
+    mr: ", आणि मंजूर प्लांट दस्तऐवजांतील उत्तरेही",
+    bn: ", এবং অনুমোদিত প্ল্যান্টের নথি থেকে উত্তরও",
+    ta: ", அங்கீகரித்த ஆலை ஆவணங்களிலிருந்து பதிலளிக்கலாம்",
+    te: ", ఆమోదిత ప్లాంట్ పత్రాల నుంచి సమాధానాలూ ఇవ్వగలను",
   };
   const requests: Record<Language, string> = reply.internalRequests ? {
-    en: "After full readback and your confirmation, I can record a maintenance request for engineer review, not submit it to CMMS.",
-    hi: "पूरे विवरण दोहराकर आपकी पुष्टि लेने के बाद इंजीनियर के रिव्यू के लिए मेंटेनेंस रिक्वेस्ट दर्ज कर सकती हूँ; इससे सीएमएमएस में वर्क ऑर्डर नहीं बनता।",
-    mr: "संपूर्ण तपशील वाचून तुमची पुष्टी घेतल्यावर अभियंता पुनरावलोकनासाठी देखभाल विनंती नोंदवू शकते; त्यामुळे सीएमएमएस ऑर्डर बनत नाही.",
-    bn: "পুরো বিবরণ পড়ে আপনার নিশ্চিতকরণের পরে ইঞ্জিনিয়ারের পর্যালোচনার জন্য রক্ষণাবেক্ষণের অনুরোধ নথিভুক্ত করতে পারি; এতে সিএমএমএসে অর্ডার তৈরি হয় না।",
-    ta: "முழு விவரங்களை வாசித்து உங்கள் உறுதிக்குப் பிறகு பொறியாளர் பரிசீலனைக்கு பராமரிப்புக் கோரிக்கையைப் பதிவு செய்யலாம்; இது சிஎம்எம்எஸ் சமர்ப்பிப்பு அல்ல.",
-    te: "పూర్తి వివరాలు చదివి మీ నిర్ధారణ తర్వాత ఇంజనీర్ సమీక్ష కోసం నిర్వహణ అభ్యర్థన నమోదు చేయగలను; ఇది సీఎంఎంఎస్ సమర్పణ కాదు.",
+    en: "; with your confirmation, record maintenance requests for engineer review",
+    hi: "; आपकी पुष्टि पर इंजीनियर के रिव्यू के लिए रिक्वेस्ट भी दर्ज कर सकती हूँ",
+    mr: "; तुमच्या पुष्टीनंतर अभियंता पुनरावलोकनासाठी विनंतीही नोंदवू शकते",
+    bn: "; আপনার নিশ্চিতকরণে ইঞ্জিনিয়ারের পর্যালোচনার জন্য অনুরোধও নথিভুক্ত করতে পারি",
+    ta: "; உங்கள் உறுதிக்குப் பிறகு பொறியாளர் பரிசீலனைக்கு கோரிக்கையும் பதிவு செய்யலாம்",
+    te: "; మీ నిర్ధారణతో ఇంజనీర్ సమీక్ష కోసం అభ్యర్థన కూడా నమోదు చేయగలను",
   } : {
-    en: "I can help report maintenance requests after full readback and your confirmation.",
-    hi: "पूरी बात दोहराकर आपकी पुष्टि के बाद रखरखाव अनुरोध दर्ज करने में मदद कर सकती हूँ।",
-    mr: "संपूर्ण तपशील वाचून तुमची पुष्टी घेतल्यावर देखभाल विनंती नोंदवायला मदत करू शकते.",
-    bn: "পুরো বিবরণ পড়ে আপনার নিশ্চিতকরণের পরে রক্ষণাবেক্ষণের অনুরোধ জানাতে সাহায্য করতে পারি।",
-    ta: "முழு விவரங்களை வாசித்து உங்கள் உறுதிக்குப் பிறகு பராமரிப்புக் கோரிக்கையைப் பதிவு செய்ய உதவலாம்.",
-    te: "పూర్తి వివరాలు చదివి మీ నిర్ధారణ తర్వాత నిర్వహణ అభ్యర్థన నమోదు చేయడంలో సహాయపడగలను.",
+    en: "; with your confirmation, help report maintenance requests",
+    hi: "; आपकी पुष्टि पर रखरखाव अनुरोध भी दर्ज कर सकती हूँ",
+    mr: "; तुमच्या पुष्टीनंतर देखभाल विनंतीही नोंदवू शकते",
+    bn: "; আপনার নিশ্চিতকরণে রক্ষণাবেক্ষণের অনুরোধও জানাতে পারি",
+    ta: "; உங்கள் உறுதிக்குப் பிறகு பராமரிப்புக் கோரிக்கையும் பதிவு செய்ய உதவலாம்",
+    te: "; మీ నిర్ధారణతో నిర్వహణ అభ్యర్థన కూడా నమోదు చేయగలను",
   };
   const writes: Record<Language, string> = {
-    en: "This engineer session can request enabled synthetic CMMS changes, but every change needs fresh scope checks, readback and separate confirmation; internal approval alone never submits it.",
-    hi: "इस इंजीनियर सत्र में केवल सक्षम सिंथेटिक सीएमएमएस बदलाव माँगे जा सकते हैं; हर बदलाव में ताज़ा दायरा जाँच, दोहराए गए विवरण और अलग पुष्टि ज़रूरी है। केवल आंतरिक मंज़ूरी से बदलाव नहीं भेजा जाता।",
-    mr: "या अभियंता सत्रात फक्त सक्षम कृत्रिम सीएमएमएस बदल मागता येतात; प्रत्येक बदलासाठी ताजी व्याप्ती तपासणी, तपशील वाचन आणि स्वतंत्र पुष्टी आवश्यक आहे. अंतर्गत मंजुरीने बदल पाठवला जात नाही.",
-    bn: "এই ইঞ্জিনিয়ার সেশনে কেবল সক্রিয় কৃত্রিম সিএমএমএস পরিবর্তন চাওয়া যায়; প্রতিবার নতুন পরিসর যাচাই, বিবরণ পাঠ ও আলাদা নিশ্চিতকরণ দরকার। শুধু অভ্যন্তরীণ অনুমোদনে জমা হয় না।",
-    ta: "இந்தப் பொறியாளர் அமர்வில் செயல்படுத்திய செயற்கை சிஎம்எம்எஸ் மாற்றங்களை மட்டும் கோரலாம்; ஒவ்வொன்றுக்கும் புதிய வரம்புச் சோதனை, விவர வாசிப்பு, தனி உறுதி தேவை. உள் ஒப்புதல் மட்டும் சமர்ப்பிக்காது.",
-    te: "ఈ ఇంజనీర్ సెషన్‌లో అనుమతించిన కృత్రిమ సీఎంఎంఎస్ మార్పులే కోరవచ్చు; ప్రతిసారీ తాజా పరిధి తనిఖీ, వివరాల పఠనం, ప్రత్యేక నిర్ధారణ అవసరం. అంతర్గత ఆమోదం మాత్రమే సమర్పణ కాదు.",
+    en: "; enabled synthetic CMMS changes need separate confirmation",
+    hi: "; सक्षम सिंथेटिक सीएमएमएस बदलावों के लिए अलग पुष्टि चाहिए",
+    mr: "; सक्षम कृत्रिम सीएमएमएस बदलांना स्वतंत्र पुष्टी लागते",
+    bn: "; সক্রিয় কৃত্রিম সিএমএমএস পরিবর্তনে আলাদা নিশ্চিতকরণ দরকার",
+    ta: "; செயல்படுத்திய செயற்கை சிஎம்எம்எஸ் மாற்றங்களுக்குத் தனி உறுதி தேவை",
+    te: "; అనుమతించిన కృత్రిమ సీఎంఎంఎస్ మార్పులకు ప్రత్యేక నిర్ధారణ అవసరం",
   };
-  const limits: Record<Language, string> = {
-    en: "I do not authorise physical work or safety clearance.",
-    hi: "मैं भौतिक काम या सुरक्षा क्लीयरेंस की अनुमति नहीं देती।",
-    mr: "मी प्रत्यक्ष कामाची किंवा सुरक्षा परवानगी देत नाही.",
-    bn: "আমি সরাসরি কাজ বা নিরাপত্তার ছাড়পত্র দিই না।",
-    ta: "நேரடிப் பணிக்கோ பாதுகாப்பு அனுமதிக்கோ நான் அதிகாரம் வழங்குவதில்லை.",
-    te: "నేను భౌతిక పనికి లేదా భద్రతా క్లియరెన్స్‌కు అనుమతి ఇవ్వను.",
+  const followup: Record<Language, string> = {
+    en: ". What do you need help with?",
+    hi: "। किस चीज़ में मदद करूँ?",
+    mr: ". कशात मदत करू?",
+    bn: "। কী সাহায্য দরকার?",
+    ta: ". என்ன உதவி வேண்டும்?",
+    te: ". ఏ సహాయం కావాలి?",
   };
   return [reads[language], reply.documents && documents[language], reply.requests && requests[language],
-    reply.cmmsWrites && writes[language], limits[language]].filter(Boolean).join(" ");
+    reply.cmmsWrites && writes[language], followup[language]].filter(Boolean).join("");
 }
 const SAMPLE: Record<Language, string> = {
   en: "This is only a voice sample. Hello. Speak at a comfortable pace. No request has been submitted.",
@@ -317,6 +317,16 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
   numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string | null {
   if (!reply) return null;
   if (reply.kind === "record_read" || reply.kind === "sourced_answer") return reply.text;
+  if (reply.kind === "clarification" && reply.field === "machine" && reply.identificationHelp) {
+    return {
+      en: "If a name or asset label is already safely visible, what does it say? Otherwise I can read the accessible registered machines.",
+      hi: "अगर सुरक्षित जगह से नाम या एसेट लेबल पहले से दिख रहा है, उस पर क्या लिखा है? नहीं तो पहुँच वाली दर्ज मशीनों की सूची सुना सकती हूँ।",
+      mr: "सुरक्षित जागेवरून नाव किंवा अॅसेट लेबल आधीच दिसत असेल, त्यावर काय लिहिले आहे? नसेल तर उपलब्ध नोंदणीकृत मशीनची यादी वाचू शकते.",
+      bn: "নিরাপদ জায়গা থেকে নাম বা অ্যাসেট লেবেল আগে থেকেই দেখা গেলে, তাতে কী লেখা আছে? নইলে অনুমোদিত নথিভুক্ত মেশিনের তালিকা পড়তে পারি।",
+      ta: "பாதுகாப்பான இடத்திலிருந்தே பெயர் அல்லது சாதன அடையாளம் ஏற்கனவே தெரிந்தால், அதில் என்ன உள்ளது? இல்லையெனில் அனுமதிக்கப்பட்ட பதிவு இயந்திரங்களின் பட்டியலை வாசிக்கலாம்.",
+      te: "సురక్షితమైన చోటు నుంచే పేరు లేదా ఆస్తి లేబుల్ ఇప్పటికే కనిపిస్తే, దానిపై ఏముంది? లేకపోతే అందుబాటులోని నమోదిత యంత్రాల జాబితా చదవగలను.",
+    }[language];
+  }
   if (reply.kind === "clarification" && reply.field === "machine" && reply.match && !reply.exhausted && !reply.faultConflict) {
     const choices = reply.choices.map(name => spokenEquipment(name, language, reply.safety, numbers)).join(" / ");
     const prompts: Record<Language, string> = reply.match === "ambiguous" ? {
@@ -327,8 +337,8 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       ta: `பொருந்தும் பெயர்கள்: ${choices}. முழுப் பெயர் அல்லது அடையாளம் கூறுங்கள். வேறு இயந்திரம் அல்லது பதிவுப் பட்டியலைக் கேட்கலாம்.`,
       te: `సరిపోలిన పేర్లు: ${choices}. పూర్తి పేరు లేదా ఐడీ చెప్పండి. వేరే యంత్రం లేదా నమోదైన జాబితాను అడగవచ్చు.`,
     } : {
-      en: `${reply.match === "unknown" ? "That machine was not found in the authorised registry. " : ""}Say the machine's full registered name or ID, or ask to list registered machines.`,
-      hi: `${reply.match === "unknown" ? "यह मशीन आपकी पहुँच वाली सूची में नहीं मिली। " : ""}मशीन का पूरा दर्ज नाम या आईडी बताइए; चाहें तो दर्ज मशीनों की सूची पूछ सकते हैं।`,
+      en: `${reply.match === "unknown" ? "That machine was not found in the authorised registry. " : ""}Which machine is it? If you don't know its name or ID, I can read the accessible registered machines.${reply.heardIssue ? " Machine-specific checks need applicable approved guidance." : ""}`,
+      hi: `${reply.match === "unknown" ? "यह मशीन आपकी पहुँच वाली सूची में नहीं मिली। " : ""}किस मशीन की बात है? नाम या आईडी नहीं पता तो पहुँच वाली दर्ज मशीनों की सूची सुना सकती हूँ।${reply.heardIssue ? " मशीन-विशेष जाँच के लिए लागू मंज़ूर निर्देश चाहिए।" : ""}`,
       mr: `${reply.match === "unknown" ? "हे मशीन अधिकृत नोंदीत सापडले नाही. " : ""}मशीनचे पूर्ण नोंदणीकृत नाव किंवा आयडी सांगा, किंवा मशीनची यादी विचारा.`,
       bn: `${reply.match === "unknown" ? "মেশিনটি অনুমোদিত নথিতে মেলেনি। " : ""}পুরো নিবন্ধিত নাম বা আইডি বলুন, অথবা মেশিনের তালিকা চান।`,
       ta: `${reply.match === "unknown" ? "அந்த இயந்திரம் அனுமதிக்கப்பட்ட பதிவில் இல்லை. " : ""}முழுப் பதிவுப் பெயர் அல்லது அடையாளம் கூறுங்கள், அல்லது இயந்திரப் பட்டியலைக் கேளுங்கள்.`,

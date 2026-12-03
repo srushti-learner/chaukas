@@ -35,7 +35,7 @@ import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, 
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
-import { assetFocus, assetNotice, categoryNameMatches, categoryRegistrySpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
+import { assetFocus, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, registryGroupSpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
@@ -498,7 +498,8 @@ export class Chaukas {
         + `${choices.length ? choices.join(" or ") + "?" : `Say the full registered ${field} name or ID.`}`
         + (field === "machine" ? " You may name another machine or ask to list registered machines." : "");
     return operational(exhausted ? "blocked" : "clarify", text,
-      { kind: "clarification", field, choices, exhausted, mismatch, match },
+      { kind: "clarification", field, choices, exhausted, mismatch, match,
+        ...(name === "report_breakdown" && field === "machine" && str(args.issue) ? { heardIssue: str(args.issue) } : {}) },
       { reason: exhausted ? "clarification_limit" : mismatch ? "entity_kind_mismatch" : match === "unknown" ? "machine_not_found"
           : match === "ambiguous" ? "machine_ambiguous" : "missing_field",
         field, instruction: CLARIFICATION_INSTRUCTION });
@@ -511,8 +512,20 @@ export class Chaukas {
     const context = session.clarification;
     if (!context) return operational("nothing_pending", "There is no request awaiting details.", { kind: "nothing_pending" });
     if (context.field === "machine" && !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text)) {
-      if (/(?:list|show|available|registered|next).*(?:machines|assets)|(?:machines|assets).*(?:list|available)|(?:मशीन|मशीनें).*(?:सूची|उपलब्ध|अगली)|(?:अगली|उपलब्ध|पंजीकृत).*(?:मशीन)/iu.test(text)) {
-        return this.browseMachines(session, /next|अगली/iu.test(text) ? "next" : "list");
+      if (/^(?:next (?:machines|assets)|अगली मशीनें?)[.!?।]*$/iu.test(text.trim())) {
+        return this.browseMachines(session, "next");
+      }
+      const groups = session.lastRead?.name === "query_assets"
+        && assetFocus(str(session.lastRead.args.question), true)?.kind === "categories";
+      const focus = assetFocus(text, true);
+      if (focus && (focus.kind !== "category" || /\s/u.test(text.trim()) || groups)) {
+        return this.propose(session, "query_assets", { question: text }, trace, signal);
+      }
+      if (missingAssetId(text)) {
+        session.discardNavigationAfter(context.lastSeq);
+        return operational("clarify", "If a name or asset label is already safely visible, what does it say? Otherwise I can read the accessible registered machines.",
+          { kind: "clarification", field: "machine", choices: [], identificationHelp: true },
+          { instruction: CLARIFICATION_INSTRUCTION });
       }
       if (/none of these|not (?:one of |among )?these|different machine|इनमें.*(?:नहीं|कोई नहीं)|इनसे अलग|दूसरी मशीन/iu.test(text)) {
         session.discardNavigationAfter(context.lastSeq);
@@ -557,6 +570,16 @@ export class Chaukas {
   async propose(session: Session, name: string, args: Args | null, trace?: TurnTrace, signal?: AbortSignal): Promise<Out> {
     await this.authoriseSession(session);
     await this.flushAudit();
+    const previousRead = session.lastRead;
+    if (["read_record", "browse_machines"].includes(name) && args?.action === "repeat"
+      && previousRead?.name === "query_assets" && assetFocus(str(previousRead.args.question), true)?.kind === "categories") {
+      if (previousRead.expires >= Date.now() && previousRead.expires - Date.now() <= 300000
+        && previousRead.scope === await this.recordScope(session)) {
+        return this.propose(session, previousRead.name, previousRead.args, trace, signal);
+      }
+      session.lastRead = undefined;
+      return this.propose(session, "browse_machines", { action: "repeat" }, trace, signal);
+    }
     const tr = trace ?? new TurnTrace(newId(), name);
     const clip = session.utterance; // the speech this request was made of
     let out: Out;
@@ -627,7 +650,7 @@ export class Chaukas {
     }
     if (previous?.name === name && previous.field === "machine" && meaningfulIssue(str(previous.args.issue))
       && !meaningfulIssue(str(a.issue))) a = { ...a, issue: previous.args.issue };
-    const generation = this.beginRequest(session, trace);
+    const generation = this.beginRequest(session, trace, name === "ask_plant_knowledge");
     if (this.internalRequest(name) && name === "request_part" && !str(a.machine).trim())
       return this.awaitField(session, name, a, "machine", previous);
     if (name === "ask_plant_knowledge") {
@@ -995,6 +1018,10 @@ export class Chaukas {
       session.machineBrowse = undefined;
       const text = assetNotice("unsupported", session.language);
       out = operational("clarify", text, { kind: "record_read", text });
+    } else if (request.kind === "categories") {
+      session.machineBrowse = undefined;
+      const text = registryGroupSpeech(this.index.options("machine").map(([, label]) => label), session.language);
+      out = operational("answer", text, { kind: "record_read", text });
     } else if (request.kind === "category" || request.kind === "all") {
       out = await this.browseMachines(session, "list", request.kind === "category" ? request.category : undefined);
     } else {
@@ -1459,12 +1486,15 @@ export class Chaukas {
   }
 
   // ------------------------------------------------------------------ events from the audio path
-  /** New questions and proposals supersede pending actions, never confirm them. */
-  beginRequest(session: Session, trace: TurnTrace): number {
+  /** Document follow-ups may retain a missing-field fault, never pending confirmation authority. */
+  beginRequest(session: Session, trace: TurnTrace, preserveFault = false): number {
+    const fault = preserveFault && !session.pending && session.clarification?.name === "report_breakdown"
+      && !session.clarification.blocked ? session.clarification : null;
     const generation = ++session.requestGeneration;
     session.unclearCount = 0;
     if (session.pending) this.dropPending(session, "superseded", trace.turnId);
-    session.clarification = null;
+    session.clarification = fault;
+    if (fault) session.discardNavigationAfter(fault.lastSeq);
     session.replayable = null;
     return generation;
   }

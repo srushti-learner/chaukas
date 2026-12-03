@@ -1028,6 +1028,48 @@ or in-flight submission takes precedence: help neither replaces the readback
 nor confirms, executes or clears its action. No Enterprise access, autonomous
 repair or physical clearance is promised.
 
+Initial capability help is now two sentences with one follow-up question,
+instead of concatenating a full policy recital. English/Hindi regressions cap
+even the fully enabled version at fifty whitespace-separated words. Current
+membership still controls which document, request and synthetic CMMS capabilities
+are mentioned. This is a wording bound, not a measured speech-duration or
+naturalness result; contextual warnings and complete action readbacks are not
+shortened.
+
+The human-reported Hindi sequence exposed two discovery defects: the narrow
+all-machine grammar rejected `दर्ज मशीनों की सूची बताएं, मुझे आईडी याद नहीं।`,
+and category enumeration had no route. The scoped list now accepts its bounded
+missing-ID aside and polite verb. `कौनसी-कौनसी श्रेणी है?` returns only recognised
+groups present in accessible registered names, explicitly **not** verified CMMS
+taxonomy or a complete physical inventory. A group can lead to its existing
+bounded machine pages; repeating the group overview rereads it only with current
+scope/version and unexpired read context. Unknown or qualified categories do
+not broaden to all machines. Names outside the current scope are never grouped
+or listed.
+
+An unidentified fault starts with one machine-identification question and an
+explanation that machine-specific checks need applicable approved guidance.
+Not remembering an ID offers an already safely visible name/label, **if one
+exists**, or the accessible list; it does not count as a failed asset match,
+assume a sticker, request approaching/operating equipment or activate a camera.
+List/group navigation and document-only Q&A preserve the missing-field fault
+and original audio without choosing its machine. Document queries still use
+existing applicability, citation and transfer gates; even a document's known
+machine does not fill the report. Missing evidence stays missing. No diagnosis,
+repair/testing sequence or speculative triage subsystem is added for the
+label-only synthetic corpus. Explicit reporting retains its existing readback
+and confirmation flow. Pending confirmation authority is never preserved by a
+new document question.
+
+Scripted Live events reproduce an incomplete result when native interruption
+precedes completion, even if the full approved transcript arrived. That remains
+the safety behaviour: it does not mark a page delivered or manufacture a final
+turn/playback acknowledgement. The old error incorrectly hardcoded a successful
+CMMS read even for a registry clarification. It now reports an interrupted or
+incomplete voice reply and retains the actual operation status. This fixes
+misleading feedback, not a proven provider-delivery defect. The live trace does
+not establish a timer cause or prove why its native completion was absent.
+
 Natural voice refinements stay within the existing native Live stack
 (`gemini-3.8-live`, prebuilt Sulafat, conversational default). Reviewed
 Hindi/Hinglish scaffolding uses familiar plant terms and attentive missing-field

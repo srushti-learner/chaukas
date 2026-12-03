@@ -14,6 +14,17 @@ test.each(["What is a motor?", "Explain how motors work", "How many types of mot
   "How many motors does a robot use?", "How many motors are inside a refrigerator?", "कार में कितनी मोटर होती हैं?"])(
   "general questions do not become registered asset counts: %s", question => expect(assetFocus(question)).toBeUndefined());
 
+test.each(["दर्ज मशीनों की सूची बताएं, मुझे आईडी याद नहीं।", "list registered machines, I don't remember the ID"])(
+  "explicit all-machine request retains its meaning with a bounded missing-ID aside: %s",
+  question => expect(assetFocus(question)).toEqual({ kind: "all", count: false }));
+
+test("category enumeration requires equipment context and does not broaden qualified Hindi categories", () => {
+  expect(assetFocus("कौनसी-कौनसी श्रेणी है?", true)).toEqual({ kind: "categories" });
+  expect(assetFocus("कौनसी-कौनसी श्रेणी है?")).toBeUndefined();
+  expect(assetFocus("इलेक्ट्रिक मोटर की सूची बताएं।", true)).toEqual({ kind: "category" });
+  expect(assetFocus("मोटर की सूची बताएं।", true)).toEqual({ kind: "category", category: "motor" });
+});
+
 test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)(
   "direct general asset queries redirect locally without a provider in %s", async language => {
     const unexpected = async (): Promise<never> => { throw new Error("No general-provider plant counts"); };
