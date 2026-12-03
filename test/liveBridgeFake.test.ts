@@ -68,6 +68,21 @@ test("plant voice omits weather tools and blocks legacy weather/location without
   } finally { b.close(); conn.close(); }
 });
 
+test("explicit plant weather opt-in exposes the existing permissioned weather path, not equipment readings", async () => {
+  const { b, c, sent, conn } = makeBridge();
+  c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = c.cfg.plantWeatherEnabled = true;
+  try {
+    const config = b.liveConfig();
+    const names = (config.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map(tool => tool.name);
+    expect(names).toContain("get_weather");
+    expect(config.systemInstruction).toContain("automatically requests browser-permissioned location");
+    b.setWeatherLocation({ latitude: 18.52, longitude: 73.857, accuracy: 20, observedAt: Date.now() });
+    expect(sent.some(([, event]) => (event as { type?: string; status?: string }).type === "weather_location"
+      && (event as { status?: string }).status === "enabled")).toBe(true);
+    b.setWeatherLocation(null);
+  } finally { b.close(); conn.close(); }
+});
+
 const call = (id: string, name: string, args: Record<string, unknown>, reportText?: string) =>
   ({ toolCall: { functionCalls: [{ id, name, args }] },
     ...(name === "report_breakdown" ? { serverContent: { inputTranscription: {
@@ -167,7 +182,7 @@ test("known assistant questions misrouted to general are local, while substantiv
   } finally { b.close(); conn.close(); }
 });
 
-test("only current enabled engineer capabilities describe synthetic CMMS changes, and failures stay explicit", async () => {
+test("only current enabled engineer capabilities describe CMMS changes, and failures stay explicit", async () => {
   const { b, c, s, live, conn, sent } = makeBridge();
   c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true;
   let allowed = true;
@@ -176,7 +191,7 @@ test("only current enabled engineer capabilities describe synthetic CMMS changes
     for (const expected of [true, false]) {
       allowed = expected; b.sendText("What can you do?");
       await b.onMessage(call(String(expected), "converse", { topic: "capabilities", reply_language: "en" })); await settle(b);
-      expect(String(live.toolResponses.at(-1)?.response.say).includes("enabled synthetic CMMS changes")).toBe(expected);
+      expect(String(live.toolResponses.at(-1)?.response.say).includes("enabled CMMS changes")).toBe(expected);
     }
     s.helpCapabilities = async () => { throw new Error("Current membership could not be read"); };
     await b.onMessage(call("failed", "converse", { topic: "capabilities", reply_language: "en" })); await settle(b);

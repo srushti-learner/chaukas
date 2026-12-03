@@ -404,7 +404,7 @@ test.each([false, true])("plant workspace rejects legacy location requests and s
   const gps = locationFixture(), client = geminiClient(false, gps.locator);
   await client.element("knowledge-ask").onclick?.();
   if (pending) requestLocation(client);
-  vm.runInContext('cloudMode = plantDemoEnabled = true; clearWeatherLocation("Disabled in plant workspace", false);', client.context);
+  vm.runInContext('cloudMode = plantDemoEnabled = true; weatherLocationEnabled = false; clearWeatherLocation("Disabled in plant workspace", false);', client.context);
   if (pending) gps.grant();
   await flushLocation();
   requestLocation(client, "legacy-plant-location");

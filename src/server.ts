@@ -290,6 +290,10 @@ export function createApp(opts: AppOptions = {}): App {
       json(res, { mode: cloud ? "cloud-run" : "local", role: principal?.identity.role ?? "engineer",
         plantDemoEnabled: !!memberships,
         capabilities: principal?.capabilities, onboardingEnabled: !cloud,
+        onboardingRestriction: cloud ? "operator_bootstrap_and_admission_required" : null,
+        equipmentRegistrationEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
+        plantCmmsWritesEnabled: !!memberships && cfg.maintainxWritesEnabled && !!opts.cloudRuntime?.maintainx?.writer
+          && hasPlantPermission(principal!.identity, "cmms:write"),
         uploadsEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
         decisionsEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:approve"),
         plant: await requestPlant.context(), documentsEnabled: !!knowledge,
@@ -297,7 +301,7 @@ export function createApp(opts: AppOptions = {}): App {
         voiceEnabled: hasCredentials(cfg) && (!cloud || principal!.capabilities.includes("voice")) && (!opts.localDemo || !!opts.localDemoLive),
         geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
           && (!opts.localDemo || !!opts.localDemoLive),
-        weatherLocationEnabled: !memberships && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        weatherLocationEnabled: (!memberships || cfg.plantWeatherEnabled) && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         generalAnswersEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         webAnswersEnabled: cfg.webAnswersEnabled && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         documentVoiceSharingApproved: cfg.ragTransferApproved,
@@ -306,7 +310,9 @@ export function createApp(opts: AppOptions = {}): App {
         turnDetection: { startSensitivity: cfg.vadStartSensitivity, endSensitivity: cfg.vadEndSensitivity,
           silenceMs: cfg.vadSilenceMs, prefixMs: cfg.vadPrefixMs },
         liveCustomVocabularyEnabled: cfg.liveVocabularyEnabled, audioReplyEvidenceRequired: true,
-        denoisingCandidateEnabled: cfg.denoisingCandidateEnabled, automaticProgressInterruption: false });
+        denoisingCandidateEnabled: !cloud && cfg.denoisingCandidateEnabled,
+        denoisingCandidateRestriction: cloud ? "cloud_capture_not_qualified" : null,
+        automaticProgressInterruption: false, automaticProgressInterruptionRestriction: "manual_interrupt_only" });
       return;
     }
     if (memberships && workflow && url.pathname.startsWith("/api/v1/plant/")) {
@@ -647,7 +653,7 @@ export function createApp(opts: AppOptions = {}): App {
       else if (ctrl.type === "client_latency") stats.record("client_speech_end_to_first_audio", Number(ctrl.ms ?? 0));
       else if (ctrl.type === "weather_location") {
         try {
-          if (memberships) throw new Error("Weather and browser location are disabled in this plant workspace.");
+          if (memberships && !cfg.plantWeatherEnabled) throw new Error("Weather and browser location are disabled in this plant workspace.");
           if (!bridge.setWeatherLocation) throw new Error("This voice bridge does not support browser weather location.");
           if ((ctrl.location !== null || ctrl.request_id !== undefined)
             && (typeof ctrl.request_id !== "string" || !/^[a-z0-9-]{1,128}$/i.test(ctrl.request_id))) {

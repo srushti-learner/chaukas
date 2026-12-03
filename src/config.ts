@@ -29,6 +29,7 @@ export interface Config {
   deploymentMode: "local" | "cloud-run";
   plantDemoEnabled: boolean;
   plantPrototypeSelfApprovalEnabled: boolean;
+  plantWeatherEnabled: boolean;
   enterpriseReviewEnabled: boolean;
   enterpriseReviewAssistant: string;
   enterpriseReviewQualification: string;
@@ -130,6 +131,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     deploymentMode: "local",
     plantDemoEnabled: false,
     plantPrototypeSelfApprovalEnabled: false,
+    plantWeatherEnabled: false,
     enterpriseReviewEnabled: false,
     enterpriseReviewAssistant: "",
     enterpriseReviewQualification: "",
@@ -215,6 +217,7 @@ export function configFromEnv(): Config {
   d.deploymentMode = mode;
   d.plantDemoEnabled = b("PLANT_DEMO_ENABLED", false);
   d.plantPrototypeSelfApprovalEnabled = b("PLANT_PROTOTYPE_SELF_APPROVAL_ENABLED", false);
+  d.plantWeatherEnabled = b("PLANT_WEATHER_ENABLED", false);
   d.enterpriseReviewEnabled = b("ENTERPRISE_REVIEW_ENABLED", false);
   d.enterpriseReviewAssistant = s("ENTERPRISE_REVIEW_ASSISTANT", "");
   d.enterpriseReviewQualification = s("ENTERPRISE_REVIEW_QUALIFICATION", "");
@@ -332,7 +335,7 @@ export function validateDeploymentConfig(cfg: Config): void {
   }
   if (cfg.maintainxWritesEnabled || cfg.plantCmmsWritePolicy) {
     if (!cfg.maintainxWritesEnabled || !cfg.plantCmmsWritePolicy || !cfg.plantDemoEnabled || cfg.cmmsProvider !== "maintainx") {
-      throw new Error("Cloud writes require plant membership, MaintainX and an explicit synthetic write policy; reads remain read-only.");
+      throw new Error("Cloud writes require plant membership, MaintainX and an explicit bounded write policy; reads remain read-only.");
     }
     const policy = parseCmmsWritePolicy(cfg.plantCmmsWritePolicy);
     if (policy.tenant !== cfg.plantTenant || policy.site !== cfg.plantSite

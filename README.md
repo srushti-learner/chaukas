@@ -15,6 +15,12 @@ Repository-only container/Cloud Build preparation (not hosted deployment):
 Restricted authenticated Cloud Run preparation, managed persistence and operator
 qualification inputs: **[Cloud Run pilot](docs/CLOUD_RUN.md)** (not deployed or production-qualified).
 Optional MaintainX integration: **[Setup, scope and acceptance](docs/MAINTAINX.md)**.
+For authenticated normal plant CMMS writes, explicit Gemini Enterprise evidence
+transfer and supported convenience opt-ins, see
+**[normal-use integration configuration](docs/CLOUD_RUN.md#normal-use-integration-configuration)**.
+Activation requires operator-owned scope/source/assistant pins and qualification;
+source support does not change the live service. The plant UI keeps audit/policy
+details collapsed while preserving exact previews, citations and human decisions.
 The adapter supports scoped asset onboarding, live inventory/open-order reads and confirmed basic breakdown
 submissions. Local SQLite remains the default; remote writes are opt-in. A synthesized Hindi confirmation
 created a verified real MaintainX demo ticket; human-microphone/noisy-floor acceptance remains outstanding.
