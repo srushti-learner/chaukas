@@ -615,7 +615,7 @@ export function createApp(opts: AppOptions = {}): App {
         return;
       }
       if (ctrl.type === "audio_frame") {
-        if (!cfg.denoisingCandidateEnabled || voiceCfg.voiceAudition) {
+        if (cloud || !cfg.denoisingCandidateEnabled || voiceCfg.voiceAudition) {
           toClient("event", { type: "error", message: "Paired denoised microphone audio is not enabled for this session." });
           return;
         }

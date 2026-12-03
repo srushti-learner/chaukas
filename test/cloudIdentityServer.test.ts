@@ -579,6 +579,35 @@ test("the final HTTP fence rejects revocation after config context has already b
   expect(response.body).not.toContain("plant-a");
 });
 
+test("cloud rejects paired RNNoise candidate frames even with the flag enabled, but accepts ordinary PCM", async () => {
+  const sendAudio = vi.fn();
+  const { base, login, get } = await serve(config({ denoisingCandidateEnabled: true }),
+    (_cfg, _processor, _session, send) => ({
+      start: async () => { send("event", { type: "ready" }); }, sendAudio, close() {},
+    }));
+  const signed = await token();
+  const cookie = await login(signed);
+  expect(JSON.parse((await get("/config", signed)).body)).toMatchObject({
+    denoisingCandidateEnabled: false, denoisingCandidateRestriction: "cloud_capture_not_qualified",
+  });
+  const ws = new WebSocket(base.replace("http:", "ws:") + "/ws", {
+    headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed },
+  });
+  await new Promise<void>((resolve, reject) => { ws.once("message", () => resolve()); ws.once("error", reject); });
+  const rejected = new Promise<string>(resolve => ws.once("message", data => resolve(String(data))));
+  ws.send(JSON.stringify({ type: "audio_frame", selected: "AQIDBA==", raw: "BQYHCA==" }));
+  expect(JSON.parse(await rejected)).toMatchObject({
+    type: "error", message: "Paired denoised microphone audio is not enabled for this session.",
+  });
+  expect(sendAudio).not.toHaveBeenCalled();
+  const pcm = Buffer.from([1, 2, 3, 4]);
+  ws.send(pcm);
+  await vi.waitFor(() => expect(sendAudio).toHaveBeenCalledExactlyOnceWith(pcm));
+  const closed = new Promise<void>(resolve => ws.once("close", () => resolve()));
+  ws.close();
+  await closed;
+});
+
 test("WebSocket auth precedes bridge construction and expiry invalidates output/session", async () => {
   const diagnostic = vi.spyOn(console, "warn").mockImplementation(() => {});
   const close = vi.fn(), sendAudio = vi.fn();
