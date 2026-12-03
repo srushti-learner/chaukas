@@ -8,7 +8,7 @@ import { renderCmmsRead } from "./cmmsSpeech.js";
 import type { RecordReply } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
 import type { SourcedRead } from "./sourceAnswers.js";
-import type { FaultPhase } from "./faultConversation.js";
+import type { FaultPhase, FaultDiscussion } from "./faultConversation.js";
 
 function assignmentReadback(edit: TicketEdit, digits: (text: string) => string): string {
   const members = (value: string) => {
@@ -30,7 +30,8 @@ export type OperationalReply =
   | RecordReply
   | { kind: "greeting" | "voice_sample" }
   | { kind: "assistant_help"; topic: "identity" }
-  | { kind: "fault_help"; phase: FaultPhase; noise?: boolean }
+  | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
+      facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
   | { kind: "clarification"; field: MissingField; choices: string[]; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
   | { kind: "stock"; label: string; quantity: number; recordId?: string; includeRecordId?: boolean }
@@ -320,24 +321,36 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
   numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string | null {
   if (!reply) return null;
   if (reply.kind === "fault_help") {
-    if (reply.noise === false && ["sound", "onset", "pattern"].includes(reply.phase)) {
-      const general = reply.phase === "sound"
-        ? ["What have you already noticed about the problem?", "समस्या के बारे में अब तक क्या देखा या सुना था?"]
-        : reply.phase === "onset" ? ["When did you first notice it?", "यह पहली बार कब महसूस हुआ था?"]
-        : ["The approved material doesn't explain these observations. From what you already noticed, was it continuous or intermittent?",
-          "मंज़ूर दस्तावेज़ों में इसकी वजह नहीं मिली। पहले जो महसूस हुआ था, वह लगातार था या रुक-रुककर?"];
-      return language === "en" ? general[0] : language === "hi" ? general[1] : null;
-    }
+    if (language !== "en" && language !== "hi") return null;
+    const hi = language === "hi";
     const prompts: Record<FaultPhase, [string, string]> = {
-      sound: ["Describe the sound you already heard. What did it sound like?", "जो आवाज़ पहले सुनी थी, वह कैसी थी?"],
+      sound: ["What did it sound like: rattling, grinding, or something else you already heard?", "पहले सुनी आवाज़ कैसी थी: खड़खड़ाहट, घिसने जैसी, या कुछ और?"],
       onset: ["When did you first notice that sound?", "यह आवाज़ पहली बार कब सुनी थी?"],
       machine: ["Which machine was it? I can read the registered names if you don't know its name or ID.", "कौनसी मशीन थी? नाम या आईडी याद नहीं तो दर्ज मशीनों की सूची सुना सकती हूँ।"],
-      pattern: ["The approved material doesn't explain this sound. From what you already heard, was it continuous or intermittent?", "मंज़ूर दस्तावेज़ों में इस आवाज़ की वजह नहीं मिली। पहले जो सुना था, आवाज़ लगातार थी या रुक-रुककर?"],
-      history: ["I've kept your observations, without a diagnosis or request. Would you like the machine's recorded history?", "आपकी बात नोट है, अभी वजह तय नहीं है। क्या मशीन का दर्ज इतिहास सुनना चाहेंगे?"],
+      pattern: ["From what you already noticed, was it continuous or intermittent?", "पहले जो महसूस हुआ था, वह लगातार था या रुक-रुककर?"],
+      history: ["You can share these observations with an engineer; no request was submitted. Would you like the machine's recorded history?", "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट दर्ज नहीं हुई। क्या मशीन का दर्ज इतिहास सुनना चाहेंगे?"],
       report: ["Please say the machine and the full fault you want to report. Discussion alone does not create a request.", "रिक्वेस्ट के लिए मशीन और पूरी समस्या फिर बताइए। अभी कोई रिक्वेस्ट दर्ज नहीं हुई है।"],
       changed: ["The session context changed. Please describe the symptom again.", "सत्र की जानकारी बदल गई है। समस्या फिर बताइए।"],
     };
-    return language === "en" ? prompts[reply.phase][0] : language === "hi" ? prompts[reply.phase][1] : null;
+    let prompt = prompts[reply.phase][hi ? 1 : 0];
+    if (reply.phase === "history" && reply.canReadHistory === false)
+      prompt = hi ? "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट दर्ज नहीं हुई।"
+        : "You can share these observations with an engineer; no request was submitted.";
+    if (reply.noise === false && reply.phase === "sound")
+      prompt = hi ? "समस्या के बारे में अब तक क्या देखा या सुना था?" : "What have you already noticed about the problem?";
+    if (reply.noise === false && reply.phase === "onset")
+      prompt = hi ? "यह पहली बार कब महसूस हुआ था?" : "When did you first notice it?";
+    if (reply.fragment) prompt = (hi ? "बात साफ़ नहीं हुई। " : "I didn't get a clear description. ") + prompt;
+    if (reply.acknowledged) prompt = (hi ? "समय नोट है: " : "Time noted: ")
+      + spokenNumericText(reply.acknowledged, numbers) + " " + prompt;
+    const labels = hi ? ["मशीन", "आपने बताया", "समय", "और"] : ["Machine", "You described", "First noticed", "Pattern"];
+    const facts = reply.facts;
+    const values = facts ? [facts.machine, facts.description, facts.onset, facts.pattern] : [];
+    const summary = values.flatMap((value, index) => !value || values.indexOf(value) !== index ? []
+      : [`${labels[index]}: "${index === 0 ? spokenEquipment(value, numbers.numberLanguage, false, numbers) : spokenNumericText(value, numbers)}"`]).join(". ");
+    const guidance = reply.noGuidance ? hi ? "मंज़ूर सामग्री में इन लक्षणों की जाँच का मार्गदर्शन नहीं मिला।"
+      : "Approved diagnostic guidance was not found for these observations." : "";
+    return [summary && `${summary}.`, guidance, prompt].filter(Boolean).join(" ");
   }
   if (reply.kind === "record_read" || reply.kind === "sourced_answer") return reply.text;
   if (reply.kind === "clarification" && reply.faultConflict && language === "en")

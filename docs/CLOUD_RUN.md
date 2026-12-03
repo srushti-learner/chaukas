@@ -1059,21 +1059,55 @@ already registered Process Pump 1. This neither registers a new asset nor
 relaxes distinct-number or current-scope matching.
 
 A bare symptom now starts a separate, ephemeral **read-only** discussion, not
-an actionable maintenance request. For noise, Chaukas asks what the worker
-already heard, then when it was first noticed, then identifies the machine.
+an actionable maintenance request. For noise, Chaukas asks about what the worker
+already heard, its onset and the machine, skipping facts already supplied.
+An incomplete native fragment such as `ग्र` prompts a complete-word clarification,
+not an inferred grinding sound or automatic advancement. An out-of-order
+`10 मिनट पहले।` is retained and acknowledged while the missing sound description
+is requested again; onset is not asked twice. Sound-word examples are questions,
+not selected observations. Explicit uncertainty is retained as uncertainty.
+Duplicate tool calls for one input do not advance the discussion, but identical
+answers to different questions on separate worker turns are allowed.
 Each step waits for a new worker answer. Scoped list/group navigation retains
 the observations without selecting equipment. Once the worker identifies a
 machine, the existing approved-document Q&A receives the actual symptom and
 answers, with the same applicability, citations and voice-transfer fences.
 No new diagnostic model, corpus or cause-inference logic is introduced.
 With no evidence (including the label-only noise fixture), the existing
-no-evidence reply is followed by one continuous/intermittent-sound question
-about what was already heard. A successful approved-source answer retains its
+no-evidence reply is followed by a short summary of the actual worker words and
+one continuous/intermittent question, only if that observation is still missing.
+The eventual handoff offers sharing those observations with an engineer or
+read-only recorded history when that connector is configured, without submitting
+a request. A fresh affirmative answer to that history question uses the existing
+scoped `read_cmms asset_history` path, never a maintenance action. Number speech still
+uses the worker's existing number-language preference. A safety refusal,
+unknown machine, failed source or voice-transfer denial is not relabelled as
+a completed search that found no diagnostic guidance, nor automatically retried.
+A successful approved-source answer retains its
 exact cited text; it is not converted into a diagnosis or repair instructions.
 Further discussion can offer recorded history, never automatic ticketing.
 Repeated tool calls with the same input do not advance the questions; scope/
 registry changes discard the context, and stopping clears it. Discussion audio
 is consumed, not retained as future action-hearing authority.
+
+Cloud voice shutdowns now emit one content-free warning at the existing active
+session shutdown predicate: `[chaukas] voice session closed` with a source-defined
+`cause` enum only. Labels distinguish principal-expiry timer, sign-out, policy/
+session authorisation checks, poll, input dispatch, output authorisation/send/
+backpressure, queue bounds, voice-change acknowledgement failure/deadline and
+server draining. They contain no exception text, subject/session/request IDs,
+tokens or payload. Authorisation-stage labels do not identify the underlying
+policy, membership, application-session or storage failure. Existing expiry,
+revocation, queue, close-event and wire-message behaviour is unchanged.
+
+The observed authentication-required closure remains **unconfirmed**: that
+packet type is also used for bounded output/input failure and draining. A fresh
+successful HTTP request cannot establish the remaining lifetime of an older
+socket's signed upgrade assertion. Browser `#status` briefly contains the exact
+auth notice, but `stop()` or an auth close handler can overwrite it; neither
+`#trace` nor another existing client variable retains the CloseEvent reason.
+The latest human naturalness rating remains **2/5**. Offline corrections and
+diagnostic coverage are not a new live voice or deployment qualification.
 
 Not remembering an ID offers an already safely visible name/label, **if one
 exists**, or the accessible list; it does not count as a failed asset match,

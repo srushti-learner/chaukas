@@ -33,7 +33,7 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
+import { observeFault, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
 import { numberPreference } from "./numberSpeech.js";
 import { assetFocus, missingAssetId } from "./assetQuery.js";
 import type { KnowledgeResult } from "./knowledge.js";
@@ -217,6 +217,7 @@ export class LiveBridge implements Bridge {
   private readonly webAnswer?: WebProvider;
   private typedInput = "";
   private typedTurn = 0;
+  private faultInput?: object | number;
   private publicInput?: object | number;
   private publicSearchCount = 0;
 
@@ -1068,9 +1069,15 @@ export class LiveBridge implements Bridge {
     return JSON.stringify([(await readDataVersion(asStorage(this.chaukas.conn))), identity ?? null, this.cfg.plantTenant, this.cfg.plantSite]);
   }
 
-  private faultPrompt(phase: FaultPhase): Out {
-    const operation = { kind: "fault_help" as const, phase, noise: this.session.symptom?.noise ?? false };
-    return { status: "clarify", say: renderOperationalReply(operation, "en")!, operation,
+  private faultPrompt(phase: FaultPhase, options: { fragment?: boolean; acknowledged?: string } = {}): Out {
+    const state = this.session.symptom;
+    const operation = { kind: "fault_help" as const, phase, noise: state?.noise ?? false, ...options,
+      canReadHistory: !!this.chaukas.executor.cmmsRead,
+      ...(["pattern", "history"].includes(phase) && state ? {
+        facts: { machine: state.machine, description: state.description, onset: state.onset, pattern: state.pattern },
+        noGuidance: state.evidence === "missing",
+      } : {}) };
+    return { status: "clarify", say: renderOperationalReply(operation, "en", this.session.numberSpeech)!, operation,
       instruction: "Read-only symptom discussion. Wait for one worker answer. Do not create, confirm or escalate a request." };
   }
 
@@ -1115,35 +1122,47 @@ export class LiveBridge implements Bridge {
       return this.faultPrompt("changed");
     }
     if (!text.trim()) return this.faultPrompt("sound");
-    if (state && (state.details.at(-1) ?? state.symptom) === text) return this.faultPrompt(state.phase);
+    const input = this.nativeInput ?? this.typedTurn;
+    if (state?.lastInput === text && this.faultInput === input) return this.faultPrompt(state.phase);
+    this.faultInput = input;
+    let initial = false;
     if (!state) {
-      const machine = typeof args.machine === "string" && args.machine.trim()
-        && normalize(text).includes(normalize(args.machine)) ? this.chaukas.index.resolve("machine", args.machine) : undefined;
+      const mentions = this.chaukas.index.exactMentions("machine", text);
+      const machine = mentions.length === 1 ? this.chaukas.index.resolve("machine", mentions[0])
+        : !mentions.length && typeof args.machine === "string" && args.machine.trim()
+          && ` ${normalize(text)} `.includes(` ${normalize(args.machine)} `)
+          ? this.chaukas.index.resolve("machine", args.machine) : undefined;
       state = this.session.symptom = { symptom: text, noise: /\b(?:noise|sound|rattl)\w*|आवाज़|आवाज|शोर/iu.test(text),
         details: [], phase: "sound", scope,
         ...(machine?.status === "resolved" ? { machine: machine.candidates[0].label } : {}) };
-      return this.faultPrompt("sound");
+      initial = true;
     }
-    if (state.phase === "sound") {
-      state.details.push(text); state.phase = "onset";
-      return this.faultPrompt("onset");
+    state.lastInput = text;
+    if (state.phase === "history" && state.machine && this.chaukas.executor.cmmsRead
+      && /^(?:yes|sure|please|yes please|हाँ|हां|जी|सुनाइए|सुनाओ)[.!?।]*$/iu.test(text.trim())) {
+      return this.chaukas.propose(this.session, "read_cmms", { operation: "asset_history", machine: state.machine }, trace, signal);
     }
-    if (state.phase === "onset") {
-      state.details.push(text);
-      if (!state.machine) { state.phase = "machine"; return this.faultPrompt("machine"); }
-    } else if (state.phase === "machine") {
+    if (state.phase === "machine") {
       if (missingAssetId(text)) return { status: "clarify", say: "A name or existing visible label can help.",
         operation: { kind: "clarification", field: "machine", choices: [], identificationHelp: true } };
       const match = this.chaukas.index.resolve("machine", text);
       if (match.status !== "resolved") return this.faultPrompt("machine");
       state.machine = match.candidates[0].label;
-    } else {
-      if (state.phase === "pattern") state.details.push(text);
-      state.phase = "history";
-      return this.faultPrompt("history");
+    }
+    const observation = state.phase === "machine" ? undefined : observeFault(state, text, initial);
+    if (!state.description) {
+      state.phase = "sound";
+      return this.faultPrompt("sound", { fragment: !initial && !observation?.accepted,
+        acknowledged: observation?.timingOnly ? state.onset : undefined });
+    }
+    if (!state.onset) { state.phase = "onset"; return this.faultPrompt("onset"); }
+    if (!state.machine) { state.phase = "machine"; return this.faultPrompt("machine"); }
+    if (state.evidence) {
+      state.phase = state.evidence === "missing" && !state.pattern ? "pattern" : "history";
+      return this.faultPrompt(state.phase);
     }
     state.phase = "history";
-    const question = [state.symptom, ...state.details].join("\n");
+    const question = [...new Set([state.symptom, ...state.details])].join("\n");
     const out = await this.handleSources({ action: "ask", requests: [
       { source: "documents", machine: state.machine, question },
     ] }, language, trace, signal, text, false);
@@ -1151,10 +1170,11 @@ export class LiveBridge implements Bridge {
     const record = source?.record;
     const noEvidence = !!record && typeof record === "object" && "status" in record && record.status === "no_evidence"
       && "reason" in record && (record.reason === "missing" || record.reason === "insufficient");
-    if (!noEvidence && source?.status !== "answer") return out;
-    state.phase = noEvidence ? "pattern" : "history";
+    state.evidence = noEvidence ? "missing" : source?.status === "answer" ? "answered" : "unavailable";
+    if (state.evidence === "unavailable") return out;
+    state.phase = noEvidence && !state.pattern ? "pattern" : "history";
     const prompt = this.faultPrompt(state.phase);
-    let followup = renderOperationalReply(prompt.operation, language);
+    let followup = renderOperationalReply(prompt.operation, language, this.session.numberSpeech);
     if (followup === null) {
       if (!this.translateReply) throw new Error("Symptom reply translation is not configured.");
       followup = await this.translateReply(prompt.say, language, signal, []);

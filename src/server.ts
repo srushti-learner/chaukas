@@ -440,9 +440,14 @@ export function createApp(opts: AppOptions = {}): App {
     let outputBytes = 0, outputPumping = false;
     let inputBytes = 0, inputPumping = false;
     let voiceChangeDeadline: ReturnType<typeof setTimeout> | undefined;
-    const endSession = (reason: string) => {
+    type CloseCause = "session_authorisation_failed" | "output_authorisation_failed" | "output_backpressure"
+      | "output_send_failed" | "voice_change_ack_failed" | "voice_change_ack_timeout" | "output_queue_limit"
+      | "principal_expired" | "signed_out" | "session_poll_failed" | "server_draining" | "inactive_input"
+      | "input_authorisation_failed" | "input_dispatch_failed" | "input_queue_limit";
+    const endSession = (reason: string, cause: CloseCause) => {
       if (!active) return;
       active = false;
+      if (cloud) console.warn("[chaukas] voice session closed", { cause });
       clearTimeout(voiceChangeDeadline);
       outputQueue.length = 0;
       outputBytes = 0;
@@ -456,7 +461,7 @@ export function createApp(opts: AppOptions = {}): App {
     session.authorise = cloud ? async () => {
       if (!active || draining) throw new Error("Session is no longer active.");
       try { return await identities!.authorise(principal!, "voice"); }
-      catch (error) { endSession("Session policy changed. Start a fresh authorised session."); throw error; }
+      catch (error) { endSession("Session policy changed. Start a fresh authorised session.", "session_authorisation_failed"); throw error; }
     } : () => plant!.identity();
     if (workflow && memberships) {
       session.authoriseInternalRequest = async () => { await memberships.require(await session.authorise!(), "requests:create"); };
@@ -480,12 +485,16 @@ export function createApp(opts: AppOptions = {}): App {
     const pumpOutput = async () => {
       if (outputPumping) return;
       outputPumping = true;
+      let failureCause: CloseCause = "output_authorisation_failed";
       try {
         while (active && !draining && outputQueue.length) {
           const frame = outputQueue[0];
+          failureCause = "output_authorisation_failed";
           await identities!.authorise(principal!, "voice");
           if (!active || draining || Date.now() >= principal!.expiresAt || ws.readyState !== WebSocket.OPEN) return;
+          failureCause = "output_backpressure";
           if (ws.bufferedAmount + frame.bytes > 512_000) throw new Error("Output backpressure limit.");
+          failureCause = "output_send_failed";
           await new Promise<void>((resolve, reject) => {
             ws.send(frame.data, error => error ? reject(error) : resolve());
           });
@@ -499,14 +508,14 @@ export function createApp(opts: AppOptions = {}): App {
           }
         }
       } catch {
-        endSession("Authorisation ended or output could not be delivered. Start a fresh session.");
+        endSession("Authorisation ended or output could not be delivered. Start a fresh session.", failureCause);
       } finally { outputPumping = false; }
     };
     const toClient = (kind: "audio" | "event", payload: Buffer | Record<string, unknown>, closeAfterSend = false) => {
       if (!active || draining || (cloud && Date.now() >= principal!.expiresAt) || ws.readyState !== WebSocket.OPEN) return;
       if (!cloud) {
         ws.send(kind === "audio" ? (payload as Buffer) : JSON.stringify(payload), closeAfterSend ? error => {
-          if (error) { endSession("Voice change acknowledgement could not be delivered."); return; }
+          if (error) { endSession("Voice change acknowledgement could not be delivered.", "voice_change_ack_failed"); return; }
           clearTimeout(voiceChangeDeadline);
           ws.close();
         } : undefined);
@@ -515,7 +524,7 @@ export function createApp(opts: AppOptions = {}): App {
       const data = kind === "audio" ? Buffer.from(payload as Buffer) : JSON.stringify(payload);
       const bytes = Buffer.byteLength(data);
       if (outputQueue.length >= 128 || outputBytes + ws.bufferedAmount + bytes > 512_000) {
-        endSession("Voice output exceeded the bounded queue. Start a fresh session.");
+        endSession("Voice output exceeded the bounded queue. Start a fresh session.", "output_queue_limit");
         return;
       }
       outputQueue.push({ data, bytes, closeAfterSend });
@@ -556,9 +565,9 @@ export function createApp(opts: AppOptions = {}): App {
       toClient("event", { type: "error", message: e instanceof Error ? `${e.name}: ${e.message}` : String(e) });
     });
 
-    const expiry = cloud ? setTimeout(() => endSession("Session expired. Refresh your authorised session."),
+    const expiry = cloud ? setTimeout(() => endSession("Session expired. Refresh your authorised session.", "principal_expired"),
       Math.max(1, principal!.expiresAt - Date.now())) : undefined;
-    const logout = () => endSession("Signed out. Sign in to start a fresh session.");
+    const logout = () => endSession("Signed out. Sign in to start a fresh session.", "signed_out");
     if (cloud) {
       const callbacks = browserSessions.get(principal!.appSession!) ?? new Set<() => void>();
       callbacks.add(logout); browserSessions.set(principal!.appSession!, callbacks);
@@ -567,15 +576,15 @@ export function createApp(opts: AppOptions = {}): App {
     const sessionPoll = cloud ? setInterval(() => {
       if (!active || checking) return;
       checking = true;
-      void identities!.authorise(principal!, "voice").catch(() => endSession("Application session ended. Sign in again."))
+      void identities!.authorise(principal!, "voice").catch(() => endSession("Application session ended. Sign in again.", "session_poll_failed"))
         .finally(() => { checking = false; });
     }, 1000) : undefined;
     sessionPoll?.unref();
-    const invalidate = () => endSession("Server draining. Start a fresh session.");
+    const invalidate = () => endSession("Server draining. Start a fresh session.", "server_draining");
     invalidateSessions.add(invalidate);
     expiry?.unref();
     const onMessage = (data: import("ws").RawData, isBinary: boolean) => {
-      if (!active || draining || (cloud && Date.now() >= principal!.expiresAt)) { endSession("Session is no longer active."); return; }
+      if (!active || draining || (cloud && Date.now() >= principal!.expiresAt)) { endSession("Session is no longer active.", "inactive_input"); return; }
       if (bridgeClosed) return;
       if (isBinary) {
         if (voiceCfg.voiceAudition) {
@@ -620,7 +629,7 @@ export function createApp(opts: AppOptions = {}): App {
           return;
         }
         connectionChaukas.resetSession(session, "voice_changed");
-        voiceChangeDeadline = setTimeout(() => endSession("Voice change acknowledgement could not be delivered. Start a fresh session."), 5000);
+        voiceChangeDeadline = setTimeout(() => endSession("Voice change acknowledgement could not be delivered. Start a fresh session.", "voice_change_ack_timeout"), 5000);
         voiceChangeDeadline.unref();
         closeBridge();
         toClient("event", { type: "voice_change_ready" }, true);
@@ -666,17 +675,20 @@ export function createApp(opts: AppOptions = {}): App {
     const pumpInput = async () => {
       if (inputPumping) return;
       inputPumping = true;
+      let failureCause: CloseCause = "input_authorisation_failed";
       try {
         while (active && !draining && inputQueue.length) {
           const frame = inputQueue[0];
+          failureCause = "input_authorisation_failed";
           await identities!.authorise(principal!, "voice");
           if (!active || draining) return;
+          failureCause = "input_dispatch_failed";
           onMessage(frame.data, frame.binary);
           if (!active) return;
           inputQueue.shift();
           inputBytes -= frame.bytes;
         }
-      } catch { endSession("Session is no longer authorised."); }
+      } catch { endSession("Session is no longer authorised.", failureCause); }
       finally { inputPumping = false; }
     };
     ws.on("message", (data, binary) => {
@@ -684,7 +696,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (!active) return;
       const bytes = Array.isArray(data) ? data.reduce((n, buffer) => n + buffer.length, 0) : data.byteLength;
       if (inputQueue.length >= 128 || inputBytes + bytes > 512_000) {
-        endSession("Voice input exceeded the bounded queue. Start a fresh session."); return;
+        endSession("Voice input exceeded the bounded queue. Start a fresh session.", "input_queue_limit"); return;
       }
       inputQueue.push({ data, binary, bytes });
       inputBytes += bytes;

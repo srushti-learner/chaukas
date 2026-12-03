@@ -415,7 +415,7 @@ test("read-only noise discussion asks sound/onset/identity, survives discovery a
     expect(ask.mock.calls[0][2]).not.toMatch(/categories|list all/);
     expect(grounded.say).toContain("continuous or intermittent");
     expect(grounded.say).not.toMatch(/blue folder|loose bearing|restart|inspect|turn off/);
-    expect((await turn("It was intermittent")).say).toContain("recorded history");
+    expect((await turn("It was intermittent")).say).toContain("engineer");
     expect(s.symptom?.details).toContain("It was intermittent");
     const label = await turn("Where is the label?", "ask_plant_knowledge", { machine: "press 4", query: "Where is the label?" });
     expect(label.say).toContain("The inventory label is on the blue folder.");
@@ -428,6 +428,121 @@ test("read-only noise discussion asks sound/onset/identity, survives discovery a
     gateway.resetSession(s, "test_stop");
     expect(s.symptom).toBeUndefined();
     expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); unused.close(); conn.close(); }
+});
+
+test.each(["missing", "unsupported_safety", "provider"] as const)(
+  "noise discussion retains out-of-order onset without accepting a native fragment (%s)", async outcome => {
+    const { b: unused, c, s, conn, live } = makeBridge();
+    if (outcome === "missing") s.numberSpeech.numberLanguage = "hi";
+    const spokenOnset = outcome === "missing" ? "दस मिनट पहले" : "ten मिनट पहले";
+    conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run("SYN-PUMP-1", "Process Pump 1", "pump");
+    conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run("SYN-PUMP-1", "Process Pump 1");
+    bumpDataVersion(conn);
+    const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
+    const ask = vi.spyOn(knowledge, "ask").mockResolvedValue(outcome === "provider"
+      ? { request_id: "offline", status: "error", say: "दस्तावेज़ सेवा उपलब्ध नहीं है।", code: "provider_unavailable", message: "private diagnostic", retryable: false }
+      : { request_id: "offline", status: "no_evidence", reason: outcome, evidence: [], escalate: false,
+        say: outcome === "missing" ? "लागू सबूत नहीं मिला।" : "सुरक्षा के कारण यह जानकारी नहीं दे सकती।" });
+    const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+    c.cfg.ragTransferApproved = true;
+    const b = new LiveBridge(c.cfg, gateway, s, () => {}, null, async text => text); b.live = live;
+    const turn = async (text: string, machine?: string) => {
+      b.sendText(text);
+      await b.onMessage(call(text, "discuss_fault", { text, machine, reply_language: "hi" }));
+      await settle(b);
+      const reply = live.toolResponses.at(-1)!.response;
+      await b.onMessage(content({ turnComplete: true }));
+      return reply;
+    };
+    try {
+      await turn("प्रोसेस पंप 1 में आवाज आ रही है।", "प्रोसेस पंप 1");
+      const fragment = await turn("ग्र");
+      expect(s.symptom?.phase).toBe("sound");
+      expect(s.symptom?.details).not.toContain("ग्र");
+      expect(fragment.say).toContain("साफ़ नहीं");
+      expect(ask).not.toHaveBeenCalled();
+      const onset = await turn("10 मिनट पहले।");
+      expect(s.symptom).toMatchObject({ phase: "sound", onset: "10 मिनट पहले।", machine: "Process Pump 1" });
+      expect(onset.say).toContain(spokenOnset);
+      expect(onset.say).not.toContain("पहली बार कब");
+      expect(ask).not.toHaveBeenCalled();
+      const answer = await turn("घरघराहट जैसी आवाज़ थी।");
+      expect(ask).toHaveBeenCalledOnce();
+      expect(ask.mock.calls[0][2]).toContain("10 मिनट पहले");
+      expect(ask.mock.calls[0][2]).toContain("घरघराहट");
+      expect(ask.mock.calls[0][2].split("\n")).not.toContain("ग्र");
+      if (outcome === "missing") {
+        expect(answer.say).toContain("घरघराहट");
+        expect(answer.say).toContain(spokenOnset);
+        expect(answer.say).toContain("रुक-रुककर");
+        const handoff = await turn("रुक-रुककर थी।");
+        expect(handoff.say).toContain("इंजीनियर");
+        expect(handoff.say).toContain("घरघराहट");
+        expect(handoff.say).toContain(spokenOnset);
+        expect(handoff.say).not.toContain("पहली बार कब");
+      } else {
+        expect(answer.say).toContain(outcome === "provider" ? "सेवा उपलब्ध नहीं" : "सुरक्षा के कारण");
+        expect(answer.say).not.toContain("रुक-रुककर");
+        const followup = await turn("रुक-रुककर थी।");
+        expect(followup.say).not.toContain("मंज़ूर सामग्री में");
+      }
+      expect(ask).toHaveBeenCalledOnce();
+      expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
+      expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); unused.close(); conn.close(); }
+  });
+
+test.each(["rich", "uncertain"] as const)("symptom questions skip supplied observations and accept honest uncertainty (%s)", async mode => {
+  const { b: unused, c, s, conn, live } = makeBridge();
+  const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
+  const ask = vi.spyOn(knowledge, "ask").mockResolvedValue({
+    request_id: "offline", status: "no_evidence", reason: "missing", evidence: [], escalate: false, say: "No applicable evidence.",
+  });
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  const history = vi.fn<NonNullable<typeof gateway.executor.cmmsRead>>(async () => ({
+    kind: "cmms", title: "asset_history", subject: "Hydraulic Press 4", headline: "No recorded history.",
+    fields: [], rows: [], speech: { kind: "tickets", count: 0, filtered: false },
+  }));
+  gateway.executor.cmmsRead = history;
+  const b = new LiveBridge(c.cfg, gateway, s, () => {}, null); b.live = live;
+  const turn = async (text: string) => {
+    b.sendText(text);
+    await b.onMessage(call(text, "discuss_fault", { text, reply_language: "en" }));
+    await settle(b);
+    const reply = live.toolResponses.at(-1)!.response;
+    await b.onMessage(content({ turnComplete: true }));
+    return reply;
+  };
+  try {
+    if (mode === "rich") {
+      const text = "Press 4 started rattling ten minutes ago; it was intermittent.";
+      const reply = await turn(text);
+      expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 4", description: text, onset: text, pattern: text, phase: "history" });
+      expect(reply.say).toContain(text.replace("4", "four"));
+      expect(reply.say).not.toContain("When did you");
+      expect(reply.say).not.toContain("continuous or intermittent");
+      expect(ask.mock.calls[0][2]).toBe(text);
+    } else {
+      await turn("Press 4 is making a noise");
+      for (const fragment of ["gr", "a strange sound", "yes"]) {
+        await turn(fragment);
+        expect(s.symptom).toMatchObject({ phase: "sound", details: [] });
+        expect(ask).not.toHaveBeenCalled();
+      }
+      expect((await turn("I can't describe it.")).say).toContain("first notice");
+      expect((await turn("I don't know.")).say).toContain("continuous or intermittent");
+      const final = await turn("I don't know.");
+      expect(final.say).toContain("engineer");
+      expect(s.symptom).toMatchObject({ description: "I can't describe it.", onset: "I don't know.", pattern: "I don't know.", phase: "history" });
+    }
+    expect(ask).toHaveBeenCalledOnce();
+    expect(history).not.toHaveBeenCalled();
+    const recorded = await turn("Yes please.");
+    expect(history).toHaveBeenCalledExactlyOnceWith({ operation: "asset_history", machineId: "MCH-004", includeRecordId: false });
+    expect(recorded.say).toContain("zero recorded work orders");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); unused.close(); conn.close(); }
 });
 
@@ -495,14 +610,14 @@ test("synthetic/demo words in navigation never relabel a real issue", async () =
   } finally { b.close(); conn.close(); }
 });
 
-test("a non-noise symptom starts observation questions, not a ticket or a sound-specific question", async () => {
+test("an already described non-noise symptom asks its onset, not a ticket or repeated sound question", async () => {
   const { b, s, live, conn } = makeBridge();
   try {
     await b.onMessage(call("leak", "report_breakdown", { machine: "", issue: "oil leak" }, "The machine is leaking oil"));
     await settle(b);
-    expect(live.toolResponses.at(-1)?.response.say).toContain("already noticed");
+    expect(live.toolResponses.at(-1)?.response.say).toContain("first notice");
     expect(live.toolResponses.at(-1)?.response.say).not.toContain("sound");
-    expect(s.symptom).toMatchObject({ noise: false, phase: "sound" });
+    expect(s.symptom).toMatchObject({ noise: false, phase: "onset", description: "The machine is leaking oil" });
     expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
     expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }

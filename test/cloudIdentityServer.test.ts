@@ -575,6 +575,7 @@ test("the final HTTP fence rejects revocation after config context has already b
 });
 
 test("WebSocket auth precedes bridge construction and expiry invalidates output/session", async () => {
+  const diagnostic = vi.spyOn(console, "warn").mockImplementation(() => {});
   const close = vi.fn(), sendAudio = vi.fn();
   const factory = vi.fn((_cfg, _chaukas, _session, toClient) => ({
     start: async () => { toClient("event", { type: "ready" }); }, sendAudio, close,
@@ -600,9 +601,11 @@ test("WebSocket auth precedes bridge construction and expiry invalidates output/
   expect(close).toHaveBeenCalled();
   expect(session.requestGeneration).toBeGreaterThan(0);
   await expect(session.authorise!()).rejects.toThrow();
+  expect(diagnostic.mock.calls).toEqual([["[chaukas] voice session closed", { cause: "principal_expired" }]]);
 });
 
 test("shared revocation closes old sockets on both instances before any queued model PCM escapes", async () => {
+  const diagnostic = vi.spyOn(console, "warn").mockImplementation(() => {});
   const storage = fakeStorage(), outputs: ToClient[] = [];
   const bridgeClose = vi.fn();
   const factory: BridgeFactory = (_cfg, _processor, _session, send) => {
@@ -645,6 +648,13 @@ test("shared revocation closes old sockets on both instances before any queued m
   expect(a.audio).toEqual([]);
   expect(b.audio).toEqual([]);
   expect(bridgeClose).toHaveBeenCalledTimes(2);
+  expect(diagnostic.mock.calls).toEqual([
+    ["[chaukas] voice session closed", { cause: "output_authorisation_failed" }],
+    ["[chaukas] voice session closed", { cause: "output_authorisation_failed" }],
+  ]);
+  for (const send of outputs) send("audio", Buffer.from("private post-close payload"));
+  await Promise.resolve();
+  expect(diagnostic).toHaveBeenCalledTimes(2);
   const fresh = await second.get("/config", signed);
   expect(fresh.status).toBe(200);
   expect(JSON.parse(fresh.body).plant.assets).toEqual(["FOREIGN"]);
@@ -681,6 +691,7 @@ test("each queued PCM frame has its own fresh policy fence, rather than a batch-
 });
 
 test("a producer cannot bypass authorization or grow an unbounded pending PCM output queue", async () => {
+  const diagnostic = vi.spyOn(console, "warn").mockImplementation(() => {});
   const storage = fakeStorage();
   let output!: ToClient;
   const { base, login } = await serve(config(), (_cfg, _processor, _session, send) => {
@@ -698,4 +709,5 @@ test("a producer cannot bypass authorization or grow an unbounded pending PCM ou
   output("audio", Buffer.alloc(512_001));
   expect(await closed).toBe(4401);
   expect(audio).toEqual([]);
+  expect(diagnostic.mock.calls).toEqual([["[chaukas] voice session closed", { cause: "output_queue_limit" }]]);
 });

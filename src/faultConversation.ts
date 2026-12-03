@@ -6,6 +6,30 @@ export interface FaultDiscussion {
   machine?: string;
   phase: FaultPhase;
   scope: string;
+  description?: string;
+  onset?: string;
+  pattern?: string;
+  lastInput?: string;
+  evidence?: "missing" | "answered" | "unavailable";
+}
+
+export function observeFault(state: FaultDiscussion, text: string, initial = false): { accepted: boolean; timingOnly: boolean } {
+  const onset = /\b(?:ago|since|yesterday|today|morning|afternoon|evening|started|first noticed|just now|earlier|recently|last night)\b|\b(?:\d+|one|two|five|ten)\s+(?:seconds?|minutes?|hours?|days?)\b|पहले|सुबह|शाम|दोपहर|कल|आज|अभी|थोड़ी देर|से शुरू|[0-9०-९]+\s*(?:मिनट|घंटे?|दिन)/iu.test(text);
+  const pattern = /\b(?:continuous|continuously|intermittent|intermittently|constant|constantly|always|sometimes|occasionally|on and off|comes and goes|every few)\b|लगातार|रुक[- ]रुक|बीच[- ]बीच|कभी[- ]कभी|बार[- ]बार/iu.test(text);
+  const descriptive = /\b(?:rattl|grind|squeal|hiss|bang|knock|buzz|hum|click|scrap|metallic|loud|soft|groan|growl|clank|thump|whin|leak|vibrat|overheat)\w*|घरघर|खड़खड़|चीख|सीटी|घिस|धक|खट|भनभन|तेज़|तेज|धीमी|कंपन|रिसाव|लीक|गरम|गर्म/iu.test(text);
+  const unknown = /\b(?:not sure|don['’]?t know|cannot describe|can['’]?t describe|no idea|don['’]?t remember)\b|पता नहीं|नहीं पता|मालूम नहीं|नहीं मालूम|याद नहीं|बता नहीं/iu.test(text);
+  if (onset) state.onset = text;
+  if (pattern) state.pattern = text;
+  const meaningful = (text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0) >= 2
+    && !/^(?:(?:a|the|some|strange|weird|odd)\s+)*(?:noise|sound)[.!?।]*$/iu.test(text.trim())
+    && !/^(?:okay|ok|yes|no|sure|हाँ|हां|जी|ठीक)[.!?।]*$/iu.test(text.trim());
+  // Timing or frequency alone is not a sound description; a short ASR fragment is not an observation.
+  if (descriptive || (!initial && state.phase === "sound" && !onset && !pattern && (meaningful || unknown))) state.description = text;
+  else if (unknown && state.phase === "onset") state.onset = text;
+  else if (unknown && state.phase === "pattern") state.pattern = text;
+  state.details = [...new Set([state.description, state.onset, state.pattern].filter((value): value is string => !!value))];
+  return { accepted: onset || pattern || descriptive || unknown || (!initial && state.phase === "sound" && meaningful),
+    timingOnly: onset && !descriptive && !pattern };
 }
 
 export function reportBody(text: string): string | undefined {
