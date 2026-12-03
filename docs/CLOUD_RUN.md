@@ -1038,6 +1038,49 @@ are mentioned. This is a wording bound, not a measured speech-duration or
 naturalness result; contextual warnings and complete action readbacks are not
 shortened.
 
+#### Source-only spoken Hindi/Hinglish wording
+
+Hindi scaffolding uses everyday Devanagari Hindi and familiar technical terms
+such as stock, request, ticket, approve, review, docs and manual. Short sentences
+and one question at a time replace administrative wording in help, discovery,
+fault discussion, evidence/no-evidence notices and operational replies. This
+changes surrounding prose only, not routing, language settings, model/voice/VAD/
+rate, scope, auth, readback steps or independent confirmation. Exact equipment
+names remain literal: `Process Pump` never becomes `प्रक्रिया Pump`. Existing
+number-language/identifier preferences still apply.
+
+Examples of reviewed wording:
+
+| Before | After |
+|---|---|
+| `मंज़ूर सामग्री में इन लक्षणों की जाँच का मार्गदर्शन नहीं मिला।` | `approve हुए docs में इन बातों के लिए जाँच के निर्देश नहीं मिले।` |
+| `पंजीकृत मशीनें`, `पृष्ठ` | `दर्ज मशीनें`, `पेज` |
+| `पुष्टि के लिए टिकट आईडी के सभी अंक अलग-अलग बोलिए।` | `confirm करने के लिए टिकट आईडी के सभी अंक अलग-अलग बोलिए।` |
+| `भौतिक काम का प्रमाण या इंजीनियर की मंजूरी नहीं।` | `इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।` |
+
+With document questions and requests enabled, the exact short help is:
+`मशीन और स्टॉक की जानकारी, approve हुए docs के जवाब, confirm करने पर रिक्वेस्ट देने में मदद कर सकती हूँ। किससे शुरू करें?`
+The complete enabled-capability version still stays within thirty words.
+
+Hindi `read_request_updates` now uses reviewed deterministic scaffolding rather
+than a translation call. For example, `Recorded reviewer: "Engineer". Quoted
+reason: "Synthetic demo only".` becomes
+`review करने वाला: "Engineer"। वजह, उन्हीं के शब्दों में: "Synthetic demo only"।`
+The quoted values are not translated, shortened or rewritten, even for a
+thousand-character reason. Such replies can therefore still be long. Existing
+latest-five scoping, rereading sent notices, transport-only sent marking,
+pre-send authorisation and no-replay authority are unchanged. Delivery still
+does not prove hearing or completed playback. Other supported languages retain
+their protected translation path and its fail-closed behaviour.
+
+Approved evidence quotes, original report/review reasons, source titles,
+revisions, pages and structured records are not rewritten to satisfy the style.
+Missing/insufficient evidence, a safety refusal and provider failure remain
+distinct outcomes, not interchangeable conversational fallbacks. Translation
+instructions apply the same style only around protected facts and never shorten
+readbacks, soften warnings or omit confirmation challenges. These are offline
+presentation changes, not a measured improvement in human naturalness.
+
 The human-reported Hindi sequence exposed two discovery defects: the narrow
 all-machine grammar rejected `दर्ज मशीनों की सूची बताएं, मुझे आईडी याद नहीं।`,
 and category enumeration had no route. The scoped list now accepts its bounded
@@ -1134,6 +1177,24 @@ The latest human naturalness rating is **3/5**, still reported as
 misunderstood/unhelpful. These later identity/discovery corrections have only
 offline evidence, not a new microphone or deployment qualification.
 
+#### Separate latest live-check limits
+
+The final monitored check captured only `ऑर्डर के साथ बताएं।`, routed to
+`read_request_updates`, not machine browsing. It produced one receipt and no
+completed playback drain. With the microphone active, native interruption
+cleared queued playback; the subsequent incomplete-delivery error was outside
+the observer's deliberately narrow browse exception and triggered its planned
+stop at 54.285 seconds. No follow-up was captured in that socket. The human
+reported interruption/continuation and consistent pitch, with naturalness still
+3/5, but those reports do not establish monitored continuation or a complete
+four-turn/RAG qualification. A later manually active socket was found and
+stopped; its duration/turns were unmeasured, so no complete budget/pass claim is
+made. The final request read found only notice status for existing requests 2/4
+changed to `sent_to_voice`; no new requests or payload/status/version/vendor
+changes, and request 5 was untouched. No RAG event or auth packet occurred.
+The original authentication pause remains unconfirmed. This caveat is separate
+from the later source-only wording changes and does not qualify them.
+
 Not remembering an ID offers an already safely visible name/label, **if one
 exists**, or the accessible list; it does not count as a failed asset match,
 assume a sticker, request approaching/operating equipment or activate a camera.
@@ -1205,8 +1266,9 @@ Fake Live plus actual bridge/pipeline/PCM-VAD tests show fresh native input,
 another tool response and its audio/completion after interruption, with the old
 page still undelivered and no action authority. This is not a physical/provider
 barge-in qualification or a relaxed completion rule.
-The latest live observer stopped its microphone at the final receipt, before
-playback drained, so that reply could not qualify physical barge-in. No product
+In the preceding four-reply check, the observer stopped its microphone at the
+final receipt, before playback drained, so that reply could not qualify physical
+barge-in. No product
 barge-in defect was reproduced. One configured voice feeds mono 24 kHz PCM
 playback, with no pitch/detune/playback-rate or output-gain adjustment; physical
 microphone capture/downsampling is separate. No progress audio was played in

@@ -911,7 +911,7 @@ function reportedHistory(): CmmsView {
 test("reported Hindi history uses English digits without raw debug scaffolding", () => {
   const view = reportedHistory(), before = JSON.stringify(view);
   const text = renderOperationalReply(view, "hi")!;
-  expect(text).toBe("Demo Pump one के रिकॉर्ड में three कार्य आदेश हैं। पहले कार्य आदेश का नंबर one three one four six seven six zero six है। दर्ज स्थिति: खुला। पहला रिकॉर्ड, पूरी सूची, या सारे विवरण सुनाने को कहिए।");
+  expect(text).toBe("Demo Pump one के रिकॉर्ड में three वर्क ऑर्डर हैं। पहले वर्क ऑर्डर का नंबर one three one four six seven six zero six है। रिकॉर्ड में status: खुला। पहला रिकॉर्ड, पूरी लिस्ट या पूरी जानकारी सुनाने को कहिए।");
   expect(text).not.toMatch(/matching|first ticket|SYNTHETIC|PM|proof|एक तीन एक चार/u);
   expect(JSON.stringify(view)).toBe(before);
   expect(view.rows[0].id).toBe("131467606");
@@ -924,12 +924,12 @@ test("storage quantities and minimum thresholds are distinct cardinals, with exa
     fields: [{ label: "availableQuantity", value: "24" }, { label: "minimumQuantity", value: "8" }], rows: [],
     speech: { kind: "storage", id: "21006195", available: 24, minimum: 8, storage: "R1/BIN-01" } };
   const text = renderOperationalReply(view, "hi")!;
-  expect(text).toContain("twenty four पीस उपलब्ध हैं");
-  expect(text).toContain("न्यूनतम स्टॉक सीमा eight");
+  expect(text).toContain("twenty four पीस स्टॉक में हैं");
+  expect(text).toContain("स्टॉक की minimum limit eight");
   expect(text).toContain("Rone/BIN-zero one");
   expect(text).not.toContain("दो चार उपलब्ध");
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "२४").replace("eight", "८"))).toBe(true);
-  expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "eight").replace("सीमा eight", "सीमा twenty four"))).toBe(false);
+  expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "eight").replace("limit eight", "limit twenty four"))).toBe(false);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("zero one", "one"))).toBe(false);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "2.4"))).toBe(false);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "-24"))).toBe(false);
@@ -953,9 +953,9 @@ test("ticket read keeps localized priority and note counts, with exact numeric t
   const view = reportedHistory();
   view.speech = { kind: "ticket", id: "131467606", status: "IN_PROGRESS", priority: "HIGH", notes: 24 };
   const text = renderOperationalReply(view, "hi")!;
-  expect(text).toContain("दर्ज स्थिति: काम जारी");
-  expect(text).toContain("प्राथमिकता: उच्च");
-  expect(text).toContain("दर्ज टिप्पणियाँ: twenty four");
+  expect(text).toContain("रिकॉर्ड में status: काम जारी");
+  expect(text).toContain("priority: high");
+  expect(text).toContain("रिकॉर्ड के नोट: twenty four");
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "24"))).toBe(true);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "25"))).toBe(false);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("काम जारी", "पूरा"))).toBe(false);

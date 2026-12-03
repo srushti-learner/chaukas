@@ -66,10 +66,10 @@ test.each(["how many motors are there in the plant", "प्लांट मे�
       const out = await f.c.propose(f.s, "read_cmms", {
         operation: "asset_details", machine: "Compressor 2", spoken_question: question,
       });
-      expect(f.text(out)).toContain("two पंजीकृत नाम");
+      expect(f.text(out)).toContain("two दर्ज नाम");
       expect(f.text(out)).toContain("Drive Motor three");
       expect(f.text(out)).toContain("Drive Motor thirteen");
-      expect(f.text(out)).toContain("पूरे प्लांट की वास्तविक गिनती नहीं");
+      expect(f.text(out)).toContain("पूरे प्लांट की असली गिनती नहीं");
       expect(f.text(out)).not.toContain("Compressor");
       expect(f.gets).not.toContain("/assets/101");
       expect(f.s.clarification).toMatchObject({ field: "machine", args: { machine: "", issue: "Synthetic rattling" } });
@@ -100,10 +100,10 @@ test.each(["दर्ज मशीनों की सूची बताएं,
     expect(f.text(list)).not.toContain("श्रेणी की पुष्टि नहीं");
     const groups = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
     expect(groups.status).toBe("answer");
-    expect(f.text(groups)).toContain("नामों के समूह");
+    expect(f.text(groups)).toContain("नामों से बने ग्रुप");
     expect(f.text(groups)).toContain("पंप");
     expect(f.text(groups)).toContain("कंप्रेसर");
-    expect(f.text(groups)).toContain("सत्यापित श्रेणियाँ");
+    expect(f.text(groups)).toContain("CMMS में जाँचकर तय किए गए ग्रुप");
     expect(f.text(groups)).not.toContain("श्रेणी की पुष्टि नहीं");
     for (const name of ["read_record", "browse_machines"]) {
       expect(f.text(await f.c.propose(f.s, name, { action: "repeat" }))).toBe(f.text(groups));
@@ -139,13 +139,13 @@ test("Hindi name-group discovery uses only accessible names and never replaces a
       "दर्ज पूर्वी कमरे की मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।"]) {
       const unknown = await f.c.propose(f.s, "query_assets", { question });
       expect(unknown.status).toBe("clarify");
-      expect(f.text(unknown)).toContain("श्रेणी की पुष्टि नहीं");
+      expect(f.text(unknown)).toContain("रिकॉर्ड पक्का नहीं हो रहा");
       expect(f.text(unknown)).not.toContain("Demo Pump");
     }
     f.db.prepare("UPDATE machines SET name='Custom Unit' WHERE id IN ('MX-A-103','MX-A-104')").run();
     bumpDataVersion(f.db);
     const ungrouped = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
-    expect(f.text(ungrouped)).toContain("पहचाने हुए समूह नहीं मिले");
+    expect(f.text(ungrouped)).toContain("कोई जाना हुआ ग्रुप नहीं मिला");
     expect(f.text(ungrouped)).not.toContain("पंप");
     expect(f.writes).toEqual([]);
   } finally { f.db.close(); }
@@ -160,7 +160,7 @@ test.each(["मुझे आईडी याद नहीं", "मुझे आ
     expect(out.status).toBe("clarify");
     expect(f.text(out)).toContain("पहले से");
     expect(f.text(out)).toContain("दिख");
-    expect(f.text(out)).toContain("सूची");
+    expect(f.text(out)).toContain("लिस्ट");
     expect(f.s.clarification).toMatchObject({ field: "machine", attempts: 1, args: { machine: "", issue: "मशीन में आवाज़ आ रही है।" } });
     expect(f.s.pending).toBeNull();
     expect(f.writes).toEqual([]);
@@ -259,7 +259,7 @@ test.each(["read_cmms", "list_work_orders"])("quoted two-order search supports r
   const f = await setup();
   try {
     const summary = await f.list(name);
-    expect(f.text(summary)).toContain("two कार्य आदेश");
+    expect(f.text(summary)).toContain("two वर्क ऑर्डर");
     expect(f.text(summary)).not.toContain("स्क्रीन");
     const list = f.text(await f.follow("list"));
     expect(list).toContain(f.tickets[0].title);
@@ -267,7 +267,7 @@ test.each(["read_cmms", "list_work_orders"])("quoted two-order search supports r
     const detail = await f.follow("details", { record_number: 1 });
     expect(detail.status).toBe("answer");
     expect(f.text(detail)).toContain(f.tickets[0].description);
-    expect(f.text(detail)).toContain("उच्च");
+    expect(f.text(detail)).toContain("high");
     expect(f.text(detail)).toContain("खुला");
     expect(f.text(detail)).toContain("one three one four six seven six zero six");
     expect(f.gets).toContain("/workorders/131467606");
@@ -580,7 +580,7 @@ test("scoped spoken machine pagination preserves pending fault, allows new name,
   try {
     await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "Synthetic rattling" });
     const first = await f.c.propose(f.s, "browse_machines", { action: "list" });
-    expect(f.text(first)).toContain("पंजीकृत मशीनें: ten");
+    expect(f.text(first)).toContain("दर्ज मशीनें: ten");
     expect(f.text(first)).toContain("Compressor two");
     expect(f.text(first)).not.toContain("CMMS asset ID");
     expect(first.operation?.kind === "record_read" && first.operation.view?.rows[0]).toMatchObject({
@@ -593,7 +593,7 @@ test("scoped spoken machine pagination preserves pending fault, allows new name,
     expect(f.s.clarification?.args.issue).toBe("Synthetic rattling");
     expect(f.s.pending).toBeNull();
     for (let i = 0; i < 2; i++) await f.c.propose(f.s, "browse_machines", { action: "next" });
-    expect(f.text(await f.c.propose(f.s, "browse_machines", { action: "next" }))).toContain("सूची पूरी");
+    expect(f.text(await f.c.propose(f.s, "browse_machines", { action: "next" }))).toContain("लिस्ट पूरी");
     const named = await f.c.handleClarification(f.s, "Demo Fan 1");
     expect(named.status).not.toBe("executed");
     if (f.s.pending) expect(f.s.pending.action.issue).toBe("Synthetic rattling");

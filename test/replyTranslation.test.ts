@@ -56,7 +56,7 @@ test("spoken Hindi scaffolding is warm and specific without changing the report 
   const before = structuredClone(missing), say = renderOperationalReply(missing, "hi")!;
   expect(say).toContain("मशीन में क्या दिक्कत आ रही है?");
   expect(say).toContain("तेल लीक नहीं हो रहा है");
-  expect(say).toContain("अभी कोई अनुरोध नहीं भेजा गया है");
+  expect(say).toContain("अभी कोई रिक्वेस्ट नहीं भेजी गई है");
   expect(say).not.toMatch(/चिंता मत|ठीक कर दूँगी|सब ठीक|घबराइए/);
   expect(missing).toEqual(before);
   const choice = renderOperationalReply({ kind: "clarification", field: "machine", match: "ambiguous",
@@ -64,16 +64,33 @@ test("spoken Hindi scaffolding is warm and specific without changing the report 
   expect(choice).toContain("किस मशीन की बात कर रहे हैं?");
   expect(choice).toContain("कंप्रेसर twelve"); expect(choice).toContain("कंप्रेसर fourteen");
   const unknown = renderOperationalReply({ kind: "clarification", field: "machine", match: "unknown", choices: [] }, "hi")!;
-  expect(unknown).toContain("आपकी सूची में नहीं मिली");
+  expect(unknown).toContain("आपकी लिस्ट में नहीं मिली");
   expect(unknown).not.toMatch(/पहुँच|पहुंच/);
   expect(unknown).not.toContain("खराब");
 });
 
-test("calm uncertainty retains no-replay instructions and precise confirmation text is unchanged", () => {
+test("everyday Hindi help and fault prompts keep short scaffolding and literal multiword equipment names", () => {
+  const help = renderOperationalReply({ kind: "assistant_help", topic: "capabilities",
+    documents: true, requests: true, internalRequests: true, cmmsWrites: false }, "hi")!;
+  expect(help).toContain("approve हुए docs");
+  expect(help).toContain("confirm करने पर रिक्वेस्ट");
+  expect(help.split(/\s+/).length).toBeLessThanOrEqual(30);
+  const reply: OperationalReply = { kind: "fault_help", phase: "pattern", noise: true, noGuidance: true,
+    facts: { machine: "Process Pump 1", description: "घिसने जैसी", onset: "5 मिनट पहले" } };
+  const before = structuredClone(reply), text = renderOperationalReply(reply, "hi")!;
+  expect(text).toContain("Process Pump one");
+  expect(text).toContain('"घिसने जैसी"');
+  expect(text).toContain("approve हुए docs");
+  expect(text).not.toMatch(/प्रक्रिया|लक्षण|मार्गदर्शन|सत्र|सत्यापित/);
+  expect(text.match(/\?/g)).toHaveLength(1);
+  expect(reply).toEqual(before);
+});
+
+test("calm uncertainty retains no-replay instructions and exact confirmation values", () => {
   const unknown: OperationalReply = { kind: "outcome", machine: "Compressor 12", partCount: 0,
     result: { ok: false, kind: "unknown", created: false, id: null, say: "Not verified." } };
   const say = renderOperationalReply(unknown, "hi")!;
-  expect(say).toContain("अनिश्चित"); expect(say).toContain("दोबारा न भेजें");
+  expect(say).toContain("नतीजा पक्का नहीं"); expect(say).toContain("दोबारा न भेजें");
   expect(say).toContain("पहले CMMS में इसका मिलान करें");
   expect(say).not.toMatch(/हो गया|सफल|ठीक कर|चिंता मत/);
   const action = newAction("set_ticket_priority", { machineLabel: "Compressor 12",
@@ -83,27 +100,44 @@ test("calm uncertainty retains no-replay instructions and precise confirmation t
     challenge: { kind: "record", expect: "131340072", prompt: "ticket ID", step: 0 } }, "hi");
   expect(readback).toContain("one three one three four zero zero seven two");
   expect(readback).toContain("LOW से HIGH");
-  expect(readback).toContain("भौतिक काम का प्रमाण या इंजीनियर की मंजूरी नहीं");
+  expect(readback).toContain("असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं");
   expect(readback).not.toContain("नमस्ते");
+});
+
+test("Hinglish translation scaffolding cannot rewrite a full equipment name or the worker's quoted report", () => {
+  const action = newAction("report_breakdown", { machineLabel: "Process Pump 1",
+    issue: "Synthetic demo microphone test: no oil leak; Error code 2." });
+  const before = structuredClone(action);
+  const operation: OperationalReply = { kind: "readback", action, step: 0, challenge: null, confirmWord: "haan" };
+  const report = "Synthetic demo microphone test: no oil leak; Error code two.";
+  const reply = protectReply(`Process Pump one. "${report}"`, "hi", [],
+    operationalSpeechLabels(operation, "hi"), true);
+  expect(reply.masked).not.toContain("Process");
+  expect(reply.masked).not.toContain("Synthetic");
+  const output = reply.restore(`आपने बताया: ${reply.masked}`);
+  expect(output).toContain("Process Pump one");
+  expect(output).toContain(`"${report}"`);
+  expect(output).not.toContain("प्रक्रिया");
+  expect(action).toEqual(before);
 });
 
 test("Hindi order states use English digit IDs and unknown states do not become successful local translations", () => {
   expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", includeRecordId: true, orders: [{ id: 123, issue: null, status: "OPEN" }] }, "hi"))
-    .toContain("आदेश one two three: खुला है");
+    .toContain("वर्क ऑर्डर one two three: खुला है");
   expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", orders: [{ id: 123, issue: null, status: "NEW_VENDOR_STATE" }] }, "hi")).toBeNull();
   expect(renderOperationalReply({ kind: "outcome", machine: "Compressor 12", partCount: 0,
-    result: { ok: false, kind: "unknown", created: false, id: null, say: "Uncertain submission." } }, "hi")).toContain("अनिश्चित");
+    result: { ok: false, kind: "unknown", created: false, id: null, say: "Uncertain submission." } }, "hi")).toContain("नतीजा पक्का नहीं");
 });
 
 test("Hindi order summaries and verified creation receipts speak the complete selected long ID without changing records", () => {
   const orders = [131340072, 131336991, 131336582].map(id => ({ id, issue: null, status: "OPEN" }));
   expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", orders, includeRecordId: true }, "hi")).toBe(
-    "कंप्रेसर twelve के three खुले कार्य आदेश हैं। "
-    + "पहला आदेश one three one three four zero zero seven two: खुला है। पूरी सूची स्क्रीन पर है।");
+    "कंप्रेसर twelve के three खुले वर्क ऑर्डर हैं। "
+    + "पहला वर्क ऑर्डर one three one three four zero zero seven two: खुला है। पूरी लिस्ट स्क्रीन पर है।");
   expect(orders.map(order => order.id)).toEqual([131340072, 131336991, 131336582]);
   expect(renderOperationalReply({ kind: "outcome", machine: "Compressor 12", partCount: 0,
     result: { ok: true, kind: "work_order", created: true, id: 131340072, say: "Created.", externalStatus: "OPEN" } }, "hi"))
-    .toBe("कार्य आदेश one three one three four zero zero seven two कंप्रेसर twelve के लिए बना दिया। स्थिति: खुला है।");
+    .toBe("वर्क ऑर्डर one three one three four zero zero seven two कंप्रेसर twelve के लिए बना दिया। status: खुला है।");
 });
 
 test.each([
@@ -139,7 +173,7 @@ test.each(["hi", "mr"] as const)("order speech is explicitly concise in %s witho
   expect(text).not.toContain(spokenWorkOrderId(String(reply.orders[0].id)));
   expect(renderOperationalReply({ ...reply, includeRecordId: true }, language)).toContain(spokenWorkOrderId(String(reply.orders[0].id)));
   expect(text).not.toContain(spokenWorkOrderId(String(reply.orders[1].id)));
-  expect(text).toContain(language === "hi" ? "पूरी सूची स्क्रीन" : "संपूर्ण यादी स्क्रीन");
+  expect(text).toContain(language === "hi" ? "पूरी लिस्ट स्क्रीन" : "संपूर्ण यादी स्क्रीन");
   expect(reply.orders).toHaveLength(2);
 });
 
@@ -150,11 +184,11 @@ test("Hindi reads and action readbacks retain every code and use English quantit
   expect(read).toContain("कंप्रेसर twelve");
   expect(read).not.toContain("अंक");
   expect(renderOperationalReply({ kind: "stock", label: "BRG-012B", quantity: 12 }, "hi"))
-    .toBe("BRG-zero one twoB के twelve पीस उपलब्ध हैं।");
+    .toBe("BRG-zero one twoB के twelve पीस स्टॉक में हैं।");
   const readback = renderOperationalReply({ kind: "readback", action, step: 0,
     challenge: { kind: "machine", expect: action.machineId!, prompt: "machine number", step: 0 }, confirmWord: "haan" }, "hi");
   expect(readback).toContain("कंप्रेसर twelve");
-  expect(readback).toContain("BRG-zero one twoB, मात्रा twelve");
+  expect(readback).toContain("BRG-zero one twoB, quantity twelve");
   expect(action.machineLabel).toBe("Compressor 12");
   expect(action.parts[0]).toMatchObject({ partId: "BRG-012B", qty: 12 });
 });
@@ -230,7 +264,7 @@ test("Marathi unknown states and submission uncertainty do not invent success or
 test.each(["hi", "mr"] as const)("CMMS zero-stock answers retain the found record ID in %s without a missing-part claim", language => {
   const text = renderOperationalReply({ kind: "stock", label: "Bearing 6205", recordId: "21004210", quantity: 0, includeRecordId: true }, language);
   expect(text).toContain(spokenDigits("21004210"));
-  expect(text).toContain(language === "hi" ? "zero पीस उपलब्ध" : "zero नग उपलब्ध");
+  expect(text).toContain(language === "hi" ? "zero पीस स्टॉक में" : "zero नग उपलब्ध");
   expect(text).not.toContain(language === "hi" ? "स्टॉक में नहीं है" : "साठ्यात नाही");
 });
 

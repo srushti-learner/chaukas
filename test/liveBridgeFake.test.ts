@@ -80,7 +80,7 @@ test.each([
   ["Who are you?", "en", "Chaukas"],
   ["who are u", "en", "Chaukas"],
   ["तुम कौन हो?", "hi", "मैं चौकस हूँ"],
-  ["aap kaun hain", "hi", "हमसफ़र"],
+  ["aap kaun hain", "hi", "मैं चौकस हूँ"],
 ] as const)("identity question %s uses Chaukas purpose, not the generic greeting", async (text, language, expected) => {
   const translate = vi.fn<TranslateReply>(async () => { throw new Error("Identity must not need a model"); });
   const questions = vi.fn<Answerer>(async () => { throw new Error("Identity is not an external fact"); });
@@ -97,8 +97,8 @@ test.each([
 
 test.each([
   ["what can u do", "en", "approved-document questions", "confirmed maintenance requests"],
-  ["tum kya kar sakti ho", "hi", "मंज़ूर दस्तावेज़ों", "पुष्टि पर रिक्वेस्ट"],
-  ["आप क्या कर सकती हैं?", "hi", "स्टॉक", "पुष्टि पर रिक्वेस्ट"],
+  ["tum kya kar sakti ho", "hi", "approve हुए docs", "confirm करने पर रिक्वेस्ट"],
+  ["आप क्या कर सकती हैं?", "hi", "स्टॉक", "confirm करने पर रिक्वेस्ट"],
 ] as const)("capability question %s uses current local gates without promising writes or Enterprise", async (text, language, documents, requests) => {
   const { b, c, s, live, conn } = makeBridge();
   c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true; c.cfg.maintainxWritesEnabled = true;
@@ -366,7 +366,7 @@ test("the actual Hindi human turns keep bare noise read-only across scoped list 
     expect(replies[2]).toContain("कैसी थी");
     expect(replies[3]).toContain("नाम");
     expect(replies[3]).not.toContain("Registered ID");
-    expect(replies[4]).toContain("नामों के समूह");
+    expect(replies[4]).toContain("नामों से बने ग्रुप");
     expect(replies.join(" ")).not.toContain("श्रेणी की पुष्टि नहीं");
     expect(s.clarification).toBeNull();
     expect(s.symptom).toMatchObject({ phase: "sound", symptom: inputs[2][0], details: [] });
@@ -483,7 +483,7 @@ test.each(["missing", "unsupported_safety", "provider"] as const)(
         expect(handoff.say).toContain(spokenOnset);
         expect(handoff.say).not.toContain("पहली बार कब");
       } else {
-        expect(answer.say).toContain(outcome === "provider" ? "सेवा उपलब्ध नहीं" : "सुरक्षा के कारण");
+        expect(answer.say).toContain(outcome === "provider" ? "सेवा उपलब्ध नहीं" : "repair या safety के निर्देश नहीं");
         expect(answer.say).not.toContain("रुक-रुककर");
         const followup = await turn("रुक-रुककर थी।");
         expect(followup.say).not.toContain("मंज़ूर सामग्री में");
@@ -577,7 +577,7 @@ test.each([
       const initial = await turn(input, "discuss_fault", { machine: heard });
       expect(s.symptom).toMatchObject({ unresolvedMachine: heard, phase: "machine" });
       expect(s.symptom?.machine).toBeUndefined();
-      expect(initial.say).toContain("मिलान नहीं");
+      expect(initial.say).toContain("नाम रिकॉर्ड में नहीं मिला");
       expect((await turn("घिसने जैसी।")).say).toContain("घिसने जैसी");
       expect((await turn("5 मिनट पहले से।")).say).toContain("five मिनट पहले");
       const uncertain = await turn("अह, आईडिया नहीं।", "browse_machines", { action: "list" });
@@ -1335,7 +1335,7 @@ test("common Hindi stock, readbacks, replay, cancellation and receipts use local
   expect(live.toolResponses.at(-1)?.response.say).toContain("Bearing six two zero five");
   conn.prepare("UPDATE parts SET stock=0 WHERE id='BRG-6205'").run();
   await b.onMessage(call("fresh-stock", "check_stock", { part: "bearing 6205", reply_language: "hi" })); await settle(b);
-  expect(live.toolResponses.at(-1)?.response.say).toContain("zero पीस उपलब्ध");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("zero पीस स्टॉक में");
   s.utterance = { pcm: silence(), task: null };
   await b.onMessage(call("fault", "report_breakdown", { machine: "press 14", issue: "तेल लीक हो रहा है", reply_language: "hi" })); await settle(b);
   expect(live.toolResponses.at(-1)?.response.say).toContain("तेल लीक हो रहा है");
@@ -1349,7 +1349,7 @@ test("common Hindi stock, readbacks, replay, cancellation and receipts use local
   await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
   b.onPlaybackDone();
   await b.onMessage(call("yes", "user_reply", { text: "हाँ", reply_language: "hi" })); await settle(b);
-  expect(live.toolResponses.at(-1)?.response.say).toContain("कार्य आदेश");
+  expect(live.toolResponses.at(-1)?.response.say).toContain("वर्क ऑर्डर");
   expect(count(conn, "work_orders")).toBe(1);
   s.utterance = { pcm: silence(), task: null };
   await b.onMessage(call("other", "report_breakdown", { machine: "press 4", issue: "आवाज आ रही है", reply_language: "hi" })); await settle(b);
@@ -1913,6 +1913,11 @@ test.each([
     expect(String(live.toolResponses[0].response.say)).toContain("blue folder");
     const sources = events.filter(e => e.type === "answer_source").at(-1)?.components;
     expect(JSON.stringify(sources)).toContain("revision 2, page 1");
+    if (language === "hi") {
+      expect(String(live.toolResponses[0].response.say)).toContain("approve हुए doc में लिखा है: The inventory label is on the blue folder.");
+      expect(String(live.toolResponses[0].response.say)).toContain("रिविज़न two, पेज one");
+      expect(JSON.stringify(sources)).toContain('"quote":"The inventory label is on the blue folder."');
+    }
   }
   expect(events.find((e) => e.type === "knowledge")).toMatchObject({ status: "success", evidence: [{ revision: "2", page_start: 1 }] });
   b.sendText("Check the label and latest public energy research");
@@ -1927,7 +1932,7 @@ test.each([
   await b.onMessage(call("no-evidence", "ask_plant_knowledge", { machine: "press 4", query: "Missing information?" }));
   await settle(b);
   expect(live.toolResponses[2].response.status).toBe("blocked");
-  expect(String(live.toolResponses[2].response.say)).toContain("sufficient");
+  expect(String(live.toolResponses[2].response.say)).toContain(language === "hi" ? "पक्का जवाब नहीं मिला" : "sufficient");
   expect(String(live.toolResponses[2].response.say)).not.toContain("excerpts are available");
   b.onPlaybackDone();
   expect(s.readbackPlayed).toBe(false);

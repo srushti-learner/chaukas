@@ -55,7 +55,7 @@ const GREETING: Record<Language, string> = {
 };
 const IDENTITY: Record<Language, string> = {
   en: "I'm Chaukas, your helpful companion in this plant. Tell me what's wrong; I'll help you keep things Chaukas.",
-  hi: "मैं चौकस हूँ—इस प्लांट में आपकी मददगार हमसफ़र। कोई दिक्कत हो, बताइए; सब चौकस रखने में आपकी मदद करूँगी।",
+  hi: "मैं चौकस हूँ। इस प्लांट में आपकी मदद करती हूँ। क्या जानना है?",
   mr: "मी चौकस, या प्लांटमधील तुमची मदतनीस सोबती. काही अडचण असेल तर सांगा; सगळे चौकस ठेवायला मदत करेन.",
   bn: "আমি চৌকস, এই প্ল্যান্টে আপনার সহায়ক সঙ্গী। কোনো সমস্যা হলে বলুন; সব চৌকস রাখতে সাহায্য করব।",
   ta: "நான் சௌகஸ், இந்த ஆலையில் உங்கள் உதவித் துணை. சிக்கல் இருந்தால் சொல்லுங்கள்; கவனமாகச் செயல்பட உதவுவேன்.",
@@ -65,7 +65,7 @@ function assistantHelp(reply: Extract<OperationalReply, { kind: "assistant_help"
   if (reply.topic === "identity") return IDENTITY[language];
   const reads: Record<Language, string> = {
     en: "I can help with equipment and stock",
-    hi: "मशीनों और स्टॉक की जानकारी",
+    hi: "मशीन और स्टॉक की जानकारी",
     mr: "तुमच्या व्याप्तीतील उपकरणे, वर्क ऑर्डर आणि नोंदवलेला साठा पाहू शकते",
     bn: "আপনার অনুমোদিত যন্ত্র, ওয়ার্ক অর্ডার ও নথিভুক্ত মজুতের তথ্য খুঁজতে পারি",
     ta: "உங்கள் அனுமதி வரம்பில் சாதனங்கள், வேலை ஆணைகள், பதிவான இருப்பைத் தேடலாம்",
@@ -73,7 +73,7 @@ function assistantHelp(reply: Extract<OperationalReply, { kind: "assistant_help"
   };
   const documents: Record<Language, string> = {
     en: ", approved-document questions",
-    hi: ", मंज़ूर दस्तावेज़ों के जवाब",
+    hi: ", approve हुए docs के जवाब",
     mr: ", आणि मंजूर प्लांट दस्तऐवजांतील उत्तरेही",
     bn: ", এবং অনুমোদিত প্ল্যান্টের নথি থেকে উত্তরও",
     ta: ", அங்கீகரித்த ஆலை ஆவணங்களிலிருந்து பதிலளிக்கலாம்",
@@ -81,14 +81,14 @@ function assistantHelp(reply: Extract<OperationalReply, { kind: "assistant_help"
   };
   const requests: Record<Language, string> = reply.internalRequests ? {
     en: ", confirmed maintenance requests",
-    hi: ", पुष्टि पर रिक्वेस्ट दर्ज करने",
+    hi: ", confirm करने पर रिक्वेस्ट देने",
     mr: "; तुमच्या पुष्टीनंतर अभियंता पुनरावलोकनासाठी विनंतीही नोंदवू शकते",
     bn: "; আপনার নিশ্চিতকরণে ইঞ্জিনিয়ারের পর্যালোচনার জন্য অনুরোধও নথিভুক্ত করতে পারি",
     ta: "; உங்கள் உறுதிக்குப் பிறகு பொறியாளர் பரிசீலனைக்கு கோரிக்கையும் பதிவு செய்யலாம்",
     te: "; మీ నిర్ధారణతో ఇంజనీర్ సమీక్ష కోసం అభ్యర్థన కూడా నమోదు చేయగలను",
   } : {
     en: ", confirmed maintenance requests",
-    hi: ", पुष्टि पर रिक्वेस्ट दर्ज करने",
+    hi: ", confirm करने पर रिक्वेस्ट देने",
     mr: "; तुमच्या पुष्टीनंतर देखभाल विनंतीही नोंदवू शकते",
     bn: "; আপনার নিশ্চিতকরণে রক্ষণাবেক্ষণের অনুরোধও জানাতে পারি",
     ta: "; உங்கள் உறுதிக்குப் பிறகு பராமரிப்புக் கோரிக்கையும் பதிவு செய்ய உதவலாம்",
@@ -96,7 +96,7 @@ function assistantHelp(reply: Extract<OperationalReply, { kind: "assistant_help"
   };
   const writes: Record<Language, string> = {
     en: ", enabled synthetic CMMS changes",
-    hi: " और अनुमति वाले डेमो सीएमएमएस काम",
+    hi: " और अनुमति वाले डेमो CMMS काम",
     mr: "; सक्षम कृत्रिम सीएमएमएस बदलांना स्वतंत्र पुष्टी लागते",
     bn: "; সক্রিয় কৃত্রিম সিএমএমএস পরিবর্তনে আলাদা নিশ্চিতকরণ দরকার",
     ta: "; செயல்படுத்திய செயற்கை சிஎம்எம்எஸ் மாற்றங்களுக்குத் தனி உறுதி தேவை",
@@ -115,7 +115,7 @@ function assistantHelp(reply: Extract<OperationalReply, { kind: "assistant_help"
 }
 const SAMPLE: Record<Language, string> = {
   en: "This is only a voice sample. Hello. Speak at a comfortable pace. No request has been submitted.",
-  hi: "यह सिर्फ आवाज़ का नमूना है। कंप्रेसर one two। कोई अनुरोध नहीं भेजा गया है।",
+  hi: "यह सिर्फ आवाज़ का नमूना है। कंप्रेसर one two। कोई रिक्वेस्ट नहीं भेजी गई है।",
   mr: "हा फक्त आवाजाचा नमुना आहे. नमस्कार. आरामात बोला. कोणतीही विनंती पाठवलेली नाही.",
   bn: "এটি শুধু কণ্ঠস্বরের নমুনা। নমস্কার। স্বাভাবিক গতিতে বলুন। কোনো অনুরোধ পাঠানো হয়নি।",
   ta: "இது குரல் மாதிரி மட்டுமே. வணக்கம். இயல்பான வேகத்தில் பேசுங்கள். எந்தக் கோரிக்கையும் அனுப்பப்படவில்லை.",
@@ -238,10 +238,10 @@ function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpe
 
 function confirm(challenge: Challenge | null, word: string): string | null {
   if (!challenge) return ["haan", "हाँ", "हां"].includes(word) ? "सही है तो हाँ कहिए, नहीं तो नहीं।" : null;
-  return challenge.kind === "record" ? "पुष्टि के लिए टिकट आईडी के सभी अंक अलग-अलग बोलिए।"
-    : challenge.kind === "quantity" ? "पुष्टि के लिए मात्रा बोलिए।"
-    : challenge.kind === "machine" ? "पुष्टि के लिए मशीन का पूरा नाम या अंक अलग-अलग बोलिए।"
-    : "पुष्टि के लिए पार्ट का नंबर या पूरा नाम बोलिए।";
+  return challenge.kind === "record" ? "confirm करने के लिए टिकट आईडी के सभी अंक अलग-अलग बोलिए।"
+    : challenge.kind === "quantity" ? "confirm करने के लिए quantity बोलिए।"
+    : challenge.kind === "machine" ? "confirm करने के लिए मशीन का पूरा नाम या अंक अलग-अलग बोलिए।"
+    : "confirm करने के लिए पार्ट का नंबर या पूरा नाम बोलिए।";
 }
 
 /** Verified operational labels only; translation cannot change their underlying identities or quantities. */
@@ -304,7 +304,7 @@ export function operationalSpeechLabels(reply: OperationalReply | undefined, lan
 function stockReply(reply: Extract<OperationalReply, { kind: "stock" }>, language: Language, numbers: Readonly<NumberSpeech>): string {
   const label = spokenDigits(reply.label, numbers.identifierLanguage), quantity = spokenQuantity(String(reply.quantity), numbers.numberLanguage);
   const summary: Record<Language, string> = {
-    en: `${quantity} pieces of ${label} are available.`, hi: `${label} के ${quantity} पीस उपलब्ध हैं।`,
+    en: `${quantity} pieces of ${label} are available.`, hi: `${label} के ${quantity} पीस स्टॉक में हैं।`,
     mr: `${label} चे ${quantity} नग उपलब्ध आहेत.`, bn: `${label}-এর ${quantity}টি পাওয়া যায়।`,
     ta: `${label}: ${quantity} பாகங்கள் கிடைக்கின்றன.`, te: `${label}: ${quantity} భాగాలు అందుబాటులో ఉన్నాయి.`,
   };
@@ -327,23 +327,23 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
     const prompts: Record<FaultPhase, [string, string]> = {
       sound: ["What did it sound like: rattling, grinding, or something else you already heard?", "पहले सुनी आवाज़ कैसी थी: खड़खड़ाहट, घिसने जैसी, या कुछ और?"],
       onset: ["When did you first notice that sound?", "यह आवाज़ पहली बार कब सुनी थी?"],
-      machine: ["Which machine was it? I can read the registered names if you don't know its name or ID.", "कौनसी मशीन थी? नाम या आईडी याद नहीं तो दर्ज मशीनों की सूची सुना सकती हूँ।"],
+      machine: ["Which machine was it? I can read the registered names if you don't know its name or ID.", "कौनसी मशीन थी? नाम या आईडी याद नहीं तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।"],
       pattern: ["From what you already noticed, was it continuous or intermittent?", "पहले जो महसूस हुआ था, वह लगातार था या रुक-रुककर?"],
-      history: ["You can share these observations with an engineer; no request was submitted. Would you like the machine's recorded history?", "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट दर्ज नहीं हुई। क्या मशीन का दर्ज इतिहास सुनना चाहेंगे?"],
+      history: ["You can share these observations with an engineer; no request was submitted. Would you like the machine's recorded history?", "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट नहीं भेजी गई। मशीन की रिकॉर्ड हुई history सुननी है?"],
       report: ["Please say the machine and the full fault you want to report. Discussion alone does not create a request.", "रिक्वेस्ट के लिए मशीन और पूरी समस्या फिर बताइए। अभी कोई रिक्वेस्ट दर्ज नहीं हुई है।"],
-      changed: ["The session context changed. Please describe the symptom again.", "सत्र की जानकारी बदल गई है। समस्या फिर बताइए।"],
+      changed: ["The session context changed. Please describe the symptom again.", "इस बातचीत की जानकारी बदल गई है। दिक्कत फिर बताइए।"],
     };
     let prompt = prompts[reply.phase][hi ? 1 : 0];
     if (reply.phase === "machine" && reply.heardMachine) {
       const heard = spokenEquipment(reply.heardMachine, numbers.numberLanguage, false, numbers);
       const names = reply.machineChoices?.map(name => spokenEquipment(name, numbers.numberLanguage, false, numbers)).join("; ");
-      prompt = hi ? `"${heard}" का मिलान नहीं हुआ। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कौनसा पूरा नाम है, या कोई भी नहीं?`
-        : "कोई दूसरा दर्ज नाम पहले से मालूम है?"}`
+      prompt = hi ? `"${heard}" नाम रिकॉर्ड में नहीं मिला। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कोई है तो पूरा नाम बताइए।`
+        : "कोई दूसरा दर्ज नाम पता है?"}`
         : `"${heard}" isn't matched. ${names ? `Other registered names: ${names}. Which full name, if any, do you mean?`
           : "Do you already know another registered name?"}`;
     }
     if (reply.phase === "history" && reply.canReadHistory === false)
-      prompt = hi ? "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट दर्ज नहीं हुई।"
+      prompt = hi ? "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट नहीं भेजी गई।"
         : "You can share these observations with an engineer; no request was submitted.";
     if (reply.noise === false && reply.phase === "sound")
       prompt = hi ? "समस्या के बारे में अब तक क्या देखा या सुना था?" : "What have you already noticed about the problem?";
@@ -356,14 +356,14 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       + spokenNumericText(reply.acknowledgedObservation, numbers) + " " + prompt;
     if (reply.knownMachine) {
       const name = spokenEquipment(reply.knownMachine, numbers.numberLanguage, false, numbers);
-      prompt = (hi ? `"${name}" की पहचान इस बातचीत के लिए हो चुकी है। ` : `"${name}" is already identified for this discussion. `) + prompt;
+      prompt = (hi ? `हम "${name}" की बात कर रहे हैं। ` : `"${name}" is already identified for this discussion. `) + prompt;
     }
     const labels = hi ? ["मशीन", "आपने बताया", "समय", "और"] : ["Machine", "You described", "First noticed", "Pattern"];
     const facts = reply.facts;
     const values = facts ? [facts.machine, facts.description, facts.onset, facts.pattern] : [];
     const summary = values.flatMap((value, index) => !value || values.indexOf(value) !== index ? []
       : [`${labels[index]}: "${index === 0 ? spokenEquipment(value, numbers.numberLanguage, false, numbers) : spokenNumericText(value, numbers)}"`]).join(". ");
-    const guidance = reply.noGuidance ? hi ? "मंज़ूर सामग्री में इन लक्षणों की जाँच का मार्गदर्शन नहीं मिला।"
+    const guidance = reply.noGuidance ? hi ? "approve हुए docs में इन बातों के लिए जाँच के निर्देश नहीं मिले।"
       : "Approved diagnostic guidance was not found for these observations." : "";
     return [summary && `${summary}.`, guidance, prompt].filter(Boolean).join(" ");
   }
@@ -373,7 +373,7 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
   if (reply.kind === "clarification" && reply.field === "machine" && reply.identificationHelp) {
     return {
       en: "If a name or asset label is already safely visible, what does it say? Otherwise I can read the accessible registered machines.",
-      hi: "अगर सुरक्षित जगह से नाम या एसेट लेबल पहले से दिख रहा है, उस पर क्या लिखा है? नहीं तो दर्ज मशीनों की सूची सुना सकती हूँ।",
+      hi: "अगर सुरक्षित जगह से नाम या एसेट लेबल पहले से दिख रहा है, उस पर क्या लिखा है? नहीं तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।",
       mr: "सुरक्षित जागेवरून नाव किंवा अॅसेट लेबल आधीच दिसत असेल, त्यावर काय लिहिले आहे? नसेल तर उपलब्ध नोंदणीकृत मशीनची यादी वाचू शकते.",
       bn: "নিরাপদ জায়গা থেকে নাম বা অ্যাসেট লেবেল আগে থেকেই দেখা গেলে, তাতে কী লেখা আছে? নইলে অনুমোদিত নথিভুক্ত মেশিনের তালিকা পড়তে পারি।",
       ta: "பாதுகாப்பான இடத்திலிருந்தே பெயர் அல்லது சாதன அடையாளம் ஏற்கனவே தெரிந்தால், அதில் என்ன உள்ளது? இல்லையெனில் அனுமதிக்கப்பட்ட பதிவு இயந்திரங்களின் பட்டியலை வாசிக்கலாம்.",
@@ -384,14 +384,14 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
     const choices = reply.choices.map(name => spokenEquipment(name, language, reply.safety, numbers)).join(" / ");
     const prompts: Record<Language, string> = reply.match === "ambiguous" ? {
       en: `These names match: ${choices}. Say the full machine name or ID. You may name another machine or ask to list registered machines.`,
-      hi: `मुझे ये नाम मिले: ${choices}। किस मशीन की बात कर रहे हैं? उसका पूरा नाम या आईडी बताइए। दूसरी मशीन बता सकते हैं, या दर्ज मशीनों की सूची पूछ सकते हैं।`,
+      hi: `मुझे ये नाम मिले: ${choices}। किस मशीन की बात कर रहे हैं? पूरा नाम या आईडी बताइए। दूसरी मशीन का नाम या दर्ज मशीनों की लिस्ट भी पूछ सकते हैं।`,
       mr: `हे नाव जुळते: ${choices}. मशीनचे पूर्ण नाव किंवा आयडी सांगा. दुसरे मशीन सांगू शकता किंवा नोंदणीकृत मशीनची यादी विचारा.`,
       bn: `এই নামগুলি মেলে: ${choices}। পুরো মেশিনের নাম বা আইডি বলুন। অন্য মেশিন বা নথিভুক্ত তালিকা চাইতে পারেন।`,
       ta: `பொருந்தும் பெயர்கள்: ${choices}. முழுப் பெயர் அல்லது அடையாளம் கூறுங்கள். வேறு இயந்திரம் அல்லது பதிவுப் பட்டியலைக் கேட்கலாம்.`,
       te: `సరిపోలిన పేర్లు: ${choices}. పూర్తి పేరు లేదా ఐడీ చెప్పండి. వేరే యంత్రం లేదా నమోదైన జాబితాను అడగవచ్చు.`,
     } : {
       en: `${reply.match === "unknown" ? "That machine was not found in the authorised registry. " : ""}Which machine is it? If you don't know its name or ID, I can read the accessible registered machines.${reply.heardIssue ? " Machine-specific checks need applicable approved guidance." : ""}`,
-      hi: `${reply.match === "unknown" ? "यह मशीन आपकी सूची में नहीं मिली। " : ""}किस मशीन की बात है? नाम या आईडी नहीं पता तो दर्ज मशीनों की सूची सुना सकती हूँ।${reply.heardIssue ? " मशीन-विशेष जाँच के लिए लागू मंज़ूर निर्देश चाहिए।" : ""}`,
+      hi: `${reply.match === "unknown" ? "यह मशीन आपकी लिस्ट में नहीं मिली। " : ""}किस मशीन की बात है? नाम या आईडी नहीं पता तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।${reply.heardIssue ? " इस मशीन की जाँच के लिए उस पर लागू approve हुए निर्देश चाहिए।" : ""}`,
       mr: `${reply.match === "unknown" ? "हे मशीन अधिकृत नोंदीत सापडले नाही. " : ""}मशीनचे पूर्ण नोंदणीकृत नाव किंवा आयडी सांगा, किंवा मशीनची यादी विचारा.`,
       bn: `${reply.match === "unknown" ? "মেশিনটি অনুমোদিত নথিতে মেলেনি। " : ""}পুরো নিবন্ধিত নাম বা আইডি বলুন, অথবা মেশিনের তালিকা চান।`,
       ta: `${reply.match === "unknown" ? "அந்த இயந்திரம் அனுமதிக்கப்பட்ட பதிவில் இல்லை. " : ""}முழுப் பதிவுப் பெயர் அல்லது அடையாளம் கூறுங்கள், அல்லது இயந்திரப் பட்டியலைக் கேளுங்கள்.`,
@@ -441,22 +441,22 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       const which = reply.field === "machine" ? "मशीन" : "पार्ट";
       const choices = reply.choices.map(label => reply.field === "machine" ? machine(label, reply.safety) : digits(label)).join(" या ");
       if (reply.heardIssue && !hasLanguageScript(reply.heardIssue, "hi")) return null;
-      const heard = reply.heardIssue ? `मैंने समस्या सुनी: ${spokenNumericText(reply.heardIssue, numbers)}। अभी कोई अनुरोध नहीं भेजा गया है। ` : "";
+      const heard = reply.heardIssue ? `आपने बताया: ${spokenNumericText(reply.heardIssue, numbers)}। अभी कोई रिक्वेस्ट नहीं भेजी गई है। ` : "";
       if (reply.faultConflict) return heard + "दोनों बार समस्या अलग सुनी गई। समस्या फिर से बताइए।";
-      if (reply.exhausted) return "नाम नहीं मिल पाया। कोई अनुरोध नहीं भेजा गया है। पूरा पंजीकृत नाम लेकर नया अनुरोध करें।";
+      if (reply.exhausted) return "नाम नहीं मिला। कोई रिक्वेस्ट नहीं भेजी गई है। पूरा दर्ज नाम बताकर नई रिक्वेस्ट दें।";
       if (reply.field === "issue") return heard + "मशीन में क्या दिक्कत आ रही है? समस्या अपने शब्दों में बताइए, सिर्फ नंबर नहीं।";
       if (reply.field === "ticket_id") return "टिकट की पूरी CMMS आईडी के अंक अलग-अलग बोलिए।";
-      if (reply.field === "note") return "कौन सी टिप्पणी जोड़नी है? अपने पूरे मूल शब्द बताइए। यह सत्यापित काम का प्रमाण नहीं है।";
-      if (reply.field === "value") return "इस टिकट की नई स्थिति या प्राथमिकता बताइए।";
-      if (reply.field === "technician_id") return "नियुक्ति के लिए मौजूदा सदस्य की आईडी के सभी अंक अलग-अलग बोलिए।";
-      if (reply.field === "quantity") return heard + "कितने पार्ट चाहिए? उनकी मात्रा बता दीजिए।";
+      if (reply.field === "note") return "क्या नोट जोड़ना है? अपने पूरे शब्द बताइए। यह काम होने का सबूत नहीं है।";
+      if (reply.field === "value") return "इस टिकट का नया status या priority बताइए।";
+      if (reply.field === "technician_id") return "किस मौजूदा सदस्य को assign करना है? उसकी आईडी के सभी अंक अलग-अलग बोलिए।";
+      if (reply.field === "quantity") return heard + "कितने पार्ट चाहिए? quantity बता दीजिए।";
       return heard + `${reply.mismatch ? "यह मशीन का नाम है, पार्ट का नहीं। " : ""}${choices ? `${choices} में से कौन ${reply.field === "machine" ? "सी" : "सा"} ${which}?` : `${which} का पूरा दर्ज नाम बताइए।`}`;
     }
     case "orders":
-      if (!reply.orders.length) return `${machine(reply.machine)} के लिए कोई खुला कार्य आदेश नहीं है।`;
+      if (!reply.orders.length) return `${machine(reply.machine)} के लिए कोई खुला वर्क ऑर्डर नहीं है।`;
       if (reply.orders.some(order => !order.status || !STATUS[order.status])) return null;
-      return `${machine(reply.machine)} के ${quantity(reply.orders.length)} खुले कार्य आदेश हैं। `
-        + `पहला आदेश${reply.includeRecordId ? ` ${spokenWorkOrderId(String(reply.orders[0].id), numbers.identifierLanguage)}` : ""}: ${STATUS[reply.orders[0].status!]}। पूरी सूची स्क्रीन पर है।`;
+      return `${machine(reply.machine)} के ${quantity(reply.orders.length)} खुले वर्क ऑर्डर हैं। `
+        + `पहला वर्क ऑर्डर${reply.includeRecordId ? ` ${spokenWorkOrderId(String(reply.orders[0].id), numbers.identifierLanguage)}` : ""}: ${STATUS[reply.orders[0].status!]}। पूरी लिस्ट स्क्रीन पर है।`;
     case "readback": {
       const a = reply.action;
       if (a.effect) return null;
@@ -464,64 +464,64 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       const ask = confirm(reply.challenge, reply.confirmWord);
       if (!ask) return null;
       const part = a.parts[reply.step];
-      const line = part ? `${digits(part.partLabel)}, मात्रा ${quantity(part.qty, true)}` : "";
+      const line = part ? `${digits(part.partLabel)}, quantity ${quantity(part.qty, true)}` : "";
       const equipment = machine(a.machineLabel, true);
       let text: string;
       if (a.edit) text = `टिकट ${digits(String(a.edit.ticketId))}, ${equipment}। ${a.edit.field === "assignees"
-        ? `नियुक्त सदस्यों की पूरी सूची: ${assignmentReadback(a.edit, digits)}`
-        : `${a.edit.field === "status" ? "स्थिति" : "प्राथमिकता"} ${a.edit.before} से ${a.edit.after} करनी है।`
-      } यह केवल CMMS रिकॉर्ड का बदलाव है, भौतिक काम का प्रमाण या इंजीनियर की मंजूरी नहीं।`;
-      else if (a.note) text = `टिकट ${digits(String(a.note.ticketId))}, ${equipment}। मूल शब्दों में टिप्पणी: "${spokenNumericText(a.note.note, numbers)}"। यह ऑपरेटर की रिपोर्ट है, सत्यापित भौतिक काम या इंजीनियर की मंजूरी नहीं।`;
+        ? `assign किए गए सदस्यों की पूरी लिस्ट: ${assignmentReadback(a.edit, digits)}`
+        : `${a.edit.field === "status" ? "status" : "priority"} ${a.edit.before} से ${a.edit.after} करनी है।`
+      } यह सिर्फ CMMS रिकॉर्ड का बदलाव है। इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।`;
+      else if (a.note) text = `टिकट ${digits(String(a.note.ticketId))}, ${equipment}। आपके शब्दों में नोट: "${spokenNumericText(a.note.note, numbers)}"। यह ऑपरेटर की रिपोर्ट है। इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।`;
       else if (a.name === "report_breakdown") {
         text = reply.step === 0 ? `${equipment}। समस्या: ${spokenNumericText(a.issue.trim(), numbers)}।${line ? ` ${line}।` : ""}` : `${line}।`;
       } else if (a.name === "request_part") {
         text = `${line}${reply.step === 0 && a.machineId ? `, ${equipment} के लिए` : ""}।`;
       } else if (a.name === "request_lockout") {
-        text = `${equipment} के लिए लॉकआउट का अनुरोध। इसे इंजीनियर की मंजूरी चाहिए। मंजूरी से पहले काम न करें।`;
+        text = `${equipment} के लिए लॉकआउट की रिक्वेस्ट। इसे इंजीनियर की मंजूरी चाहिए। मंजूरी से पहले काम न करें।`;
       } else return null;
-      return `${reply.changed ? "विवरण बदल गया है। " : ""}${text} ${ask}`;
+      return `${reply.changed ? "जानकारी बदल गई है। " : ""}${text} ${ask}`;
     }
     case "confirmation": {
-      if (reply.denial === "service") return "पुष्टि की सेवा अभी उपलब्ध नहीं है। अनुरोध नहीं भेजा गया है। थोड़ी देर बाद कोशिश करें या नहीं कहकर रद्द करें।";
-      if (reply.denial === "source") return "पुष्टि का पूरा नया जवाब रिकॉर्डिंग से नहीं जुड़ पाया। मेरे बोलने के बाद एक पल रुककर पूरा जवाब दें। दोबारा समस्या हो तो कीबोर्ड विकल्प से नया अनुरोध दें, या नहीं कहकर रद्द करें।";
-      const prefix = reply.denial === "audio" ? "उत्तर की आवाज़ पूरी, स्पष्ट या पर्याप्त लंबी नहीं मिली। "
-        : reply.denial === "verification" ? "पुष्टि की जाँच पूरी नहीं हुई या दोनों सुनवाई के उत्तर मेल नहीं खाए। " : "";
+      if (reply.denial === "service") return "confirm करने की जाँच अभी नहीं हो पा रही। रिक्वेस्ट नहीं भेजी गई। थोड़ी देर बाद कोशिश करें या नहीं कहकर रद्द करें।";
+      if (reply.denial === "source") return "confirm करने का पूरा नया जवाब रिकॉर्डिंग से नहीं जुड़ पाया। मेरे बोलने के बाद एक पल रुककर पूरा जवाब दें। फिर दिक्कत हो तो कीबोर्ड से नई रिक्वेस्ट दें, या नहीं कहकर रद्द करें।";
+      const prefix = reply.denial === "audio" ? "जवाब की आवाज़ पूरी, साफ़ या काफ़ी लंबी नहीं मिली। "
+        : reply.denial === "verification" ? "अलग-अलग सुनकर की गई जाँच पूरी नहीं हुई, या दोनों बार जवाब एक जैसा नहीं मिला। " : "";
       const message = reply.expectedMachine
-        ? `पुष्टि के लिए ${machine(reply.expectedMachine, true)} बोलिए, या नहीं कहकर रद्द करें।`
+        ? `confirm करने के लिए ${machine(reply.expectedMachine, true)} बोलिए, या नहीं कहकर रद्द करें।`
         : confirm(reply.challenge, reply.confirmWord);
       return message === null ? null : prefix + message;
     }
     case "cancelled": return reply.confirmationLimit
-      ? "पुष्टि कई बार सत्यापित नहीं हुई। कोई अनुरोध नहीं भेजा गया है। अनुरोध रद्द कर दिया। शोर कम होने पर फिर से शुरू करें, या कीबोर्ड विकल्प से नया अनुरोध दें।"
-      : "ठीक है, अनुरोध रद्द कर दिया।";
-    case "in_progress": return "अनुरोध भेजा जा रहा है। नतीजा आने तक इसे दोबारा न भेजें।";
-    case "nothing_pending": return "अभी पुष्टि के लिए कोई अनुरोध बाकी नहीं है।";
+      ? "कई बार जाँच के बाद भी जवाब पक्का नहीं हुआ। कोई रिक्वेस्ट नहीं भेजी गई है। रिक्वेस्ट रद्द कर दी। शोर कम होने पर फिर शुरू करें, या कीबोर्ड से नई रिक्वेस्ट दें।"
+      : "ठीक है, रिक्वेस्ट रद्द कर दी।";
+    case "in_progress": return "रिक्वेस्ट भेजी जा रही है। नतीजा आने तक इसे दोबारा न भेजें।";
+    case "nothing_pending": return "अभी confirm करने के लिए कोई रिक्वेस्ट बाकी नहीं है।";
     case "unsupported":
-      return reply.reason === "parts" ? "MaintainX में पार्ट अनुरोध अभी जुड़ा नहीं है। कोई अनुरोध नहीं भेजा गया। पार्ट के लिए अधिकृत CMMS प्रक्रिया इस्तेमाल करें।"
-        : reply.reason === "approval" ? "इंजीनियर की मंजूरी वाली प्रक्रिया अभी जुड़ी नहीं है। यह अनुरोध नहीं भेजा गया।"
-        : reply.reason === "writes_disabled" ? "MaintainX में अनुरोध भेजना अभी बंद है। कोई अनुरोध नहीं भेजा गया।"
-        : "यह काम अभी समर्थित नहीं है। कोई अनुरोध नहीं भेजा गया।";
+      return reply.reason === "parts" ? "MaintainX में पार्ट रिक्वेस्ट अभी जुड़ी नहीं है। कोई रिक्वेस्ट नहीं भेजी गई। पार्ट के लिए मंज़ूर CMMS तरीका इस्तेमाल करें।"
+        : reply.reason === "approval" ? "इंजीनियर की मंजूरी वाला तरीका अभी जुड़ा नहीं है। यह रिक्वेस्ट नहीं भेजी गई।"
+        : reply.reason === "writes_disabled" ? "MaintainX में रिक्वेस्ट भेजना अभी बंद है। कोई रिक्वेस्ट नहीं भेजी गई।"
+        : "यह काम अभी यहाँ नहीं हो सकता। कोई रिक्वेस्ट नहीं भेजी गई।";
     case "cmms_error":
-      return `MaintainX से नतीजा नहीं मिल पाया। त्रुटि: ${reply.code}${reply.httpStatus ? `, HTTP ${digits(String(reply.httpStatus))}` : ""}। सफल अनुरोध की पुष्टि नहीं हुई है।`;
+      return `MaintainX से नतीजा नहीं मिला। error: ${reply.code}${reply.httpStatus ? `, HTTP ${digits(String(reply.httpStatus))}` : ""}। रिक्वेस्ट पूरी हुई या नहीं, यह पक्का नहीं हुआ है।`;
     case "outcome": {
       const r = reply.result;
       if (!r.ok) {
-        if (r.kind === "unknown") return "अभी इस अनुरोध का नतीजा अनिश्चित है। इसे दोबारा न भेजें; पहले CMMS में इसका मिलान करें।";
+        if (r.kind === "unknown") return "अभी रिक्वेस्ट का नतीजा पक्का नहीं है। इसे दोबारा न भेजें। पहले CMMS में इसका मिलान करें।";
         return null;
       }
       if (r.id === null) return null;
-      if (r.kind === "note" && r.ticketId) return `टिकट ${digits(String(r.ticketId))} पर टिप्पणी सत्यापित हुई। यह भौतिक काम का प्रमाण या इंजीनियर की मंजूरी नहीं है।`;
-      if (r.kind === "ticket_update" && r.ticketId) return `टिकट ${digits(String(r.ticketId))} में CMMS बदलाव सत्यापित हुआ। यह भौतिक काम या इंजीनियर की मंजूरी नहीं है।`;
+      if (r.kind === "note" && r.ticketId) return `टिकट ${digits(String(r.ticketId))} पर नोट रिकॉर्ड में मिल गया। इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।`;
+      if (r.kind === "ticket_update" && r.ticketId) return `टिकट ${digits(String(r.ticketId))} में CMMS बदलाव की जाँच हो गई। इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।`;
       const ids = (Array.isArray(r.id) ? r.id : [r.id])
         .map(id => r.kind === "work_order" ? spokenWorkOrderId(String(id), numbers.identifierLanguage) : digits(String(id))).join(", ");
-      if (r.kind === "approval") return `इंजीनियर की मंजूरी के लिए अनुरोध ${ids} ${r.created ? "भेज दिया" : "पहले ही भेजा गया है"}। मंजूरी से पहले काम न करें।`;
-      if (r.kind === "part_request") return `पार्ट अनुरोध ${ids} ${r.created ? "बना दिया" : "पहले से मौजूद है"}।`;
+      if (r.kind === "approval") return `इंजीनियर की मंजूरी के लिए रिक्वेस्ट ${ids} ${r.created ? "भेज दी" : "पहले ही भेजी गई है"}। मंजूरी से पहले काम न करें।`;
+      if (r.kind === "part_request") return `पार्ट रिक्वेस्ट ${ids} ${r.created ? "बना दी" : "पहले से मौजूद है"}।`;
       if (r.kind !== "work_order" || r.id === null) return null;
       const status = r.externalStatus ? STATUS[r.externalStatus] : undefined;
       if (r.externalStatus && !status) return null;
-      return `कार्य आदेश ${ids}${r.created ? ` ${machine(reply.machine)} के लिए बना दिया` : " पहले से मौजूद है"}।`
-        + (reply.partCount ? ` ${quantity(reply.partCount)} पार्ट अनुरोध भी दर्ज हैं।` : "")
-        + (status ? ` स्थिति: ${status}।` : "") + (r.externalId ? " यह खराबी की रिपोर्ट है, इंजीनियर की मंजूरी नहीं।" : "");
+      return `वर्क ऑर्डर ${ids}${r.created ? ` ${machine(reply.machine)} के लिए बना दिया` : " पहले से मौजूद है"}।`
+        + (reply.partCount ? ` ${quantity(reply.partCount)} पार्ट रिक्वेस्ट भी दर्ज हैं।` : "")
+        + (status ? ` status: ${status}।` : "") + (r.externalId ? " यह खराबी की रिपोर्ट है, इंजीनियर की मंजूरी नहीं।" : "");
     }
   }
 }
