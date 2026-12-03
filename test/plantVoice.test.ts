@@ -59,6 +59,46 @@ test.each(["report_breakdown", "request_part", "request_lockout"])(
     expect(f.db.prepare("SELECT COUNT(*) n FROM work_orders").get()?.n).toBe(0);
   });
 
+test.each(["created", "existing", "translation-unavailable"])(
+  "scripted voice confirmation keeps an actual internal receipt distinct from needs-input or vendor success: %s", async mode => {
+    const f = fixture();
+    f.execute.mockResolvedValue({ ok: true, created: mode !== "existing", kind: "approval", id: 21, say: "Internal only." });
+    const events: Record<string, unknown>[] = [], responses: Record<string, unknown>[] = [];
+    const translate = vi.fn<TranslateReply>(async () => { throw new Error("Scripted translation unavailable"); });
+    const bridge = new LiveBridge(f.cfg, f.gateway, f.session, (kind, payload) => {
+      if (kind === "event" && !Buffer.isBuffer(payload)) events.push(payload);
+    }, null, translate);
+    bridge.live = { close() {}, sendRealtimeInput() {}, sendClientContent() {},
+      sendToolResponse(payload) { responses.push(payload.functionResponses[0].response as Record<string, unknown>); } };
+    const call = async (id: string, name: string, args: Record<string, unknown>) => {
+      await bridge.onMessage({ toolCall: { functionCalls: [{ id, name, args }] } } as unknown as LiveServerMessage);
+      await Promise.all([...bridge.calls.values()].map(call => call.done));
+    };
+    try {
+      bridge.sendText("Report press 14, hydraulic leak");
+      await call("proposal", "report_breakdown", { ...request, reply_language: "en" });
+      expect(f.execute).not.toHaveBeenCalled(); expect(f.session.readbackPlayed).toBe(false);
+      await bridge.onMessage({ serverContent: { modelTurn: { parts: [{ inlineData: {
+        data: pcm(.1, .2).toString("base64"), mimeType: "audio/pcm;rate=24000",
+      } }] }, turnComplete: true } } as unknown as LiveServerMessage);
+      bridge.onPlaybackDone();
+      expect(f.session.readbackPlayed).toBe(true);
+      bridge.sendText("press fourteen");
+      await call("confirm", "user_reply", { text: "press fourteen", reply_language: mode === "translation-unavailable" ? "hi" : "en" });
+      expect(f.execute).toHaveBeenCalledTimes(1); expect(f.session.pending).toBeNull();
+      const lastReceipt = events.filter(event => event.type === "receipt").at(-1);
+      expect(lastReceipt).toMatchObject({ kind: "internal_request", provider: "Chaukas",
+        state: "recorded_for_review", internal_request_id: 21 });
+      expect(lastReceipt).not.toHaveProperty("record_id");
+      expect(events.filter(event => event.type === "work_status").at(-1)?.stage).toBe("recorded_for_review");
+      if (mode === "translation-unavailable") {
+        expect(responses.at(-1)).toMatchObject({ status: "approval_requested", reply_status: "unavailable" });
+        expect(events.some(event => event.type === "error")).toBe(true);
+      } else expect(translate).not.toHaveBeenCalled();
+      expect(f.db.prepare("SELECT COUNT(*) n FROM work_orders").get()?.n).toBe(0);
+    } finally { bridge.close(); }
+  });
+
 test.each([[false, true], [true, false]])("both feature and internal-only executor are required (%s, %s)", async (enabled, boundary) => {
   const f = fixture(enabled, boundary);
   expect((await f.gateway.propose(f.session, "report_breakdown", request)).status).toBe("blocked");

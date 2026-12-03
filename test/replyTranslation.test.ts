@@ -50,6 +50,42 @@ test("local Hindi clarification repeats the retained fault, while dynamic prose 
   expect(renderOperationalReply({ kind: "stock", label: "Bearing 6205", quantity: 0 }, "mr")).toContain("zero नग उपलब्ध");
 });
 
+test("spoken Hindi scaffolding is warm and specific without changing the report or inventing a repair", () => {
+  expect(renderOperationalReply({ kind: "greeting" }, "hi")).toContain("मैं चौकस हूँ");
+  const missing: OperationalReply = { kind: "clarification", field: "issue", choices: [], heardIssue: "तेल लीक नहीं हो रहा है" };
+  const before = structuredClone(missing), say = renderOperationalReply(missing, "hi")!;
+  expect(say).toContain("मशीन में क्या दिक्कत आ रही है?");
+  expect(say).toContain("तेल लीक नहीं हो रहा है");
+  expect(say).toContain("अभी कोई अनुरोध नहीं भेजा गया है");
+  expect(say).not.toMatch(/चिंता मत|ठीक कर दूँगी|सब ठीक|घबराइए/);
+  expect(missing).toEqual(before);
+  const choice = renderOperationalReply({ kind: "clarification", field: "machine", match: "ambiguous",
+    choices: ["Compressor 12", "Compressor 14"] }, "hi")!;
+  expect(choice).toContain("किस मशीन की बात कर रहे हैं?");
+  expect(choice).toContain("कंप्रेसर twelve"); expect(choice).toContain("कंप्रेसर fourteen");
+  const unknown = renderOperationalReply({ kind: "clarification", field: "machine", match: "unknown", choices: [] }, "hi")!;
+  expect(unknown).toContain("आपकी पहुँच वाली सूची में नहीं मिली");
+  expect(unknown).not.toContain("खराब");
+});
+
+test("calm uncertainty retains no-replay instructions and precise confirmation text is unchanged", () => {
+  const unknown: OperationalReply = { kind: "outcome", machine: "Compressor 12", partCount: 0,
+    result: { ok: false, kind: "unknown", created: false, id: null, say: "Not verified." } };
+  const say = renderOperationalReply(unknown, "hi")!;
+  expect(say).toContain("अनिश्चित"); expect(say).toContain("दोबारा न भेजें");
+  expect(say).toContain("पहले CMMS में इसका मिलान करें");
+  expect(say).not.toMatch(/हो गया|सफल|ठीक कर|चिंता मत/);
+  const action = newAction("set_ticket_priority", { machineLabel: "Compressor 12",
+    edit: { operation: "set_ticket_priority", field: "priority", ticketId: 131340072, before: "LOW", after: "HIGH",
+      observed: { assetId: 12, status: "OPEN", priority: "LOW", updatedAt: "2026-12-03T00:00:00Z" } } });
+  const readback = renderOperationalReply({ kind: "readback", action, step: 0, confirmWord: "haan",
+    challenge: { kind: "record", expect: "131340072", prompt: "ticket ID", step: 0 } }, "hi");
+  expect(readback).toContain("one three one three four zero zero seven two");
+  expect(readback).toContain("LOW से HIGH");
+  expect(readback).toContain("भौतिक काम का प्रमाण या इंजीनियर की मंजूरी नहीं");
+  expect(readback).not.toContain("नमस्ते");
+});
+
 test("Hindi order states use English digit IDs and unknown states do not become successful local translations", () => {
   expect(renderOperationalReply({ kind: "orders", machine: "Compressor 12", includeRecordId: true, orders: [{ id: 123, issue: null, status: "OPEN" }] }, "hi"))
     .toContain("आदेश one two three: खुला है");

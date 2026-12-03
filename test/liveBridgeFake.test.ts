@@ -93,8 +93,8 @@ test.each([
 
 test.each([
   ["what can u do", "en", "approved plant documents", "engineer review"],
-  ["tum kya kar sakti ho", "hi", "अनुमोदित प्लांट दस्तावेज़ों", "इंजीनियर समीक्षा"],
-  ["आप क्या कर सकती हैं?", "hi", "मौजूदा दर्ज स्टॉक", "इंजीनियर समीक्षा"],
+  ["tum kya kar sakti ho", "hi", "मंज़ूर प्लांट दस्तावेज़ों", "इंजीनियर के रिव्यू"],
+  ["आप क्या कर सकती हैं?", "hi", "मौजूदा दर्ज स्टॉक", "इंजीनियर के रिव्यू"],
 ] as const)("capability question %s uses current local gates without promising writes or Enterprise", async (text, language, documents, requests) => {
   const { b, c, s, live, conn } = makeBridge();
   c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true; c.cfg.maintainxWritesEnabled = true;
@@ -1194,6 +1194,8 @@ test("the Live config carries the tools and the VAD settings", () => {
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.endOfSpeechSensitivity).toBe("END_SENSITIVITY_LOW");
   expect(cfg.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe("Sulafat");
   expect(String(cfg.systemInstruction)).not.toContain("every numeric digit is spoken as its individual ENGLISH");
+  expect(String(cfg.systemInstruction)).toContain("Delivery changes intonation only, never words, numbers, warning strength or confirmation timing");
+  expect(String(cfg.systemInstruction)).toContain("Never infer the worker's emotions");
 });
 
 test("mixed public and disabled-document answers remain separately attributed without a web fallback for missing plant evidence", async () => {

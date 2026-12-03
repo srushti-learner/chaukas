@@ -10,6 +10,7 @@ import { newAction } from "../src/actions.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
 import { setup, pcm } from "./helpers.js";
 import type { RoutedAnswer } from "../src/answers.js";
+import type { Out } from "../src/pipeline.js";
 
 test("superseded status cannot overwrite current work, dispatch stays pinned and unknown is not cancellation", () => {
   const events: { stage: string; sequence: number }[] = [];
@@ -44,6 +45,34 @@ test("confirmation keeps the request identity; query IDs never pretend to be ven
     .toMatchObject({ kind: "work_order", provider: "MaintainX", state: "confirmed", record_id: 123, machine: "Compressor 12" });
 });
 
+test.each([true, false])("an internal request receipt records review submission without claiming current approval/vendor status (created=%s)", created => {
+  const work = new WorkStatus("s", () => {}), item = work.begin("confirmed", "user_reply")!;
+  const out: Out = { status: "approval_requested", internalRequest: true, say: "Recorded for review.",
+    operation: { kind: "outcome", machine: "Compressor 12", partCount: 0,
+      result: { ok: true, created, kind: "approval", id: 21, say: "Internal only." } } };
+  const message = receipt(item, out);
+  expect(message).toMatchObject({ kind: "internal_request", provider: "Chaukas", state: "recorded_for_review", internal_request_id: 21 });
+  expect(message).not.toHaveProperty("record_id"); expect(message).not.toHaveProperty("vendor_status");
+  expect(work.end(item, "recorded_for_review")).toBe(true);
+  expect(work.active).toBeUndefined();
+});
+
+test("missing/invalid internal receipts and an unexpected vendor-shaped internal result cannot become recorded or vendor-confirmed", () => {
+  const work = new WorkStatus("s", () => {}), item = work.begin("confirmed", "user_reply")!;
+  const out: Out = { status: "approval_requested", internalRequest: true, say: "Not verified." };
+  expect(receipt(item, out).state).not.toBe("recorded_for_review");
+  for (const id of [null, 0, -1, 1.5, [21]]) {
+    out.operation = { kind: "outcome", machine: "Compressor 12", partCount: 0,
+      result: { ok: true, created: true, kind: "approval", id, say: "Not verified." } };
+    expect(receipt(item, out).state).not.toBe("recorded_for_review");
+    expect(receipt(item, out)).not.toHaveProperty("internal_request_id");
+  }
+  out.status = "error";
+  out.operation = { kind: "outcome", machine: "Compressor 12", partCount: 0,
+    result: { ok: true, created: true, kind: "work_order", id: 123, externalId: "unexpected", externalStatus: "OPEN", say: "Unexpected result." } };
+  expect(receipt(item, out)).toMatchObject({ provider: "Chaukas", state: "error", kind: "request" });
+  expect(receipt(item, out)).not.toHaveProperty("record_id");
+});
 test("acoustic vetoes detect short, silence and clipping without claiming noise classification", () => {
   expect(acousticEvidence(pcm(0.1, 0.3)).usable).toBe(false);
   expect(acousticEvidence(Buffer.alloc(16000)).usable).toBe(false);

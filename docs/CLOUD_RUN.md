@@ -1015,6 +1015,39 @@ or in-flight submission takes precedence: help neither replaces the readback
 nor confirms, executes or clears its action. No Enterprise access, autonomous
 repair or physical clearance is promised.
 
+Natural voice refinements stay within the existing native Live stack
+(`gemini-3.8-live`, prebuilt Sulafat, conversational default). Reviewed
+Hindi/Hinglish scaffolding uses familiar plant terms and attentive missing-field
+questions; unknown outcomes still explicitly prohibit resubmission and require
+CMMS reconciliation. The shared Chaukas persona uses welcoming introductions,
+attentive clarification, calm uncertainty and neutral, precise identifiers and
+readbacks. These are delivery instructions, not permission to change the
+gateway-approved words or infer emotions, impersonate a human, add reassurance,
+soften warnings or shorten confirmation steps. Protected translation markers,
+language selection, number semantics, VAD, native PCM playback, interruption
+and complete-playback/confirmation gates remain unchanged.
+
+The [3.8 Live guide](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/guides/gemini-3-8-live)
+documents default-enabled affective dialogue and proactive audio; no legacy
+enable flags are added. Google's [Live best practices](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/live-api/best-practices)
+warn that faster/slower prompts do not reliably control native synthesized rate.
+No playback-rate adjustment, custom/reference voice or additional generation
+request is introduced. Wording and scripted behavior checks do not qualify
+perceived naturalness: a separately approved native-audio audition and real
+microphone assessment remain necessary.
+
+A positive confirmed internal creation returns receipt kind `internal_request`,
+state/stage `recorded_for_review` and `internal_request_id`, not `needs_input`
+or a vendor `record_id`/success. This means recorded **for** engineer review,
+not proof that review is still pending: an idempotent existing request may
+already have a decision. A missing, failed or malformed approval result cannot
+produce this receipt, and an unexpected vendor-shaped internal result cannot
+become vendor success. The terminal status survives Stop and remains visible
+even if later voice translation is unavailable; neither receipt proves it was
+heard. Request-list refresh still supplies current review/dispatch status.
+No record replay, dispatch, persisted confirmation authority or schema change
+is introduced.
+
 The authenticated plant workspace hides the prototype Weather location privacy
 and Advanced / Developer tools panels, including during Conversation navigation.
 Technical DOM controls remain for existing voice wiring but the developer panel

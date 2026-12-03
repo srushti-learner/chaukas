@@ -94,6 +94,21 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
 const buttons = (element: Element) => element.children.filter(child => child.tagName === "BUTTON");
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
+test("voice shows a recorded internal request, not missing input or a vendor ticket, and retains it on stop", async () => {
+  const client = fixture("worker"); await client.init();
+  client.run(`onServer({data:JSON.stringify({type:"work_status",request_id:"CH-internal",turn_id:"confirm",
+    sequence:1,stage:"recorded_for_review",elapsed_ms:12})});
+    onServer({data:JSON.stringify({type:"receipt",request_id:"CH-internal",turn_id:"confirm",
+    kind:"internal_request",provider:"Chaukas",state:"recorded_for_review",internal_request_id:21,timestamp:"2026-12-03T00:00:00Z"})})`);
+  expect(client.element("work-stage").textContent).toBe("Internal request recorded; engineer decision is separate");
+  expect(client.element("receipts").textContent).toContain("internal request 21 recorded for engineer review");
+  expect(client.element("receipts").textContent).toContain("not approval, a CMMS ticket or physical clearance");
+  expect(client.element("receipts").textContent).not.toMatch(/needs_input|Verified MaintainX/);
+  client.run("stop()");
+  expect(client.element("work-stage").textContent).toBe("Internal request recorded; engineer decision is separate");
+  await tick();
+});
+
 test("single-account synthetic demo is visibly labelled only from server-owned status and per-request eligibility", async () => {
   const client = fixture("admin", true);
   client.writeStatus.enabled = client.writeStatus.singleAccountSyntheticDemo = true;

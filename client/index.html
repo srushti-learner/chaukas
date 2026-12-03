@@ -1740,7 +1740,7 @@ async function start(retry = false) {
 
 function stop() {
   const keepReceipt = !authenticationBlocked && submissionBusy && ws?.readyState === WebSocket.OPEN;
-  if (!keepReceipt && currentWork && !["success", "error", "unknown", "cancelled", "needs_input"].includes(currentWork.stage)) {
+  if (!keepReceipt && currentWork && !["success", "error", "unknown", "cancelled", "needs_input", "recorded_for_review"].includes(currentWork.stage)) {
     $("work-stage").textContent = "Voice disconnected; no new result confirmed";
   }
   voiceGeneration++; voiceWanted = false; startingVoice = undefined;
@@ -1858,6 +1858,7 @@ function onServer(e) {
       retrieving_documents: "Retrieving approved documents", generating_answer: "Preparing the authorised reply",
       awaiting_playback: "Wait for the complete readback", awaiting_confirmation: "Waiting for your confirmation",
       needs_input: "More details needed; no success confirmed", submitting: "Submitting the confirmed request",
+      recorded_for_review: "Internal request recorded; engineer decision is separate",
       reconciling: "Checking the exact vendor receipt", success: "Request completed", error: "Request failed",
       unknown: "Outcome unknown; do not resubmit", cancelled: "Request cancelled" };
     $("work-status").hidden = false;
@@ -1885,7 +1886,9 @@ function onServer(e) {
     if (currentWork && m.request_id !== currentWork.request_id) return;
     const el = $("receipts"); el.hidden = false;
     const entry = document.createElement("div");
-    entry.textContent = (m.kind === "note" && m.state === "confirmed"
+    entry.textContent = (m.kind === "internal_request" && m.state === "recorded_for_review" && Number.isSafeInteger(m.internal_request_id) && m.internal_request_id > 0
+      ? `Chaukas internal request ${m.internal_request_id} recorded for engineer review. This receipt is not approval, a CMMS ticket or physical clearance.`
+      : m.kind === "note" && m.state === "confirmed"
       ? `Verified ${m.provider} note ${m.record_id} on ticket ${m.ticket_id}. Not independently verified physical work or engineer approval.`
       : m.kind === "ticket_update" && m.state === "confirmed"
       ? `Verified ${m.provider} metadata change on ticket ${m.ticket_id}. Not physical-work verification or engineer approval.`
