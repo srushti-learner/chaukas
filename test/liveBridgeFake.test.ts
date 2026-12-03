@@ -775,6 +775,30 @@ test("interrupted registry clarification stays incomplete without claiming a suc
   } finally { b.close(); conn.close(); }
 });
 
+test.each([false, true])("automatic-update mode defers page delivery to actual playback and cannot advance an interrupted list: interrupted=%s", async interrupted => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.automaticProgressInterruptionEnabled = true;
+  try {
+    const audio = Buffer.concat([pcm(.2, 0), pcm(.6, .3), pcm(.6, 0)]);
+    for (let i = 0; i < audio.length; i += 640) b.sendAudio(audio.subarray(i, i + 640));
+    await b.onMessage(content({ inputTranscription: { text: "list all machines with IDs", finished: true } }));
+    await b.onMessage(call("list", "query_assets", { question: "list all machines with IDs", reply_language: "en" }));
+    await settle(b);
+    const page = s.machineBrowse!;
+    expect(page.delivered).toBe(false);
+    await b.onMessage(content({
+      modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+      outputTranscription: { text: String(live.toolResponses.at(-1)!.response.say) }, turnComplete: true,
+    }));
+    expect(page.delivered).toBe(false);
+    if (interrupted) await b.onMessage(content({ interrupted: true }));
+    b.onPlaybackDone();
+    expect(page.delivered).toBe(!interrupted);
+    expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
 test("native interruption leaves a list incomplete but accepts fresh PCM, a new worker tool call and its reply in the same bridge", async () => {
   const { b, s, live, conn, sent } = makeBridge();
   const close = vi.spyOn(live, "close");

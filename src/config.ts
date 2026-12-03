@@ -58,6 +58,7 @@ export interface Config {
   voiceAudition?: boolean; // read-only, session-scoped browser audition; not an environment setting
   liveVocabularyEnabled: boolean;
   denoisingCandidateEnabled: boolean;
+  automaticProgressInterruptionEnabled: boolean;
 
   // --- how to reach Google. See src/genai.ts.
   // false: an AI Studio API key from the environment. true: Vertex AI on Google Cloud, signed in with
@@ -158,6 +159,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     voiceStyle: "conversational",
     liveVocabularyEnabled: false,
     denoisingCandidateEnabled: false,
+    automaticProgressInterruptionEnabled: false,
     useVertex: false,
     vertexProject: "",
     vertexLocation: "",
@@ -249,6 +251,7 @@ export function configFromEnv(): Config {
   d.voiceStyle = validateVoiceStyle(s("LIVE_VOICE_STYLE", d.voiceStyle));
   d.liveVocabularyEnabled = b("LIVE_CUSTOM_VOCABULARY", d.liveVocabularyEnabled);
   d.denoisingCandidateEnabled = b("RNNOISE_CANDIDATE_ENABLED", d.denoisingCandidateEnabled);
+  d.automaticProgressInterruptionEnabled = b("AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED", d.automaticProgressInterruptionEnabled);
   // GOOGLE_GENAI_USE_VERTEXAI is the library's own variable; USE_VERTEX is the short form for secrets.env.
   d.useVertex = b("USE_VERTEX", b("GOOGLE_GENAI_USE_VERTEXAI", d.useVertex));
   d.vertexProject = s("GOOGLE_CLOUD_PROJECT", d.vertexProject);

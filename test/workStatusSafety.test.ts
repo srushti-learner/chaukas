@@ -203,6 +203,80 @@ test("slow progress audio uses its own channel, never counts as playback and is 
   } finally { b.close(); vi.useRealTimers(); }
 });
 
+test.each([false, true])("automatic progress interruption uses an exact playback handshake and never confirms/replays an action: executing=%s", async executing => {
+  vi.useFakeTimers();
+  const env = setup(), { c, s } = env.make(null, { automaticProgressInterruptionEnabled: true });
+  const events: Record<string, unknown>[] = [], microphone: unknown[] = [], replies: unknown[] = [];
+  let finish!: (value: RoutedAnswer) => void;
+  const answer = new Promise<RoutedAnswer>(resolve => { finish = resolve; });
+  const b = new LiveBridge(c.cfg, c, s, (kind, value) => {
+    if (kind === "event" && !Buffer.isBuffer(value)) events.push(value);
+  }, null, undefined, async () => answer, async () => pcm(1, .2));
+  b.live = { sendRealtimeInput(value) { microphone.push(value); }, sendToolResponse(value) { replies.push(value); }, close() {} };
+  try {
+    const call = new LiveServerMessage();
+    call.toolCall = { functionCalls: [{ id: "q", name: "ask_general_question", args: { question: "What is a bearing?" } }] };
+    await b.onMessage(call); await vi.advanceTimersByTimeAsync(6000);
+    const progress = events.find(event => event.type === "progress_audio")!;
+    const requestId = String(progress.request_id), playbackId = String(progress.playback_id);
+    b.onProgressInterrupt(requestId, "stale");
+    expect(events.at(-1)).toMatchObject({ type: "progress_interrupted", accepted: false });
+    b.sendAudio(pcm(.1, .1)); expect(microphone).toHaveLength(0);
+    await c.propose(s, "report_breakdown", { machine: "press 14", issue: "hydraulic leak" });
+    c.onPlaybackDone(s);
+    s.executing = executing;
+    b.onProgressInterrupt(requestId, playbackId);
+    expect(events.at(-1)).toMatchObject({ type: "progress_interrupted", accepted: true, request_id: requestId, playback_id: playbackId });
+    expect(s.executing).toBe(executing);
+    if (!executing) {
+      expect(s.readbackPlayed).toBe(false); expect(s.pending).toBeNull();
+      await c.handleReply(s, "yes");
+    }
+    b.onPlaybackDone();
+    expect(env.conn.prepare("SELECT COUNT(*) n FROM work_orders").get()?.n).toBe(0);
+    b.sendAudio(pcm(.1, .2), pcm(.1, .3));
+    expect(microphone).toHaveLength(1);
+    b.onProgressInterrupt(requestId, playbackId);
+    expect(events.at(-1)).toMatchObject({ accepted: false });
+    finish({ status: "answer", say: "A bearing supports a shaft.", answerSource: { workflow: "general", status: "answer", text: "Fixture" } });
+    await Promise.all([...b.calls.values()].map(call => call.done));
+    expect(replies).toHaveLength(0); // the newer pending action superseded the old query
+  } finally { s.executing = false; b.close(); vi.useRealTimers(); }
+});
+
+test.each([0, 1501])("progress-to-primary race resolves only the same recent playback and never suppresses a new turn: delay=%s", async delay => {
+  vi.useFakeTimers();
+  const { c, s } = setup().make(null, { automaticProgressInterruptionEnabled: true });
+  const events: Record<string, unknown>[] = [], audio: unknown[] = [];
+  let finish!: (value: RoutedAnswer) => void;
+  const answer = new Promise<RoutedAnswer>(resolve => { finish = resolve; });
+  const b = new LiveBridge(c.cfg, c, s, (kind, value) => {
+    if (kind === "event" && !Buffer.isBuffer(value)) events.push(value); else if (kind === "audio") audio.push(value);
+  }, null, undefined, async () => answer, async () => pcm(1, .2));
+  b.live = { sendRealtimeInput() {}, sendToolResponse() {}, close() {} };
+  const output = () => b.onMessage(Object.assign(new LiveServerMessage(), { serverContent: {
+    modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+    outputTranscription: { text: "A bearing supports a shaft." }, turnComplete: true,
+  } }));
+  try {
+    const call = () => Object.assign(new LiveServerMessage(), { toolCall: { functionCalls: [
+      { id: String(events.length), name: "ask_general_question", args: { question: "What is a bearing?" } },
+    ] } });
+    await b.onMessage(call()); await vi.advanceTimersByTimeAsync(6000);
+    const progress = events.find(event => event.type === "progress_audio")!;
+    finish({ status: "answer", say: "A bearing supports a shaft.", answerSource: { workflow: "general", status: "answer", text: "Fixture" } });
+    await Promise.all([...b.calls.values()].map(call => call.done));
+    await output(); expect(audio).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(delay);
+    b.onProgressInterrupt(String(progress.request_id), String(progress.playback_id));
+    expect(events.at(-1)).toMatchObject({ type: "progress_interrupted", accepted: delay === 0 });
+    await output();
+    expect(audio).toHaveLength(1); // old completed/invalidated output never regains authority
+    await b.onMessage(call()); await Promise.all([...b.calls.values()].map(call => call.done));
+    await output(); expect(audio).toHaveLength(2);
+  } finally { b.close(); vi.useRealTimers(); }
+});
+
 test("warmed fixed Hindi audio starts at six seconds for an eight-second operation, with no second generation or final wait", async () => {
   vi.useFakeTimers();
   const { c, s } = setup().make();

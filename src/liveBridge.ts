@@ -157,7 +157,8 @@ export interface Bridge {
   setWeatherLocation?(value: unknown, requestId?: string): void;
   onPlaybackDone?(): void;
   playVoiceSample?(language: Language): void;
-  onProgressDone?(requestId: string): void;
+  onProgressDone?(requestId: string, playbackId?: string): void;
+  onProgressInterrupt?(requestId: string, playbackId: string): void;
   close(): void;
 }
 
@@ -207,6 +208,11 @@ export class LiveBridge implements Bridge {
   private progressTimer?: ReturnType<typeof setTimeout>;
   private progressAbort?: AbortController;
   private progressPlayback?: string;
+  private progressPlaybackId?: string;
+  private progressSequence = 0;
+  private recentProgress?: { requestId: string; playbackId: string; generation: number; ended: number };
+  private progressReplyInterrupted = false;
+  private pendingReadDelivery?: () => void;
   private progressDrainTimer?: ReturnType<typeof setTimeout>;
   private lastProgressAt = -Infinity;
   private progressSpeaker?: (text: string, signal: AbortSignal) => Promise<Buffer>;
@@ -258,15 +264,47 @@ export class LiveBridge implements Bridge {
     this.progressAbort?.abort();
     this.progressAbort = undefined;
     if (this.progressPlayback) {
-      this.toClient("event", { type: "progress_cancel", request_id: this.progressPlayback });
+      if (this.progressPlaybackId) this.recentProgress = { requestId: this.progressPlayback, playbackId: this.progressPlaybackId,
+        generation: this.session.requestGeneration, ended: Date.now() };
+      this.toClient("event", { type: "progress_cancel", request_id: this.progressPlayback, playback_id: this.progressPlaybackId });
       this.vad = new UtteranceBuffer(this.cfg);
       if (this.nativeInput?.clipSeq === undefined) this.nativeInput = undefined;
     }
     this.progressPlayback = undefined;
+    this.progressPlaybackId = undefined;
   }
 
-  onProgressDone(requestId: string): void {
-    if (requestId === this.progressPlayback) this.cancelProgress();
+  onProgressDone(requestId: string, playbackId?: string): void {
+    if (requestId === this.progressPlayback && (playbackId === undefined || playbackId === this.progressPlaybackId)) this.cancelProgress();
+    if (requestId === this.recentProgress?.requestId && (playbackId === undefined || playbackId === this.recentProgress.playbackId))
+      this.recentProgress = undefined;
+  }
+
+  onProgressInterrupt(requestId: string, playbackId: string): void {
+    const active = requestId === this.progressPlayback && playbackId === this.progressPlaybackId;
+    const recent = !this.progressPlayback && requestId === this.recentProgress?.requestId
+      && playbackId === this.recentProgress.playbackId && this.recentProgress.generation === this.session.requestGeneration
+      && Date.now() - this.recentProgress.ended <= 1500;
+    const accepted = this.cfg.automaticProgressInterruptionEnabled && !this.cfg.voiceAudition && !this.closed
+      && (active || recent);
+    if (accepted) {
+      this.cancelProgress();
+      this.recentProgress = undefined;
+      this.progressReplyInterrupted = true;
+      this.pendingReadDelivery = undefined;
+      this.finishReadSpeech("incomplete");
+      this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
+      this.awaitingReadbackAudio = this.readbackAudioStarted = false;
+      this.vad = new UtteranceBuffer(this.cfg);
+      this.nativeInput = undefined; this.userText = "";
+      // Retained onset audio is new speech, never consent to a previously played action.
+      if (this.session.pending && !this.session.executing) {
+        this.session.readbackPlayed = false;
+        this.chaukas.invalidate(this.session, "progress_interrupted");
+        this.sendCard();
+      }
+    }
+    this.toClient("event", { type: "progress_interrupted", request_id: requestId, playback_id: playbackId, accepted });
   }
 
   private progressKey(language: Language): string {
@@ -320,7 +358,9 @@ export class LiveBridge implements Bridge {
           || this.replySourceReady || this.awaitingReadbackAudio || this.readbackAudioStarted) return;
         this.progressCache.set(key, audio);
         this.progressPlayback = item.requestId;
+        this.progressPlaybackId = String(++this.progressSequence);
         this.toClient("event", { type: "progress_audio", request_id: item.requestId, text,
+          playback_id: this.progressPlaybackId,
           stage: item.stage, data: audio.toString("base64"), elapsed_ms: Date.now() - item.started, generation_source: generationSource });
         this.progressDrainTimer = setTimeout(() => this.onProgressDone(item.requestId), audio.length / 48 + 1500);
       }).catch(() => {
@@ -450,6 +490,8 @@ export class LiveBridge implements Bridge {
     this.typedTurn++;
     this.cancelWeatherCalls();
     this.cancelProgress();
+    this.recentProgress = undefined; this.progressReplyInterrupted = false;
+    this.pendingReadDelivery = undefined;
     this.sourceRetryAttempted = false;
     this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
     this.live.sendClientContent({ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true });
@@ -531,7 +573,10 @@ export class LiveBridge implements Bridge {
       approved_words_match: !read.truncated && (read.matches ? read.matches(read.heard) : normalize(read.heard) === normalize(read.expected)),
       source_ready: this.replySourceReady, transcript_ready: this.replyTranscriptReady });
     this.readSpeech = undefined;
-    if (outcome === "complete") read.complete?.();
+    if (outcome === "complete") {
+      if (this.cfg.automaticProgressInterruptionEnabled) this.pendingReadDelivery = read.complete;
+      else read.complete?.();
+    }
   }
 
   private failReadSpeech(): void {
@@ -557,6 +602,7 @@ export class LiveBridge implements Bridge {
 
   close(): void {
     this.finishReadSpeech("incomplete");
+    this.pendingReadDelivery = undefined;
     this.closed = true;
     this.cancelProgress();
     for (const warm of this.progressWarm.values()) warm.abort.abort();
@@ -595,6 +641,8 @@ export class LiveBridge implements Bridge {
     if (sc) {
       if (sc.interrupted) {
         this.cancelProgress();
+        this.recentProgress = undefined; this.progressReplyInterrupted = false;
+        this.pendingReadDelivery = undefined;
         this.work.cancel();
         this.cancelWeatherCalls();
         this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
@@ -628,7 +676,7 @@ export class LiveBridge implements Bridge {
         this.toClient("event", { type: "user_text", text: sc.inputTranscription.text });
       }
       callTranscript = this.userText;
-      if (sc.outputTranscription?.text) {
+      if (sc.outputTranscription?.text && !this.progressReplyInterrupted) {
         if (this.readSpeech) {
           this.readSpeech.rawText++;
           this.readSpeech.truncated ||= this.readSpeech.heard.length + sc.outputTranscription.text.length > 8192;
@@ -641,7 +689,7 @@ export class LiveBridge implements Bridge {
         }
         else this.unverifiedOutput = true;
       }
-      if (sc.turnComplete) {
+      if (sc.turnComplete && !this.progressReplyInterrupted) {
         // Live can finish the tool-call turn before it starts speaking the tool response.
         const readStarted = this.readSpeech && (this.readSpeech.rawAudio > 0 || this.readSpeech.rawText > 0);
         if (readStarted && this.readSpeech && (!this.replyAudioStarted || !this.replyTranscriptReady || this.readSpeech.truncated
@@ -688,6 +736,7 @@ export class LiveBridge implements Bridge {
   }
 
   private onAudio(data: Buffer): void {
+    if (this.progressReplyInterrupted) return;
     if (!this.replySourceReady) {
       this.replyTranscriptReady = false;
       this.unverifiedOutput = true;
@@ -712,6 +761,8 @@ export class LiveBridge implements Bridge {
     for (const call of this.calls.values()) if (call.name === "answer_with_sources" || call.name === "ask_plant_knowledge") call.abort.abort();
     this.finishReadSpeech("superseded");
     this.cancelProgress();
+    this.recentProgress = undefined; this.progressReplyInterrupted = false;
+    this.pendingReadDelivery = undefined;
     this.pendingWeatherLocation?.finish(undefined, true);
     const abort = new AbortController();
     const input = this.nativeInput;
@@ -1402,6 +1453,9 @@ export class LiveBridge implements Bridge {
   // ------------------------------------------------------------------ from the browser
   /** Browser says its audio queue drained after a model turn. Counts only if read-back audio actually played. */
   onPlaybackDone(): void {
+    const delivered = this.pendingReadDelivery;
+    this.pendingReadDelivery = undefined;
+    delivered?.();
     if (this.readbackAudioStarted) {
       this.readbackAudioStarted = false;
       this.chaukas.onPlaybackDone(this.session);

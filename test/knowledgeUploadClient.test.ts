@@ -119,6 +119,7 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
         : { tenant: "demo-plant", site: "demo-site", groups: ["technicians", "engineers"], assets: ["MCH-004"] } };
     },
   });
+  vm.runInContext(readFileSync(new URL("../client/progress-speech.js", import.meta.url), "utf8"), context);
   vm.runInContext(controller + "\nvoiceEnabled = useGeminiAnswers = weatherLocationEnabled = true;", context);
   element("knowledge-machine").value = "press 14";
   element("knowledge-query").value = "Where is the inventory label?";
@@ -146,15 +147,32 @@ test("mixed source panels retain local document evidence and isolate public Sear
   expect(frame.sandbox).not.toContain("allow-scripts");
 });
 
-function syntheticMicrophone(client: ReturnType<typeof geminiClient>) {
+function syntheticMicrophone(client: ReturnType<typeof geminiClient>, options: {
+  rate?: number; echoCancellation?: boolean; moduleFailure?: boolean; ready?: boolean;
+} = {}) {
   let requests = 0, stopped = 0, time = 1000;
-  const track = { stop: () => { stopped++; }, getSettings: () => ({ sampleRate: 48000, echoCancellation: true }) };
+  const modules: string[] = [];
+  const OriginalAudio = client.context.AudioContext;
+  client.context.AudioContext = class extends OriginalAudio {
+    constructor(settings?: { sampleRate?: number }) {
+      super(settings);
+      if (settings?.sampleRate === 48000 && options.rate) this.sampleRate = options.rate;
+      this.audioWorklet.addModule = async (url: string) => {
+        modules.push(url); if (options.moduleFailure) throw new Error("Worklet load failed.");
+      };
+    }
+  };
+  const track = { stop: () => { stopped++; }, getSettings: () => ({ sampleRate: 48000, echoCancellation: options.echoCancellation ?? true }) };
   const capture = { getTracks: () => [track], getAudioTracks: () => [track] };
-  const nodes: { port: { onmessage?: ((event: { data: Float32Array }) => void) | null }; connect(): void }[] = [];
+  const nodes: { port: { onmessage?: ((event: { data: unknown }) => void) | null }; connect(): void }[] = [];
   class Tap {
-    port: { onmessage: ((event: { data: Float32Array }) => void) | null; postMessage(): void } =
+    port: { onmessage: ((event: { data: unknown }) => void) | null; postMessage(): void } =
       { onmessage: null, postMessage() {} };
-    constructor() { nodes.push(this); }
+    constructor(_context: unknown, name: string) {
+      nodes.push(this);
+      if (name === "rnnoise-capture" && options.ready !== false)
+        queueMicrotask(() => this.port.onmessage?.({ data: { type: "ready", sample_rate: 48000 } }));
+    }
     connect() {}
   }
   client.context.navigator.mediaDevices.getUserMedia = async () => { requests++; return capture; };
@@ -162,7 +180,7 @@ function syntheticMicrophone(client: ReturnType<typeof geminiClient>) {
   client.context.URL = { createObjectURL: () => "blob:synthetic-audio", revokeObjectURL() {} };
   client.context.Blob = Blob;
   client.context.performance = { now: () => time };
-  return { nodes, capture, requests: () => requests, stopped: () => stopped, advance: (ms: number) => { time += ms; } };
+  return { nodes, capture, modules, requests: () => requests, stopped: () => stopped, advance: (ms: number) => { time += ms; } };
 }
 
 const flushLocation = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -196,19 +214,167 @@ test("opt-in RNNoise capture sends selected/raw pairs at 16 kHz and exposes actu
   const client = geminiClient(), microphone = syntheticMicrophone(client);
   await flushLocation();
   client.element("rnnoise").disabled = false;
-  vm.runInContext('$("rnnoise").checked = true;', client.context);
+  vm.runInContext('denoisingAvailable = true; $("rnnoise").checked = true;', client.context);
   await vm.runInContext("activateHandsFree();", client.context);
   expect(microphone.requests()).toBe(1);
   expect(client.audio.some(audio => audio.sampleRate === 48000)).toBe(true);
   expect(client.element("capture-settings").textContent).toContain("echoCancellation");
   vm.runInContext(`for (let i = 0; i < 2; i++) node.port.onmessage({data:{
-    selected: new Float32Array(480).fill(.1), raw: new Float32Array(480).fill(.5), processing_ms:.5}});`, client.context);
+    selected: new Float32Array(480).fill(.1), raw: new Float32Array(480).fill(.5), speech_probability:.9, processing_ms:.5}});`, client.context);
   const packet = client.sockets[0].sent.map(text => typeof text === "string" ? JSON.parse(text) : null)
     .find(value => value?.type === "audio_frame");
   expect(Buffer.from(packet.selected, "base64")).toHaveLength(640);
   expect(Buffer.from(packet.raw, "base64")).toHaveLength(640);
   expect(Buffer.from(packet.raw, "base64").readInt16LE(0)).toBeGreaterThan(Buffer.from(packet.selected, "base64").readInt16LE(0));
   vm.runInContext("stop();", client.context);
+});
+
+test.each([
+  { rate: 44100, reason: "48 kHz" },
+  { moduleFailure: true, reason: "Worklet load failed" },
+  { echoCancellation: false, reason: "echo cancellation" },
+])("processing setup failure is explicit and cleans up instead of claiming active capture: %j", async options => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client, options);
+  vm.runInContext('automaticProgressAvailable = true; $("automatic-progress").checked = true;', client.context);
+  await vm.runInContext("activateHandsFree();", client.context);
+  expect(microphone.stopped()).toBe(1);
+  expect(client.audio.every(audio => audio.state === "closed")).toBe(true);
+  expect(client.element("audio-capture-status").textContent).toContain(options.reason);
+  expect(vm.runInContext("!voiceWanted && !node && !stream && !progressDetection", client.context)).toBe(true);
+});
+
+test("stopping an uninitialised worklet cancels startup and ignores late ready/error events", async () => {
+  const client = geminiClient(), microphone = syntheticMicrophone(client, { ready: false });
+  vm.runInContext('denoisingAvailable = true; $("rnnoise").checked = true;', client.context);
+  const starting = vm.runInContext("activateHandsFree();", client.context);
+  await vi.waitFor(() => expect(microphone.nodes).toHaveLength(1));
+  const stale = microphone.nodes[0].port.onmessage!;
+  vm.runInContext("stop();", client.context);
+  await starting;
+  stale({ data: { type: "ready", sample_rate: 48000 } });
+  expect(client.element("audio-capture-status").textContent).toBe("Voice paused");
+  expect(microphone.stopped()).toBe(1);
+  expect(client.audio.every(audio => audio.state === "closed")).toBe(true);
+});
+
+test("a missing speech detector or invalid processor frame cannot report active processing or silently use ordinary audio", async () => {
+  const missing = geminiClient(), noMicrophone = syntheticMicrophone(missing);
+  vm.runInContext('automaticProgressAvailable = true; $("automatic-progress").checked = true; delete globalThis.ProgressSpeechDetector;', missing.context);
+  await vm.runInContext("activateHandsFree();", missing.context);
+  expect(noMicrophone.requests()).toBe(0);
+  expect(missing.element("audio-capture-status").textContent).toContain("could not load");
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  vm.runInContext('denoisingAvailable = true; $("rnnoise").checked = true;', client.context);
+  await vm.runInContext("activateHandsFree();", client.context);
+  microphone.nodes[0].port.onmessage?.({ data: {
+    selected: new Float32Array(480), raw: new Float32Array(480), speech_probability: NaN,
+  } });
+  expect(microphone.stopped()).toBe(1);
+  expect(client.element("audio-capture-status").textContent).toContain("Invalid audio processor frame");
+  expect(vm.runInContext("!voiceWanted && !node && !stream", client.context)).toBe(true);
+});
+
+async function automaticProgressClient() {
+  const client = geminiClient(), microphone = syntheticMicrophone(client);
+  vm.runInContext('denoisingAvailable = automaticProgressAvailable = true; $("rnnoise").checked = $("automatic-progress").checked = true;', client.context);
+  await vm.runInContext("activateHandsFree();", client.context);
+  const socket = client.sockets[0];
+  const send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  send({ type: "work_status", request_id: "CH-auto", sequence: 1, stage: "fetching_live_data", elapsed_ms: 6000 });
+  send({ type: "progress_audio", request_id: "CH-auto", playback_id: "1", text: "Checking.", data: "AAAAAA==" });
+  const feed = (probability = .99) => {
+    microphone.advance(10);
+    microphone.nodes[0].port.onmessage?.({ data: {
+      raw: new Float32Array(480).fill(.1), selected: new Float32Array(480).fill(.05), speech_probability: probability,
+    } });
+  };
+  const controls = () => socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value));
+  return { client, microphone, socket, send, feed, controls };
+}
+test("speech stops progress, retains onset pairs until exact handshake and continues on the same socket without playback acknowledgment", async () => {
+  const { client, microphone, socket, send, feed, controls } = await automaticProgressClient();
+  const stopped = vi.spyOn(client.playback[0], "stop");
+  for (let i = 0; i < 20; i++) feed();
+  expect(stopped).toHaveBeenCalledOnce();
+  expect(controls()).toEqual([{ type: "progress_interrupt", request_id: "CH-auto", playback_id: "1" }]);
+  expect(vm.runInContext("progressSources.size === 0 && !turnDone", client.context)).toBe(true);
+  send({ type: "progress_interrupted", request_id: "CH-auto", playback_id: "stale", accepted: true });
+  expect(controls().filter(value => value.type === "audio_frame")).toHaveLength(0);
+  send({ type: "progress_interrupted", request_id: "CH-auto", playback_id: "1", accepted: true });
+  const pairs = controls().filter(value => value.type === "audio_frame");
+  expect(pairs).toHaveLength(10);
+  expect(Buffer.from(pairs[0].raw, "base64").readInt16LE(0)).toBe(3276);
+  expect(Buffer.from(pairs[0].selected, "base64").readInt16LE(0)).toBe(1638);
+  expect(controls().some(value => ["progress_done", "playback_done", "text_input"].includes(value.type))).toBe(false);
+  expect(client.sockets).toHaveLength(1);
+  expect(socket.readyState).toBe(1);
+  feed(); feed();
+  expect(controls().filter(value => value.type === "audio_frame")).toHaveLength(11);
+  send({ type: "progress_audio", request_id: "CH-auto", playback_id: "1", text: "Stale update.", data: "AAAAAA==" });
+  expect(client.playback).toHaveLength(1);
+  const staleCapture = microphone.nodes[0].port.onmessage!;
+  vm.runInContext("stop();", client.context);
+  const count = socket.sent.length;
+  staleCapture({ data: { raw: new Float32Array(480), selected: new Float32Array(480), speech_probability: 1 } });
+  expect(socket.sent).toHaveLength(count);
+});
+
+test.each(["rejected", "overflow", "stop"])("retained progress audio is discarded on %s, never acknowledged or silently replayed", async reason => {
+  const { client, send, feed, controls } = await automaticProgressClient();
+  for (let i = 0; i < 20; i++) feed();
+  if (reason === "rejected") send({ type: "progress_interrupted", request_id: "CH-auto", playback_id: "1", accepted: false });
+  if (reason === "overflow") for (let i = 0; i < 251; i++) feed(.1);
+  if (reason === "stop") vm.runInContext("stop();", client.context);
+  send({ type: "progress_interrupted", request_id: "CH-auto", playback_id: "1", accepted: true });
+  expect(controls().filter(value => value.type === "audio_frame")).toHaveLength(0);
+  expect(controls().some(value => value.type === "playback_done")).toBe(false);
+  expect(vm.runInContext("pendingProgressInterrupt === undefined && !authenticationBlocked", client.context)).toBe(true);
+  vm.runInContext("stop();", client.context);
+});
+
+test("old primary bytes and turn completion before the interruption ACK cannot discard onset or acknowledge an undelivered reply", async () => {
+  const { client, send, feed, controls } = await automaticProgressClient();
+  for (let i = 0; i < 20; i++) feed();
+  vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+  send({ type: "turn_complete" });
+  expect(vm.runInContext("pendingProgressInterrupt.frames.length", client.context)).toBe(20);
+  expect(client.playback).toHaveLength(1);
+  send({ type: "interrupted" });
+  send({ type: "progress_interrupted", request_id: "CH-auto", playback_id: "1", accepted: true });
+  expect(controls().filter(value => value.type === "audio_frame")).toHaveLength(10);
+  expect(controls().some(value => value.type === "playback_done")).toBe(false);
+  expect(vm.runInContext("!authenticationBlocked && voiceWanted && liveReady", client.context)).toBe(true);
+  vm.runInContext("stop();", client.context);
+});
+
+test("a superseded handshake makes dropped old reply audio explicitly recoverable without a false playback ACK", async () => {
+  const { client, send, feed, controls } = await automaticProgressClient();
+  for (let i = 0; i < 20; i++) feed();
+  vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+  send({ type: "progress_interrupted", request_id: "CH-auto", playback_id: "1", accepted: false });
+  vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+  send({ type: "turn_complete" });
+  expect(client.element("progress-caption").textContent).toContain("Please repeat");
+  expect(client.playback).toHaveLength(1);
+  expect(controls().some(value => value.type === "playback_done")).toBe(false);
+  expect(vm.runInContext("!suppressedPrimary && !authenticationBlocked", client.context)).toBe(true);
+  vm.runInContext("stop();", client.context);
+});
+
+test("a missing interruption ACK expires retained audio explicitly and stop clears all capture/handshake timers", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let client: ReturnType<typeof geminiClient> | undefined;
+  try {
+    const fixture = await automaticProgressClient(); client = fixture.client;
+    for (let i = 0; i < 20; i++) fixture.feed();
+    await vi.advanceTimersByTimeAsync(1501);
+    expect(client.element("progress-caption").textContent).toContain("Please repeat");
+    fixture.send({ type: "progress_interrupted", request_id: "CH-auto", playback_id: "1", accepted: true });
+    expect(fixture.controls().filter(value => value.type === "audio_frame")).toHaveLength(0);
+    expect(fixture.controls().some(value => value.type === "playback_done")).toBe(false);
+    vm.runInContext("stop();", client.context);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { if (client) vm.runInContext("stop();", client.context); vi.useRealTimers(); }
 });
 
 test("voice samples never request a microphone, and enabling voice afterward opens a fresh operational connection", async () => {

@@ -162,6 +162,14 @@
       <button id="start" disabled>Enable voice</button>
       <button id="stop" class="secondary" disabled hidden>Pause voice</button>
     </div>
+    <div id="audio-options" class="row muted" hidden>
+      <label id="rnnoise-control" hidden><input type="checkbox" id="rnnoise" disabled> Noise reduction</label>
+      <label id="automatic-progress-control" hidden><input type="checkbox" id="automatic-progress" disabled> Interrupt updates by speaking</label>
+    </div>
+    <span id="audio-capture-status" class="muted" role="status">Audio processing off</span>
+    <details id="capture-diagnostics" hidden><summary>Audio details</summary>
+      <p class="muted" id="capture-settings">Capture details appear after voice is enabled.</p>
+    </details>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
     <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
   </div>
@@ -301,9 +309,7 @@
     <label><input type="checkbox" id="aec" checked> echo cancel</label>
     <label><input type="checkbox" id="ns" checked> noise suppression</label>
     <label><input type="checkbox" id="agc" checked> auto gain</label>
-    <label><input type="checkbox" id="rnnoise" disabled> RNNoise 0.2 candidate (off by default)</label>
   </div>
-  <p class="muted" id="capture-settings">Capture settings are available after microphone permission. Automatic interruption during updates remains off; use Interrupt update and speak, then repeat.</p>
   <div class="card">
     <div class="muted">Speech end &rarr; first audio from Chaukas (what the worker feels)</div>
     <div class="big" id="lat">-</div>
@@ -313,10 +319,15 @@
   <div class="card"><div class="muted">Trace (per turn, milliseconds)</div><div class="ev" id="trace"></div></div>
   </details>
 </main>
+<script src="/audio/progress-speech.js"></script>
 <script>
 const TARGET_RATE = 16000, OUT_RATE = 24000;
 let ws, micCtx, playCtx, stream, node, nextTime = 0, lastVoice = 0, turnDone = false;
 let voiceEnabled = false;
+let denoisingAvailable = false, automaticProgressAvailable = false, progressDetection = false, progressDetector;
+let progressPlaybackId, progressStartedAt = 0, pendingProgressInterrupt, interruptedProgressId;
+let captureCancel;
+let suppressedPrimary = false, suppressedPrimaryEnded = false;
 let useGeminiAnswers = false, liveReady = false, connecting;
 let weatherLocationEnabled = false, weatherLocation, weatherLocationTimer, weatherLocationRequest = 0;
 let automaticWeatherLocation = true, pendingWeatherLocationId;
@@ -343,6 +354,8 @@ function updateVoiceControls() {
   $("live-voice").disabled = $("voice-style").disabled = voiceWanted || submissionBusy;
   $("voice-sample").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
   $("start").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
+  $("rnnoise").disabled = !denoisingAvailable || voiceWanted || submissionBusy;
+  $("automatic-progress").disabled = !automaticProgressAvailable || voiceWanted || submissionBusy;
 }
 const say = (who, t) => {
   if (lastMessage && lastSpeaker === who && who === "chaukas") { lastMessage.textContent += t; return; }
@@ -380,6 +393,7 @@ async function activateHandsFree(retry = false) {
       return;
     }
     stop();
+    $("audio-capture-status").textContent = "Audio unavailable: " + error.message;
     setVoiceState("blocked", permission
       ? "Microphone or audio permission blocked. Allow it in your browser, then tap Enable voice."
       : error.name === "NotFoundError" ? "No microphone found. Connect one, then enable voice."
@@ -769,7 +783,12 @@ async function initLocalApp() {
   if (!weatherLocationEnabled) clearWeatherLocation("Weather and browser location are disabled in this workspace.", false);
   $("developer-tools").hidden = cloudMode;
   voiceEnabled = config.voiceEnabled === true;
-  $("rnnoise").disabled = config.denoisingCandidateEnabled !== true;
+  denoisingAvailable = config.denoisingCandidateEnabled === true;
+  automaticProgressAvailable = config.automaticProgressInterruption === true;
+  $("automatic-progress").checked = automaticProgressAvailable;
+  $("rnnoise-control").hidden = !denoisingAvailable;
+  $("automatic-progress-control").hidden = !automaticProgressAvailable;
+  $("audio-options").hidden = $("capture-diagnostics").hidden = !denoisingAvailable && !automaticProgressAvailable;
   for (const choice of config.voiceChoices || []) {
     const option = document.createElement("option"); option.value = choice.name; option.textContent = choice.label; $("live-voice").append(option);
   }
@@ -1735,6 +1754,11 @@ async function start(retry = false) {
   if (!voiceEnabled) throw new Error("Voice is unavailable in this environment.");
   if (submissionBusy) throw new Error("Wait for the current CMMS submission result before restarting voice.");
   if (document.visibilityState === "hidden") throw new Error("Return to the Chaukas page before enabling voice.");
+  const denoising = denoisingAvailable && $("rnnoise").checked;
+  const automatic = automaticProgressAvailable && $("automatic-progress").checked;
+  const worklet = denoising || automatic;
+  if (automatic && typeof ProgressSpeechDetector !== "function")
+    throw new Error("Update speech detector could not load. Refresh or disable update interruption.");
   const generation = ++voiceGeneration;
   voiceWanted = true;
   updateVoiceControls();
@@ -1748,35 +1772,82 @@ async function start(retry = false) {
       channelCount: 1, echoCancellation: $("aec").checked, noiseSuppression: $("ns").checked, autoGainControl: $("agc").checked } });
     if (generation !== voiceGeneration || !voiceWanted) { capture.getTracks().forEach(t => t.stop()); return; }
     stream = capture;
-    const denoising = $("rnnoise").checked && !$("rnnoise").disabled;
-    const input = new AudioContext({ sampleRate: denoising ? 48000 : TARGET_RATE });
+    const input = new AudioContext({ sampleRate: worklet ? 48000 : TARGET_RATE });
     micCtx = input;
-    if (denoising && input.sampleRate !== 48000) throw new Error("RNNoise candidate requires an actual 48 kHz AudioContext. Pause voice and disable the candidate.");
+    if (worklet && input.sampleRate !== 48000) throw new Error("Audio processing requires 48 kHz. Disable noise reduction and update interruption to use ordinary voice.");
     const captureSettings = capture.getAudioTracks()[0]?.getSettings() || {};
-    $("capture-settings").textContent = `Actual capture: ${JSON.stringify(captureSettings)}; audio context: ${input.sampleRate} Hz; RNNoise: ${denoising ? "candidate" : "off"}. Browser echo cancellation is not speaker authentication.`;
+    if (automatic && captureSettings.echoCancellation !== true)
+      throw new Error("Update interruption requires browser echo cancellation. Disable update interruption or enable echo cancellation before retrying.");
+    $("capture-settings").textContent = `Actual capture: ${JSON.stringify(captureSettings)}; context: ${input.sampleRate} Hz. `
+      + (worklet ? "RNNoise 0.2.1: 480-sample frames; 10 ms buffering plus 10 ms algorithmic delay. " : "")
+      + "Browser echo cancellation is not speaker authentication. Physical-device speech quality is unverified.";
     await resumeAudio(input);
     if (generation !== voiceGeneration) return;
     await connectLive();
     if (generation !== voiceGeneration) return;
     receiptOnly = false;
+    const socket = ws;
     const src = input.createMediaStreamSource(capture);
     const code = `class P extends AudioWorkletProcessor { process(inputs){ const c = inputs[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } }
                   registerProcessor("pcm-tap", P);`;
-    const moduleUrl = denoising ? "/audio/rnnoise-worklet.js" : URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
+    const moduleUrl = worklet ? "/audio/rnnoise-worklet.js" : URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
     try { await input.audioWorklet.addModule(moduleUrl); }
-    finally { if (!denoising) URL.revokeObjectURL(moduleUrl); }
+    finally { if (!worklet) URL.revokeObjectURL(moduleUrl); }
     if (generation !== voiceGeneration) return;
-    const tap = new AudioWorkletNode(input, denoising ? "rnnoise-capture" : "pcm-tap");
+    const tap = new AudioWorkletNode(input, worklet ? "rnnoise-capture" : "pcm-tap");
     node = tap;
-    tap.onprocessorerror = () => { stop(); setVoiceState("error", "Microphone processor failed. Voice is paused; disable the candidate before retrying."); };
-    let buf = [], rawBuf = [], buffered = 0, processedFrames = 0;
+    let buf = [], rawBuf = [], buffered = 0, captureReady = !worklet, resolveReady, rejectReady, readyTimer;
+    const ready = worklet ? new Promise((resolve, reject) => {
+      resolveReady = resolve; rejectReady = reject;
+      readyTimer = setTimeout(() => reject(new Error("Audio processor did not initialise. Voice is paused.")), 3000);
+    }) : Promise.resolve();
+    const cancelCapture = () => rejectReady?.(new Error("Audio capture stopped."));
+    captureCancel = cancelCapture;
+    const captureFailure = message => {
+      if (generation !== voiceGeneration || ws !== socket) return;
+      if (!captureReady) { rejectReady?.(new Error(message)); return; }
+      stop(); $("audio-capture-status").textContent = message; setVoiceState("error", message);
+    };
+    tap.onprocessorerror = () => captureFailure("Audio processor failed. Pause voice and disable audio processing before retrying.");
+    const forward = (f, raw) => {
+      if (generation !== voiceGeneration || !voiceWanted || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+      buf.push(f); rawBuf.push(raw); buffered += f.length;
+      if (buffered < 320) return;
+      const all = new Float32Array(buffered), original = new Float32Array(buffered);
+      let offset = 0; for (let i = 0; i < buf.length; i++) { all.set(buf[i], offset); original.set(rawBuf[i], offset); offset += buf[i].length; }
+      buf = []; rawBuf = []; buffered = 0;
+      if (worklet) {
+        const encode = value => { let binary = ""; for (const byte of new Uint8Array(toInt16(value).buffer)) binary += String.fromCharCode(byte); return btoa(binary); };
+        socket.send(JSON.stringify({ type: "audio_frame", selected: encode(all), raw: encode(original) }));
+      } else socket.send(toInt16(all).buffer);
+    };
     tap.port.onmessage = e => {
-      if (generation !== voiceGeneration || !voiceWanted || !liveReady || ws?.readyState !== WebSocket.OPEN) return;
-      if (progressSources.size || performance.now() < progressQuietUntil) { buf = []; rawBuf = []; buffered = 0; return; }
-      const f = downsample(denoising ? e.data.selected : e.data, input.sampleRate);
-      const raw = denoising ? downsample(e.data.raw, input.sampleRate) : f;
-      if (denoising && ++processedFrames % 50 === 0) $("capture-settings").textContent =
-        `Actual capture: ${JSON.stringify(captureSettings)}; RNNoise candidate: 48 kHz / 480 samples, 10 ms frame buffering + ${e.data.processing_ms} ms processing (coarse clock). Physical echo/barge-in unverified; explicit interrupt and repeat required.`;
+      if (generation !== voiceGeneration || !voiceWanted || !liveReady || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+      if (worklet && e.data?.type === "ready") {
+        if (e.data.sample_rate !== 48000) { rejectReady(new Error("Audio processor rate mismatch.")); return; }
+        resolveReady(); return;
+      }
+      if (!captureReady) return;
+      if (worklet && (e.data?.selected?.length !== 480 || e.data?.raw?.length !== 480
+        || !Number.isFinite(e.data.speech_probability) || e.data.speech_probability < 0 || e.data.speech_probability > 1
+        || !e.data.raw.every(Number.isFinite) || !e.data.selected.every(Number.isFinite))) {
+        captureFailure("Invalid audio processor frame. Voice is paused."); return;
+      }
+      const raw = downsample(worklet ? e.data.raw : e.data, input.sampleRate);
+      const f = denoising ? downsample(e.data.selected, input.sampleRate) : raw;
+      if (pendingProgressInterrupt) {
+        const pending = pendingProgressInterrupt;
+        if (pending.frames.length >= 250) { failProgressInterruption(pending); return; }
+        pending.frames.push({ selected: f, raw }); return;
+      }
+      if (progressSources.size || performance.now() < progressQuietUntil) {
+        buf = []; rawBuf = []; buffered = 0;
+        if (progressSources.size && progressDetection && progressDetector) {
+          const retained = progressDetector.feed(f, raw, e.data.speech_probability, playCtx.currentTime - progressStartedAt);
+          if (retained) beginProgressInterruption(retained, forward, generation, socket);
+        }
+        return;
+      }
       let sum = 0; for (let i = 0; i < raw.length; i++) sum += raw[i] * raw[i];
       const level = Math.sqrt(sum / raw.length), time = performance.now();
       $("voice-orb").style.transform = `scale(${1 + Math.min(level * 8, 1) * .18})`;
@@ -1785,19 +1856,15 @@ async function start(retry = false) {
         if (["listening", "thinking"].includes(voiceState)) setVoiceState("hearing");
       } else if (voiceState === "hearing" && time - lastSpeechAt > 650) setVoiceState("thinking");
       // Send silence as well as speech: Gemini's activity detection owns turn boundaries.
-      buf.push(f); rawBuf.push(raw); buffered += f.length;
-      if (buffered >= 320) {
-        const all = new Float32Array(buffered), original = new Float32Array(buffered);
-        let o = 0; for (let i = 0; i < buf.length; i++) { all.set(buf[i], o); original.set(rawBuf[i], o); o += buf[i].length; }
-        buf = []; rawBuf = []; buffered = 0;
-        if (denoising) {
-          const encode = value => { let binary = ""; for (const byte of new Uint8Array(toInt16(value).buffer)) binary += String.fromCharCode(byte); return btoa(binary); };
-          ws.send(JSON.stringify({ type: "audio_frame", selected: encode(all), raw: encode(original) }));
-        } else ws.send(toInt16(all).buffer);
-      }
+      forward(f, raw);
     };
     const silent = input.createGain(); silent.gain.value = 0;
     src.connect(tap); tap.connect(silent); silent.connect(input.destination);
+    try { await ready; }
+    finally { clearTimeout(readyTimer); if (captureCancel === cancelCapture) captureCancel = undefined; }
+    if (generation !== voiceGeneration || ws !== socket) return;
+    captureReady = true; progressDetection = automatic;
+    $("audio-capture-status").textContent = `Noise reduction ${denoising ? "on" : "off"} · Update interruption ${automatic ? "ready" : "manual"}`;
     setVoiceState("listening");
     voiceStableTimer = setTimeout(() => { if (generation === voiceGeneration) voiceRetries = 0; }, 30000);
   })();
@@ -1812,12 +1879,15 @@ function stop() {
     $("work-stage").textContent = "Voice disconnected; no new result confirmed";
   }
   voiceGeneration++; voiceWanted = false; startingVoice = undefined;
+  captureCancel?.(); captureCancel = undefined;
+  clearProgressInterruption(); progressDetection = false; interruptedProgressId = undefined;
+  suppressedPrimary = suppressedPrimaryEnded = false;
   clearTimeout(voiceRetryTimer); clearTimeout(voiceStableTimer);
   clearWeatherLocation(undefined, false);
   turnDone = false;
   stopPlayback();
   showOrder(null);
-  if (node) { node.port.postMessage("close"); node.port.onmessage = null; }
+  if (node) { node.port.postMessage("close"); node.port.onmessage = null; node.onprocessorerror = null; node.disconnect?.(); }
   if (stream) stream.getTracks().forEach(t => t.stop());
   const socket = ws;
   if (!keepReceipt) { ws = undefined; if (socket) socket.close(); }
@@ -1834,6 +1904,7 @@ function stop() {
   setVoiceState("paused");
   if (!keepReceipt) connectionVoiceKey = undefined;
   updateVoiceControls();
+  $("audio-capture-status").textContent = "Voice paused";
 }
 
 function playPcm(ab, progress = false) {
@@ -1845,6 +1916,7 @@ function playPcm(ab, progress = false) {
   const now = playCtx.currentTime; nextTime = Math.max(now + 0.01, nextTime);
   s.start(nextTime); nextTime += b.duration;
   if (progress) {
+    progressStartedAt = nextTime - b.duration;
     const id = progressRequest;
     progressSources.add(s);
     s.onended = () => {
@@ -1863,22 +1935,50 @@ function playPcm(ab, progress = false) {
     if (ws.readyState === 1) ws.send(JSON.stringify({ type: "client_latency", ms }));
   }
 }
-function stopProgress() {
-  const id = progressRequest; progressRequest = undefined;
-  for (const s of progressSources) { try { s.stop(); } catch (e) { log("ERROR stopping progress audio: " + e.message); } }
+function clearProgressInterruption() {
+  if (pendingProgressInterrupt) clearTimeout(pendingProgressInterrupt.timer);
+  pendingProgressInterrupt = undefined;
+}
+function failProgressInterruption(pending) {
+  if (pendingProgressInterrupt !== pending) return;
+  clearProgressInterruption(); progressQuietUntil = performance.now() + 500;
+  if (suppressedPrimaryEnded) suppressedPrimary = suppressedPrimaryEnded = false;
+  if (ws === pending.socket && ws.readyState === WebSocket.OPEN)
+    ws.send(JSON.stringify({ type: "progress_done", request_id: pending.requestId, playback_id: pending.playbackId }));
+  $("progress-caption").textContent = "Could not resume retained speech. Please repeat; no request was confirmed.";
+  if (voiceWanted) setVoiceState("listening");
+}
+function beginProgressInterruption(frames, forward, generation, socket) {
+  const pending = { requestId: progressRequest, playbackId: progressPlaybackId, frames: frames.slice(), forward, generation, socket };
+  interruptedProgressId = progressPlaybackId;
+  stopProgress(false); progressQuietUntil = 0; turnDone = false;
+  pendingProgressInterrupt = pending;
+  pending.timer = setTimeout(() => failProgressInterruption(pending), 1500);
+  socket.send(JSON.stringify({ type: "progress_interrupt", request_id: pending.requestId, playback_id: pending.playbackId }));
+  $("progress-caption").textContent = "Update stopped. Resuming your speech…";
+}
+function stopProgress(notify = true) {
+  const id = progressRequest, playbackId = progressPlaybackId;
+  progressRequest = progressPlaybackId = progressDetector = undefined;
+  for (const s of progressSources) { s.onended = null; try { s.stop(); } catch (e) { log("ERROR stopping progress audio: " + e.message); } }
   progressSources.clear();
   if (!sources.size) nextTime = 0;
   $("progress-caption").textContent = "";
   $("progress-interrupt").hidden = true;
   if (id) progressQuietUntil = performance.now() + 500;
-  if (id && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: id }));
+  if (notify && id && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: id, playback_id: playbackId }));
 }
 $("progress-interrupt").onclick = () => {
+  clearProgressInterruption();
   stopProgress();
   $("progress-caption").textContent = "Update stopped. Wait a moment, then repeat your correction or cancellation. This does not cancel a submitted request.";
   if (voiceWanted) setVoiceState("listening");
 };
-function stopPlayback() { stopProgress(); for (const s of sources) { try { s.stop(); } catch (e) {} } sources.clear(); nextTime = 0; }
+function stopPlayback(clearPending = true) {
+  turnDone = false; if (clearPending) clearProgressInterruption(); stopProgress();
+  for (const s of sources) { s.onended = null; try { s.stop(); } catch (e) { log("ERROR stopping reply audio: " + e.message); } }
+  sources.clear(); nextTime = 0;
+}
 function checkDrain() {   // the read-back counts as played only when the audio has really finished
   if (turnDone && sources.size === 0) {
     turnDone = false; if (ws.readyState === 1) ws.send(JSON.stringify({ type: "playback_done" }));
@@ -1912,7 +2012,10 @@ function showOrder(c) {
 
 function onServer(e) {
   if (loggingOut) return;
-  if (e.data instanceof ArrayBuffer) { stopProgress(); playPcm(e.data); return; }
+  if (e.data instanceof ArrayBuffer) {
+    if (pendingProgressInterrupt || suppressedPrimary) { suppressedPrimary = true; turnDone = false; return; }
+    stopProgress(); playPcm(e.data); return;
+  }
   const m = JSON.parse(e.data);
   if (m.type === "progress_availability") {
     progressAvailability.set(m.language, m.status);
@@ -1920,6 +2023,9 @@ function onServer(e) {
   }
   else if (m.type === "work_status") {
     if (!Number.isSafeInteger(m.sequence) || m.sequence <= workSequence) return;
+    if (pendingProgressInterrupt && m.request_id !== pendingProgressInterrupt.requestId) {
+      failProgressInterruption(pendingProgressInterrupt); suppressedPrimary = suppressedPrimaryEnded = false;
+    }
     workSequence = m.sequence; currentWork = m;
     const labels = { processing: "Processing your request", resolving: "Matching registered identities",
       verifying_speech: "Verifying speech and intent", fetching_live_data: "Fetching current plant records",
@@ -1934,18 +2040,33 @@ function onServer(e) {
     $("work-detail").textContent = `${m.request_id} · ${Math.floor(m.elapsed_ms / 1000)}s elapsed`;
   }
   else if (m.type === "progress_audio") {
-    if (m.request_id !== currentWork?.request_id || sources.size || receiptOnly || !playCtx || playCtx.state !== "running") {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: m.request_id }));
+    if (m.request_id !== currentWork?.request_id || (m.playback_id && m.playback_id === interruptedProgressId)
+      || sources.size || receiptOnly || !playCtx || playCtx.state !== "running") {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: m.request_id, playback_id: m.playback_id }));
       return;
     }
-    stopProgress(); progressRequest = m.request_id;
+    clearProgressInterruption(); stopProgress(); progressRequest = m.request_id; progressPlaybackId = m.playback_id;
     $("progress-caption").textContent = "Spoken progress update (not a readback): " + m.text
-      + " Microphone forwarding is paused. Interrupt the update, then repeat your correction or cancellation.";
+      + (progressDetection ? " Speak to interrupt, or use the button." : " Microphone forwarding is paused. Interrupt the update, then repeat your correction or cancellation.");
     $("progress-interrupt").hidden = false;
     const bytes = Uint8Array.from(atob(m.data), c => c.charCodeAt(0));
+    if (progressDetection && typeof m.playback_id === "string")
+      progressDetector = new ProgressSpeechDetector(downsample(Float32Array.from(new Int16Array(bytes.buffer), value => value / 32768), OUT_RATE));
     playPcm(bytes.buffer, true);
   }
-  else if (m.type === "progress_cancel" && m.request_id === progressRequest) stopProgress();
+  else if (m.type === "progress_cancel" && m.request_id === progressRequest
+    && (!m.playback_id || m.playback_id === progressPlaybackId)) stopProgress();
+  else if (m.type === "progress_interrupted") {
+    const pending = pendingProgressInterrupt;
+    if (!pending || m.request_id !== pending.requestId || m.playback_id !== pending.playbackId) return;
+    if (!m.accepted || pending.generation !== voiceGeneration || pending.socket !== ws || !voiceWanted
+      || currentWork?.request_id !== pending.requestId) { failProgressInterruption(pending); return; }
+    clearProgressInterruption(); progressQuietUntil = 0;
+    suppressedPrimary = suppressedPrimaryEnded = false;
+    for (const frame of pending.frames) pending.forward(frame.selected, frame.raw);
+    $("progress-caption").textContent = "Update interrupted. Listening; no action confirmed.";
+    setVoiceState("hearing");
+  }
   else if (m.type === "progress_error") {
     if (m.request_id === currentWork?.request_id) $("progress-caption").textContent = m.message;
   }
@@ -2009,8 +2130,15 @@ function onServer(e) {
     if (m.status === "enabled" && weatherLocation) $("weather-location-status").textContent = "Location enabled for weather in this conversation.";
     else if (m.status === "error" || m.status === "expired") clearWeatherLocation(m.message || "Location expired; it will be refreshed automatically for weather.", false);
   }
-  else if (m.type === "interrupted") { stopPlayback(); turnDone = false; setVoiceState(voiceWanted ? "hearing" : "thinking"); log("interrupted"); }
-  else if (m.type === "turn_complete") { turnDone = true; checkDrain(); }
+  else if (m.type === "interrupted") { stopPlayback(false); suppressedPrimary = suppressedPrimaryEnded = false; setVoiceState(voiceWanted ? "hearing" : "thinking"); log("interrupted"); }
+  else if (m.type === "turn_complete") {
+    if (pendingProgressInterrupt || suppressedPrimary) {
+      suppressedPrimaryEnded = true;
+      if (!pendingProgressInterrupt) suppressedPrimary = suppressedPrimaryEnded = false;
+      turnDone = false; return;
+    }
+    turnDone = true; checkDrain();
+  }
   else if (m.type === "user_text") {
     stopProgress();
     if (lastSpeaker !== "worker") { spokenCaption = ""; replyCaption = ""; $("knowledge-sources").textContent = ""; }

@@ -1551,8 +1551,8 @@ or consent with a browser checkbox.
 | Google-assisted retrieval questions | `RAG_QUERY_ASSISTANCE=google` with `RAG_ENABLED=true` and the existing explicit Google credentials/project/model. This sends the bounded question for retrieval assistance, not document excerpts; see [question-only assistance](RAG.md#optional-question-only-retrieval-assistance). It does not bypass local evidence/citation checks or approve Enterprise transfers. |
 | Plant weather/location | `PLANT_WEATHER_ENABLED=true` enables the existing public outdoor-weather tool and browser privacy controls in plant mode. Location is acquired only for a weather question without a city, with browser permission; fixes expire and are cleared on stop/logout. Approximate coordinates go to Chaukas/Open-Meteo, not Gemini or storage. No plant/equipment sensor reading is inferred. Default remains off. |
 | Live custom vocabulary | Existing `LIVE_CUSTOM_VOCABULARY=true` sends only bounded approved equipment/part vocabulary through the actual Live setup path. Confirm the selected Live model accepts it; `setupComplete` is not accuracy/noisy-floor qualification. Default remains off. |
-| RNNoise | Existing `RNNOISE_CANDIDATE_ENABLED=true` exposes only the explicit local/developer Advanced capture candidate, not an automatic production denoiser. Cloud keeps that panel hidden and reports `denoisingCandidateEnabled:false`, `denoisingCandidateRestriction:cloud_capture_not_qualified`. Cloud capture UI/qualification and worklet/device/48 kHz/noise acceptance remain prerequisites. |
-| Progress interruption | The manual **Interrupt update and speak** control remains supported. Automatic hands-free progress barge-in is unsupported, honestly advertised `false`; no flag can qualify it. |
+| RNNoise | `RNNOISE_CANDIDATE_ENABLED=true` exposes a Noise reduction control in authenticated cloud and local voice mode, using the pinned same-origin worklet/WASM and aligned original/selected transport. Actual 48 kHz AudioWorklet support is required; failures stop explicitly. Physical-device/noisy-floor quality remains unqualified. |
+| Progress interruption | `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` exposes hands-free speech interruption of announcements, using neural VAD, progress-echo rejection, bounded pre-roll and an exact server resume handshake. Default off; manual interruption and native primary-reply interruption remain available. See the audio section below for device requirements and limits. |
 | Onboarding/admission | Current-plant engineer document upload/model registration and admin membership management remain available. `/config.equipmentRegistrationEnabled` describes the former. Cross-tenant self-service onboarding remains off; operator bootstrap, scope ceilings and Google/IAP admission must not be bypassed. |
 
 Version-2 CMMS still supports exactly these eight operations:
@@ -1622,3 +1622,74 @@ requester/timestamps, notices and full vendor receipt in closed audit details.
 Original decision reasons and blocked/unknown/error messages stay visible.
 Exact action/transfer previews and confirmation controls are never collapsed
 away. Prototype self-approval is labelled **not independent review**.
+
+## Audio capture and progress interruption
+
+These are source-level, independent opt-ins; no live service configuration or
+deployment is performed by this PR:
+
+```dotenv
+RNNOISE_CANDIDATE_ENABLED=true
+AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true
+```
+
+The first flag makes **Noise reduction** available beside Enable voice, including
+in cloud mode (not inside the hidden developer panel). It starts unchecked.
+The second makes **Interrupt updates by speaking** available and initially
+selected. Pause voice before changing either setting. Set either environment
+flag to `false` to disable its capability; both default off. Normal PCM voice
+remains supported. Disabling noise reduction does not disable neural speech
+detection when automatic interruption is selected: original audio is then sent
+on both selected/raw channels. Neither flag changes the output model, voice,
+delivery, pitch, playback rate or authorization.
+
+Use a secure-context browser with AudioWorklet/WebAssembly and an actual 48,000 Hz
+AudioContext (the request alone is insufficient). Same-origin authenticated
+`/audio/rnnoise-worklet.js`, `/audio/rnnoise-sync.js` and `/audio/rnnoise-license`
+are served when either flag is on. The pinned 0.2.1 synchronous module embeds its
+WASM: no CDN or remote asset download is needed. The worklet must explicitly
+report ready; module/rate/allocation/processor errors and startup timeout pause
+voice visibly, not silently revert or report successful denoising.
+
+The engine processes 480-sample/10 ms input frames. Its initial overlap-add output
+is discarded and subsequent output is paired with the preceding original frame
+to account for its 10 ms algorithmic delay. Both channels are resampled together
+to mono 16 kHz, buffered into approximately 20 ms frames, and sent through the
+existing authenticated/scoped voice socket. The independent hearing/acoustic
+veto paths still receive the aligned selected/original evidence. Audio stays
+local/in-memory until this already-authorised transport; there is no persistence.
+Stop/logout/reconnect/voice replacement frees processor state, microphone tracks,
+contexts, event handlers, timers and retained onset audio.
+
+Automatic progress interruption additionally requires the actual microphone
+settings to report browser echo cancellation enabled. It uses RNNoise's neural
+speech probability, an adaptive noise floor, sustained-speech debounce and a
+bounded correlation/gain check against the actual progress PCM over up to 650 ms
+of echo delay. It is not an arbitrary-energy trigger or speaker authentication.
+Up to one second of onset pairs is retained. Detected speech stops queued
+progress sources and requests an exact request/playback-ID handshake; retained
+and arriving speech waits at most another 1.5 seconds (2.5 seconds total) before
+an explicit discard/repeat. Only a matching current-session acceptance resumes
+the buffered speech, on the same socket. Old primary bytes/turn completion during
+that handshake cannot silently discard the onset or acknowledge an undelivered
+reply. A short same-generation recently-ended progress lease handles the
+progress-to-primary race; a superseded/rejected/expired lease asks for repetition.
+
+Progress completion/interruption never calls readback `playback_done`.
+Old non-executing confirmation authority is invalidated; submitted writes are
+never replayed or cancelled by an audio acknowledgement. With the automatic flag
+on, page delivery also waits for actual browser playback completion, not merely
+native generation completion, so an interrupted page cannot be skipped.
+The existing manual interrupt button remains a fallback; ordinary native reply
+interruption remains separate.
+
+Offline checks exercise the actual shipped WASM/worklet, aligned frames, cloud
+flag-on/off routes, startup failures/cleanup, bounded onset and exact/stale
+handshakes, competing primary output, manual/native interruption, protected
+readback and pagination. Controlled local synthetic speech over delayed digital
+progress echo retains its first phoneme while silence/noise/output-only controls
+do not trigger. These are implementation checks, **not** physical-device/AEC,
+mobile scheduling, ASR accuracy, noisy-floor false-trigger or latency/quality
+qualification. Real room echoes beyond the tested delay/gain assumptions and
+other people's speech can still require the manual fallback; neither feature
+establishes speaker identity or plant-action authority.

@@ -43,15 +43,19 @@ Connected requests now show real backend stages, elapsed time and a Chaukas trac
 Confirmed MaintainX submissions show the externally verified work-order ID; query IDs are explicitly
 not CMMS tickets. Slow operations attempt one concise native progress announcement after six seconds,
 with a thirty-second cooldown. Fixed approved audio warms in the background; live data and receipts are
-never cached. During an announcement, use **Interrupt update and speak**, then repeat your correction
-or cancellation; automatic hands-free barge-in during progress is not supported.
+never cached. By default, use **Interrupt update and speak**, then repeat your correction
+or cancellation. `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` adds hands-free speech interruption
+of these announcements, with bounded onset retention and an acknowledged same-socket resume.
 MaintainX writes always require explicit machine repeat-back after complete readback playback, even
 when both hearings agree. Short/quiet/clipped confirmation audio and conflicting or missing evidence
 cannot supply approval. This is not speaker authentication or proven noisy-floor reliability.
 Optional `LIVE_CUSTOM_VOCABULARY=true` adds bounded approved equipment/part vocabulary with
-verbatim transcription. `RNNOISE_CANDIDATE_ENABLED=true` exposes a separate **Advanced** opt-in
-RNNoise 0.2 capture candidate; it is off by default, requires 48 kHz capture processing and retains
-original audio for safety checks. Neither option authenticates a speaker or proves factory-floor safety.
+verbatim transcription. `RNNOISE_CANDIDATE_ENABLED=true` exposes **Noise reduction** beside the voice
+controls in local and authenticated cloud mode. Both audio features default off and require an actual
+48 kHz AudioWorklet context; automatic interruption also requires browser echo cancellation.
+Original, delay-aligned audio remains available for safety checks. See
+[audio activation and limitations](docs/CLOUD_RUN.md#audio-capture-and-progress-interruption).
+Neither feature authenticates a speaker or proves factory-floor safety.
 Native fixture/noise evaluation runs against an isolated SQLite CMMS, not vendor records.
 Audio replies require utterance-bound native wording and a separate hearing of the complete captured clip.
 Both are vetoes, not independent authorization; missing/conflicting evidence cannot confirm shortened tool text.
