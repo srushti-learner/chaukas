@@ -203,6 +203,17 @@ test("request status reads requester-hook decisions, quotes reasons and filters 
   expect(f.execute).not.toHaveBeenCalled();
 });
 
+test.each(["en", "hi"] as const)("prototype self-approval notices in %s are never presented as independent review", async language => {
+  const f = fixture(), update = notices(f);
+  f.session.language = language;
+  update.reviewMode = "prototype-self-approval";
+  const out = await f.gateway.propose(f.session, "read_request_updates", {});
+  expect(out.say).toContain(language === "hi" ? "यह अलग इंजीनियर का review नहीं है" : "Prototype self-approval; not independent review");
+  expect(out.say).toContain(JSON.stringify(update.reason));
+  expect(f.execute).not.toHaveBeenCalled();
+  expect(f.session.markRequestUpdates).not.toHaveBeenCalled();
+});
+
 test("Hindi review updates use ordinary scaffolding without translating or shortening recorded names and reasons", async () => {
   const f = fixture(), update = notices(f);
   update.decidedBy = "Process Review Team 2";

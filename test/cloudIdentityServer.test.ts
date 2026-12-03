@@ -109,9 +109,14 @@ test("cloud config fails closed and never silently falls back to local credentia
     { iapService: "" }, { ragEnabled: false }, { ragLocalModel: "e5-small" },
     { ragLocalModelDirectory: ".cache/embeddings" }, { ragArtifactManifestSha256: "" },
     { originalBucket: "" }, { originalPrefix: "../foreign" }, { maintainxWritesEnabled: true },
+    { plantPrototypeSelfApprovalEnabled: true },
   ] as Partial<Config>[]) expect(() => validateDeploymentConfig(config(override))).toThrow();
   vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/not-read.json");
   expect(() => validateDeploymentConfig(config())).toThrow("Credential");
+});
+test("prototype approval cannot be activated in local or non-membership mode", () => {
+  expect(() => validateDeploymentConfig(defaultConfig({ plantPrototypeSelfApprovalEnabled: true })))
+    .toThrow("Prototype self-approval requires authenticated Cloud Run plant membership");
 });
 
 test("shared policy is strictly validated and missing/malformed rows never fall back to env authority", async () => {

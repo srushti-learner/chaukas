@@ -13,8 +13,12 @@ interface RequestRow {
   id: number; tenant: string; site: string; asset: string; requester: string; kind: string; payload: string; idem_key: string;
   status: "pending" | "approved" | "rejected"; reason: string | null; decided_by: string | null;
   created_at: number; decided_at: number | null; version: number; notice_sent_at: number | null; vendor_ticket_id: number | null;
+  review_mode: "independent" | "single-account-synthetic-demo" | "prototype-self-approval" | null;
 }
-export interface PlantRequestNotice { id: number; asset: string; status: "approved" | "rejected"; reason: string; decidedBy: string }
+export interface PlantRequestNotice { id: number; asset: string; status: "approved" | "rejected"; reason: string; decidedBy: string;
+  reviewMode?: NonNullable<RequestRow["review_mode"]> }
+const reviewMode = (row: RequestRow) => row.review_mode
+  ?? (row.decided_by === row.requester ? "single-account-synthetic-demo" : "independent");
 const invalid = () => new KnowledgeError("invalid_request", "Use a scoped confirmed internal request, not a CMMS mutation.");
 const requestKinds = ["report_breakdown", "request_part", "request_lockout"];
 function permittedAction(identity: PlantIdentity, action: Action): void {
@@ -37,10 +41,15 @@ function visibleParts(row: RequestRow, identity: PlantIdentity): boolean {
 }
 export class PlantWorkflow {
   constructor(readonly db: Storage, readonly members: PlantMemberships, readonly cfg?: Config) {}
+  private prototypeSelfApprovalEnabled(): boolean {
+    return this.cfg?.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled
+      && this.cfg.plantPrototypeSelfApprovalEnabled === true;
+  }
   async list(identity: PlantIdentity, status = "all") {
     const actor = await this.members.require(identity);
+    const prototypeSelfApprovalEnabled = this.prototypeSelfApprovalEnabled() && hasPlantPermission(actor, "requests:review");
     if (!["pending", "approved", "rejected", "all"].includes(status)) throw invalid();
-    if (!actor.assets.length) return { requests: [] };
+    if (!actor.assets.length) return { requests: [], prototypeSelfApprovalEnabled };
     const params = [actor.tenant, actor.site, ...actor.assets];
     let sqliteWhere = `tenant=? AND site=? AND asset IN (${actor.assets.map(() => "?").join(",")})`;
     let postgresWhere = `tenant=$1 AND site=$2 AND asset IN (${actor.assets.map((_, i) => `$${i + 3}`).join(",")})`;
@@ -59,17 +68,20 @@ export class PlantWorkflow {
         "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=?", "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=$1"), [row.id]);
       const demoSelfReview = row.status === "pending" && await permitsSyntheticSelfReview(this.cfg, this.db, actor, row);
       const reviewer = row.status === "pending" && hasPlantPermission(actor, "requests:review"), own = row.requester === actor.subject;
+      const prototypeSelfApproval = reviewer && own && prototypeSelfApprovalEnabled;
       requests.push({ ...rowView(row),
         demoSelfReviewEligible: demoSelfReview,
-        decisionEligibility: { approve: reviewer && (!own || demoSelfReview), reject: reviewer && !own,
+        prototypeSelfApprovalEligible: prototypeSelfApproval,
+        decisionEligibility: { approve: reviewer && (!own || demoSelfReview || prototypeSelfApproval), reject: reviewer && !own,
           message: !reviewer ? "No pending decision is available for your current role."
-            : own ? demoSelfReview ? "Single-account synthetic demo approval only; not independent review. A different engineer must reject this request."
+            : own ? prototypeSelfApproval ? "Prototype self-approval only; not independent review. A different engineer must reject this request. CMMS and Enterprise permissions are unchanged."
+              : demoSelfReview ? "Single-account synthetic demo approval only; not independent review. A different engineer must reject this request."
               : "A different authorised engineer must decide your own request. This request is not eligible for the pinned synthetic self-review exception."
               : "A decision reason is required. Internal approval does not submit a CMMS work order." },
-        reviewMode: row.decided_by === row.requester ? "single-account-synthetic-demo" : "independent",
+        reviewMode: reviewMode(row),
         cmms: dispatch ? { state: dispatch.state, receipt: dispatch.result ? JSON.parse(dispatch.result) as unknown : null } : null });
     }
-    return { requests };
+    return { requests, prototypeSelfApprovalEnabled };
   }
   async reviewRequest(identity: PlantIdentity, id: number) {
     const actor = await this.members.require(identity, "requests:review");
@@ -114,6 +126,12 @@ export class PlantWorkflow {
       || !["approved", "rejected"].includes(String(body.decision)) || !Number.isSafeInteger(body.version)
       || typeof body.reason !== "string" || !body.reason.trim() || body.reason.length > 1000 || /[\u0000-\u001f]/.test(body.reason)) throw invalid();
     const reason = body.reason.trim();
+    const prototypePolicy = this.prototypeSelfApprovalEnabled();
+    const checkPolicy = () => {
+      if (prototypePolicy !== this.prototypeSelfApprovalEnabled()) {
+        throw new KnowledgeError("conflict", "Review policy changed. Refresh request eligibility before deciding.", 409);
+      }
+    };
     return this.db.transaction(async tx => {
       await lockPlant(tx, identity.tenant, identity.site);
       const actor = await this.members.require(identity, "requests:review", tx);
@@ -123,18 +141,23 @@ export class PlantWorkflow {
       if (payload.parts.some(([part]) => !actor.parts?.includes(part))) throw new KnowledgeError("forbidden", "Request parts are outside your authorized scope.", 403);
       const demoSelfReview = row.requester === actor.subject && body.decision === "approved"
         && await permitsSyntheticSelfReview(this.cfg, tx, actor, row);
-      if (row.requester === actor.subject && !demoSelfReview) throw new KnowledgeError("self_approval", "A different authorized engineer must decide your request. Only an explicitly pinned synthetic demo approval can be exempt.", 403);
+      const prototypeSelfApproval = row.requester === actor.subject && body.decision === "approved" && prototypePolicy;
+      checkPolicy();
+      if (row.requester === actor.subject && !demoSelfReview && !prototypeSelfApproval) throw new KnowledgeError("self_approval", "A different authorized engineer must decide your request. Only an enabled prototype approval or explicitly pinned synthetic demo approval can be exempt.", 403);
       if (row.status !== "pending" || row.version !== body.version) throw new KnowledgeError("conflict", "Request already decided or changed. Refresh its history.", 409);
+      const mode = prototypeSelfApproval ? "prototype-self-approval" : demoSelfReview ? "single-account-synthetic-demo" : "independent";
       const decided = await tx.run(statement(
-        "UPDATE plant_requests SET status=?,reason=?,decided_by=?,decided_at=?,version=version+1 WHERE id=? AND status='pending' AND version=?",
-        "UPDATE plant_requests SET status=$1,reason=$2,decided_by=$3,decided_at=$4,version=version+1 WHERE id=$5 AND status='pending' AND version=$6"),
-      [String(body.decision), reason, actor.subject, Date.now() / 1000, id, row.version]);
+        "UPDATE plant_requests SET status=?,reason=?,decided_by=?,decided_at=?,review_mode=?,version=version+1 WHERE id=? AND status='pending' AND version=?",
+        "UPDATE plant_requests SET status=$1,reason=$2,decided_by=$3,decided_at=$4,review_mode=$5,version=version+1 WHERE id=$6 AND status='pending' AND version=$7"),
+      [String(body.decision), reason, actor.subject, Date.now() / 1000, mode, id, row.version]);
       if (decided.changes !== 1) throw new KnowledgeError("conflict", "Request changed before the decision. Refresh its history.", 409);
       await new Audit(tx).log(randomUUID(), "plant_request_decided", {
         request: id, actor: actor.subject, tenant: actor.tenant, site: actor.site, decision: body.decision, reason,
-        reviewMode: demoSelfReview ? "single-account-synthetic-demo" : "independent" });
-      return { id, status: body.decision, internalOnly: true,
-        message: `${demoSelfReview ? "Single-account synthetic demo approval; not independent review." : "Internal review only."} No CMMS change, physical clearance or completion.` };
+        reviewMode: mode });
+      checkPolicy();
+      return { id, status: body.decision, internalOnly: true, reviewMode: mode,
+        message: `${prototypeSelfApproval ? "Prototype self-approval; not independent review. CMMS and Enterprise permissions are unchanged."
+          : demoSelfReview ? "Single-account synthetic demo approval; not independent review." : "Internal review only."} No CMMS change, physical clearance or completion.` };
     });
   }
   async pendingNotices(identity: PlantIdentity, includeSent = false): Promise<PlantRequestNotice[]> {
@@ -146,7 +169,7 @@ export class PlantWorkflow {
     [actor.tenant, actor.site, actor.subject]);
     return rows.filter(row => actor.assets.includes(row.asset) && visibleParts(row, actor)).slice(0, 5).map(row => ({
       id: Number(row.id), asset: row.asset, status: row.status as "approved" | "rejected",
-      reason: row.reason ?? "", decidedBy: row.decided_by ?? "",
+      reason: row.reason ?? "", decidedBy: row.decided_by ?? "", reviewMode: reviewMode(row),
     }));
   }
   async markNoticesSent(identity: PlantIdentity, ids: number[]): Promise<void> {

@@ -78,4 +78,10 @@ CREATE TABLE plant_cmms_dispatch(
  policy_hash TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('dispatching','verified','unknown','failed')),
  result TEXT,created_at DOUBLE PRECISION NOT NULL,updated_at DOUBLE PRECISION NOT NULL);
 `,
+}, {
+  version: 5,
+  sql: `
+ALTER TABLE plant_requests ADD COLUMN review_mode TEXT
+ CHECK(review_mode IN ('independent','single-account-synthetic-demo','prototype-self-approval'));
+`,
 }].map(migration => ({ ...migration, checksum: createHash("sha256").update(migration.sql).digest("hex") }));

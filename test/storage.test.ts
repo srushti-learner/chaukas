@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 import { migrations } from "../src/storage/migrations.js";
 import { checkPostgresSchema } from "../src/postgres.js";
 
-test("v4 startup refuses a v3 schema until the additive dispatch migration preserves existing requests", async () => {
+test("startup refuses old schemas until additive dispatch and review-mode migrations preserve existing requests", async () => {
   const raw = new DatabaseSync(":memory:"), db = asStorage(raw);
   try {
     raw.exec("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,checksum TEXT NOT NULL)");
@@ -24,7 +24,13 @@ test("v4 startup refuses a v3 schema until the additive dispatch migration prese
     const migration = migrations.find(value => value.version === 4)!;
     raw.exec(migration.sql);
     raw.prepare("INSERT INTO schema_migrations VALUES(?,?)").run(migration.version, migration.checksum);
+    await expect(checkPostgresSchema(db)).rejects.toThrow("migration required");
+    const reviewMigration = migrations.find(value => value.version === 5)!;
+    const before = raw.prepare("SELECT * FROM plant_requests").get();
+    raw.exec(reviewMigration.sql);
+    raw.prepare("INSERT INTO schema_migrations VALUES(?,?)").run(reviewMigration.version, reviewMigration.checksum);
     await expect(checkPostgresSchema(db)).resolves.toBeUndefined();
+    expect(raw.prepare("SELECT * FROM plant_requests").get()).toEqual({ ...before, review_mode: null });
     expect(raw.prepare("SELECT status,version,vendor_ticket_id FROM plant_requests").get())
       .toMatchObject({ status: "pending", version: 1, vendor_ticket_id: null });
     expect(raw.prepare("SELECT COUNT(*) AS count FROM plant_cmms_dispatch").get()?.count).toBe(0);

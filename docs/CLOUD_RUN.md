@@ -237,7 +237,8 @@ Two deliberately different human workflows:
 **Optional single-account synthetic demo, not independent review:** an operator
 may add exactly `"demoSelfReviewSubject":"accounts.google.com:<exact-verified-subject>"`
 to the same manifest. Omission disables the exception; no boolean switch,
-email/wildcard/list, fake worker or browser-supplied identity is accepted.
+email/wildcard/list, fake worker or browser-supplied identity is accepted in
+that CMMS manifest.
 Only that authenticated, currently admitted engineer (including explicit
 admin+engineer, never admin alone) can approve its own individually eligible
 request. Writes must be enabled and `create_work_order` allowed, with matching
@@ -260,6 +261,76 @@ The existing voice conversation creates the real authenticated engineer's
 labelled request without a role switcher. Approval is still internal-only,
 followed by a separate exact vendor preview/confirmation; no physical clearance,
 AI authority, new endpoint, schema change or grant is added by this exception.
+
+**Separate prototype internal self-approval (default off):**
+`PLANT_PROTOTYPE_SELF_APPROVAL_ENABLED=true` allows any currently admitted,
+authorised engineer to approve their own pending internal request in their
+current tenant/site/equipment/parts scope. Explicit admin+engineer is included;
+plain admin, worker, non-admitted, disabled, stale or cross-scope identities are
+not. `PLANT_DEMO_ENABLED=true` and `DEPLOYMENT_MODE=cloud-run` are required.
+Omit the flag or set `PLANT_PROTOTYPE_SELF_APPROVAL_ENABLED=false` to disable it.
+This is server-controlled environment configuration, not a browser input,
+role grant, new language setting or field in the CMMS manifest.
+
+Unlike the older synthetic exception, **internal approval** needs no pinned
+subject, synthetic issue marker, CMMS write enablement or vendor asset allowlist.
+For example, an existing in-scope engineer-owned request with issue `test noise`
+can become eligible without rewriting its payload. Eligibility is not a
+decision: the engineer must still enter a reason and explicitly approve the
+current pending version. Self-rejection still requires a different engineer.
+The existing plant transaction lock, optimistic version check and append-only
+audit remain; concurrent decisions save only once. The server re-evaluates
+eligibility on each decision, not from stale UI advice, and rolls back both the
+decision and audit if this runtime flag changes before commit.
+
+The UI labels the action **Approve own request (prototype)** and the history
+**Prototype self-approval: not independent review**. Request-update voice replies
+also identify prototype self-approval without changing quoted reasons. No
+physical clearance, independent inspection or completed work is implied.
+Disabling the flag preserves this historical label and restores the previous
+independent-review rule (with only the separately pinned synthetic exception,
+if still enabled). No request is automatically approved or sent to a vendor.
+
+This flag **does not qualify CMMS dispatch or Enterprise transfer**. Keep the
+existing `PLANT_CMMS_WRITE_POLICY`, `MAINTAINX_WRITES_ENABLED`, inventory scope,
+root SHA, plant version and Enterprise qualification pins unchanged. Dispatch
+still separately requires its existing independent approval or exact synthetic
+self-review exception, synthetic issue text, scoped vendor preview and explicit
+confirmation. A prototype-approved ordinary `test noise` request is still
+ineligible for that dispatch. Existing Enterprise request/payload/document pins
+and pending-request requirements are unchanged. Approval does not fetch stock,
+reserve/issue parts or call either provider.
+
+**Schema v5 is required even with the prototype flag off.** Its additive,
+checksummed migration adds only nullable `plant_requests.review_mode`, with a
+CHECK for `independent`, `single-account-synthetic-demo` or
+`prototype-self-approval`. Existing payload/status/version/reason/vendor values
+are not rewritten or pre-approved. Legacy NULL modes retain their prior
+independent/synthetic interpretation. New decisions persist the actual mode in
+the same transaction as their version increment and audit.
+Obtain separate operator approval and a backup, then use the existing
+owner-only `npm run migrate:postgres` procedure with this image before service
+startup; runtime never migrates. Existing table grants cover the new column;
+no new IAM, `cloud_policy` bytes/version, membership or qualification-pin
+activation is needed. The normal migration runner remains versioned and
+idempotent. Do not execute it as part of source-only validation.
+
+The flag is **revision-local**, deliberately not a replacement for shared
+root-policy revocation. An off revision refuses self-approval even if a stale
+page still shows an enabled button. To deactivate globally, disable/retire
+every enabled revision and drain in-flight work; changing one revision does
+not turn off another serving revision. Preserve a v5-compatible image for
+rollback with this flag off; older strict-schema images may refuse startup
+after migration. Remove warm v4 revisions from serving traffic before enabling
+human prototype decisions: v4 code does not understand the persisted prototype
+label and could misdescribe history/notices. Do not remove the column or its
+migration ledger entry to make an older image start.
+The existing nine-case opt-in PostgreSQL 17 contract now also exercises v5
+runtime-column grants, competing prototype decisions across real pools,
+one decision/audit and durable mode after flag-off/reopen. This source-only
+change typechecks that contract but does not run/provision PostgreSQL.
+Source/offline tests do not establish deployment, live
+PostgreSQL migration, activation or a successful human decision.
 
 Supported edits are `add_ticket_note`, status **only OPEN/IN_PROGRESS/ON_HOLD**,
 priority NONE/LOW/MEDIUM/HIGH, additive scoped technician assignment (preserves
@@ -974,8 +1045,8 @@ engineer voice through the slower StreamAssist operation.
 Engineer review keeps pending requests and approved/rejected history on the same
 page. Per-request, live-region feedback survives refresh; a denied decision
 remains pending, not silently approved. The server supplies advisory
-`decisionEligibility`, including the existing different-person rule and exact
-synthetic self-review exception. POST decisions still recheck current authority,
+`decisionEligibility`, including the existing different-person rule, optional
+prototype self-approval and exact synthetic self-review exception. POST decisions still recheck current authority,
 version, reason and policy. Approval never auto-dispatches: the reviewed request
 contains the existing exact CMMS preview and separate confirmation when
 `create_work_order` is enabled. Handover links back to that action; verified

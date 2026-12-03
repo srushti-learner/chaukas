@@ -15,6 +15,7 @@ import type { Storage } from "./storage.js";
 interface Request {
   id: number; tenant: string; site: string; asset: string; requester: string; kind: string; payload: string;
   status: string; decided_by: string | null; version: number;
+  review_mode: "independent" | "single-account-synthetic-demo" | "prototype-self-approval" | null;
 }
 interface Dispatch { action: string; state: string; result: string | null }
 const invalid = (message = "Use the exact server preview and explicit human confirmation.") =>
@@ -165,7 +166,8 @@ export class PlantCmmsWrites {
     const fresh = await this.writer(async () => (await this.approved(current, requestId)).actor).prepareWorkOrder(action);
     await this.authorize(current, action.name);
     return { requestId, version: row.version, digest: sha256Hex(`${requestId}:${row.version}:${digest(fresh)}`),
-      preview: fresh, message: `${row.decided_by === row.requester ? "Single-account synthetic demo; not independent review. " : ""}Internal approval is not vendor submission. Confirm this exact change to dispatch once; no physical work is certified.` };
+      preview: fresh, message: `${row.review_mode === "prototype-self-approval" ? "Prototype self-approval; not independent review. "
+        : row.decided_by === row.requester ? "Single-account synthetic demo; not independent review. " : ""}Internal approval is not vendor submission. Confirm this exact change to dispatch once; no physical work is certified.` };
   }
   private async save(requestId: number, result: ExecResult) {
     await this.db.transaction(async tx => {

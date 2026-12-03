@@ -263,7 +263,7 @@ test("PM preview, dispatch, readback and restoration retain the exact non-midnig
   expect(f.plan.startDate).toBe(original);
 });
 
-test("self-review policy accepts only an absent pin or one exact authenticated subject, never a generic enable switch", async () => {
+test("the CMMS self-review manifest accepts only an absent pin or one exact authenticated subject, not a generic switch", async () => {
   const f = await fixture();
   expect(parseCmmsWritePolicy(JSON.stringify(f.policy)).demoSelfReviewSubject).toBeUndefined();
   expect(parseCmmsWritePolicy(JSON.stringify({ ...f.policy, demoSelfReviewSubject: f.admin.subject })))
@@ -274,12 +274,49 @@ test("self-review policy accepts only an absent pin or one exact authenticated s
   }
 });
 
+test.each(["test noise", "Synthetic software-only report"])(
+  "prototype approval of %s does not grant CMMS dispatch or change the write policy", async issue => {
+    const f = await fixture(), policy = f.cfg.plantCmmsWritePolicy;
+    f.cfg.plantPrototypeSelfApprovalEnabled = true;
+    const request = Number((await f.workflow.create(f.engineer, newAction("report_breakdown", {
+      machineId: "MX-A-12", machineLabel: "Synthetic pump", issue }), "a".repeat(32))).id);
+    const stored = (await f.workflow.list(f.engineer)).requests[0].payload;
+    await f.workflow.decide(f.engineer, request, { decision: "approved", reason: "Prototype only", version: 1 });
+    expect((await f.workflow.list(f.engineer)).requests[0]).toMatchObject({
+      reviewMode: "prototype-self-approval", payload: stored, vendor_ticket_id: null, cmms: null });
+    expect(await f.writes.status(f.current)).toMatchObject({ enabled: true, singleAccountSyntheticDemo: false,
+      operations: f.policy.operations });
+    await expect(f.writes.preview(f.current, request)).rejects.toMatchObject({ code: "independent_approval_required" });
+    await expect(f.writes.submit(f.current, request, { confirmed: true, digest: "forged" }))
+      .rejects.toMatchObject({ code: "independent_approval_required" });
+    expect(f.cfg.plantCmmsWritePolicy).toBe(policy);
+    expect(f.cfg.enterpriseReviewEnabled).toBe(false);
+    expect(f.fetcher).not.toHaveBeenCalled();
+    expect(await f.db.all(statement("SELECT * FROM plant_cmms_dispatch", ""))).toEqual([]);
+  });
+
 async function enableSelfReview(f: Awaited<ReturnType<typeof fixture>>) {
   await f.members.save(f.admin, { role: "admin", engineer: true, enabled: true, version: f.admin.membershipVersion }, f.admin.membershipId);
   const actor = await f.members.authenticate("https://cloud.google.com/iap", f.admin.subject, "admin@example.com");
   f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...f.policy, demoSelfReviewSubject: actor.subject });
   return actor;
 }
+
+test("overlapping prototype approval preserves the separate pinned CMMS exception and labels its preview honestly", async () => {
+  const f = await fixture(), actor = await enableSelfReview(f), current = async () => actor;
+  f.cfg.plantPrototypeSelfApprovalEnabled = true;
+  const policy = f.cfg.plantCmmsWritePolicy;
+  const request = Number((await f.workflow.create(actor, newAction("report_breakdown", {
+    machineId: "MX-A-12", machineLabel: "Synthetic pump", issue: "Synthetic demo only" }), "a".repeat(32))).id);
+  await f.workflow.decide(actor, request, { decision: "approved", reason: "Prototype internal approval", version: 1 });
+  const writes = f.service(), preview = await writes.preview(current, request);
+  expect(preview.message).toContain("Prototype self-approval; not independent review");
+  expect(preview.message).not.toContain("Single-account synthetic demo;");
+  await expect(writes.submit(current, request, { digest: preview.digest, confirmed: false }))
+    .rejects.toMatchObject({ code: "invalid_request" });
+  expect(f.cfg.plantCmmsWritePolicy).toBe(policy);
+  expect(f.mutations()).toHaveLength(0);
+});
 
 test("only the pinned current admin+engineer can approve then explicitly dispatch its own labelled synthetic demo", async () => {
   const f = await fixture(), actor = await enableSelfReview(f), current = async () => actor, writes = f.service();

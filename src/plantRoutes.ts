@@ -36,7 +36,8 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
       const result = await options.workflow.list(identity, url.searchParams.get("status") ?? "all");
       const eligibility = identity.role === "engineer" && options.review
         ? await options.review.eligibility(identity, result.requests) : undefined;
-      await send({ requests: result.requests.map(request => ({ ...request, ...(eligibility
+      await send({ prototypeSelfApprovalEnabled: result.prototypeSelfApprovalEnabled,
+        requests: result.requests.map(request => ({ ...request, ...(eligibility
         ? { enterpriseReview: eligibility.get(request.id) } : {}) })) });
     } else if (route === "/cmms/write/status" && req.method === "GET") {
       await options.members.require(await options.identity(), "cmms:write");

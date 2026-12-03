@@ -72,6 +72,7 @@ export interface PlantRequestNotice {
   status: "approved" | "rejected";
   reason: string;
   decidedBy: string;
+  reviewMode?: "independent" | "single-account-synthetic-demo" | "prototype-self-approval";
 }
 
 const INTERNAL_REQUESTS = new Set(["report_breakdown", "request_part", "request_lockout"]);
@@ -324,11 +325,13 @@ export class Chaukas {
         + "यह सिर्फ internal review है। MaintainX में कोई बदलाव, काम की अनुमति या काम पूरा होने का सबूत नहीं है। "
         + notices.map(row =>
           `रिक्वेस्ट ${spokenDigits(String(row.id), session.numberSpeech.identifierLanguage)}। ${spokenEquipment(this.index.label("machine", row.asset), "en", false, session.numberSpeech)}। review में ${row.status === "approved" ? "approve" : "reject"} हुई। `
+          + (row.reviewMode === "prototype-self-approval" ? "यह prototype में अपनी रिक्वेस्ट का approval है। यह अलग इंजीनियर का review नहीं है। " : "")
           + `review करने वाला: ${JSON.stringify(row.decidedBy)}। वजह, उन्हीं के शब्दों में: ${JSON.stringify(row.reason)}।`).join(" ")
       : "आपकी लिस्ट की मशीनों के लिए अभी कोई internal review का फैसला नहीं मिला।"
       : notices.length ? "Up to the latest five accessible internal review decisions, including previously sent decisions. Delivery is not proof anyone heard them. "
       + INTERNAL_REVIEW + notices.map(row =>
       `Request ${spokenDigits(String(row.id), session.numberSpeech.identifierLanguage)} for ${spokenEquipment(this.index.label("machine", row.asset), "en", false, session.numberSpeech)}: internal review ${row.status}. `
+      + (row.reviewMode === "prototype-self-approval" ? "Prototype self-approval; not independent review. " : "")
       + `Recorded reviewer: ${JSON.stringify(row.decidedBy)}. Quoted reason: ${JSON.stringify(row.reason)}.`).join(" ")
       : "No decided internal reviews are available for your accessible equipment.";
     return say("answer", text, { localized: session.language === "hi", requestNoticeIds: notices.map(row => row.id), requestNoticeScope: scope,

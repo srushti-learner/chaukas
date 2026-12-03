@@ -367,6 +367,21 @@ test("eligibility rejects changed text/decided requests and surfaces unexpected 
   expect((await f.service.eligibility(f.engineer, (await f.workflow.list(f.engineer)).requests)).get(f.requestId)?.eligible).toBe(false);
   expect(f.http).not.toHaveBeenCalled();
 });
+test("prototype self-approval does not admit an unpinned payload to Enterprise or rewrite its qualification", async () => {
+  const f = await fixture(), qualification = f.cfg.enterpriseReviewQualification;
+  f.cfg.deploymentMode = "cloud-run"; f.cfg.plantDemoEnabled = true; f.cfg.plantPrototypeSelfApprovalEnabled = true;
+  const workflow = new PlantWorkflow(f.db, f.members, f.cfg);
+  const request = Number((await workflow.create(f.engineer, newAction("report_breakdown", {
+    machineId: "A", issue: "test noise" }), "d".repeat(20))).id);
+  expect((await f.service.eligibility(f.engineer, (await workflow.list(f.engineer)).requests)).get(request))
+    .toMatchObject({ eligible: false });
+  await expect(f.service.review(async () => f.engineer, request, new AbortController().signal)).rejects.toBeInstanceOf(Error);
+  await workflow.decide(f.engineer, request, { decision: "approved", reason: "Prototype only", version: 1 });
+  expect((await f.service.eligibility(f.engineer, (await workflow.list(f.engineer)).requests)).get(request))
+    .toMatchObject({ eligible: false });
+  expect(f.cfg.enterpriseReviewQualification).toBe(qualification);
+  expect(f.http).not.toHaveBeenCalled();
+});
 test("worker/admin/disabled configuration and unapproved request text fail before any Google call", async () => {
   const f = await fixture(), signal = new AbortController().signal;
   for (const actor of [f.worker, f.admin]) {

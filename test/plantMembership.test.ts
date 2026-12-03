@@ -19,6 +19,7 @@ import { DemoKnowledgeProvider } from "../scripts/ragFixtures.js";
 import type { OperationalExecutor } from "../src/executor.js";
 import { Tier } from "../src/risk.js";
 import type { Session } from "../src/pipeline.js";
+import { Audit } from "../src/audit.js";
 
 const issuer = "https://cloud.google.com/iap", origin = "https://plant.example";
 const audience = "/projects/453264103690/locations/us-central1/services/chaukas-pilot";
@@ -174,6 +175,96 @@ test("operator root policy changes fence newly authenticated memberships as well
   await expect(members.require(admin)).rejects.toThrow();
   await expect(members.authenticate(issuer, admin.subject, "admin@example.com")).rejects.toThrow();
 });
+test("prototype self-approval is opt-in for every current engineer, preserves payloads, and remains distinguishable after disabling", async () => {
+  const f = await fixture(), cfg = defaultConfig({ deploymentMode: "cloud-run", plantDemoEnabled: true,
+    plantPrototypeSelfApprovalEnabled: false });
+  const workflow = new PlantWorkflow(f.db, f.members, cfg);
+  const engineers = [await f.add("engineer@example.com", "engineer"), await f.add("other@example.com", "engineer")];
+  await f.members.save(f.admin, { role: "admin", engineer: true, enabled: true, version: f.admin.membershipVersion }, f.admin.membershipId);
+  engineers.push(await f.members.authenticate(issuer, f.admin.subject, "admin@example.com"));
+  for (const [index, actor] of engineers.entries()) {
+    const request = Number((await workflow.create(actor, newAction("report_breakdown", {
+      machineId: "A", machineLabel: "Motor A", issue: "test noise" }), String(index + 1).repeat(20))).id);
+    const before = (await workflow.list(actor)).requests.find(row => row.id === request)!;
+    expect(before).toMatchObject({ prototypeSelfApprovalEligible: false, decisionEligibility: { approve: false, reject: false } });
+    await expect(workflow.decide(actor, request, { decision: "approved", reason: "Own prototype review", version: 1 }))
+      .rejects.toMatchObject({ code: "self_approval" });
+    cfg.plantPrototypeSelfApprovalEnabled = true;
+    expect(await workflow.list(actor)).toMatchObject({ prototypeSelfApprovalEnabled: true,
+      requests: expect.arrayContaining([expect.objectContaining({ id: request, demoSelfReviewEligible: false,
+        prototypeSelfApprovalEligible: true, decisionEligibility: expect.objectContaining({ approve: true, reject: false }) })]) });
+    await expect(workflow.decide(actor, request, { decision: "rejected", reason: "Self rejection", version: 1 }))
+      .rejects.toMatchObject({ code: "self_approval" });
+    await expect(workflow.decide(actor, request, { decision: "approved", reason: "", version: 1 }))
+      .rejects.toMatchObject({ code: "invalid_request" });
+    await expect(workflow.decide(actor, request, { decision: "approved", reason: "Stale", version: 2 }))
+      .rejects.toMatchObject({ code: "conflict" });
+    const decisions = await Promise.allSettled(["First review", "Concurrent review"].map(reason =>
+      workflow.decide(actor, request, { decision: "approved", reason, version: 1 })));
+    expect(decisions.filter(result => result.status === "fulfilled")).toHaveLength(1);
+    expect(decisions.find(result => result.status === "rejected")).toMatchObject({ reason: { code: "conflict" } });
+    cfg.plantPrototypeSelfApprovalEnabled = false;
+    const after = (await new PlantWorkflow(f.db, f.members, cfg).list(actor)).requests.find(row => row.id === request)!;
+    expect(after).toMatchObject({ status: "approved", version: 2, payload: before.payload,
+      vendor_ticket_id: null, cmms: null, reviewMode: "prototype-self-approval" });
+    expect(after.payload).toEqual(before.payload);
+    expect(await workflow.pendingNotices(actor)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: request, reviewMode: "prototype-self-approval" })]));
+    const audit = await f.db.all<{ payload: string }>(statement("SELECT payload FROM audit WHERE kind='plant_request_decided'", ""));
+    expect(audit.map(row => JSON.parse(row.payload))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ request, actor: actor.subject, reviewMode: "prototype-self-approval" })]));
+  }
+  cfg.plantPrototypeSelfApprovalEnabled = true;
+  const other = Number((await workflow.create(engineers[0], newAction("report_breakdown", {
+    machineId: "A", issue: "Another report" }), "f".repeat(20))).id);
+  expect(await workflow.decide(engineers[1], other, { decision: "rejected", reason: "Different engineer review", version: 1 }))
+    .toMatchObject({ status: "rejected", reviewMode: "independent" });
+});
+test.each(["worker", "admin", "revoked", "admission", "tenant", "site", "asset", "part"] as const)(
+  "prototype approval does not grant %s authority or ignore current scope", async condition => {
+    const f = await fixture(), actor = await f.add("engineer@example.com", "engineer");
+    const cfg = defaultConfig({ deploymentMode: "cloud-run", plantDemoEnabled: true, plantPrototypeSelfApprovalEnabled: true });
+    const workflow = new PlantWorkflow(f.db, f.members, cfg);
+    const request = Number((await workflow.create(actor, newAction("report_breakdown", {
+      machineId: "A", machineLabel: "Motor A", issue: "test noise" }), "a".repeat(20))).id);
+    if (condition === "worker" || condition === "admin") {
+      await f.db.run(statement("UPDATE plant_members SET role=?,engineer=0 WHERE id=?", ""), [condition, actor.membershipId]);
+    } else if (condition === "revoked") {
+      await f.db.run(statement("UPDATE plant_members SET enabled=0 WHERE id=?", ""), [actor.membershipId]);
+    } else if (condition === "admission") {
+      await f.db.run(statement("UPDATE plant_admissions SET state='pending' WHERE email=?", ""), ["engineer@example.com"]);
+    } else if (condition === "part") {
+      await f.db.run(statement("UPDATE plant_requests SET payload=? WHERE id=?", ""), [
+        JSON.stringify({ name: "report_breakdown", machine_id: "A", issue: "test noise", parts: [["Q", 1]] }), request]);
+    } else {
+      await f.db.run(statement(`UPDATE plant_requests SET ${condition}=? WHERE id=?`, ""),
+        [condition === "asset" ? "C" : "foreign", request]);
+    }
+    await expect(workflow.decide(actor, request, { decision: "approved", reason: "Prototype", version: 1 }))
+      .rejects.toMatchObject({ code: "forbidden" });
+    expect(await f.db.get(statement("SELECT status,version FROM plant_requests WHERE id=?", ""), [request]))
+      .toMatchObject({ status: "pending", version: 1 });
+    expect(await f.db.all(statement("SELECT * FROM audit WHERE kind='plant_request_decided'", ""))).toEqual([]);
+  });
+test("a prototype policy change before commit rolls back the decision and audit", async () => {
+  const f = await fixture(), actor = await f.add("engineer@example.com", "engineer");
+  const cfg = defaultConfig({ deploymentMode: "cloud-run", plantDemoEnabled: true, plantPrototypeSelfApprovalEnabled: true });
+  const workflow = new PlantWorkflow(f.db, f.members, cfg);
+  const request = Number((await workflow.create(actor, newAction("report_breakdown", {
+    machineId: "A", issue: "test noise" }), "a".repeat(20))).id);
+  const log = Audit.prototype.log, spy = vi.spyOn(Audit.prototype, "log").mockImplementation(async function(this: Audit, ...args) {
+    await log.apply(this, args);
+    cfg.plantPrototypeSelfApprovalEnabled = false;
+  });
+  try {
+    await expect(workflow.decide(actor, request, { decision: "approved", reason: "Prototype", version: 1 }))
+      .rejects.toMatchObject({ code: "conflict" });
+  } finally { spy.mockRestore(); }
+  expect(await f.db.get(statement("SELECT status,version FROM plant_requests WHERE id=?", ""), [request]))
+    .toMatchObject({ status: "pending", version: 1 });
+  expect(await f.db.all(statement("SELECT * FROM audit WHERE kind='plant_request_decided'", ""))).toEqual([]);
+  expect((await workflow.list(actor)).requests[0].decisionEligibility.approve).toBe(false);
+});
 test("bootstrapped plants cannot cold-start in a legacy policy-only mode or under another plant/policy pin", async () => {
   const { db } = await fixture();
   await expect(checkPlantDeployment(db, defaultConfig())).rejects.toThrow("cannot be bypassed");
@@ -301,6 +392,28 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
     { decision: "approved", reason: "forged role", version: 1 }, workerCookie)).status).toBe(403);
   expect((await call(`/api/v1/plant/requests/${created.id}/decision`, engineer, "engineer@example.com", "POST",
     { decision: "approved", reason: "Reviewed internal request only", version: 1 }, engineerCookie)).status).toBe(200);
+  const own = await workflow.create(engineer, newAction("report_breakdown", { machineId: "A", issue: "test noise" }), "9".repeat(20));
+  const decisionPath = `/api/v1/plant/requests/${own.id}/decision`;
+  const decision = { decision: "approved", reason: "Prototype internal approval only", version: 1 };
+  expect((await call(decisionPath, engineer, "engineer@example.com", "POST", decision, engineerCookie)).status).toBe(403);
+  expect((await call(decisionPath, engineer, "engineer@example.com", "POST",
+    { ...decision, prototypeSelfApprovalEnabled: true }, engineerCookie)).status).toBe(400);
+  cfg.plantPrototypeSelfApprovalEnabled = true;
+  expect((await call("/api/v1/plant/requests?status=all", engineer, "engineer@example.com", "GET", undefined, engineerCookie)).body)
+    .toMatchObject({ prototypeSelfApprovalEnabled: true, requests: expect.arrayContaining([
+      expect.objectContaining({ id: own.id, prototypeSelfApprovalEligible: true })]) });
+  expect((await call(decisionPath, worker, "worker@example.com", "POST", decision, workerCookie)).status).toBe(403);
+  expect((await call(decisionPath, engineer, "engineer@example.com", "POST", decision)).status).toBe(401);
+  expect((await call(decisionPath, engineer, "engineer@example.com", "POST", decision, engineerCookie,
+    { origin: "https://attacker.example" })).status).toBe(403);
+  expect((await call(decisionPath, engineer, "engineer@example.com", "POST",
+    { ...decision, decision: "rejected" }, engineerCookie)).status).toBe(403);
+  cfg.plantPrototypeSelfApprovalEnabled = false;
+  expect((await call(decisionPath, engineer, "engineer@example.com", "POST", decision, engineerCookie)).status).toBe(403);
+  cfg.plantPrototypeSelfApprovalEnabled = true;
+  expect(await call(decisionPath, engineer, "engineer@example.com", "POST", decision, engineerCookie))
+    .toMatchObject({ status: 200, body: { reviewMode: "prototype-self-approval", internalOnly: true,
+      message: expect.stringContaining("not independent review") } });
   expect(await call("/api/v1/plant/people", admin, "admin@example.com", "POST",
     { email: "legacy@example.com", role: "worker", engineer: false, assets: ["A"], parts: [] }, adminCookie))
     .toMatchObject({ status: 400, body: { code: "plant_scope_only" } });

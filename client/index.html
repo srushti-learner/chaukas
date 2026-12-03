@@ -196,6 +196,7 @@
     <div id="board-status" role="status" aria-live="polite"></div>
     <p class="muted" id="board-state-legend">Workflow colour key: amber = pending / unknown; blue = approved / in progress; green = verified vendor receipt / recorded done; red = rejected / failed / cancelled; grey = not dispatched / open. Every state is labelled. Colours do not represent priority, ticket type or physical-work clearance.</p>
     <p id="board-demo-self-review" class="plant-note" hidden></p>
+    <p id="board-prototype-self-approval" class="plant-note" hidden></p>
     <section id="board-requests" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. An internal request is not a MaintainX ticket or permission to work.</p><button id="board-requests-refresh" class="secondary">Refresh requests</button><h3>Awaiting internal review</h3><div id="board-request-list"></div><section id="board-reviewed" hidden><h3>Approved and rejected requests · CMMS next steps</h3><p>Approval alone never submits a vendor record. If enabled and authorised, use the request's preview below, read the exact change, then explicitly confirm once. Unknown outcomes must be reconciled, not resubmitted.</p><div id="board-reviewed-list"></div></section></article>
       <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="muted">Not configured</span></div><p>Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><p id="enterprise-status" class="muted" role="status"></p><label>Pending request for synthetic qualification<select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button><p class="muted">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><div id="enterprise-draft"></div></article>
       <article class="card"><h2>Evidence desk</h2><p class="muted">Real citations appear in your conversation after a document question. A related exact quote is not proof that the question was answered.</p><button id="workspace-open-conversation" class="secondary">Open conversation and citations</button><p class="plant-note">Verify applicability and unresolved facts. No brief, quote or internal approval provides physical-work clearance.</p></article></aside>
@@ -809,7 +810,7 @@ const boardTextIds = ["board-identity", "board-scope", "board-google-admission",
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
   "workspace-heading", "workspace-description", "board-handover-total", "board-handover-open", "board-handover-reviewed",
   "board-handover-loaded", "board-handover-pending", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
-  "board-demo-self-review"];
+  "board-demo-self-review", "board-prototype-self-approval"];
 const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
   "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
 const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
@@ -818,6 +819,7 @@ function clearPlantBoard() {
   boardPersonSaving = boardPersonStale = false;
   boardWritesEnabled = boardDispatchEnabled = false; boardWritePreview = undefined; boardWriteSequence++; boardOperationSequence++;
   $("board-demo-self-review").hidden = true;
+  $("board-prototype-self-approval").hidden = true;
   $("board-reviewed").hidden = true;
   $("board-cmms-writes").hidden = true; $("board-write-result").textContent = $("board-write-operations").textContent = "";
   for (const id of ["board-write-id", "board-write-value", "board-write-parts"]) $(id).value = "";
@@ -1063,7 +1065,9 @@ function boardRequestRecord(request) {
     boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal approval is not vendor submission or physical clearance.`),
     boardNode("p", request.cmms ? `${request.cmms.receipt?.say || "No verified receipt yet; reconcile only."}`
       : "No CMMS dispatch recorded. MaintainX was not changed by this request."), feedback);
-  if (request.demoSelfReviewEligible === true || request.reviewMode === "single-account-synthetic-demo") {
+  if (request.prototypeSelfApprovalEligible === true || request.reviewMode === "prototype-self-approval") {
+    row.append(boardNode("p", "Prototype self-approval: not independent review. No physical clearance or work completion. CMMS and Enterprise permissions are unchanged."));
+  } else if (request.demoSelfReviewEligible === true || request.reviewMode === "single-account-synthetic-demo") {
     row.append(boardNode("p", "Single-account synthetic demo: not independent review. No physical clearance or work completion."));
   }
   return { row, feedback };
@@ -1074,6 +1078,9 @@ async function refreshBoardRequests() {
   try {
     const result = await requestJson("/api/v1/plant/requests?status=all");
     if (!boardActive(generation) || sequence !== boardRefresh) return;
+    $("board-prototype-self-approval").hidden = !boardEngineer() || result.prototypeSelfApprovalEnabled !== true;
+    $("board-prototype-self-approval").textContent = $("board-prototype-self-approval").hidden ? ""
+      : "Prototype self-approval enabled for current authorised engineers in this plant scope; not independent review. Self-rejection still requires a different engineer. This does not enable CMMS dispatch or Enterprise transfer.";
     $("enterprise-request").disabled = false;
     $("enterprise-status").textContent = "";
     const pending = boardEngineer() ? result.requests.filter(request => request.status === "pending") : [];
@@ -1152,7 +1159,8 @@ async function refreshBoardRequests() {
         for (const decision of ["approved", "rejected"]) {
           const eligible = request.decisionEligibility?.[decision === "approved" ? "approve" : "reject"] === true;
           const button = boardButton(decision === "approved"
-          ? request.demoSelfReviewEligible === true ? "Approve single-account synthetic demo" : "Approve internal request" : "Reject request", async () => {
+          ? request.prototypeSelfApprovalEligible === true ? "Approve own request (prototype)"
+            : request.demoSelfReviewEligible === true ? "Approve single-account synthetic demo" : "Approve internal request" : "Reject request", async () => {
           if (!active() || !boardEngineer() || !eligible) return;
           if (!reason.value.trim()) { report(`Request ${request.id}: enter an engineer decision reason. No decision saved.`, "failed"); return; }
           const buttons = Array.from(row.children).filter(child => child.tagName === "BUTTON");
@@ -1217,7 +1225,13 @@ async function refreshBoardRequests() {
     if (!$("board-history-list").children.length) $("board-history-list").textContent = "No decided requests in this scope.";
     if (boardEngineer()) await refreshEnterpriseStatus();
     return true;
-  } catch (error) { if (sequence === boardRefresh) boardError(error, generation); return false; }
+  } catch (error) {
+    if (sequence === boardRefresh && boardActive(generation)) {
+      $("board-prototype-self-approval").hidden = true; $("board-prototype-self-approval").textContent = "";
+      boardError(error, generation);
+    }
+    return false;
+  }
 }
 $("board-requests-refresh").onclick = $("board-history-refresh").onclick = refreshBoardRequests;
 async function refreshCmmsWriteStatus() {
@@ -1229,7 +1243,7 @@ async function refreshCmmsWriteStatus() {
     boardDispatchEnabled = boardWritesEnabled && Array.isArray(status.operations) && status.operations.includes("create_work_order");
     $("board-demo-self-review").hidden = !boardWritesEnabled || status.singleAccountSyntheticDemo !== true;
     $("board-demo-self-review").textContent = $("board-demo-self-review").hidden ? ""
-      : "Single-account synthetic demo enabled for this authenticated engineer only. Only explicitly labelled, operator-scoped synthetic self-requests are eligible; this is not independent review. Normal requests and self-rejection still require a different engineer.";
+      : "Pinned single-account synthetic CMMS exception for this engineer only; not independent review. Only explicitly labelled, operator-scoped synthetic self-requests qualify for that exception. Internal prototype approval, if enabled separately, does not widen CMMS rights. Self-rejection still requires a different engineer.";
     $("board-cmms-writes").hidden = !boardWritesEnabled;
     boardOptions("board-write-operation", (status.operations || []).filter(op => op !== "create_work_order").map(op => ({ id: op, name: op.replaceAll("_", " ") })));
   } catch (error) {

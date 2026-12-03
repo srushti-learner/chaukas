@@ -50,6 +50,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
   const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true, weatherLocationEnabled: true };
   const enterpriseStatus = { status: "unconfigured", syntheticOnly: true, draftOnly: true, message: "Enterprise review not configured." };
   const writeStatus = { enabled: false, syntheticOnly: true, singleAccountSyntheticDemo: false, operations: ["set_ticket_priority"] };
+  const requestStatus = { prototypeSelfApprovalEnabled: false };
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
     status: "pending", reason: null as string | null, decided_by: null as string | null, created_at: 1700000000, decided_at: null as number | null,
@@ -57,7 +58,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     cmms: null as { state: string; receipt: { say: string; ok?: boolean } | null } | null,
     decisionEligibility: { approve: true, reject: true, message: "An engineer reason is required." },
     enterpriseReview: { eligible: false, message: "Not eligible for the current synthetic qualification." },
-    demoSelfReviewEligible: false, reviewMode: "independent" }];
+    demoSelfReviewEligible: false, prototypeSelfApprovalEligible: false, reviewMode: "independent" }];
   const person = { id: "person/1", email: "worker@example.test", role: "worker", engineer: false,
     assets: ["MCH-1"], parts: ["PART-1"], enabled: true, version: 6, status: "pending_admission",
     admission: "pending", admissionError: null as string | null };
@@ -73,7 +74,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
       const result = (override ? await override(url, init) : undefined) ?? {
         body: url === "/config" ? config : url === "/api/v1/plant/context" ? plant
           : url === "/api/v1/knowledge/context" ? knowledge
-          : url.startsWith("/api/v1/plant/requests?") ? { requests }
+          : url.startsWith("/api/v1/plant/requests?") ? { requests, ...requestStatus }
           : url === "/api/v1/plant/enterprise/status" ? enterpriseStatus
           : url === "/api/v1/plant/cmms/write/status" ? writeStatus
           : url === "/api/v1/plant/people" ? { people: [person], admissionNotice: plant.admissionNotice }
@@ -86,7 +87,7 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     location: { protocol: "https:", host: "plant.test" }, WebSocket: { OPEN: 1 },
   });
   vm.runInContext(controller, context);
-  return { context, element, calls, plant, config, requests, person, reviewed, enterpriseStatus, writeStatus,
+  return { context, element, calls, plant, config, requests, person, reviewed, enterpriseStatus, writeStatus, requestStatus,
     run: (source: string) => vm.runInContext(source, context),
     route: (route: Route) => { override = route; },
     init: () => vm.runInContext("cloudMode = plantDemoEnabled = true; initPlantBoard({documentsEnabled:true});", context) };
@@ -133,6 +134,39 @@ test("single-account synthetic demo is visibly labelled only from server-owned s
   const ordinary = fixture("engineer"); ordinary.writeStatus.enabled = true;
   await ordinary.init();
   expect(ordinary.element("board-demo-self-review").hidden).toBe(true);
+});
+
+test("prototype self-approval is labelled independently of CMMS writes and never enables self-rejection or transfer", async () => {
+  const client = fixture("engineer");
+  client.requestStatus.prototypeSelfApprovalEnabled = true;
+  client.requests[0].prototypeSelfApprovalEligible = true;
+  client.requests[0].decisionEligibility = { approve: true, reject: false, message: "Prototype self-approval only; not independent review." };
+  await client.init();
+  const row = client.element("board-request-list").children[0];
+  expect(row.textContent).toContain("Prototype self-approval: not independent review");
+  expect(buttons(row).find(button => button.textContent === "Approve own request (prototype)")?.disabled).toBe(false);
+  expect(buttons(row).find(button => button.textContent === "Reject request")?.disabled).toBe(true);
+  expect(client.element("board-cmms-writes").hidden).toBe(true);
+  expect(client.element("enterprise-prepare").disabled).toBe(true);
+  expect(client.element("board-prototype-self-approval").hidden).toBe(false);
+  expect(client.element("board-prototype-self-approval").textContent).toContain("does not enable CMMS dispatch or Enterprise transfer");
+  client.writeStatus.enabled = client.writeStatus.singleAccountSyntheticDemo = true;
+  await client.run("refreshCmmsWriteStatus()");
+  expect(client.element("board-demo-self-review").textContent).toContain("does not widen CMMS rights");
+  expect(client.element("board-demo-self-review").textContent).not.toContain("Normal requests and self-rejection still require");
+  client.requests[0].prototypeSelfApprovalEligible = false;
+  client.requests[0].status = "approved"; client.requests[0].reviewMode = "prototype-self-approval";
+  await client.element("board-history-refresh").onclick?.();
+  expect(client.element("board-history-list").textContent).toContain("Prototype self-approval: not independent review");
+  expect(client.element("board-history-list").textContent).not.toContain("Single-account synthetic demo");
+  client.requests[0].status = "pending"; client.requests[0].reviewMode = "independent";
+  client.requestStatus.prototypeSelfApprovalEnabled = false;
+  client.requests[0].decisionEligibility.approve = false;
+  await client.element("board-requests-refresh").onclick?.();
+  expect(buttons(client.element("board-request-list").children[0]).find(button => button.textContent === "Approve internal request")?.disabled).toBe(true);
+  expect(client.element("board-prototype-self-approval").hidden).toBe(true);
+  client.run("clearPlantBoard()");
+  expect(client.element("board-prototype-self-approval").textContent).toBe("");
 });
 
 test("engineer CMMS controls require an exact preview and explicit confirmation, not internal-request approval", async () => {

@@ -324,6 +324,26 @@ describe("PostgreSQL storage contract", () => {
       expect(await workflow.pendingNotices(worker)).toHaveLength(1);
       await workflow.markNoticesSent(worker, [Number(created.id)]);
       expect(await reopened.pendingNotices(worker)).toHaveLength(0);
+      const prototypeCfg = { ...writerCfg, plantPrototypeSelfApprovalEnabled: true };
+      const prototype = new PlantWorkflow(runtime, members, prototypeCfg);
+      const secondPrototype = new PlantWorkflow(second, restarted, prototypeCfg);
+      const own = Number((await prototype.create(engineer, newAction("report_breakdown", {
+        machineId: "MX-A-901", issue: "test noise" }), randomUUID().replaceAll("-", ""))).id);
+      const before = (await prototype.list(engineer)).requests.find(row => row.id === own)!;
+      await expect(workflow.decide(engineer, own, { decision: "approved", reason: "Default off", version: 1 }))
+        .rejects.toMatchObject({ code: "self_approval" });
+      const decisions = await Promise.allSettled([prototype, secondPrototype].map(service =>
+        service.decide(engineer, own, { decision: "approved", reason: "Prototype internal review only", version: 1 })));
+      expect(decisions.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(decisions.filter(result => result.status === "rejected")).toHaveLength(1);
+      prototypeCfg.plantPrototypeSelfApprovalEnabled = false;
+      expect((await reopened.list(engineer)).requests.find(row => row.id === own))
+        .toMatchObject({ payload: before.payload, status: "approved", version: 2,
+          reviewMode: "prototype-self-approval", vendor_ticket_id: null, cmms: null });
+      const decisionsAudit = await second.all<{ payload: string }>({ sqlite: "", postgres:
+        "SELECT payload FROM audit WHERE kind='plant_request_decided'" });
+      expect(decisionsAudit.map(row => JSON.parse(row.payload)).filter(row => row.request === own))
+        .toMatchObject([{ reviewMode: "prototype-self-approval", actor: engineer.subject }]);
       const sessions = new CloudSessions(runtime);
       await sessions.create({ headers: {} } as http.IncomingMessage, worker.subject);
       await members.save(admin, { role: "worker", engineer: false, enabled: false, version: worker.membershipVersion }, worker.membershipId);
