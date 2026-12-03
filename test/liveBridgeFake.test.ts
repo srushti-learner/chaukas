@@ -760,6 +760,62 @@ test("interrupted registry clarification stays incomplete without claiming a suc
   } finally { b.close(); conn.close(); }
 });
 
+test("native interruption leaves a list incomplete but accepts fresh PCM, a new worker tool call and its reply in the same bridge", async () => {
+  const { b, s, live, conn, sent } = makeBridge();
+  const close = vi.spyOn(live, "close");
+  const events = () => sent.filter(([kind]) => kind === "event").map(([, event]) => event as Record<string, unknown>);
+  const worker = async (text: string, id: string, tool: string) => {
+    const audio = Buffer.concat([pcm(.2, 0), pcm(.6, .3), pcm(.6, 0)]);
+    for (let i = 0; i < audio.length; i += 640) b.sendAudio(audio.subarray(i, i + 640));
+    await b.onMessage(content({ inputTranscription: { text, finished: true } }));
+    await b.onMessage(call(id, tool, { question: text, text, reply_language: "en" }));
+    await settle(b);
+    return live.toolResponses.at(-1)!.response;
+  };
+  const output = async (text: string) => b.onMessage(content({
+    modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+    outputTranscription: { text },
+  }));
+  try {
+    const list = await worker("list all machines with IDs", "list", "query_assets");
+    expect(list.status).toBe("answer");
+    expect(list.say).toContain("Registered ID");
+    const page = s.machineBrowse!;
+    expect(page.delivered).toBe(false);
+    await output(String(list.say).slice(0, 30));
+    await b.onMessage(content({ interrupted: true }));
+    await b.onMessage(content({ turnComplete: true }));
+    expect(events().filter(event => event.type === "error")).toEqual([{
+      type: "error", operation_status: "answer", reply_status: "incomplete",
+      message: "The voice reply was interrupted or incomplete. Ask to repeat it before continuing. No action was submitted.",
+    }]);
+    expect(events().filter(event => event.type === "turn_complete")).toEqual([]);
+    expect(page.delivered).toBe(false);
+    expect(s.readbackPlayed).toBe(false);
+    const priorInputFrames = live.audioIn.length, priorOutputFrames = sent.filter(([kind]) => kind === "audio").length;
+    const next = await worker("Press 4 is making a noise", "symptom", "discuss_fault");
+    expect(live.audioIn.length).toBeGreaterThan(priorInputFrames);
+    expect(live.toolResponses).toHaveLength(2);
+    expect(live.toolResponses.at(-1)?.id).toBe("symptom");
+    expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 4", phase: "sound", lastInput: "Press 4 is making a noise" });
+    await output(String(next.say));
+    await b.onMessage(content({ turnComplete: true }));
+    expect(sent.filter(([kind]) => kind === "audio").length).toBeGreaterThan(priorOutputFrames);
+    expect(events().filter(event => event.type === "turn_complete")).toHaveLength(1);
+    b.onPlaybackDone();
+    expect(page.delivered).toBe(false);
+    expect(s.readbackPlayed).toBe(false);
+    await worker("A rattling sound", "description", "discuss_fault");
+    expect(live.toolResponses.at(-1)?.id).toBe("description");
+    expect(s.symptom).toMatchObject({ description: "A rattling sound", phase: "onset" });
+    expect(events().filter(event => event.type === "error")).toHaveLength(1);
+    expect(events().some(event => event.type === "authentication_required")).toBe(false);
+    expect(close).not.toHaveBeenCalled();
+    expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
 test.each(["Where is the label?", "What causes this noise?"])(
   "approved-document follow-up %s retains the unresolved fault and original audio without choosing the document's machine", async query => {
     const env = setup(), { c, s } = env.make();

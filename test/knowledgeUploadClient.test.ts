@@ -331,6 +331,11 @@ test("ordinary primary playback keeps capture forwarding and native interruption
   client.playback[0].onended?.();
   expect(socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value)))
     .not.toContainEqual({ type: "playback_done" });
+  send({ type: "error", operation_status: "answer", reply_status: "incomplete",
+    message: "The voice reply was interrupted or incomplete. Ask to repeat it before continuing. No action was submitted." });
+  expect(vm.runInContext("voiceWanted && liveReady && !authenticationBlocked", client.context)).toBe(true);
+  expect(socket.readyState).toBe(1);
+  expect(client.sockets).toHaveLength(1);
   tap.port.onmessage?.({ data: new Float32Array(320).fill(.1) });
   expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(2);
   vm.runInContext("stop();", client.context);

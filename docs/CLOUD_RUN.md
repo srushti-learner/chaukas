@@ -1128,7 +1128,9 @@ auth notice, but `stop()` or an auth close handler can overwrite it; neither
 `#trace` nor another existing client variable retains the CloseEvent reason.
 The subsequent deployed check completed four replies and genuine playback
 drains without an auth/error packet; that does not establish the earlier pause
-cause. The latest human naturalness rating is **3/5**, still reported as
+cause. Its unmatched Kirloskar identity prevented the RAG branch from running;
+it did not retest the earlier retrieval/auth shutdown path.
+The latest human naturalness rating is **3/5**, still reported as
 misunderstood/unhelpful. These later identity/discovery corrections have only
 offline evidence, not a new microphone or deployment qualification.
 
@@ -1191,6 +1193,18 @@ source-only corrections have not received another microphone assessment.
 Source and fake-event checks show ordinary primary playback leaves microphone
 forwarding active. A native interruption stops queued playback and clears
 completion, without manufacturing a drain acknowledgement; capture can continue.
+An interrupted read/list can subsequently emit `{type: "error",
+operation_status: <original status>, reply_status: "incomplete"}` when its
+incomplete turn ends or its read timer fires. This reports the previous delivery
+truthfully; `failReadSpeech` does not close the socket. The client shows the error
+but does not stop capture or reconnect unless `connection_closed` is also set.
+There is no distinct native-cancellation reason in that error: timeout or
+transcript mismatch can produce the same shape. An observer must not treat every
+error as a socket failure, or every incomplete reply as proven barge-in.
+Fake Live plus actual bridge/pipeline/PCM-VAD tests show fresh native input,
+another tool response and its audio/completion after interruption, with the old
+page still undelivered and no action authority. This is not a physical/provider
+barge-in qualification or a relaxed completion rule.
 The latest live observer stopped its microphone at the final receipt, before
 playback drained, so that reply could not qualify physical barge-in. No product
 barge-in defect was reproduced. One configured voice feeds mono 24 kHz PCM
