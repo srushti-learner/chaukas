@@ -45,7 +45,8 @@ export function assetFocus(question: string, equipmentContext = false): AssetFoc
     return { kind: "categories" };
   if (!text || /\b(?:what is|what are|define|definition|explain|how.*work|used|required|needed)\b|क्या है|म्हणजे काय|কী|என்றால்|అంటే/u.test(text.toLowerCase())) return;
   if (/\b(?:tickets?|work orders?|parts?|bearings?|stock|inventory|repair|fault|breakdown)\b|कार्य आदेश|टिकट|बेयरिंग|स्टॉक/iu.test(text)) return;
-  const collection = /\b(?:how many|count|list|show|kitne|kitni|kitna|kiti)\b|कितन|किती|सूची|लिस्ट|कुठली|कोणती|কত|তালিকা|எத்தனை|பட்டியல்|ఎన్ని|జాబితా/iu.test(text);
+  const marathiList = text.match(/^(?:(?:प्लांटमध्ये|कारखान्यात)\s+)?(?:आता\s+)?(?:कुठली|कोणती)\s+(.+?)\s+आहेत[।?]*$/u);
+  const collection = !!marathiList || /\b(?:how many|count|list|show|kitne|kitni|kitna|kiti)\b|कितन|किती|सूची|लिस्ट|কত|তালিকা|எத்தனை|பட்டியல்|ఎన్ని|జాబితా/iu.test(text);
   const count = /\b(?:how many|count|kitne|kitni|kitna|kiti)\b|कितन|किती|কত|எத்தனை|ఎన్ని/iu.test(text);
   const plant = /\b(?:plant|factory|site|registered|machines?|assets?|equipment)\b|प्लांट|कारखान|मशीन|नोंदणीकृत|उपकरणं|उपकरणे|यंत्रे|কারখানা|மெஷின்|ஆலை|ప్లాంట్/iu.test(text);
   if (!plant && (/\b(?:types?|kinds?) of\b.*\b(?:exist|are there)\b/iu.test(text)
@@ -62,7 +63,7 @@ export function assetFocus(question: string, equipmentContext = false): AssetFoc
       ?? text.match(/\b(?:list|show|count)(?:\s+(?:me|all|the|registered|available|our))*\s+(.+?)(?:\s+(?:in|at|from|registered|available)\b|[?.!]|$)/iu)?.[1]
       ?? text.match(/कितन[ेीा]\s+(.+?)(?:\s+(?:हैं|है|आहेत|मौजूद|उपलब्ध)|[?।]|$)/u)?.[1]
       ?? text.match(/^(?:(?:प्लांट|कारखाने)\s+में\s+)?(?:(?:पंजीकृत|दर्ज|सभी|कुल|उपलब्ध)\s+)*(.+?)\s+की\s+(?:सूची|लिस्ट)(?:\s+(?:बताओ|बताएं|बताइए|दिखाओ|दिखाएं|दिखाइए|सुनाओ|सुनाएं|सुनाइए))?[।?]*$/u)?.[1]
-      ?? text.match(/^(?:(?:प्लांटमध्ये|कारखान्यात)\s+)?(?:आता\s+)?(?:कुठली|कोणती)\s+(.+?)\s+आहेत[।?]*$/u)?.[1];
+      ?? marathiList?.[1];
     if (subject) subject = subject.replace(/^(?:(?:all|the|registered|available|our)\s+)+/iu, "").trim();
     if (subject && /\p{N}/u.test(subject)) return { kind: "lookup", name: subject };
     if (subject && generic.test(subject)) return { kind: "all", count };

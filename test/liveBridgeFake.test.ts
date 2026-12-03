@@ -411,6 +411,13 @@ test.each([
 });
 
 test.each([
+  "कोणती मोटर गरम झाली?",
+  "प्लांटमध्ये कुठली मोटर आवाज करते?",
+])("Marathi fault questions are not turned into equipment lists: %s", text => {
+  expect(assetFocus(text, true)).toBeUndefined();
+});
+
+test.each([
   "अभी मोटर 13 से आवाज आ रही है। उसकी एक रिपोर्ट दर्ज करो। और रिक्वेस्ट भेज दो।",
   "Drive Motor thirteen का रिकॉर्ड दर्ज करो। उसमें से आवाज आ रही है 5 मिनट से।",
 ])("report intent is recognised after the fault or machine, not only at the start: %s", text => {
