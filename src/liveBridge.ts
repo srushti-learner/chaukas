@@ -856,6 +856,12 @@ export class LiveBridge implements Bridge {
           : { status: "blocked", say: "Pause voice and use Listen sample to compare voices." };
       } else if (name === "get_weather" && !this.weatherEnabled) {
         out = { status: "blocked", say: "Weather and browser location are disabled in this plant workspace." };
+      } else if (this.session.symptom && explicitReport !== undefined && !this.session.pending && !this.session.executing
+        && ["report_breakdown", "discuss_fault", "clarify_request", "user_reply", "browse_machines", "query_assets",
+          "read_cmms", "read_record", "ask_plant_knowledge", "ask_general_question", "converse"].includes(name)) {
+        out = /^(?:it|this|that|इसकी|इसे)?[.!?।]*$/iu.test(explicitReport)
+          ? this.faultPrompt("report")
+          : await this.chaukas.propose(this.session, "report_breakdown", this.reportDraft(args, workerText), trace, parentSignal);
       } else if (name === "converse" || name === "ask_general_question" && helpTopic) {
         const topic = helpTopic ?? args.topic;
         if (this.session.pending || this.session.executing) out = { status: "conversation", say: "" };
@@ -885,9 +891,6 @@ export class LiveBridge implements Bridge {
           || this.session.symptom && ["clarify_request", "user_reply"].includes(name)
           || ["ask_general_question", "ask_plant_knowledge", "converse"].includes(name) && symptomObservation(workerText))) {
         out = await this.handleFaultDiscussion(workerText, args, language, trace, parentSignal);
-      } else if (name === "report_breakdown" && this.session.symptom && explicitReport !== undefined
-        && /^(?:it|this|that|इसकी|इसे)?[.!?।]*$/iu.test(explicitReport)) {
-        out = this.faultPrompt("report");
       } else if (name === "check_stock" && inventoryQuestion(workerText)) {
         out = await this.chaukas.readInventoryQuestion(this.session, workerText, trace, parentSignal, args.include_record_id === true);
       } else if (name === "answer_with_sources") {
@@ -1147,11 +1150,24 @@ export class LiveBridge implements Bridge {
     delete draft.report_source;
     const body = reportBody(workerText);
     if (body !== undefined) {
-      const machine = typeof draft.machine === "string" ? draft.machine : "";
-      const known = this.chaukas.index.resolve("machine", machine).status === "resolved";
+      let machine = typeof draft.machine === "string" ? draft.machine : "";
+      let match = this.chaukas.index.resolve("machine", machine);
+      const mentions = this.chaukas.index.exactMentions("machine", workerText);
+      if (mentions.length === 1) {
+        const spokenName = faultMachineName(workerText);
+        const mentioned = this.chaukas.index.resolve("machine", spokenName ?? "");
+        if (mentioned.status === "resolved" && mentioned.candidates[0].score === 1
+          && spokenName && mentioned.candidates[0].alias === normalize(spokenName)
+          && (match.status !== "resolved" || match.candidates[0].id === mentioned.candidates[0].id)) {
+          draft.machine = machine = spokenName;
+          match = mentioned;
+        }
+      }
+      const known = match.status === "resolved";
       const machinePrefix = known && machine && normalize(body).startsWith(normalize(machine));
       const machineOffset = known && machine ? body.toLowerCase().indexOf(machine.toLowerCase()) : -1;
       draft.report_source = machineOffset < 0 ? body : body.slice(0, machineOffset) + body.slice(machineOffset + machine.length);
+      if (!draft.issue && symptomObservation(workerText)) draft.issue = String(draft.report_source).trim();
       if (!machinePrefix && /^(?:synthetic\b|सिंथेटिक|कृत्रिम)/iu.test(body)) {
         draft.issue = qualifiedReportIssue(workerText, typeof draft.issue === "string" ? draft.issue : "") ?? draft.issue;
         if (!known && /^(?:(?:synthetic|demo|microphone|test|सिंथेटिक|कृत्रिम|डेमो|माइक्रोफोन|टेस्ट|परीक्षण)\s*)+$/iu.test(machine.trim())) draft.machine = "";

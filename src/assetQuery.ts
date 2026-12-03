@@ -13,7 +13,7 @@ export type AssetCategory = keyof typeof categories;
 export type AssetFocus = { kind: "category"; category?: AssetCategory }
   | { kind: "all"; count: boolean } | { kind: "categories" } | { kind: "lookup"; name: string };
 const words = (value: string) => value.toLocaleLowerCase().replace(/[?.!।,]/gu, "").trim().split(/\s+/u);
-const generic = /^(?:machines?|assets?|equipment|मशीनें?|मशीनों|यंत्र|মেশিন|இயந்திரங்கள்|యంత్రాలు)$/iu;
+const generic = /^(?:machines?|assets?|equipment|मशीनें?|मशीनों|यंत्र|यंत्रे|उपकरणं|उपकरणे|মেশিন|இயந்திரங்கள்|యంత్రాలు)$/iu;
 const missingId = /^(?:(?:मुझे\s+)?(?:आईडी|नाम|मशीन का नाम)(?:\s+या\s+(?:आईडी|नाम))?\s+(?:(?:याद|पता)\s+नहीं|नहीं\s+(?:पता|याद))(?:\s+है)?|(?:I\s+)?(?:don['’]t|do not)\s+(?:know|remember)\s+(?:(?:the|its|machine|asset)\s+)*(?:name|ID)(?:\s+or\s+(?:name|ID))?|(?:mujhe\s+)?(?:id|naam)\s+(?:(?:yaad|pata)\s+nahi|nahi\s+(?:pata|yaad))(?:\s+hai)?)[।.!?]*$/iu;
 
 export function missingAssetId(text: string): boolean {
@@ -41,13 +41,13 @@ export function assetFocus(question: string, equipmentContext = false): AssetFoc
   if (misheardId) text = misheardId[1];
   const aside = text.match(/^(.*?)(?:[,;]\s*|\s+)((?:मुझे|आईडी|नाम|मशीन का नाम|I |mujhe |id |naam ).*)$/iu);
   if (aside && missingAssetId(aside[2])) text = aside[1].trim();
-  if (equipmentContext && /^(?:(?:what|which) (?:equipment |machine |registered )?(?:categories|groups|types)(?: (?:are (?:there|available)|do you have))?|(?:मशीनों की )?(?:कौन\s*सी(?:[-\s]+कौन\s*सी)?|कौन[-\s]+कौन\s*सी|क्या(?: क्या)?) (?:श्रेणी|श्रेणियाँ|श्रेणियां|समूह)(?: (?:है|हैं|उपलब्ध हैं))?)[?।.!]*$/iu.test(text))
+  if (equipmentContext && /^(?:(?:what|which) (?:equipment |machine |registered )?(?:categories|groups|types)(?: (?:are (?:there|available)|do you have))?|(?:मशीनों की )?(?:कौन\s*सी(?:[-\s]+कौन\s*सी)?|कौन[-\s]+कौन\s*सी|क्या(?: क्या)?) (?:श्रेणी|श्रेणियाँ|श्रेणियां|समूह)(?: (?:है|हैं|उपलब्ध हैं))?|(?:कोणत्या|कुठल्या) (?:श्रेणी|गट|प्रकार)(?: आहेत)?)[?।.!]*$/iu.test(text))
     return { kind: "categories" };
   if (!text || /\b(?:what is|what are|define|definition|explain|how.*work|used|required|needed)\b|क्या है|म्हणजे काय|কী|என்றால்|అంటే/u.test(text.toLowerCase())) return;
   if (/\b(?:tickets?|work orders?|parts?|bearings?|stock|inventory|repair|fault|breakdown)\b|कार्य आदेश|टिकट|बेयरिंग|स्टॉक/iu.test(text)) return;
-  const collection = /\b(?:how many|count|list|show|kitne|kitni|kitna|kiti)\b|कितन|किती|सूची|कত|কত|তালিকা|எத்தனை|பட்டியல்|ఎన్ని|జాబితా/iu.test(text);
+  const collection = /\b(?:how many|count|list|show|kitne|kitni|kitna|kiti)\b|कितन|किती|सूची|लिस्ट|कुठली|कोणती|কত|তালিকা|எத்தனை|பட்டியல்|ఎన్ని|జాబితా/iu.test(text);
   const count = /\b(?:how many|count|kitne|kitni|kitna|kiti)\b|कितन|किती|কত|எத்தனை|ఎన్ని/iu.test(text);
-  const plant = /\b(?:plant|factory|site|registered|machines?|assets?|equipment)\b|प्लांट|कारखान|मशीन|नोंदणीकृत|কারখানা|மெஷின்|ஆலை|ప్లాంట్/iu.test(text);
+  const plant = /\b(?:plant|factory|site|registered|machines?|assets?|equipment)\b|प्लांट|कारखान|मशीन|नोंदणीकृत|उपकरणं|उपकरणे|यंत्रे|কারখানা|மெஷின்|ஆலை|ప్లాంట్/iu.test(text);
   if (!plant && (/\b(?:types?|kinds?) of\b.*\b(?:exist|are there)\b/iu.test(text)
     || /\b(?:in|inside|for) an?\s+\p{L}/iu.test(text)
     || /\b(?:in|inside|for) the (?:car|motor|pump|engine|robot)\b/iu.test(text)
@@ -61,12 +61,13 @@ export function assetFocus(question: string, equipmentContext = false): AssetFoc
     let subject = text.match(/\b(?:how many|kitne|kitni|kitna|kiti)\s+(.+?)(?:\s+(?:are|is|do|does|in|at|hai|hain|aahet|ahet|available|present|registered)\b|[?.!]|$)/iu)?.[1]
       ?? text.match(/\b(?:list|show|count)(?:\s+(?:me|all|the|registered|available|our))*\s+(.+?)(?:\s+(?:in|at|from|registered|available)\b|[?.!]|$)/iu)?.[1]
       ?? text.match(/कितन[ेीा]\s+(.+?)(?:\s+(?:हैं|है|आहेत|मौजूद|उपलब्ध)|[?।]|$)/u)?.[1]
-      ?? text.match(/^(?:(?:प्लांट|कारखाने)\s+में\s+)?(?:(?:पंजीकृत|दर्ज|सभी|कुल|उपलब्ध)\s+)*(.+?)\s+की\s+सूची(?:\s+(?:बताओ|बताएं|बताइए|दिखाओ|दिखाएं|दिखाइए|सुनाओ|सुनाएं|सुनाइए))?[।?]*$/u)?.[1];
+      ?? text.match(/^(?:(?:प्लांट|कारखाने)\s+में\s+)?(?:(?:पंजीकृत|दर्ज|सभी|कुल|उपलब्ध)\s+)*(.+?)\s+की\s+(?:सूची|लिस्ट)(?:\s+(?:बताओ|बताएं|बताइए|दिखाओ|दिखाएं|दिखाइए|सुनाओ|सुनाएं|सुनाइए))?[।?]*$/u)?.[1]
+      ?? text.match(/^(?:(?:प्लांटमध्ये|कारखान्यात)\s+)?(?:आता\s+)?(?:कुठली|कोणती)\s+(.+?)\s+आहेत[।?]*$/u)?.[1];
     if (subject) subject = subject.replace(/^(?:(?:all|the|registered|available|our)\s+)+/iu, "").trim();
     if (subject && /\p{N}/u.test(subject)) return { kind: "lookup", name: subject };
     if (subject && generic.test(subject)) return { kind: "all", count };
     if (matching.length === 1) {
-      if ((!subject && /सूची/u.test(text)) || subject && !categories[matching[0]].some(alias => alias === subject!.toLowerCase())) return { kind: "category" };
+      if ((!subject && /सूची|लिस्ट/u.test(text)) || subject && !categories[matching[0]].some(alias => alias === subject!.toLowerCase())) return { kind: "category" };
       return { kind: "category", category: matching[0] };
     }
     if (plant) return { kind: "category" };

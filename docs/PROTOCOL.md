@@ -37,6 +37,21 @@ missing machine/fault fields. The gateway retains that action and asks one missi
 field at a time in the worker's language; `converse` and free model clarification
 are not substitutes. Required tool fields do not require inventing their values.
 
+During read-only fault discussion, a current explicit report command takes precedence
+over continued diagnosis, even if Live chooses a discussion, clarification,
+browsing or read-only question tool. Hindi commands after the machine or symptom, including "रिकॉर्ड दर्ज
+करो", enter the existing report workflow rather than becoming an onset or machine
+name. Recovery uses only an exact registered alias in the current statement;
+missing facts still require clarification. If no issue field was supplied, the current
+fault statement is retained in its own words, minus the separately resolved machine
+name, not reconstructed from earlier discussion.
+Negated and explanatory commands do not initiate this transition. Active pending
+or executing actions, independent hearing, complete readback, confirmation and
+engineer/vendor approval gates remain unchanged.
+
+Scoped equipment browsing also recognises Hindi "लिस्ट" and Marathi equipment and
+category questions. Browsing does not select a machine or authorise a report.
+
 Reviewed Marathi operational templates cover clarification, fresh reads, complete readback,
 confirmation/cancellation, errors and receipts without a translation-provider call. Verified fault
 words stay unchanged; different-script faults are labelled as original wording, not guessed translations.

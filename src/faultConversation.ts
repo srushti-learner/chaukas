@@ -16,8 +16,9 @@ export interface FaultDiscussion {
 }
 
 export function faultMachineName(text: string): string | undefined {
-  const prefix = text.match(/\bfrom\s+(.+?)[.!?।]*$/iu)?.[1]
-    ?? text.match(/^(.+?)\s+(?:में|से|is|has|started|makes?|was)\s+/iu)?.[1];
+  const subject = text.trim().replace(/^(?:अभी|आता)\s+/u, "");
+  const prefix = subject.match(/\bfrom\s+(.+?)[.!?।]*$/iu)?.[1]
+    ?? subject.match(/^(.+?)\s+(?:में|से|का|की|is|has|started|makes?|was)\s+/iu)?.[1];
   if (!prefix && symptomObservation(text)) return;
   const name = (prefix ?? text).trim().replace(/^(?:(?:the|my|our|machine|मशीन)\s+)+/iu, "").replace(/[.!?।]+$/u, "");
   if (name.length > 160 || !/\b(?:pump|motor|compressor|conveyor|fan|press|furnace|boiler|lathe)\b|पंप|पम्प|मोटर|कंप्रेसर|कन्वेयर|प्रेस|भट्टी/iu.test(name)) return;
@@ -45,8 +46,11 @@ export function observeFault(state: FaultDiscussion, text: string, initial = fal
 }
 
 export function reportBody(text: string): string | undefined {
+  if (/\b(?:do not|don't|never)\s+(?:report|create|raise|log|record)\b|(?:मत|नको|नका)\s+(?:(?:रिपोर्ट|रिकॉर्ड|रिक्वेस्ट|अनुरोध|टिकट)\s+)?(?:दर्ज|बना|कर|नोंद)|(?:रिपोर्ट|रिकॉर्ड|रिक्वेस्ट|अनुरोध|टिकट)[^।.!?\n]{0,20}(?:दर्ज|बना|नोंद)[^।.!?\n]{0,10}(?:मत|नहीं|नको|नका)/iu.test(text)) return;
   const match = text.trim().match(/^(?:(?:(?:I (?:want|need|would like) to|(?:could|can|would) you(?: please)?|please)\s+)?report\b|(?:please\s+)?(?:create|raise|log|record)\s+(?:a\s+)?(?:maintenance\s+)?(?:request|report|ticket|breakdown)\b|(?:इसकी\s+)?(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन)\s+(?:दर्ज\s+कर(?:ो|ें| दो)|बनाओ|बना दो|करो|कर दो)|(?:report karo|request banao))[\s:,-]*(.*)$/iu);
   if (match) return match[1].trim();
+  if (!/^\s*(?:अगर|यदि|जब|मान\s*लो)(?:\s|[,।:])|कैसे|कब|क्यों|क्या.*(?:चाहिए|सकते|सकती)|\b(?:how|when|why|should|if|suppose)\b/iu.test(text)
+    && /(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन|रिकॉर्ड)\s+(?:दर्ज\s+कर(?:ो|ें| दो)|बनाओ|बना दो|करो|कर दो)/u.test(text)) return text.trim();
   if (/(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|ब्रेकडाउन).{0,30}(?:दर्ज करना है|दर्ज करनी है|बनानी है|नोंदवा|नोंदवायच[ाी] आहे)|(?:রিপোর্ট|অভিযোগ).{0,20}(?:করুন|করতে চাই)|(?:புகார்|கோரிக்கை).{0,30}(?:பதிவு செய்|பதிவு செய்ய)|(?:ఫిర్యాదు|అభ్యర్థన).{0,30}(?:నమోదు చేయి|నమోదు చేయండి)/u.test(text)) return text.trim();
   return undefined;
 }
