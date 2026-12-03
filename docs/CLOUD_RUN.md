@@ -992,6 +992,15 @@ transfer authority: each POST retains full fresh assembly, consent, membership,
 source and live Engine/Assistant checks. No general/private-plant review or
 automatic decision is enabled.
 
+The [StreamAssist response contract](https://docs.cloud.google.com/gemini/enterprise/docs/reference/rest/v1/projects.locations.collections.engines.assistants/streamAssist)
+allows metadata-only frames without `answer`. The parser checks disallowed
+tool/connector/skill activity before skipping those frames; present malformed
+answers still reject. A final `SUCCEEDED` answer remains mandatory, with no
+frames allowed afterward. Frame-parse rejection diagnostics contain only the
+fixed `response_frames` stage and an error code, not provider content or metadata.
+Offline protocol regressions do not establish the cause of an uncaptured live
+failure or qualify app/runtime integration.
+
 Successful People saves show persistent form-local confirmation and reset the
 form. The admission-result formatter is shared with save,
 instead of being inaccessible inside the list renderer. A duplicate create

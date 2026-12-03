@@ -36,13 +36,13 @@ function frames(value: unknown = draft): unknown[] {
     diagnosticInfo: { text: "DO NOT EXPOSE PLANNER" }, assistToken: "DO NOT EXPOSE TOKEN" })),
   { answer: { state: "SUCCEEDED", replies: [{ groundedContent: {} }] }, sessionInfo: { session: "DO NOT EXPOSE SESSION" } }];
 }
-function transport() {
+function transport(response: unknown = frames()) {
   const engine: Record<string, unknown> = { name: REVIEW_ENGINE, appType: "APP_TYPE_INTRANET" };
   const assistant: Record<string, unknown> = { name: REVIEW_ASSISTANT, webGroundingType: "WEB_GROUNDING_TYPE_DISABLED",
     enabledActions: {}, enabledTools: {},
     generationConfig: { systemInstruction: { additionalSystemInstruction: instruction } } };
   const http = vi.fn<ReviewHttp>(async request => ({ status: 200,
-    data: request.method === "POST" ? frames() : request.url.endsWith(REVIEW_ENGINE) ? engine : assistant }));
+    data: request.method === "POST" ? response : request.url.endsWith(REVIEW_ENGINE) ? engine : assistant }));
   return { engine, assistant, http };
 }
 test("qualified 12-frame JSON array preserves conservative no_evidence and never returns thought/planner/token/session data", () => {
@@ -54,6 +54,43 @@ test("qualified 12-frame JSON array preserves conservative no_evidence and never
   expect(parseReviewFrames([{ answer: { state: "IN_PROGRESS", replies: [{ groundedContent: { content: { text: " " } } }] } }, ...frames()],
     new Set(["chunk-1"]))).toEqual(draft);
 });
+test("documented metadata-only frames preserve fragmented strict grounded JSON without publishing metadata", () => {
+  const evidenceId = "53565c84-055d-4623-96c5-5ee7e577bfa5";
+  const grounded: ReviewDraft = { ...draft, status: "grounded",
+    summary: "The synthetic inspection label is blue and reads BLUE ORBIT; condition remains unverified.",
+    supportedFacts: [{ text: "The synthetic inspection label is blue and reads BLUE ORBIT.", evidenceIds: [evidenceId] }] };
+  const response = frames(grounded);
+  const metadata = { assistToken: "DO NOT EXPOSE TOKEN", invocationTools: [], invokedSkills: [], connectorAuthErrors: [] };
+  response.unshift(metadata);
+  response.splice(6, 0, metadata);
+  const result = parseReviewFrames(response, new Set([evidenceId]));
+  expect(result).toEqual(grounded);
+  expect(JSON.stringify(result)).not.toMatch(/DO NOT EXPOSE|assistToken|sessionInfo|diagnosticInfo/);
+});
+test("metadata never substitutes for terminal success or permits frames after terminal", () => {
+  const metadata = { assistToken: "DO NOT EXPOSE TOKEN" };
+  for (const response of [[metadata], [metadata, metadata], [...frames().slice(0, -1), metadata]]) {
+    expect(() => parseReviewFrames(response, new Set(["chunk-1"]))).toThrow(expect.objectContaining({ code: "enterprise_incomplete" }));
+  }
+  expect(() => parseReviewFrames([...frames(), metadata], new Set(["chunk-1"])))
+    .toThrow(expect.objectContaining({ code: "enterprise_terminal_failure" }));
+});
+test.each([null, undefined, false, 1, "invalid", [], {}, { replies: [] }])(
+  "present malformed answer %j is not treated as metadata-only", answer => {
+    expect(() => parseReviewFrames([{ answer, assistToken: "DO NOT EXPOSE TOKEN" }, ...frames()], new Set(["chunk-1"]))).toThrow();
+  });
+test.each(["connectorAuthErrors", "invocationTools", "invokedSkills"])(
+  "metadata-only frames still reject nonempty or unknown %s activity before skipping", field => {
+    for (const activity of [["PRIVATE PROVIDER DETAIL"], { private: "PRIVATE PROVIDER DETAIL" }, "PRIVATE PROVIDER DETAIL", null, false, 1]) {
+      for (const response of [[{ [field]: activity }, ...frames()], [...frames(), { [field]: activity }]]) {
+        expect(() => parseReviewFrames(response, new Set(["chunk-1"])))
+          .toThrow(expect.objectContaining({ code: "enterprise_unexpected_tool_activity" }));
+      }
+    }
+    for (const activity of [[], {}]) {
+      expect(parseReviewFrames([{ [field]: activity }, ...frames()], new Set(["chunk-1"]))).toEqual(draft);
+    }
+  });
 test.each(["FAILED", "SKIPPED", "CANCELLED", "UNKNOWN"])("terminal %s never publishes partial output", state => {
   expect(() => parseReviewFrames([...frames().slice(0, -1), { answer: { state } }], new Set(["chunk-1"]))).toThrow();
 });
@@ -101,6 +138,28 @@ test("transport pins Google Engine/Assistant, live context-only settings and exa
   expect(http.mock.calls[2][0].data).toEqual({ query: { text: JSON.stringify(context) },
     userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" } });
   expect(http.mock.calls[2][0].data).not.toHaveProperty("session");
+});
+test("review transport accepts documented metadata frames without retrying or returning private metadata", async () => {
+  const { http } = transport([{ assistToken: "DO NOT EXPOSE TOKEN" }, ...frames()]);
+  const result = await new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal, async () => {});
+  expect(result).toEqual(draft);
+  expect(http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
+});
+test.each([
+  { reason: "enterprise_invalid_response", response: [{ answer: null, assistToken: "PRIVATE TOKEN" }, ...frames()] },
+  { reason: "enterprise_incomplete", response: [{ assistToken: "PRIVATE TOKEN" }] },
+  { reason: "enterprise_invalid_citation", response: frames({ ...draft,
+    supportedFacts: [{ text: "PRIVATE TEXT", evidenceIds: ["PRIVATE EVIDENCE"] }] }) },
+  { reason: "enterprise_unexpected_tool_activity", response: [{ invocationTools: ["PRIVATE TOOL"] }, ...frames()] },
+])("response rejection logs only a fixed parser stage and $reason, without retry", async ({ reason, response }) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { http } = transport(response);
+    await expect(new GoogleEnterpriseReviewer(qualification, http).review(context, new AbortController().signal, async () => {}))
+      .rejects.toMatchObject({ code: reason });
+    expect(log.mock.calls).toEqual([["[chaukas] enterprise response rejected:", { stage: "response_frames", code: reason }]]);
+    expect(http.mock.calls.filter(([request]) => request.method === "POST")).toHaveLength(1);
+  } finally { log.mockRestore(); }
 });
 test("actual empty Assistant action/tool maps and omitted maps allow context-only review", async () => {
   for (const value of [{}, undefined]) {

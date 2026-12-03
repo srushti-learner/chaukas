@@ -113,9 +113,11 @@ export function parseReviewFrames(value: unknown, evidenceIds: Set<string>): Rev
   for (const frame of value) {
     const envelope = reviewObject(frame);
     contextOnlyFrame(envelope);
+    if (finished) throw failure("enterprise_terminal_failure");
+    if (!Object.hasOwn(envelope, "answer")) continue;
     const answer = reviewObject(envelope.answer);
     contextOnlyFrame(answer);
-    if (finished || !["IN_PROGRESS", "SUCCEEDED"].includes(String(answer.state))) throw failure("enterprise_terminal_failure");
+    if (!["IN_PROGRESS", "SUCCEEDED"].includes(String(answer.state))) throw failure("enterprise_terminal_failure");
     finished = answer.state === "SUCCEEDED";
     if (answer.replies === undefined) continue;
     if (!Array.isArray(answer.replies) || answer.replies.length > 20) throw failure();
@@ -232,7 +234,13 @@ export class GoogleEnterpriseReviewer implements EnterpriseReviewer {
       const response = await call(`${REVIEW_ASSISTANT}:streamAssist`, "POST", {
         query: { text: JSON.stringify(context) }, userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" },
       });
-      return parseReviewFrames(response, new Set(context.evidence.map(item => item.id)));
+      try {
+        return parseReviewFrames(response, new Set(context.evidence.map(item => item.id)));
+      } catch (error) {
+        if (error instanceof KnowledgeError) console.error("[chaukas] enterprise response rejected:",
+          { stage: "response_frames", code: error.code });
+        throw error;
+      }
     } catch (error) {
       if (signal.aborted) throw failure("enterprise_timeout");
       if (error instanceof KnowledgeError) throw error;
