@@ -7,7 +7,7 @@ import { expect, test, vi } from "vitest";
 import { count, bumpDataVersion } from "../src/db.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
 import { Chaukas } from "../src/pipeline.js";
-import type { Hint, SecondListenResult } from "../src/secondListen.js";
+import { MockSecondListener, result, type Hint, type SecondListenResult } from "../src/secondListen.js";
 import { freshDb, pcm, setup, silence, sleep } from "./helpers.js";
 import { Knowledge, type KnowledgeResult } from "../src/knowledge.js";
 import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, syntheticPdf } from "../scripts/ragFixtures.js";
@@ -68,8 +68,11 @@ test("plant voice omits weather tools and blocks legacy weather/location without
   } finally { b.close(); conn.close(); }
 });
 
-const call = (id: string, name: string, args: Record<string, unknown>) =>
-  ({ toolCall: { functionCalls: [{ id, name, args }] } }) as unknown as LiveServerMessage;
+const call = (id: string, name: string, args: Record<string, unknown>, reportText?: string) =>
+  ({ toolCall: { functionCalls: [{ id, name, args }] },
+    ...(name === "report_breakdown" ? { serverContent: { inputTranscription: {
+      text: reportText ?? `Report ${args.machine ?? ""}, ${args.issue ?? ""}`, finished: true,
+    } } } : {}) }) as unknown as LiveServerMessage;
 const content = (sc: Record<string, unknown>) => ({ serverContent: sc }) as unknown as LiveServerMessage;
 const settle = (b: LiveBridge) => Promise.all([...b.calls.values()].map((c) => c.done));
 
@@ -93,9 +96,9 @@ test.each([
 });
 
 test.each([
-  ["what can u do", "en", "approved plant documents", "engineer review"],
-  ["tum kya kar sakti ho", "hi", "मंज़ूर प्लांट दस्तावेज़ों", "इंजीनियर के रिव्यू"],
-  ["आप क्या कर सकती हैं?", "hi", "मौजूदा दर्ज स्टॉक", "इंजीनियर के रिव्यू"],
+  ["what can u do", "en", "approved-document questions", "confirmed maintenance requests"],
+  ["tum kya kar sakti ho", "hi", "मंज़ूर दस्तावेज़ों", "पुष्टि पर रिक्वेस्ट"],
+  ["आप क्या कर सकती हैं?", "hi", "स्टॉक", "पुष्टि पर रिक्वेस्ट"],
 ] as const)("capability question %s uses current local gates without promising writes or Enterprise", async (text, language, documents, requests) => {
   const { b, c, s, live, conn } = makeBridge();
   c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true; c.cfg.maintainxWritesEnabled = true;
@@ -129,17 +132,17 @@ test.each([
     await settle(b);
     const say = String(live.toolResponses.at(-1)?.response.say);
     expect(questions).not.toHaveBeenCalled();
-    expect(say.split(/\s+/u).length).toBeLessThanOrEqual(50);
+    expect(say.split(/\s+/u).length).toBeLessThanOrEqual(30);
     expect(say.match(/[?？]/gu)).toHaveLength(1);
-    expect(say).not.toMatch(/physical work|safety clearance|ताज़ा दायरा जाँच|सुरक्षा क्लीयरेंस/);
+    expect(say).not.toMatch(/physical work|safety clearance|ताज़ा दायरा जाँच|सुरक्षा क्लीयरेंस|पहुँच|पहुंच|;/);
     expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });
 
-test.each(["en", "hi"] as const)("even fully enabled %s help stays within fifty words and two sentences", language => {
+test.each(["en", "hi"] as const)("even fully enabled %s help stays within thirty words and two sentences", language => {
   const say = renderOperationalReply({ kind: "assistant_help", topic: "capabilities",
     documents: true, requests: true, internalRequests: true, cmmsWrites: true }, language)!;
-  expect(say.split(/\s+/u).length).toBeLessThanOrEqual(50);
+  expect(say.split(/\s+/u).length).toBeLessThanOrEqual(30);
   expect(say.match(/[.।?]/gu)).toHaveLength(2);
   expect(say.match(/\?/gu)).toHaveLength(1);
 });
@@ -337,22 +340,22 @@ test("registry transport failure is spoken as failure, never zero matches or phy
   } finally { b.close(); conn.close(); }
 });
 
-test("the five actual Hindi human turns produce identity, brief help and scoped discovery without losing the noise report", async () => {
+test("the actual Hindi human turns keep bare noise read-only across scoped list and group discovery", async () => {
   const { b, c, s, live, conn } = makeBridge();
   c.cfg.cmmsProvider = "maintainx"; s.requireAudioEvidence = true;
   const inputs = [
     ["तुम कौन हो?", "converse", {}],
     ["तुम मेरी क्या मदद कर सकती हो?", "converse", {}],
     ["मशीन में आवाज़ आ रही है।", "report_breakdown", { machine: "", issue: "मशीन में आवाज़ आ रही है।" }],
-    ["दर्ज मशीनों की सूची बताएं, मुझे आईडी याद नहीं।", "browse_machines", { action: "list" }],
+    ["दर्ज मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।", "browse_machines", { action: "list" }],
     ["कौनसी-कौनसी श्रेणी है?", "query_assets", {}],
   ] as const;
   const replies: string[] = [];
   try {
     for (const [text, name, args] of inputs) {
       if (name === "report_breakdown") s.addUtterance(pcm(.4, .2));
-      await b.onMessage(content({ inputTranscription: { text, finished: true } }));
-      await b.onMessage(call(name, name, { ...args, reply_language: "hi" }));
+      if (name !== "report_breakdown") await b.onMessage(content({ inputTranscription: { text, finished: true } }));
+      await b.onMessage(call(name, name, { ...args, reply_language: "hi" }, text));
       await settle(b);
       const say = String(live.toolResponses.at(-1)?.response.say); replies.push(say);
       await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
@@ -360,14 +363,185 @@ test("the five actual Hindi human turns produce identity, brief help and scoped 
     }
     expect(replies[0]).toContain("मैं चौकस हूँ");
     expect(replies[1]).toContain("स्टॉक");
-    expect(replies[2]).toContain("किस मशीन");
-    expect(replies[2]).toContain("लागू मंज़ूर निर्देश चाहिए");
+    expect(replies[2]).toContain("कैसी थी");
     expect(replies[3]).toContain("नाम और आईडी");
     expect(replies[4]).toContain("नामों के समूह");
     expect(replies.join(" ")).not.toContain("श्रेणी की पुष्टि नहीं");
-    expect(s.clarification).toMatchObject({ name: "report_breakdown", field: "machine",
-      args: { machine: "", issue: inputs[2][0] } });
+    expect(s.clarification).toBeNull();
+    expect(s.symptom).toMatchObject({ phase: "sound", symptom: inputs[2][0], details: [] });
+    expect(s.utterance).toBeNull();
     expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("read-only noise discussion asks sound/onset/identity, survives discovery and uses approved evidence without inventing checks", async () => {
+  const { b: unused, c, s, conn, live } = makeBridge();
+  const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
+  await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  const doc = await knowledge.ingest(demoEngineer, demoManifest(), syntheticPdf(["The inventory label is on the blue folder."]));
+  await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Synthetic review");
+  const ask = vi.spyOn(knowledge, "ask");
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  s.identity = demoReader; c.cfg.ragTransferApproved = true;
+  const events: Record<string, unknown>[] = [];
+  const b = new LiveBridge(c.cfg, gateway, s, (kind, event) => {
+    if (kind === "event" && !Buffer.isBuffer(event)) events.push(event);
+  }, null); b.live = live;
+  const turn = async (text: string, name = "discuss_fault", args: Record<string, unknown> = {}) => {
+    b.sendText(text);
+    await b.onMessage(call(text, name, { ...args, text, reply_language: "en" }, text));
+    await settle(b);
+    const reply = live.toolResponses.at(-1)!.response;
+    await b.onMessage(content({ turnComplete: true }));
+    return reply;
+  };
+  try {
+    expect((await turn("The machine is making a noise", "report_breakdown", { machine: "", issue: "noise" })).say).toContain("sound like");
+    expect((await turn("A rattling sound")).say).toContain("first notice");
+    expect((await turn("Earlier this morning")).say).toContain("Which machine");
+    const state = s.symptom;
+    expect(s.clarification).toBeNull(); expect(s.pending).toBeNull();
+    await turn("list all machines", "browse_machines", { action: "list" });
+    await turn("what categories are available?", "query_assets");
+    const subset = await turn("pump", "clarify_request");
+    expect(subset.status).toBe("answer");
+    expect(s.symptom).toBe(state); expect(state?.machine).toBeUndefined();
+    expect((await turn("I don't remember the ID", "clarify_request")).say).toContain("already safely visible");
+    const grounded = await turn("press 4", "clarify_request");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ask.mock.calls[0][1]).toBe("Hydraulic Press 4");
+    expect(ask.mock.calls[0][2]).toContain("A rattling sound");
+    expect(ask.mock.calls[0][2]).toContain("Earlier this morning");
+    expect(ask.mock.calls[0][2]).not.toMatch(/categories|list all/);
+    expect(grounded.say).toContain("continuous or intermittent");
+    expect(grounded.say).not.toMatch(/blue folder|loose bearing|restart|inspect|turn off/);
+    expect((await turn("It was intermittent")).say).toContain("recorded history");
+    expect(s.symptom?.details).toContain("It was intermittent");
+    const label = await turn("Where is the label?", "ask_plant_knowledge", { machine: "press 4", query: "Where is the label?" });
+    expect(label.say).toContain("The inventory label is on the blue folder.");
+    expect(events.filter(event => event.type === "knowledge").at(-1)).toMatchObject({
+      status: "success", evidence: [{ revision: "2", page_start: 1, quote: "The inventory label is on the blue folder." }],
+    });
+    expect(s.symptom?.machine).toBe("Hydraulic Press 4");
+    expect((await turn("report it", "report_breakdown", { machine: "press 4", issue: "noise" })).say).toContain("full fault");
+    expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
+    gateway.resetSession(s, "test_stop");
+    expect(s.symptom).toBeUndefined();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); unused.close(); conn.close(); }
+});
+
+test.each(["stripped-issue", "stripped-transcript", "retained", "retained-hi"] as const)(
+  "future explicit synthetic report retains its exact qualifiers across discovery and machine clarification (%s)", async mode => {
+    const hindi = mode === "retained-hi";
+    const issue = hindi ? "सिंथेटिक डेमो माइक्रोफोन टेस्ट आवाज़।" : "synthetic demo microphone test noise.";
+    let corrected = false;
+    const listener = new MockSecondListener({ fn: hint => result({ intent: "report_breakdown", machineId: hint.machineId,
+      issue: !corrected && mode === "stripped-issue" ? "test noise" : issue,
+      transcript: !corrected && mode === "stripped-transcript" ? "report press 14 test noise" : `I want to report ${issue} Press 14`, confidence: .99 }) });
+    const { b, c, s, live, conn } = makeBridge(listener);
+    c.cfg.cmmsProvider = "maintainx";
+    try {
+      s.requireAudioEvidence = true; s.addUtterance(pcm(.5, .2));
+      await b.onMessage(call("qualified", "report_breakdown",
+        { machine: hindi ? "सिंथेटिक डेमो माइक्रोफोन" : "synthetic demo microphone",
+          issue: hindi ? "टेस्ट आवाज़" : "test noise", reply_language: "en" },
+        hindi ? `रिपोर्ट दर्ज करो ${issue}` : `I want to report ${issue}`));
+      await settle(b); await b.onMessage(content({ turnComplete: true }));
+      expect(s.clarification).toMatchObject({ field: "machine", args: { machine: "", issue, report_source: issue } });
+      for (const [text, name, args] of [
+        ["दर्ज मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।", "browse_machines", { action: "list" }],
+        ["कौनसी-कौनसी श्रेणी है?", "query_assets", {}],
+      ] as const) {
+        await b.onMessage(content({ inputTranscription: { text, finished: true } }));
+        await b.onMessage(call(name, name, args)); await settle(b);
+        await b.onMessage(content({ turnComplete: true }));
+        expect(s.clarification?.args.issue).toBe(issue);
+      }
+      s.addUtterance(pcm(.4, .2));
+      await b.onMessage(content({ inputTranscription: { text: "press 14", finished: true } }));
+      await b.onMessage(call("machine", "clarify_request", { text: "press 14", reply_language: "en" })); await settle(b);
+      if (mode === "retained" || hindi) {
+        expect(s.pending?.action.issue).toBe(issue);
+        expect(live.toolResponses.at(-1)?.response.status).toBe("readback");
+        expect(s.readbackPlayed).toBe(false);
+      } else {
+        expect(s.pending).toBeNull();
+        expect(s.clarification?.field).toBe("issue");
+        expect(live.toolResponses.at(-1)?.response.say).toContain("again");
+        corrected = true;
+        await b.onMessage(content({ turnComplete: true }));
+        s.addUtterance(pcm(.5, .2));
+        await b.onMessage(content({ inputTranscription: { text: issue, finished: true } }));
+        await b.onMessage(call("restate", "clarify_request", { text: "test noise", reply_language: "en" })); await settle(b);
+        expect(s.pending?.action.issue).toBe(issue);
+        expect(s.readbackPlayed).toBe(false);
+      }
+      expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
+
+test("synthetic/demo words in navigation never relabel a real issue", async () => {
+  const { b, c, s, conn } = makeBridge();
+  c.cfg.cmmsProvider = "maintainx";
+  try {
+    await b.onMessage(call("real-report", "report_breakdown", { machine: "", issue: "oil leak" }, "Report oil leak."));
+    await settle(b); await b.onMessage(content({ turnComplete: true }));
+    b.sendText("List all synthetic demo machines");
+    await b.onMessage(call("navigation", "query_assets", { question: "List all synthetic demo machines" })); await settle(b);
+    expect(s.clarification?.args.issue).toBe("oil leak");
+    expect(s.clarification?.args.report_source).toBe("oil leak.");
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test("a non-noise symptom starts observation questions, not a ticket or a sound-specific question", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    await b.onMessage(call("leak", "report_breakdown", { machine: "", issue: "oil leak" }, "The machine is leaking oil"));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("already noticed");
+    expect(live.toolResponses.at(-1)?.response.say).not.toContain("sound");
+    expect(s.symptom).toMatchObject({ noise: false, phase: "sound" });
+    expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("registered synthetic/demo equipment aliases do not qualify the issue, and invented issue markers fail closed", async () => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.cmmsProvider = "maintainx";
+  c.index.addAlias("machine", "MCH-014", "Synthetic Demo Pump 14");
+  try {
+    await b.onMessage(call("registered-alias", "report_breakdown",
+      { machine: "Synthetic Demo Pump 14", issue: "noise" }, "Report Synthetic Demo Pump 14, noise."));
+    await settle(b);
+    expect(s.pending?.action.issue).toBe("noise");
+    c.resetSession(s, "test_new_request"); await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("invented-qualifiers", "report_breakdown",
+      { machine: "press 14", issue: "synthetic demo microphone test noise" }, "Report press 14, noise."));
+    await settle(b);
+    expect(s.pending).toBeNull();
+    expect(s.clarification?.field).toBe("issue");
+    expect(live.toolResponses.at(-1)?.response.say).toContain("full fault again");
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("read-only symptom context does not advance twice for the same input and expires when the registry scope changes", async () => {
+  const { b, s, conn, live } = makeBridge();
+  try {
+    b.sendText("The machine is making a noise");
+    for (const id of ["first", "duplicate"]) {
+      await b.onMessage(call(id, "discuss_fault", { text: "The machine is making a noise" })); await settle(b);
+    }
+    expect(s.symptom).toMatchObject({ phase: "sound", details: [] });
+    bumpDataVersion(conn);
+    b.sendText("A rattling sound");
+    await b.onMessage(call("changed", "discuss_fault", { text: "A rattling sound" })); await settle(b);
+    expect(s.symptom).toBeUndefined();
+    expect(live.toolResponses.at(-1)?.response.say).toContain("context changed");
+    expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
   } finally { b.close(); conn.close(); }
 });
 
@@ -561,6 +735,7 @@ test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)(
     c.cfg.cmmsProvider = "maintainx";
     await b.onMessage(call("start", "report_breakdown", { machine: "", issue: "", reply_language: language }));
     await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
     expect(live.toolResponses.at(-1)!.response.status).toBe("clarify");
     expect(hasLanguageScript(String(live.toolResponses.at(-1)!.response.say), language)).toBe(true);
     expect(s.clarification).toMatchObject({ name: "report_breakdown", field: "machine", args: { machine: "", issue: "" } });
@@ -947,6 +1122,7 @@ test("Marathi operational requests survive a down translator without accepting a
   await b.onMessage(call("fresh-mr", "check_stock", { part: "bearing 6205", reply_language: "mr" })); await settle(b);
   expect(live.toolResponses.at(-1)?.response.say).toContain("zero नग उपलब्ध");
   await b.onMessage(call("missing-mr", "report_breakdown", { machine: "", issue: "", reply_language: "mr" })); await settle(b);
+  await b.onMessage(content({ turnComplete: true }));
   await b.onMessage(call("machine-mr", "clarify_request", { text: "प्रेस चौदा", reply_language: "mr" })); await settle(b);
   await b.onMessage(call("not-fault-mr", "clarify_request", { text: "प्रेस चौदा", reply_language: "mr" })); await settle(b);
   expect(s.clarification?.field).toBe("issue");
@@ -1138,7 +1314,8 @@ test("failed live data does not generate an invented fallback answer", async () 
   expect(count(conn, "work_orders")).toBe(0);
 });
 
-test.each([false, true])("a superseded external answer stays silent even if its provider finishes later (%s)", async (fails) => {
+test.each([["write", false], ["write", true], ["symptom", false], ["symptom", true]] as const)(
+  "an external answer superseded by %s stays silent even if its provider finishes later (failure=%s)", async (intent, fails) => {
   let finish: () => void = () => {};
   const questions: Answerer = () => new Promise((resolve, reject) => {
     finish = () => fails ? reject(new Error("Late provider failure")) : resolve({ status: "answer", say: "Old general answer", localized: true,
@@ -1147,12 +1324,17 @@ test.each([false, true])("a superseded external answer stays silent even if its 
   const { b, s, live } = makeBridge(undefined, undefined, questions);
   await b.onMessage(call("old-question", "ask_general_question", { question: "What is photosynthesis?" }));
   await sleep(20);
-  await b.onMessage(call("new-action", "report_breakdown", BREAKDOWN));
+  await b.onMessage(call("new-action", "report_breakdown", BREAKDOWN,
+    intent === "symptom" ? "The machine is making a noise" : undefined));
   await sleep(20);
   finish();
   await settle(b);
   expect(live.toolResponses.map(response => response.id)).toEqual(["new-action"]);
-  expect(s.pending?.action.machineId).toBe("MCH-014");
+  if (intent === "write") expect(s.pending?.action.machineId).toBe("MCH-014");
+  else {
+    expect(s.symptom?.phase).toBe("sound");
+    expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
+  }
 });
 
 test("casual conversation cannot replace or acknowledge a pending readback", async () => {
@@ -1320,7 +1502,7 @@ test("the Live config carries the tools and the VAD settings", () => {
   const { b } = makeBridge();
   const cfg = b.liveConfig();
   const names = (cfg.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map((f) => f.name);
-  expect(names).toEqual(["ask_plant_knowledge", "answer_with_sources", "set_number_speech", "read_cmms", "read_record", "browse_machines", "query_assets", "manage_cmms", "ask_general_question", "get_current_datetime", "get_weather", "converse", "report_breakdown", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply", "clarify_request", "audition_voice"]);
+  expect(names).toEqual(["ask_plant_knowledge", "answer_with_sources", "set_number_speech", "read_cmms", "read_record", "browse_machines", "query_assets", "manage_cmms", "ask_general_question", "get_current_datetime",   "get_weather", "converse", "report_breakdown", "discuss_fault", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply", "clarify_request", "audition_voice"]);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.silenceDurationMs).toBe(650);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.startOfSpeechSensitivity).toBe("START_SENSITIVITY_HIGH");
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.endOfSpeechSensitivity).toBe("END_SENSITIVITY_LOW");
@@ -1428,6 +1610,7 @@ test("source number preferences rerender cached public identifiers without anoth
     b.onPlaybackDone();
     expect(s.readbackPlayed).toBe(false);
     expect(s.pending!.fingerprint).toBe(fingerprint);
+    await b.onMessage(content({ turnComplete: true }));
     await b.onMessage(call("new-digits", "set_number_speech", { text: "identifier digits in English" }));
     await settle(b);
     expect(live.toolResponses.at(-1)?.response.status).toBe("readback_again");

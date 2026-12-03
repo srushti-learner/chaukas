@@ -8,6 +8,7 @@ import { renderCmmsRead } from "./cmmsSpeech.js";
 import type { RecordReply } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
 import type { SourcedRead } from "./sourceAnswers.js";
+import type { FaultPhase } from "./faultConversation.js";
 
 function assignmentReadback(edit: TicketEdit, digits: (text: string) => string): string {
   const members = (value: string) => {
@@ -29,6 +30,7 @@ export type OperationalReply =
   | RecordReply
   | { kind: "greeting" | "voice_sample" }
   | { kind: "assistant_help"; topic: "identity" }
+  | { kind: "fault_help"; phase: FaultPhase; noise?: boolean }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
   | { kind: "clarification"; field: MissingField; choices: string[]; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
   | { kind: "stock"; label: string; quantity: number; recordId?: string; includeRecordId?: boolean }
@@ -60,47 +62,47 @@ const IDENTITY: Record<Language, string> = {
 function assistantHelp(reply: Extract<OperationalReply, { kind: "assistant_help" }>, language: Language): string {
   if (reply.topic === "identity") return IDENTITY[language];
   const reads: Record<Language, string> = {
-    en: "I can look up equipment, work orders and recorded stock you can access",
-    hi: "आपकी पहुँच वाली मशीनें, वर्क ऑर्डर और मौजूदा दर्ज स्टॉक खोज सकती हूँ",
+    en: "I can help with equipment and stock",
+    hi: "मशीनों और स्टॉक की जानकारी",
     mr: "तुमच्या व्याप्तीतील उपकरणे, वर्क ऑर्डर आणि नोंदवलेला साठा पाहू शकते",
     bn: "আপনার অনুমোদিত যন্ত্র, ওয়ার্ক অর্ডার ও নথিভুক্ত মজুতের তথ্য খুঁজতে পারি",
     ta: "உங்கள் அனுமதி வரம்பில் சாதனங்கள், வேலை ஆணைகள், பதிவான இருப்பைத் தேடலாம்",
     te: "మీ అనుమతి పరిధిలో పరికరాలు, వర్క్ ఆర్డర్లు, నమోదైన స్టాక్ వివరాలు చూడగలను",
   };
   const documents: Record<Language, string> = {
-    en: ", and answers from approved plant documents",
-    hi: ", और मंज़ूर प्लांट दस्तावेज़ों से जवाब भी",
+    en: ", approved-document questions",
+    hi: ", मंज़ूर दस्तावेज़ों के जवाब",
     mr: ", आणि मंजूर प्लांट दस्तऐवजांतील उत्तरेही",
     bn: ", এবং অনুমোদিত প্ল্যান্টের নথি থেকে উত্তরও",
     ta: ", அங்கீகரித்த ஆலை ஆவணங்களிலிருந்து பதிலளிக்கலாம்",
     te: ", ఆమోదిత ప్లాంట్ పత్రాల నుంచి సమాధానాలూ ఇవ్వగలను",
   };
   const requests: Record<Language, string> = reply.internalRequests ? {
-    en: "; with your confirmation, record maintenance requests for engineer review",
-    hi: "; आपकी पुष्टि पर इंजीनियर के रिव्यू के लिए रिक्वेस्ट भी दर्ज कर सकती हूँ",
+    en: ", confirmed maintenance requests",
+    hi: ", पुष्टि पर रिक्वेस्ट दर्ज करने",
     mr: "; तुमच्या पुष्टीनंतर अभियंता पुनरावलोकनासाठी विनंतीही नोंदवू शकते",
     bn: "; আপনার নিশ্চিতকরণে ইঞ্জিনিয়ারের পর্যালোচনার জন্য অনুরোধও নথিভুক্ত করতে পারি",
     ta: "; உங்கள் உறுதிக்குப் பிறகு பொறியாளர் பரிசீலனைக்கு கோரிக்கையும் பதிவு செய்யலாம்",
     te: "; మీ నిర్ధారణతో ఇంజనీర్ సమీక్ష కోసం అభ్యర్థన కూడా నమోదు చేయగలను",
   } : {
-    en: "; with your confirmation, help report maintenance requests",
-    hi: "; आपकी पुष्टि पर रखरखाव अनुरोध भी दर्ज कर सकती हूँ",
+    en: ", confirmed maintenance requests",
+    hi: ", पुष्टि पर रिक्वेस्ट दर्ज करने",
     mr: "; तुमच्या पुष्टीनंतर देखभाल विनंतीही नोंदवू शकते",
     bn: "; আপনার নিশ্চিতকরণে রক্ষণাবেক্ষণের অনুরোধও জানাতে পারি",
     ta: "; உங்கள் உறுதிக்குப் பிறகு பராமரிப்புக் கோரிக்கையும் பதிவு செய்ய உதவலாம்",
     te: "; మీ నిర్ధారణతో నిర్వహణ అభ్యర్థన కూడా నమోదు చేయగలను",
   };
   const writes: Record<Language, string> = {
-    en: "; enabled synthetic CMMS changes need separate confirmation",
-    hi: "; सक्षम सिंथेटिक सीएमएमएस बदलावों के लिए अलग पुष्टि चाहिए",
+    en: ", enabled synthetic CMMS changes",
+    hi: " और अनुमति वाले डेमो सीएमएमएस काम",
     mr: "; सक्षम कृत्रिम सीएमएमएस बदलांना स्वतंत्र पुष्टी लागते",
     bn: "; সক্রিয় কৃত্রিম সিএমএমএস পরিবর্তনে আলাদা নিশ্চিতকরণ দরকার",
     ta: "; செயல்படுத்திய செயற்கை சிஎம்எம்எஸ் மாற்றங்களுக்குத் தனி உறுதி தேவை",
     te: "; అనుమతించిన కృత్రిమ సీఎంఎంఎస్ మార్పులకు ప్రత్యేక నిర్ధారణ అవసరం",
   };
   const followup: Record<Language, string> = {
-    en: ". What do you need help with?",
-    hi: "। किस चीज़ में मदद करूँ?",
+    en: ". What shall we start with?",
+    hi: " में मदद कर सकती हूँ। किससे शुरू करें?",
     mr: ". कशात मदत करू?",
     bn: "। কী সাহায্য দরকার?",
     ta: ". என்ன உதவி வேண்டும்?",
@@ -142,6 +144,7 @@ function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpe
   const fault = (text: string) => hasLanguageScript(text, "mr")
     ? `समस्या: ${spokenNumericText(text.trim(), numbers)}.` : `समस्या मूळ शब्दांत: "${spokenNumericText(text.trim(), numbers)}".`;
   switch (reply.kind) {
+    case "fault_help": return null;
     case "assistant_help": return assistantHelp(reply, "mr");
     case "greeting": return GREETING.mr;
     case "voice_sample": return SAMPLE.mr;
@@ -316,11 +319,33 @@ function stockReply(reply: Extract<OperationalReply, { kind: "stock" }>, languag
 export function renderOperationalReply(reply: OperationalReply | undefined, language: Language,
   numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string | null {
   if (!reply) return null;
+  if (reply.kind === "fault_help") {
+    if (reply.noise === false && ["sound", "onset", "pattern"].includes(reply.phase)) {
+      const general = reply.phase === "sound"
+        ? ["What have you already noticed about the problem?", "समस्या के बारे में अब तक क्या देखा या सुना था?"]
+        : reply.phase === "onset" ? ["When did you first notice it?", "यह पहली बार कब महसूस हुआ था?"]
+        : ["The approved material doesn't explain these observations. From what you already noticed, was it continuous or intermittent?",
+          "मंज़ूर दस्तावेज़ों में इसकी वजह नहीं मिली। पहले जो महसूस हुआ था, वह लगातार था या रुक-रुककर?"];
+      return language === "en" ? general[0] : language === "hi" ? general[1] : null;
+    }
+    const prompts: Record<FaultPhase, [string, string]> = {
+      sound: ["Describe the sound you already heard. What did it sound like?", "जो आवाज़ पहले सुनी थी, वह कैसी थी?"],
+      onset: ["When did you first notice that sound?", "यह आवाज़ पहली बार कब सुनी थी?"],
+      machine: ["Which machine was it? I can read the registered names if you don't know its name or ID.", "कौनसी मशीन थी? नाम या आईडी याद नहीं तो दर्ज मशीनों की सूची सुना सकती हूँ।"],
+      pattern: ["The approved material doesn't explain this sound. From what you already heard, was it continuous or intermittent?", "मंज़ूर दस्तावेज़ों में इस आवाज़ की वजह नहीं मिली। पहले जो सुना था, आवाज़ लगातार थी या रुक-रुककर?"],
+      history: ["I've kept your observations, without a diagnosis or request. Would you like the machine's recorded history?", "आपकी बात नोट है, अभी वजह तय नहीं है। क्या मशीन का दर्ज इतिहास सुनना चाहेंगे?"],
+      report: ["Please say the machine and the full fault you want to report. Discussion alone does not create a request.", "रिक्वेस्ट के लिए मशीन और पूरी समस्या फिर बताइए। अभी कोई रिक्वेस्ट दर्ज नहीं हुई है।"],
+      changed: ["The session context changed. Please describe the symptom again.", "सत्र की जानकारी बदल गई है। समस्या फिर बताइए।"],
+    };
+    return language === "en" ? prompts[reply.phase][0] : language === "hi" ? prompts[reply.phase][1] : null;
+  }
   if (reply.kind === "record_read" || reply.kind === "sourced_answer") return reply.text;
+  if (reply.kind === "clarification" && reply.faultConflict && language === "en")
+    return "The fault details didn't match. Please say the full fault again.";
   if (reply.kind === "clarification" && reply.field === "machine" && reply.identificationHelp) {
     return {
       en: "If a name or asset label is already safely visible, what does it say? Otherwise I can read the accessible registered machines.",
-      hi: "अगर सुरक्षित जगह से नाम या एसेट लेबल पहले से दिख रहा है, उस पर क्या लिखा है? नहीं तो पहुँच वाली दर्ज मशीनों की सूची सुना सकती हूँ।",
+      hi: "अगर सुरक्षित जगह से नाम या एसेट लेबल पहले से दिख रहा है, उस पर क्या लिखा है? नहीं तो दर्ज मशीनों की सूची सुना सकती हूँ।",
       mr: "सुरक्षित जागेवरून नाव किंवा अॅसेट लेबल आधीच दिसत असेल, त्यावर काय लिहिले आहे? नसेल तर उपलब्ध नोंदणीकृत मशीनची यादी वाचू शकते.",
       bn: "নিরাপদ জায়গা থেকে নাম বা অ্যাসেট লেবেল আগে থেকেই দেখা গেলে, তাতে কী লেখা আছে? নইলে অনুমোদিত নথিভুক্ত মেশিনের তালিকা পড়তে পারি।",
       ta: "பாதுகாப்பான இடத்திலிருந்தே பெயர் அல்லது சாதன அடையாளம் ஏற்கனவே தெரிந்தால், அதில் என்ன உள்ளது? இல்லையெனில் அனுமதிக்கப்பட்ட பதிவு இயந்திரங்களின் பட்டியலை வாசிக்கலாம்.",
@@ -338,7 +363,7 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       te: `సరిపోలిన పేర్లు: ${choices}. పూర్తి పేరు లేదా ఐడీ చెప్పండి. వేరే యంత్రం లేదా నమోదైన జాబితాను అడగవచ్చు.`,
     } : {
       en: `${reply.match === "unknown" ? "That machine was not found in the authorised registry. " : ""}Which machine is it? If you don't know its name or ID, I can read the accessible registered machines.${reply.heardIssue ? " Machine-specific checks need applicable approved guidance." : ""}`,
-      hi: `${reply.match === "unknown" ? "यह मशीन आपकी पहुँच वाली सूची में नहीं मिली। " : ""}किस मशीन की बात है? नाम या आईडी नहीं पता तो पहुँच वाली दर्ज मशीनों की सूची सुना सकती हूँ।${reply.heardIssue ? " मशीन-विशेष जाँच के लिए लागू मंज़ूर निर्देश चाहिए।" : ""}`,
+      hi: `${reply.match === "unknown" ? "यह मशीन आपकी सूची में नहीं मिली। " : ""}किस मशीन की बात है? नाम या आईडी नहीं पता तो दर्ज मशीनों की सूची सुना सकती हूँ।${reply.heardIssue ? " मशीन-विशेष जाँच के लिए लागू मंज़ूर निर्देश चाहिए।" : ""}`,
       mr: `${reply.match === "unknown" ? "हे मशीन अधिकृत नोंदीत सापडले नाही. " : ""}मशीनचे पूर्ण नोंदणीकृत नाव किंवा आयडी सांगा, किंवा मशीनची यादी विचारा.`,
       bn: `${reply.match === "unknown" ? "মেশিনটি অনুমোদিত নথিতে মেলেনি। " : ""}পুরো নিবন্ধিত নাম বা আইডি বলুন, অথবা মেশিনের তালিকা চান।`,
       ta: `${reply.match === "unknown" ? "அந்த இயந்திரம் அனுமதிக்கப்பட்ட பதிவில் இல்லை. " : ""}முழுப் பதிவுப் பெயர் அல்லது அடையாளம் கூறுங்கள், அல்லது இயந்திரப் பட்டியலைக் கேளுங்கள்.`,

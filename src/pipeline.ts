@@ -36,6 +36,7 @@ import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } 
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
 import { assetFocus, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, registryGroupSpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
+import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
@@ -119,6 +120,7 @@ export class Session {
   unclearCount = 0;
   unknownStreak = 0;
   clarification: Clarification | null = null;
+  symptom?: FaultDiscussion;
   utterance: Clip | null = null;
   lastAudioIn = 0;
   identity?: PlantIdentity;
@@ -560,8 +562,10 @@ export class Chaukas {
     else if (context.field === "note") args.note = text;
     else if (context.field === "value") args.value = text.toUpperCase().trim().replace(/\s+/g, "_");
     else if (context.field === "technician_id") args.technician_id = recordSpeech(text);
-    else if (context.field === "issue") args.issue = text;
-    else args.quantity = toInt(normalize(text));
+    else if (context.field === "issue") {
+      args.issue = text;
+      if (typeof args.report_source === "string") args.report_source = text;
+    } else args.quantity = toInt(normalize(text));
     this.recordAudit(trace.turnId, "clarification_filled", { name: context.name, field: context.field, text });
     return this.propose(session, context.name, args, trace, signal);
   }
@@ -651,6 +655,12 @@ export class Chaukas {
     if (previous?.name === name && previous.field === "machine" && meaningfulIssue(str(previous.args.issue))
       && !meaningfulIssue(str(a.issue))) a = { ...a, issue: previous.args.issue };
     const generation = this.beginRequest(session, trace, name === "ask_plant_knowledge");
+    if (name === "report_breakdown" && typeof a.report_source === "string"
+      && reportQualifiers(a.report_source).join(",") !== reportQualifiers(str(a.issue)).join(",")) {
+      const out = this.awaitField(session, name, a, "issue", previous, false);
+      return { ...out, reason: "fault_source_conflict",
+        operation: { kind: "clarification", field: "issue", choices: [], heardIssue: str(a.report_source), faultConflict: true } };
+    }
     if (this.internalRequest(name) && name === "request_part" && !str(a.machine).trim())
       return this.awaitField(session, name, a, "machine", previous);
     if (name === "ask_plant_knowledge") {
@@ -848,7 +858,11 @@ export class Chaukas {
       }
     }
     if (action.name === "report_breakdown" && state === "ok" && !poorAudio
-      && second?.intent === "report_breakdown" && second.issue !== undefined && faultMismatch(action.issue, second.issue)) {
+      && second?.intent === "report_breakdown" && (second.issue !== undefined && faultMismatch(action.issue, second.issue)
+        || reportQualifiers(str(a.report_source)).length > 0
+          && (reportQualifiers(str(a.report_source)).join(",") !== reportQualifiers(action.issue).join(",")
+            || reportQualifiers(action.issue).join(",") !== reportQualifiers(second.issue ?? "").join(",")
+            || reportQualifiers(action.issue).some(value => !reportQualifiers(second.transcript ?? "").includes(value))))) {
       this.recordAudit(trace.turnId, "fault_evidence_conflict", { first: action.issue, second: second.issue });
       const out = this.awaitField(session, name, a, "issue", previous, false);
       return { ...out, reason: "fault_evidence_conflict",
@@ -1506,6 +1520,7 @@ export class Chaukas {
     session.requestGeneration++;
     if (session.pending) this.dropPending(session, reason, session.pending.turnId);
     session.clarification = null;
+    session.symptom = undefined;
     session.replayable = null;
     session.consumeSpeech(session.utterance);
   }

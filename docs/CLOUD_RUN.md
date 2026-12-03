@@ -1030,7 +1030,9 @@ repair or physical clearance is promised.
 
 Initial capability help is now two sentences with one follow-up question,
 instead of concatenating a full policy recital. English/Hindi regressions cap
-even the fully enabled version at fifty whitespace-separated words. Current
+even the fully enabled version at thirty whitespace-separated words, without
+semicolon-packed policy clauses. Spoken Hindi scaffolding avoids `पहुँच`/`पहुंच`;
+the backend access filters are unchanged. Current
 membership still controls which document, request and synthetic CMMS capabilities
 are mentioned. This is a wording bound, not a measured speech-duration or
 naturalness result; contextual warnings and complete action readbacks are not
@@ -1047,19 +1049,53 @@ scope/version and unexpired read context. Unknown or qualified categories do
 not broaden to all machines. Names outside the current scope are never grouped
 or listed.
 
-An unidentified fault starts with one machine-identification question and an
-explanation that machine-specific checks need applicable approved guidance.
+The later ASR variant `दर्ज मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।` is also
+accepted, only as that bounded generic machine-list construction. Work-order
+words are not globally treated as asset IDs; unknown category, model and
+location modifiers still cannot broaden a request to all machines.
+
+A bare symptom now starts a separate, ephemeral **read-only** discussion, not
+an actionable maintenance request. For noise, Chaukas asks what the worker
+already heard, then when it was first noticed, then identifies the machine.
+Each step waits for a new worker answer. Scoped list/group navigation retains
+the observations without selecting equipment. Once the worker identifies a
+machine, the existing approved-document Q&A receives the actual symptom and
+answers, with the same applicability, citations and voice-transfer fences.
+No new diagnostic model, corpus or cause-inference logic is introduced.
+With no evidence (including the label-only noise fixture), the existing
+no-evidence reply is followed by one continuous/intermittent-sound question
+about what was already heard. A successful approved-source answer retains its
+exact cited text; it is not converted into a diagnosis or repair instructions.
+Further discussion can offer recorded history, never automatic ticketing.
+Repeated tool calls with the same input do not advance the questions; scope/
+registry changes discard the context, and stopping clears it. Discussion audio
+is consumed, not retained as future action-hearing authority.
+
 Not remembering an ID offers an already safely visible name/label, **if one
 exists**, or the accessible list; it does not count as a failed asset match,
 assume a sticker, request approaching/operating equipment or activate a camera.
-List/group navigation and document-only Q&A preserve the missing-field fault
-and original audio without choosing its machine. Document queries still use
+For an **explicit report**, list/group navigation and document-only Q&A preserve
+the missing-field fault and its original audio without choosing its machine.
+Document queries still use
 existing applicability, citation and transfer gates; even a document's known
 machine does not fill the report. Missing evidence stays missing. No diagnosis,
 repair/testing sequence or speculative triage subsystem is added for the
-label-only synthetic corpus. Explicit reporting retains its existing readback
-and confirmation flow. Pending confirmation authority is never preserved by a
-new document question.
+label-only synthetic corpus. Explicit reporting remains available immediately
+through its existing independent hearing, full readback and confirmation flow.
+“Report it” from a discussion asks for the machine and complete fault again;
+a read-only machine is not silently copied into a write. Pending confirmation
+authority is never preserved by a new document question.
+
+Future explicit reports retain actually spoken synthetic/demo/microphone/test
+qualifiers. An exact qualifier-led issue can be recovered from that report's
+own words when it unambiguously contains the model's shortened issue; an
+unresolved machine containing only those qualifier words is not treated as an
+equipment name. Otherwise disagreement asks for the full fault again.
+Gateway-owned source checks and independent issue/transcript checks reject
+dropped or invented qualifiers; registered equipment names and navigation do
+not qualify a real issue. A fault restatement uses the current worker words,
+not the model's shortened tool argument. Existing stored requests, including
+request 5, are never amended or relabelled by this correction.
 
 Scripted Live events reproduce an incomplete result when native interruption
 precedes completion, even if the full approved transcript arrived. That remains
@@ -1088,8 +1124,8 @@ enable flags are added. Google's [Live best practices](https://docs.cloud.google
 warn that faster/slower prompts do not reliably control native synthesized rate.
 No playback-rate adjustment, custom/reference voice or additional generation
 request is introduced. Wording and scripted behavior checks do not qualify
-perceived naturalness: a separately approved native-audio audition and real
-microphone assessment remain necessary.
+perceived naturalness. The latest human assessment remains 2/5; these subsequent
+source-only corrections have not received another microphone assessment.
 
 Voice changes retain the in-flight-submission rejection and fresh session
 authorisation. The cloud output queue sends `voice_change_ready` through its

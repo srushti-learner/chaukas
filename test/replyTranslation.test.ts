@@ -64,7 +64,8 @@ test("spoken Hindi scaffolding is warm and specific without changing the report 
   expect(choice).toContain("किस मशीन की बात कर रहे हैं?");
   expect(choice).toContain("कंप्रेसर twelve"); expect(choice).toContain("कंप्रेसर fourteen");
   const unknown = renderOperationalReply({ kind: "clarification", field: "machine", match: "unknown", choices: [] }, "hi")!;
-  expect(unknown).toContain("आपकी पहुँच वाली सूची में नहीं मिली");
+  expect(unknown).toContain("आपकी सूची में नहीं मिली");
+  expect(unknown).not.toMatch(/पहुँच|पहुंच/);
   expect(unknown).not.toContain("खराब");
 });
 

@@ -83,7 +83,8 @@ test.each(["how many motors are there in the plant", "प्लांट मे�
     } finally { f.db.close(); }
   });
 
-test("actual Hindi all-machine request and category follow-up preserve the reported fault without choosing an asset", async () => {
+test.each(["दर्ज मशीनों की सूची बताएं, मुझे आईडी याद नहीं।", "दर्ज मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।"])(
+  "Hindi all-machine request %s and category follow-up preserve an explicit report without choosing an asset", async question => {
   const f = await setup();
   const fault = "मशीन में आवाज़ आ रही है।";
   try {
@@ -92,7 +93,7 @@ test("actual Hindi all-machine request and category follow-up preserve the repor
     const original = f.s.utterance?.pcm;
     f.s.addUtterance(Buffer.alloc(6400, 2));
     const list = await f.c.propose(f.s, "browse_machines", {
-      action: "list", spoken_question: "दर्ज मशीनों की सूची बताएं, मुझे आईडी याद नहीं।",
+      action: "list", spoken_question: question,
     });
     expect(list.status).toBe("answer");
     expect(f.text(list)).toContain("Compressor two");
@@ -132,7 +133,10 @@ test("Hindi name-group discovery uses only accessible names and never replaces a
     expect(f.text(groups)).toContain("पंप");
     expect(f.text(groups)).not.toMatch(/कंप्रेसर|मोटर|कन्वेयर|पंखा|Compressor|Motor/);
     for (const question of ["दर्ज रोबोट मशीनों की सूची बताएं, मुझे आईडी याद नहीं।",
-      "इलेक्ट्रिक पंप की सूची बताएं।", "पंप की सूची बताएं, इलेक्ट्रिक वाली।"]) {
+      "इलेक्ट्रिक पंप की सूची बताएं।", "पंप की सूची बताएं, इलेक्ट्रिक वाली।",
+      "दर्ज रोबोट मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।",
+      "दर्ज मॉडल XYZ मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।",
+      "दर्ज पूर्वी कमरे की मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।"]) {
       const unknown = await f.c.propose(f.s, "query_assets", { question });
       expect(unknown.status).toBe("clarify");
       expect(f.text(unknown)).toContain("श्रेणी की पुष्टि नहीं");

@@ -22,6 +22,8 @@ export function missingAssetId(text: string): boolean {
 
 export function assetFocus(question: string, equipmentContext = false): AssetFocus | undefined {
   let text = question.trim();
+  const misheardId = text.match(/^((?:(?:दर्ज|पंजीकृत|सभी)\s+)?मशीनों की सूची(?:\s+(?:बताएं|बताइए|बताओ|दिखाएं))?)[।.!?]\s*मुझे ऑर्डर याद नहीं[।.!?]*$/u);
+  if (misheardId) text = misheardId[1];
   const aside = text.match(/^(.*?)(?:[,;]\s*|\s+)((?:मुझे|आईडी|नाम|मशीन का नाम|I |mujhe |id |naam ).*)$/iu);
   if (aside && missingAssetId(aside[2])) text = aside[1].trim();
   if (equipmentContext && /^(?:(?:what|which) (?:equipment |machine |registered )?(?:categories|groups|types)(?: (?:are (?:there|available)|do you have))?|(?:मशीनों की )?(?:कौन\s*सी(?:[-\s]+कौन\s*सी)?|कौन[-\s]+कौन\s*सी|क्या(?: क्या)?) (?:श्रेणी|श्रेणियाँ|श्रेणियां|समूह)(?: (?:है|हैं|उपलब्ध हैं))?)[?।.!]*$/iu.test(text))
@@ -74,7 +76,7 @@ export function registryGroupSpeech(labels: readonly string[], language: Languag
   const names = groups.join(", ");
   return {
     en: `${names ? `Accessible name-based groups: ${names}.` : "No supported name-based groups matched the accessible registered names."} These are registered-name groups, not verified CMMS categories or a complete plant inventory. Ask for a group's list, or all registered machines.`,
-    hi: `${names ? `पहुँच वाले नामों के समूह: ${names}।` : "पहुँच वाले दर्ज नामों में पहचाने हुए समूह नहीं मिले।"} ये दर्ज नामों के समूह हैं, सीएमएमएस की सत्यापित श्रेणियाँ या पूरे प्लांट की गिनती नहीं। किसी समूह की सूची या सभी दर्ज मशीनें पूछिए।`,
+    hi: `${names ? `दर्ज नामों के समूह: ${names}।` : "दर्ज नामों में पहचाने हुए समूह नहीं मिले।"} ये सीएमएमएस की सत्यापित श्रेणियाँ या पूरे प्लांट की सूची नहीं हैं। किस समूह की सूची सुनाऊँ?`,
     mr: `${names ? `उपलब्ध नावांवर आधारित गट: ${names}.` : "उपलब्ध नोंदणीकृत नावांत ओळखीचे गट सापडले नाहीत."} हे नावांचे गट आहेत, पडताळलेल्या सीएमएमएस श्रेणी किंवा संपूर्ण प्लांटची यादी नाही. गटाची किंवा सर्व नोंदणीकृत मशीनची यादी विचारा.`,
     bn: `${names ? `অনুমোদিত নামভিত্তিক গোষ্ঠী: ${names}।` : "অনুমোদিত নথিভুক্ত নামে পরিচিত গোষ্ঠী মেলেনি।"} এগুলি নামের গোষ্ঠী, যাচাইকৃত সিএমএমএস শ্রেণি বা পুরো প্ল্যান্টের তালিকা নয়। কোনো গোষ্ঠীর বা সব নথিভুক্ত মেশিনের তালিকা চান।`,
     ta: `${names ? `அனுமதிக்கப்பட்ட பெயர் அடிப்படைக் குழுக்கள்: ${names}.` : "அனுமதிக்கப்பட்ட பதிவுப் பெயர்களில் அறிந்த குழுக்கள் பொருந்தவில்லை."} இவை பெயர் குழுக்கள்; சரிபார்த்த சிஎம்எம்எஸ் வகைகளோ முழு ஆலைப் பட்டியலோ அல்ல. குழுவின் பட்டியல் அல்லது அனைத்துப் பதிவு இயந்திரங்களையும் கேளுங்கள்.`,
@@ -86,7 +88,7 @@ export function assetNotice(kind: "unknown" | "ambiguous" | "unsupported" | "reg
   return {
     registry: {
       en: "That needs the accessible registered equipment records, not general knowledge. I have not guessed a plant count.",
-      hi: "इसके लिए पहुँच वाले पंजीकृत मशीन रिकॉर्ड चाहिए, सामान्य ज्ञान नहीं। मैंने प्लांट की गिनती का अनुमान नहीं लगाया है।",
+      hi: "इसके लिए आपकी सूची के मशीन रिकॉर्ड चाहिए। मैंने प्लांट की गिनती का अनुमान नहीं लगाया है।",
       mr: "यासाठी उपलब्ध नोंदणीकृत मशीनच्या नोंदी हव्यात, सामान्य ज्ञान नाही. प्लांटच्या संख्येचा अंदाज लावलेला नाही.",
       bn: "এর জন্য অনুমতিপ্রাপ্ত যন্ত্রের রেকর্ড দরকার, সাধারণ জ্ঞান নয়। প্ল্যান্টের সংখ্যা অনুমান করিনি।",
       ta: "இதற்கு அணுக அனுமதித்த சாதனப் பதிவுகள் தேவை, பொது அறிவு அல்ல. ஆலை எண்ணிக்கையை ஊகிக்கவில்லை.",
@@ -94,7 +96,7 @@ export function assetNotice(kind: "unknown" | "ambiguous" | "unsupported" | "reg
     },
     unknown: {
       en: "No matching equipment record was found in the accessible registered plant records. Give its full registered name, model or exact asset ID; this does not mean the machine is physically absent.",
-      hi: "पहुँच वाले पंजीकृत प्लांट रिकॉर्ड में यह मशीन नहीं मिली। पूरा पंजीकृत नाम, मॉडल या सटीक एसेट आईडी बताइए। इसका मतलब मशीन का वास्तव में न होना नहीं है।",
+      hi: "आपकी सूची में यह मशीन नहीं मिली। पूरा नाम, मॉडल या एसेट आईडी बताइए। इसका मतलब मशीन का वास्तव में न होना नहीं है।",
       mr: "उपलब्ध नोंदणीकृत प्लांट नोंदीत ही मशीन सापडली नाही. पूर्ण नोंदणीकृत नाव, मॉडेल किंवा अचूक आयडी सांगा. याचा अर्थ मशीन प्रत्यक्षात नाही असा नाही.",
       bn: "অনুমতিপ্রাপ্ত নথিভুক্ত প্ল্যান্ট রেকর্ডে মেলানো যন্ত্র পাইনি। পুরো নাম, মডেল বা সঠিক অ্যাসেট আইডি বলুন। এর অর্থ যন্ত্রটি বাস্তবে নেই নয়।",
       ta: "அணுக அனுமதித்த ஆலைப் பதிவுகளில் பொருந்தும் சாதனம் இல்லை. முழுப் பதிவு பெயர், மாடல் அல்லது சரியான அடையாளத்தைக் கூறுங்கள். சாதனம் உண்மையில் இல்லை என்று இதன் பொருள் அல்ல.",
