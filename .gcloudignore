@@ -16,6 +16,7 @@
 !client/
 !client/index.html
 !client/rnnoise-worklet.js
+!client/progress-speech.js
 !scripts/
 !scripts/**/*.ts
 !scripts/container-smoke.mjs

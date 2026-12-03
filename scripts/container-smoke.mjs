@@ -15,7 +15,8 @@ try {
 }
 
 const app = createApp({
-  cfg: defaultConfig({ dbPath: ":memory:", ragEnabled: false, secondListenEnabled: false }),
+  cfg: defaultConfig({ dbPath: ":memory:", ragEnabled: false, secondListenEnabled: false,
+    denoisingCandidateEnabled: true, automaticProgressInterruptionEnabled: true }),
   secondListener: null,
 });
 try {
@@ -36,7 +37,19 @@ try {
   assert.equal(config.voiceEnabled, false);
   assert.equal(config.documentsEnabled, false);
   assert.equal(config.documentVoiceSharingApproved, false);
-  console.log("Offline runtime smoke passed: SQLite, ONNX binding, client and loopback HTTP.");
+  assert.equal(config.denoisingCandidateEnabled, true);
+  assert.equal(config.automaticProgressInterruption, true);
+  for (const [asset, content] of [
+    ["progress-speech.js", /ProgressSpeechDetector/],
+    ["rnnoise-worklet.js", /rnnoise-capture/],
+    ["rnnoise-sync.js", /WebAssembly/],
+    ["rnnoise-license", /copyright/i],
+  ]) {
+    const response = await fetch(`${base}/audio/${asset}`, { signal: AbortSignal.timeout(5000) });
+    assert.equal(response.status, 200, `Packaged audio asset missing: ${asset}`);
+    assert.match(await response.text(), content);
+  }
+  console.log("Offline runtime smoke passed: SQLite, ONNX binding, client, audio assets and loopback HTTP.");
 } finally {
   await app.close();
 }
