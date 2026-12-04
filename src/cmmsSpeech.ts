@@ -4,7 +4,7 @@ import { spokenDigits, spokenReadNumber, spokenEquipment, spokenWorkOrderId } fr
 import { approvedNumberSpeechMatches, DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
 
 const DETAILS: Record<Language, string> = {
-  en: "You can ask me to read the details.", hi: "आप चाहें तो विवरण भी सुन सकते हैं।", mr: "हवे असल्यास तपशीलही ऐकू शकता.",
+  en: "You can ask me to read the details.", hi: "चाहें तो बाकी जानकारी भी सुना सकती हूँ।", mr: "हवे असल्यास तपशीलही ऐकू शकता.",
   bn: "চাইলে বিস্তারিতও শুনতে পারেন।", ta: "விரும்பினால் விவரங்களையும் கேட்கலாம்.", te: "కావాలంటే వివరాలు కూడా వినవచ్చు.",
 };
 const STATES: Record<Language, Record<string, string>> = {
@@ -17,7 +17,7 @@ const STATES: Record<Language, Record<string, string>> = {
 };
 const PRIORITIES: Record<Language, Record<string, string>> = {
   en: { NONE: "none", LOW: "low", MEDIUM: "medium", HIGH: "high" },
-  hi: { NONE: "कोई नहीं", LOW: "कम", MEDIUM: "मध्यम", HIGH: "उच्च" },
+  hi: { NONE: "कोई नहीं", LOW: "कम", MEDIUM: "medium", HIGH: "high" },
   mr: { NONE: "नाही", LOW: "कमी", MEDIUM: "मध्यम", HIGH: "उच्च" },
   bn: { NONE: "নেই", LOW: "নিম্ন", MEDIUM: "মাঝারি", HIGH: "উচ্চ" },
   ta: { NONE: "இல்லை", LOW: "குறைவு", MEDIUM: "நடுத்தரம்", HIGH: "அதிகம்" },
@@ -33,7 +33,7 @@ export function cmmsFieldValue(field: string, value: string, language: Language)
 }
 const RECORD_HINT: Record<Language, string> = {
   en: "Say first record, read the list, or read all details.",
-  hi: "पहला रिकॉर्ड, पूरी सूची, या सारे विवरण सुनाने को कहिए।",
+  hi: "पहला रिकॉर्ड, पूरी लिस्ट या पूरी जानकारी सुनाने को कहिए।",
   mr: "पहिली नोंद, संपूर्ण यादी किंवा सर्व तपशील वाचायला सांगा.",
   bn: "প্রথম রেকর্ড, পুরো তালিকা বা সব বিবরণ পড়তে বলুন।",
   ta: "முதல் பதிவு, முழுப் பட்டியல் அல்லது முழு விவரங்களைக் கேளுங்கள்.",
@@ -52,7 +52,7 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
     const count = n(s.count);
     summary = pick({
       en: `${subject}: ${count} recorded work orders${s.filtered ? " in this search" : ""}.`,
-      hi: `${subject} ${s.filtered ? "की खोज में" : "के रिकॉर्ड में"} ${count} कार्य आदेश हैं।`,
+      hi: `${subject} ${s.filtered ? "की खोज में" : "के रिकॉर्ड में"} ${count} वर्क ऑर्डर हैं।`,
       mr: `${subject} ${s.filtered ? "च्या शोधात" : "च्या नोंदीत"} ${count} कार्य आदेश आहेत.`,
       bn: `${subject}-এর ${s.filtered ? "অনুসন্ধানে" : "নথিতে"} ${count}টি কাজের আদেশ আছে।`,
       ta: `${subject}: ${count} பணியாணைகள் ${s.filtered ? "தேடலில் உள்ளன" : "பதிவாகியுள்ளன"}.`,
@@ -62,13 +62,13 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
       const id = idNumber(s.first.id), state = STATES[language][s.first.status];
       summary += " " + (view.includeRecordId ? pick({
         en: `First work order number: ${id}.${state ? ` Recorded status: ${state}.` : ""}`,
-        hi: `पहले कार्य आदेश का नंबर ${id} है।${state ? ` दर्ज स्थिति: ${state}।` : ""}`,
+        hi: `पहले वर्क ऑर्डर का नंबर ${id} है।${state ? ` रिकॉर्ड में status: ${state}।` : ""}`,
         mr: `पहिल्या कार्य आदेशाचा क्रमांक ${id} आहे.${state ? ` नोंदवलेली स्थिती: ${state}.` : ""}`,
         bn: `প্রথম কাজের আদেশের নম্বর ${id}।${state ? ` নথিভুক্ত অবস্থা: ${state}।` : ""}`,
         ta: `முதல் பணியாணை எண் ${id}.${state ? ` பதிவான நிலை: ${state}.` : ""}`,
         te: `మొదటి పని ఆదేశం సంఖ్య ${id}.${state ? ` నమోదైన స్థితి: ${state}.` : ""}`,
       }) : state ? pick({
-        en: `First recorded status: ${state}.`, hi: `पहले कार्य आदेश की दर्ज स्थिति: ${state}।`,
+        en: `First recorded status: ${state}.`, hi: `पहले वर्क ऑर्डर का रिकॉर्ड में status: ${state}।`,
         mr: `पहिल्या कार्य आदेशाची नोंदवलेली स्थिती: ${state}.`, bn: `প্রথম নথিভুক্ত অবস্থা: ${state}।`,
         ta: `முதலில் பதிவான நிலை: ${state}.`, te: `మొదట నమోదైన స్థితి: ${state}.`,
       }) : "");
@@ -77,7 +77,7 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
     const id = idNumber(s.id), available = n(s.available);
     summary = pick({
       en: `${subject}: ${available} pieces available.${view.includeRecordId ? ` CMMS part ID ${id}.` : ""}`,
-      hi: `${subject} के ${available} पीस उपलब्ध हैं।${view.includeRecordId ? ` सीएमएमएस पार्ट आईडी ${id} है।` : ""}`,
+      hi: `${subject} के ${available} पीस स्टॉक में हैं।${view.includeRecordId ? ` CMMS पार्ट आईडी ${id} है।` : ""}`,
       mr: `${subject} चे ${available} नग उपलब्ध आहेत.${view.includeRecordId ? ` सीएमएमएस पार्ट आयडी ${id}.` : ""}`,
       bn: `${subject}-এর ${available}টি পাওয়া যায়।${view.includeRecordId ? ` সিএমএমএস পার্ট আইডি ${id}।` : ""}`,
       ta: `${subject}: ${available} பாகங்கள் கிடைக்கின்றன.${view.includeRecordId ? ` சிஎம்எம்எஸ் பாக அடையாளம் ${id}.` : ""}`,
@@ -86,7 +86,7 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
     if (s.minimum !== null) {
       const minimum = n(s.minimum);
       summary += " " + pick({
-        en: `Minimum stock threshold: ${minimum}.`, hi: `न्यूनतम स्टॉक सीमा ${minimum} है।`, mr: `किमान साठा मर्यादा ${minimum} आहे.`,
+        en: `Minimum stock threshold: ${minimum}.`, hi: `स्टॉक की minimum limit ${minimum} है।`, mr: `किमान साठा मर्यादा ${minimum} आहे.`,
         bn: `ন্যূনতম মজুতসীমা ${minimum}।`, ta: `குறைந்தபட்ச இருப்பு வரம்பு ${minimum}.`, te: `కనీస నిల్వ పరిమితి ${minimum}.`,
       });
     }
@@ -112,7 +112,7 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
     const id = idNumber(s.id), state = STATES[language][s.status];
     summary = pick({
       en: `Work order ${id}.${state ? ` Recorded status: ${state}.` : ""}`,
-      hi: `कार्य आदेश नंबर ${id}।${state ? ` दर्ज स्थिति: ${state}।` : ""}`,
+      hi: `वर्क ऑर्डर नंबर ${id}।${state ? ` रिकॉर्ड में status: ${state}।` : ""}`,
       mr: `कार्य आदेश क्रमांक ${id}.${state ? ` नोंदवलेली स्थिती: ${state}.` : ""}`,
       bn: `কাজের আদেশ নম্বর ${id}।${state ? ` নথিভুক্ত অবস্থা: ${state}।` : ""}`,
       ta: `பணியாணை எண் ${id}.${state ? ` பதிவான நிலை: ${state}.` : ""}`,
@@ -120,21 +120,21 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
     });
     const priority = PRIORITIES[language][s.priority], notes = n(s.notes);
     if (priority) summary += " " + pick({
-      en: `Priority: ${priority}. Recorded notes: ${notes}.`, hi: `प्राथमिकता: ${priority}। दर्ज टिप्पणियाँ: ${notes}।`,
+      en: `Priority: ${priority}. Recorded notes: ${notes}.`, hi: `priority: ${priority}। रिकॉर्ड के नोट: ${notes}।`,
       mr: `प्राधान्य: ${priority}. नोंदवलेल्या टिप्पणी: ${notes}.`, bn: `অগ্রাধিকার: ${priority}। নথিভুক্ত মন্তব্য: ${notes}।`,
       ta: `முன்னுரிமை: ${priority}. பதிவான குறிப்புகள்: ${notes}.`, te: `ప్రాధాన్యత: ${priority}. నమోదైన గమనికలు: ${notes}.`,
     });
   } else {
     const count = n(s.count);
     const words = s.kind === "roster" ? {
-      en: `${count} assignable organisation members.`, hi: `संगठन में ${count} नियुक्त किए जा सकने वाले सदस्य हैं।`, mr: `संस्थेत ${count} नियुक्त करता येणारे सदस्य आहेत.`,
+      en: `${count} assignable organisation members.`, hi: `टीम में ${count} सदस्य हैं जिन्हें assign कर सकते हैं।`, mr: `संस्थेत ${count} नियुक्त करता येणारे सदस्य आहेत.`,
       bn: `সংস্থায় ${count} জন নিয়োগযোগ্য সদস্য আছেন।`, ta: `${count} நியமிக்கக்கூடிய நிறுவன உறுப்பினர்கள் உள்ளனர்.`, te: `${count} కేటాయించగల సంస్థ సభ్యులు ఉన్నారు.`,
     } : s.kind === "schedules" ? {
-      en: `${subject}: ${count} recorded maintenance schedules.`, hi: `${subject} के लिए ${count} रखरखाव कार्यक्रम दर्ज हैं।`, mr: `${subject} साठी ${count} देखभाल वेळापत्रके नोंदवली आहेत.`,
+      en: `${subject}: ${count} recorded maintenance schedules.`, hi: `${subject} के लिए ${count} maintenance schedules रिकॉर्ड में हैं।`, mr: `${subject} साठी ${count} देखभाल वेळापत्रके नोंदवली आहेत.`,
       bn: `${subject}-এর জন্য ${count}টি রক্ষণাবেক্ষণ সূচি নথিভুক্ত আছে।`, ta: `${subject}: ${count} பராமரிப்பு அட்டவணைகள் பதிவாகியுள்ளன.`, te: `${subject}: ${count} నిర్వహణ షెడ్యూళ్లు నమోదయ్యాయి.`,
     } : {
       en: `Work order ${idNumber(s.ticketId)}: ${count} recorded checklist fields; ${s.attached ? "checklist attached" : "no checklist attached"}.`,
-      hi: `कार्य आदेश ${idNumber(s.ticketId)} की चेकलिस्ट में ${count} दर्ज फ़ील्ड हैं।${s.attached ? "" : " चेकलिस्ट जुड़ी नहीं है।"}`,
+      hi: `वर्क ऑर्डर ${idNumber(s.ticketId)} की चेकलिस्ट में ${count} दर्ज फ़ील्ड हैं।${s.attached ? "" : " चेकलिस्ट जुड़ी नहीं है।"}`,
       mr: `कार्य आदेश ${idNumber(s.ticketId)} च्या चेकलिस्टमध्ये ${count} नोंदवलेली फील्ड आहेत.${s.attached ? "" : " चेकलिस्ट जोडलेली नाही."}`,
       bn: `কাজের আদেশ ${idNumber(s.ticketId)}: ${count}টি চেকলিস্ট ঘর নথিভুক্ত।${s.attached ? "" : " চেকলিস্ট যুক্ত নেই।"}`,
       ta: `பணியாணை ${idNumber(s.ticketId)}: ${count} பதிவான சரிபார்ப்புப் புலங்கள்.${s.attached ? "" : " சரிபார்ப்புப் பட்டியல் இணைக்கப்படவில்லை."}`,

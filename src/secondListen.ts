@@ -14,6 +14,7 @@ import { makeClient } from "./genai.js";
 import { LANGUAGE_NAMES } from "./language.js";
 import { now } from "./timing.js";
 import { generateContent } from "./modelUsage.js";
+import { reportQualifiers } from "./faultConversation.js";
 
 export interface SecondListenResult {
   intent?: string | null; // Separate semantic reading, not statistically independent or speaker authentication.
@@ -115,7 +116,7 @@ ${parts.map(([i, n]) => `${i}: ${n}`).join("\n")}
 
 Also identify the actual requested intent: report_breakdown, request_part, request_lockout, add_ticket_note, set_ticket_status, set_ticket_priority, assign_technician, update_pm_schedule, reserve_parts, consume_parts, check_stock,
 list_work_orders, or "${NONE}". Background discussion or an unclear request is "${NONE}", never a guessed write.
-For report_breakdown, return issue as the actual fault words in the original language, retaining negation.
+For report_breakdown, return issue as the actual fault words in the original language, retaining negation and every actually spoken synthetic/demo/microphone/test qualifier. These qualifiers are part of the issue, not equipment names. Never add them from asset labels or background/navigation speech.
 Never add a component, fault, or interpretation. For other intents use null. add_ticket_note means an explicit request to append a reported note to an exact ticket ID, never a request NOT to add it or merely a discussion of notes.
 Return transcript as the verbatim words of the WHOLE clip in the original language, including negation,
 cancellation, background discussion and status questions. Never shorten it to just a machine name.
@@ -191,7 +192,8 @@ export function faultMismatch(first: string, second: string | null): boolean {
     /\bvalve\b|वाल्व|वल्व/iu, /\bbearing\b|बेयरिंग/iu, /\bmotor\b|मोटर/iu,
     /\bpump\b|पंप/iu, /\boil\b|\btel\b|तेल/iu, /\bwater\b|\b(?:pani|paani)\b|पानी|पाणी/iu,
   ].flatMap((pattern, index) => pattern.test(value) ? [index] : []);
-  return negative(first) !== negative(second) || tags(first).join(",") !== tags(second).join(",")
+  return reportQualifiers(first).join(",") !== reportQualifiers(second).join(",")
+    || negative(first) !== negative(second) || tags(first).join(",") !== tags(second).join(",")
     || components(first).join(",") !== components(second).join(",");
 }
 

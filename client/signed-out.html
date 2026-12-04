@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0c11">
+<title>Chaukas — Signed out</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    --line: rgba(255,255,255,.16);
+    --muted: #d3d3d7;
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100svh;
+    color: #fff;
+    background-color: #0d0c11;
+    background-image: linear-gradient(rgba(255,255,255,.027) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.027) 1px,transparent 1px);
+    background-size: 64px 64px;
+    font: 400 16px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page { min-height: 100vh; min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto; padding: max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left)); }
+  header, footer { width: min(100%,1280px); margin-inline: auto; }
+  .brand { display: inline-flex; align-items: center; gap: 12px; color: #bdbdc1; text-decoration: none; font-size: 24px; font-weight: 600; letter-spacing: -.05em; }
+  .brand-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: linear-gradient(140deg,#4d19b1,#6f5adc); color: #fff; font-size: 29px; font-weight: 700; line-height: 1; }
+  main { align-self: center; justify-self: center; width: min(100%,560px); padding: clamp(28px,6vw,56px); border: 1px solid var(--line); background: rgba(255,255,255,.025); backdrop-filter: blur(8px) brightness(1.15) saturate(.8); }
+  .eyebrow { margin: 0 0 18px; color: #bdf7ee; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
+  h1 { margin: 0; font-size: clamp(32px,7vw,46px); font-weight: 400; line-height: 1.12; letter-spacing: -.04em; }
+  p { color: var(--muted); line-height: 1.7; }
+  #sign-in { width: 100%; min-height: 52px; margin: 14px 0 8px; padding: 14px 22px; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: linear-gradient(110deg,#4d19b1,#6f5adc); color: #fff; font: 550 14px/1.4 Inter, sans-serif; cursor: pointer; }
+  #sign-in:hover:not(:disabled) { filter: brightness(1.12); }
+  #sign-in:disabled { opacity: .65; cursor: wait; }
+  a { color: #fff; text-underline-offset: 4px; }
+  a:hover { color: #bdf7ee; }
+  :is(a,button):focus-visible { outline: 2px solid #9ff0ec; outline-offset: 4px; }
+  #status { min-height: 1.6em; }
+  footer { padding-top: 20px; border-top: 1px solid var(--line); color: #d3d3d7; font-size: 13px; }
+  footer p { margin: 14px 0 0; }
+  @media (max-width:520px) {
+    .page { padding-inline: 20px; }
+    .brand { font-size: 20px; }
+    .brand-mark { width: 38px; height: 38px; font-size: 24px; }
+    main { padding: 26px 22px; }
+  }
+</style></head>
+<body><div class="page">
+<header><a class="brand" href="/" aria-label="Chaukas home"><span class="brand-mark" aria-hidden="true">C</span><span>Chaukas</span></a></header>
+<main aria-labelledby="page-title"><p class="eyebrow">Plant workspace</p><h1 id="page-title">Signed out of Chaukas</h1>
+<p>Voice and application access require a new session. Previous conversations and pending confirmations will not resume.</p>
+<button id="sign-in">Sign in</button><p id="status" role="status" aria-live="polite"></p>
+<p>This does not sign you out of Google or other applications. Sign in may reuse your existing Google/IAP sign-in.</p>
+<p><a href="/?gcp-iap-mode=CLEAR_LOGIN_COOKIE">Reset only the IAP sign-in cookie</a>. Google may immediately sign you back into IAP; Chaukas remains signed out until you select Sign in. This does not force an account chooser.</p>
+</main><footer><p>Chaukas keeps application access separate from your Google sign-in.</p></footer></div><script>
+document.getElementById("sign-in").onclick = async () => {
+  const button = document.getElementById("sign-in"), status = document.getElementById("status");
+  button.disabled = true; status.textContent = "Starting a fresh session...";
+  try {
+    const response = await fetch("/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    if (!response.ok) throw new Error("Sign-in could not be completed. Refresh to renew Google/IAP access, then try again.");
+    location.replace("/");
+  } catch (error) { status.textContent = error.message; button.disabled = false; }
+};
+</script></body></html>

@@ -1,11 +1,16 @@
 import { randomUUID, createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { bumpDataVersion, type Db } from "./db.js";
+import type { Db } from "./db.js";
+import { asStorage, type Storage } from "./storage.js";
+import { KnowledgeRepository, type IndexClaim } from "./knowledgeStorage.js";
+import type { OriginalStore, OriginalReference } from "./originalStore.js";
 import { Audit } from "./audit.js";
 import type { AliasIndex } from "./resolve.js";
 import { normalize } from "./normalize.js";
 import { unsafeKnowledgeText } from "./language.js";
+import { QueryAssistanceError, type QueryAssistant, type RetrievalAssistance } from "./queryAssistance.js";
+import type { ReviewEvidence, ReviewQualification } from "./enterpriseReview.js";
 
 export interface PlantIdentity {
   subject: string;
@@ -14,8 +19,11 @@ export interface PlantIdentity {
   site: string;
   groups: string[];
   assets: string[];
+  parts?: string[];
   role: "reader" | "engineer";
 }
+
+export type RefreshPlantIdentity = () => PlantIdentity | Promise<PlantIdentity>;
 
 export class KnowledgeError extends Error {
   constructor(readonly code: string, message: string, readonly httpStatus = 400) {
@@ -74,7 +82,7 @@ export interface Citation {
   source: string;
 }
 
-type Base = { request_id: string; say: string };
+type Base = { request_id: string; say: string; retrieval?: RetrievalAssistance };
 export type KnowledgeResult = Base & (
   | { status: "success"; answer: string; evidence: Citation[]; resolved_machine: { asset_id: string; model: string }; retrieved_at: string }
   | { status: "no_evidence"; reason: "missing" | "insufficient" | "unsupported_safety" | "unknown_machine"; evidence: []; escalate: boolean }
@@ -85,7 +93,7 @@ export type KnowledgeResult = Base & (
 
 export interface KnowledgeProvider {
   close?(): Promise<void>;
-  upload(chunk: Chunk, signal: AbortSignal, reindex?: boolean): Promise<string>;
+  upload(chunk: Chunk, signal: AbortSignal, reindex?: boolean, claim?: IndexClaim): Promise<string>;
   retrieve(query: string, files: Record<string, string>, signal: AbortSignal): Promise<Evidence[]>;
   select(query: string, evidence: Evidence[], signal: AbortSignal): Promise<{
     status: "success" | "no_evidence" | "conflicting_source";
@@ -105,6 +113,13 @@ export function initKnowledge(conn: Db): void {
       files TEXT NOT NULL DEFAULT '{}', error TEXT, approved_by TEXT,
       UNIQUE(tenant,site,document_id,revision));
   `);
+  const columns = new Set(conn.prepare("PRAGMA table_info(knowledge_documents)").all().map(row => String(row.name)));
+  for (const [name, definition] of [
+    ["original_ref", "TEXT"], ["index_owner", "TEXT"], ["index_fence", "INTEGER NOT NULL DEFAULT 0"],
+    ["index_lease_until", "REAL NOT NULL DEFAULT 0"],
+  ]) {
+    if (!columns.has(name)) conn.exec(`ALTER TABLE knowledge_documents ADD COLUMN ${name} ${definition}`);
+  }
 }
 
 const object = (v: unknown): Record<string, unknown> => {
@@ -165,6 +180,9 @@ export async function extractPdf(bytes: Buffer): Promise<{ page: number; text: s
 
 const normal = (s: string) => s.replace(/\s+/g, " ").trim();
 const dangerous = unsafeKnowledgeText;
+function hasConcurrentVersions(docs: StoredDocument[]): boolean {
+  return docs.some(d => docs.some(other => other.manifest.documentId === d.manifest.documentId && other.id !== d.id));
+}
 function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const abort = () => { signal.removeEventListener("abort", abort); reject(new KnowledgeError("timeout", "Knowledge request timed out or was cancelled.", 503)); };
@@ -177,59 +195,87 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 
 export class Knowledge {
   private audit: Audit;
-  constructor(private conn: Db, private index: AliasIndex, private provider: KnowledgeProvider, private timeoutMs = 15_000) {
-    initKnowledge(conn);
+  private store: Storage;
+  private repository: KnowledgeRepository;
+  private indexing = new Map<Promise<void>, AbortController>();
+  private decisions = new Set<Promise<StoredDocument>>();
+  private closing = false;
+  private closePromise?: Promise<void>;
+  constructor(conn: Db | Storage, private index: AliasIndex, private provider: KnowledgeProvider, private timeoutMs = 15_000,
+    private originals?: OriginalStore, private queryAssistant?: QueryAssistant) {
+    if (!("dialect" in conn)) initKnowledge(conn);
+    this.store = asStorage(conn);
+    this.repository = new KnowledgeRepository(this.store);
     this.audit = new Audit(conn);
-    const interrupted = conn.prepare("UPDATE knowledge_documents SET status='failed',error='Indexing interrupted by server restart; review and retry.' WHERE status='indexing'").run();
-    if (interrupted.changes) this.audit.log(randomUUID(), "knowledge_index_interrupted", { count: Number(interrupted.changes) });
   }
 
-  async close(): Promise<void> { await this.provider.close?.(); }
+  close(): Promise<void> {
+    if (this.closePromise) return this.closePromise;
+    this.closing = true;
+    this.closePromise = (async () => {
+      for (const controller of this.indexing.values()) controller.abort();
+      // Include decisions awaiting a durable claim when shutdown began.
+      await Promise.allSettled([...this.decisions]);
+      for (const controller of this.indexing.values()) controller.abort();
+      await Promise.allSettled([...this.indexing.keys()]);
+      await this.provider.close?.();
+    })();
+    return this.closePromise;
+  }
 
   private engineer(identity: PlantIdentity): void {
     if (identity.role !== "engineer") throw new KnowledgeError("forbidden", "Document administration requires an engineer.", 403);
   }
 
-  registerAsset(identity: PlantIdentity, asset: string, model: string, definition?: { displayName: string; line: string }): void {
+  private async refresh(identity: PlantIdentity, refreshIdentity?: RefreshPlantIdentity): Promise<PlantIdentity> {
+    const current = refreshIdentity ? await refreshIdentity() : identity;
+    if (current.subject !== identity.subject || current.tenant !== identity.tenant || current.site !== identity.site
+        || (identity.role === "engineer" && current.role !== "engineer")
+        || !identity.assets.every(asset => current.assets.includes(asset))
+        || !identity.groups.every(group => current.groups.includes(group))) {
+      throw new KnowledgeError("forbidden", "Plant authorization changed; reload your assigned scope.", 403);
+    }
+    return current;
+  }
+
+  async registerAsset(identity: PlantIdentity, asset: string, model: string, definition?: { displayName: string; line: string },
+    options?: { existingOnly?: boolean; refreshIdentity?: RefreshPlantIdentity }): Promise<void> {
     this.engineer(identity);
+    await this.refresh(identity, options?.refreshIdentity);
     asset = text(asset, "asset");
     if (!identity.assets.includes(asset)) {
       throw new KnowledgeError("forbidden", "Asset is not in the engineer's assigned scope.", 403);
     }
-    const known = !!this.conn.prepare("SELECT id FROM machines WHERE id=?").get(asset);
+    const known = !!await this.repository.asset(asset);
+    if (options?.existingOnly && !known) throw new KnowledgeError("forbidden", "Cloud registration requires an existing assigned asset.", 403);
     const record = definition ? { name: text(definition.displayName, "displayName"), line: text(definition.line, "line") } : undefined;
     if (!known && !record) throw new KnowledgeError("invalid_request", "New assets require displayName and line from an authorised asset CSV.");
     model = text(model, "model");
-    const existing = this.conn.prepare("SELECT model FROM knowledge_assets WHERE tenant=? AND site=? AND asset=?")
-      .get(identity.tenant, identity.site, asset) as { model: string } | undefined;
+    const existing = await this.repository.model(identity, asset);
     if (existing && existing.model !== model) throw new KnowledgeError("conflict", "Asset model cannot change while documents may refer to it.", 409);
-    this.conn.exec("BEGIN");
-    try {
-      if (!known && record) {
-        this.conn.prepare("INSERT INTO machines(id,name,line) VALUES(?,?,?)").run(asset, record.name, record.line);
-        bumpDataVersion(this.conn);
-      }
-      this.conn.prepare("INSERT OR IGNORE INTO knowledge_assets VALUES(?,?,?,?)").run(identity.tenant, identity.site, asset, model);
-      this.conn.exec("COMMIT");
-    } catch (error) { this.conn.exec("ROLLBACK"); throw error; }
-    this.index.refreshIfStale(this.conn);
-    this.audit.log(randomUUID(), "knowledge_asset_registered", { asset, model, subject: identity.subject, tenant: identity.tenant });
+    await this.refresh(identity, options?.refreshIdentity);
+    await this.repository.register(identity, asset, model, known ? undefined : record);
+    await this.index.refreshFromStorage(this.store);
+    await this.audit.log(randomUUID(), "knowledge_asset_registered", { asset, model, subject: identity.subject, tenant: identity.tenant });
+    await this.refresh(identity, options?.refreshIdentity);
   }
 
-  async ingest(identity: PlantIdentity, input: unknown, bytes: Buffer): Promise<StoredDocument> {
+  async ingest(identity: PlantIdentity, input: unknown, bytes: Buffer, refreshIdentity?: RefreshPlantIdentity): Promise<StoredDocument> {
     this.engineer(identity);
+    await this.refresh(identity, refreshIdentity);
     const manifest = parseManifest(input);
     if (manifest.tenant !== identity.tenant || manifest.site !== identity.site || !manifest.assets.every((a) => identity.assets.includes(a))
         || !manifest.groups.every((g) => identity.groups.includes(g))) {
       throw new KnowledgeError("forbidden", "Manifest exceeds the engineer's assigned plant, equipment or groups.", 403);
     }
     for (const asset of manifest.assets) {
-      const row = this.conn.prepare("SELECT model FROM knowledge_assets WHERE tenant=? AND site=? AND asset=?")
-        .get(identity.tenant, identity.site, asset) as { model: string } | undefined;
+      const row = await this.repository.model(identity, asset);
       if (!row || row.model !== manifest.model) throw new KnowledgeError("invalid_request", "Register the applicable asset/model before uploading.");
     }
-    if (this.conn.prepare("SELECT id FROM knowledge_documents WHERE tenant=? AND site=? AND document_id=? AND revision=?")
-      .get(identity.tenant, identity.site, manifest.documentId, manifest.revision)) {
+    if ((await this.repository.documents(identity)).some(row => {
+      const existing = JSON.parse(row.manifest) as Manifest;
+      return existing.documentId === manifest.documentId && existing.revision === manifest.revision;
+    })) {
       throw new KnowledgeError("conflict", "This immutable document revision already exists.", 409);
     }
     const pages = await extractPdf(bytes);
@@ -245,17 +291,19 @@ export class Knowledge {
       id: randomUUID(), manifest, checksum: createHash("sha256").update(bytes).digest("hex"),
       status: "awaiting_approval", chunks, files: {}, error: null,
     };
-    const inserted = this.conn.prepare("INSERT OR IGNORE INTO knowledge_documents(id,tenant,site,document_id,revision,manifest,checksum,status,chunks,original) VALUES(?,?,?,?,?,?,?,?,?,?)")
-      .run(document.id, manifest.tenant, manifest.site, manifest.documentId, manifest.revision, JSON.stringify(manifest),
-        document.checksum, document.status, JSON.stringify(chunks), bytes);
+    await this.refresh(identity, refreshIdentity);
+    const reference = await this.originals?.put(document.id, bytes);
+    await this.refresh(identity, refreshIdentity);
+    const inserted = await this.repository.insert(document.id, manifest, document.checksum, chunks,
+      reference ? Buffer.alloc(0) : bytes, reference ? JSON.stringify(reference) : null);
     if (!inserted.changes) throw new KnowledgeError("conflict", "This immutable document revision was concurrently uploaded.", 409);
-    this.audit.log(document.id, "knowledge_ingested", { subject: identity.subject, checksum: document.checksum, pages: pages.length });
+    await this.audit.log(document.id, "knowledge_ingested", { subject: identity.subject, checksum: document.checksum, pages: pages.length });
+    await this.refresh(identity, refreshIdentity);
     return document;
   }
 
-  private documents(identity: PlantIdentity): StoredDocument[] {
-    const rows = this.conn.prepare("SELECT id,manifest,checksum,status,chunks,files,error FROM knowledge_documents WHERE tenant=? AND site=?")
-      .all(identity.tenant, identity.site);
+  private async documents(identity: PlantIdentity): Promise<StoredDocument[]> {
+    const rows = await this.repository.documents(identity);
     return rows.map((r) => ({
       id: String(r.id), manifest: JSON.parse(String(r.manifest)) as Manifest, checksum: String(r.checksum),
       status: String(r.status) as StoredDocument["status"], chunks: JSON.parse(String(r.chunks)) as Chunk[],
@@ -267,10 +315,19 @@ export class Knowledge {
     return doc.manifest.assets.every((a) => identity.assets.includes(a)) && doc.manifest.groups.some((g) => identity.groups.includes(g));
   }
 
-  get(identity: PlantIdentity, id: string): StoredDocument {
-    const doc = this.documents(identity).find((d) => d.id === id && this.authorised(d, identity));
+  async get(identity: PlantIdentity, id: string): Promise<StoredDocument> {
+    const doc = (await this.documents(identity)).find((d) => d.id === id && this.authorised(d, identity));
     if (!doc) throw new KnowledgeError("not_found", "Document not found.", 404);
     return doc;
+  }
+
+  async list(identity: PlantIdentity): Promise<{ document_id: string; manifest: Manifest; checksum: string;
+    status: StoredDocument["status"]; error: string | null; pages: number }[]> {
+    this.engineer(identity);
+    return (await this.documents(identity)).filter(doc => this.authorised(doc, identity)).map(doc => ({
+      document_id: doc.id, manifest: doc.manifest, checksum: doc.checksum, status: doc.status, error: doc.error,
+      pages: new Set(doc.chunks.map(chunk => chunk.page)).size,
+    }));
   }
 
   private eligible(doc: StoredDocument, identity: PlantIdentity, asset?: string): boolean {
@@ -279,73 +336,133 @@ export class Knowledge {
       && (doc.manifest.expiresAt === undefined || doc.manifest.expiresAt > now) && (!asset || doc.manifest.assets.includes(asset));
   }
 
-  async decide(identity: PlantIdentity, id: string, checksum: string, decision: string, reason: string): Promise<StoredDocument> {
+  async reviewEvidence(identity: PlantIdentity, asset: string, pins: ReviewQualification["documents"]): Promise<{ model: string; evidence: ReviewEvidence[] }> {
     this.engineer(identity);
+    if (!identity.assets.includes(asset)) throw new KnowledgeError("forbidden", "Equipment is outside this plant.", 403);
+    const model = await this.repository.model(identity, asset);
+    const eligible = (await this.documents(identity)).filter(doc => this.eligible(doc, identity, asset) && doc.manifest.model === model?.model);
+    if (!model || hasConcurrentVersions(eligible)) throw new KnowledgeError("enterprise_source_conflict", "Review requires one governing applicable revision per document.", 409);
+    const evidence: ReviewEvidence[] = [];
+    for (const pin of pins) {
+      const doc = eligible.find(doc => doc.id === pin.id && doc.manifest.documentId === pin.documentId
+        && doc.manifest.revision === pin.revision && doc.checksum === pin.sha256);
+      if (!doc) throw new KnowledgeError("enterprise_transfer_not_approved", "An exact synthetic source is missing, unapproved or no longer applicable.", 403);
+      for (const chunk of doc.chunks) evidence.push({ id: chunk.id, kind: "approved_document",
+        documentId: doc.manifest.documentId, revision: doc.manifest.revision, sha256: doc.checksum,
+        chunkId: chunk.id, page: chunk.page, model: model.model, quote: chunk.text });
+    }
+    if (!evidence.length || evidence.length > 16 || evidence.reduce((size, item) => size + item.quote.length, 0) > 24000
+      || new Set(evidence.map(item => item.id)).size !== evidence.length) {
+      throw new KnowledgeError("enterprise_source_limit", "Synthetic review requires 1-16 exact source chunks, totalling at most 24000 characters.", 409);
+    }
+    return { model: model.model, evidence };
+  }
+
+  decide(identity: PlantIdentity, id: string, checksum: string, decision: string, reason: string,
+    options?: { refreshIdentity?: RefreshPlantIdentity }): Promise<StoredDocument> {
+    if (this.closing) return Promise.reject(new KnowledgeError("retrieval_unavailable", "Knowledge indexing is shutting down.", 503));
+    const work = this.decideDocument(identity, id, checksum, decision, reason, options);
+    this.decisions.add(work);
+    void work.then(() => this.decisions.delete(work), () => this.decisions.delete(work));
+    return work;
+  }
+
+  private async decideDocument(identity: PlantIdentity, id: string, checksum: string, decision: string, reason: string,
+    options?: { refreshIdentity?: RefreshPlantIdentity }): Promise<StoredDocument> {
+    this.engineer(identity);
+    await this.refresh(identity, options?.refreshIdentity);
     if (!reason.trim()) throw new KnowledgeError("invalid_request", "A decision reason is required.");
-    const doc = this.get(identity, id);
+    const doc = await this.get(identity, id);
     if (checksum !== doc.checksum) throw new KnowledgeError("conflict", "Checksum changed; review the exact extracted revision.", 409);
     if (decision === "rejected" || decision === "revoked") {
       if (doc.status === "indexing") throw new KnowledgeError("conflict", "Indexing is in progress; retry the decision after it finishes.", 409);
-      this.conn.prepare("UPDATE knowledge_documents SET status=? WHERE id=?").run(decision, id);
+      await this.refresh(identity, options?.refreshIdentity);
+      await this.repository.decision(id, doc.status, decision);
     } else if (decision === "approved" || decision === "reindex") {
-      if (decision === "reindex" ? doc.status !== "ready" && doc.status !== "failed"
-        : doc.status !== "awaiting_approval" && doc.status !== "failed") {
+      if (decision === "reindex" ? !["ready", "failed", "indexing"].includes(doc.status)
+        : !["awaiting_approval", "failed", "indexing"].includes(doc.status)) {
         throw new KnowledgeError("conflict", "Revision is not eligible for this indexing decision.", 409);
       }
       if (doc.manifest.supersedes && doc.manifest.effectiveAt > Date.now()) {
         throw new KnowledgeError("conflict", "Approve a replacing revision when its effective date is reached.", 409);
       }
       const files = decision === "reindex" ? {} : { ...doc.files };
-      const changed = this.conn.prepare("UPDATE knowledge_documents SET status='indexing',error=NULL,files=? WHERE id=? AND status=?")
-        .run(JSON.stringify(files), id, doc.status);
-      if (!changed.changes) throw new KnowledgeError("conflict", "Concurrent document decision.", 409);
-      const signal = AbortSignal.timeout(this.timeoutMs);
-      try {
-        for (const chunk of doc.chunks) {
-          if (!files[chunk.id]) {
-            files[chunk.id] = await bounded(this.provider.upload(chunk, signal, decision === "reindex"), signal);
-            if (!files[chunk.id]) throw new KnowledgeError("retrieval_unavailable", "Provider omitted the indexed file ID.", 503);
-            this.conn.prepare("UPDATE knowledge_documents SET files=? WHERE id=?").run(JSON.stringify(files), id);
-          }
-        }
-        this.conn.exec("BEGIN");
+      const leaseMs = Math.max(this.timeoutMs * 3, 45_000);
+      if (this.closing) throw new KnowledgeError("retrieval_unavailable", "Knowledge indexing is shutting down.", 503);
+      await this.refresh(identity, options?.refreshIdentity);
+      if (this.closing) throw new KnowledgeError("retrieval_unavailable", "Knowledge indexing is shutting down.", 503);
+      const claim = await this.repository.claim(id, doc.status, files, leaseMs);
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.timeoutMs)]);
+      const work = (async () => {
+        let published = false;
         try {
-          if (doc.manifest.supersedes) {
-            const prior = this.documents(identity).find((d) => d.manifest.documentId === doc.manifest.documentId
-              && d.manifest.revision === doc.manifest.supersedes);
-            if (!prior || !this.authorised(prior, identity)) throw new KnowledgeError("conflict", "Superseded revision not found in your scope.", 409);
-            this.conn.prepare("UPDATE knowledge_documents SET status='superseded' WHERE id=?").run(prior.id);
+          if (this.closing) controller.abort();
+          await this.refresh(identity, options?.refreshIdentity);
+          signal.throwIfAborted();
+          for (const chunk of doc.chunks) {
+            await this.refresh(identity, options?.refreshIdentity);
+            signal.throwIfAborted();
+            if (!files[chunk.id]) {
+              await this.repository.checkpoint(claim, files, leaseMs);
+              await this.refresh(identity, options?.refreshIdentity);
+              signal.throwIfAborted();
+              files[chunk.id] = await bounded(this.provider.upload(chunk, signal, decision === "reindex", claim), signal);
+              await this.refresh(identity, options?.refreshIdentity);
+              if (!files[chunk.id]) throw new KnowledgeError("retrieval_unavailable", "Provider omitted the indexed file ID.", 503);
+              await this.repository.checkpoint(claim, files, leaseMs);
+            }
           }
-          this.conn.prepare("UPDATE knowledge_documents SET status='ready',approved_by=? WHERE id=?").run(identity.subject, id);
-          this.conn.exec("COMMIT");
+          signal.throwIfAborted();
+          const current = await this.refresh(identity, options?.refreshIdentity);
+          signal.throwIfAborted();
+          await this.repository.publish(claim, current, doc.manifest);
+          published = true;
+          await this.refresh(identity, options?.refreshIdentity);
+          await this.audit.log(id, "knowledge_decision", { decision, reason, subject: identity.subject });
         } catch (e) {
-          this.conn.exec("ROLLBACK");
-          throw e;
+          const message = e instanceof Error ? e.message : String(e);
+          if (published) {
+            await this.repository.decision(id, "ready", "revoked").catch(error => {
+              if (!(error instanceof KnowledgeError) || error.code !== "conflict") throw error;
+            });
+          }
+          await this.repository.fail(claim, message);
+          await this.audit.log(id, "knowledge_index_failed", { message });
+          throw e instanceof KnowledgeError ? e : new KnowledgeError("retrieval_unavailable", message, 503);
         }
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        this.conn.prepare("UPDATE knowledge_documents SET status='failed',error=? WHERE id=?").run(message, id);
-        this.audit.log(id, "knowledge_index_failed", { message });
-        throw e instanceof KnowledgeError ? e : new KnowledgeError("retrieval_unavailable", message, 503);
-      }
+      })();
+      this.indexing.set(work, controller);
+      // Observe settlement immediately while shutdown may be draining this request.
+      void work.then(() => this.indexing.delete(work), () => this.indexing.delete(work));
+      await work;
+      return this.get(await this.refresh(identity, options?.refreshIdentity), id);
     } else throw new KnowledgeError("invalid_request", "Unknown document decision.");
-    this.audit.log(id, "knowledge_decision", { decision, reason, subject: identity.subject });
-    return this.get(identity, id);
+    await this.audit.log(id, "knowledge_decision", { decision, reason, subject: identity.subject });
+    return this.get(await this.refresh(identity, options?.refreshIdentity), id);
   }
 
-  source(identity: PlantIdentity, chunkId: string): Citation {
-    const doc = this.documents(identity).find((d) => this.eligible(d, identity) && d.chunks.some((c) => c.id === chunkId));
+  async source(identity: PlantIdentity, chunkId: string): Promise<Citation> {
+    const doc = (await this.documents(identity)).find((d) => this.eligible(d, identity) && d.chunks.some((c) => c.id === chunkId));
     const chunk = doc?.chunks.find((c) => c.id === chunkId);
     if (!doc || !chunk) throw new KnowledgeError("not_found", "Source not found.", 404);
     return this.citation(doc, chunk, chunk.text);
   }
 
-  pdf(identity: PlantIdentity, chunkId: string): Buffer {
-    const citation = this.source(identity, chunkId);
-    const row = this.conn.prepare("SELECT original FROM knowledge_documents WHERE tenant=? AND site=? AND document_id=? AND revision=?")
-      .get(identity.tenant, identity.site, citation.document_id, citation.revision) as { original: Uint8Array } | undefined;
+  async pdf(identity: PlantIdentity, chunkId: string, refreshIdentity?: RefreshPlantIdentity): Promise<Buffer> {
+    await this.refresh(identity, refreshIdentity);
+    const citation = await this.source(identity, chunkId);
+    const row = await this.repository.original(await this.refresh(identity, refreshIdentity), citation.document_id, citation.revision);
     if (!row) throw new KnowledgeError("not_found", "Source not found.", 404);
-    return Buffer.from(row.original);
+    let bytes: Buffer;
+    if (row.original_ref) {
+      if (!this.originals) throw new KnowledgeError("original_unavailable", "Private original storage is not configured.", 503);
+      await this.refresh(identity, refreshIdentity);
+      await this.source(identity, chunkId);
+      bytes = await this.originals.get(JSON.parse(row.original_ref) as OriginalReference);
+    } else bytes = Buffer.from(row.original);
+    await this.source(await this.refresh(identity, refreshIdentity), chunkId);
+    return bytes;
   }
 
   private citation(doc: StoredDocument, chunk: Chunk, quote: string): Citation {
@@ -354,15 +471,19 @@ export class Knowledge {
       source_ref: `/api/v1/knowledge/pdfs/${chunk.id}#page=${chunk.page}`, quote };
   }
 
-  async ask(identity: PlantIdentity | undefined, machine: string, query: string, signal?: AbortSignal): Promise<KnowledgeResult> {
+  async ask(identity: PlantIdentity | undefined, machine: string, query: string, signal?: AbortSignal,
+    refreshIdentity?: () => PlantIdentity | undefined | Promise<PlantIdentity | undefined>,
+    allowQueryAssistance = true): Promise<KnowledgeResult> {
     const request_id = randomUUID();
     const absent = (reason: "missing" | "insufficient" | "unsupported_safety" | "unknown_machine", say: string): Extract<KnowledgeResult, { status: "no_evidence" }> =>
       ({ request_id, status: "no_evidence", reason, say, evidence: [], escalate: reason === "unsupported_safety" });
     let result: KnowledgeResult;
+    let retrieval: RetrievalAssistance | undefined;
+    let assistanceStarted = false;
     try {
       if (!identity) throw new KnowledgeError("missing_context", "A local plant context is required for document questions.", 403);
       if (!query.trim() || query.length > 2000 || !machine.trim() || machine.length > 500) throw new KnowledgeError("invalid_request", "Provide a machine and a question.");
-      this.index.refreshIfStale(this.conn);
+      await this.index.refreshFromStorage(this.store);
       const scoped = this.index.options("machine").filter(([id]) => identity.assets.includes(id));
       const resolution = this.index.resolve("machine", machine);
       const candidates = resolution.candidates.filter((c) => scoped.some(([id]) => id === c.id));
@@ -379,15 +500,49 @@ export class Knowledge {
         result = absent("unsupported_safety", "I cannot provide operational safety or repair instructions. Consult your authorised engineer.");
       } else {
         const asset = candidates[0].id;
-        const row = this.conn.prepare("SELECT model FROM knowledge_assets WHERE tenant=? AND site=? AND asset=?")
-          .get(identity.tenant, identity.site, asset) as { model: string } | undefined;
-        const docs = this.documents(identity).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
+        const row = await this.repository.model(identity, asset);
+        const docs = (await this.documents(identity)).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
         if (!docs.length) result = absent("missing", "I have no applicable approved source for that machine.");
         else {
+          const concurrentVersions = hasConcurrentVersions(docs);
           const files = Object.assign({}, ...docs.map((d) => d.files)) as Record<string, string>;
           const abort = signal ? AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs);
-          const evidence = await bounded(this.provider.retrieve(query, files, abort), abort);
-          const stillEligible = this.documents(identity).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
+          let evidence = await bounded(this.provider.retrieve(query, files, abort), abort);
+          let checkAssistanceContext: (() => Promise<void>) | undefined;
+          if (this.queryAssistant) {
+            retrieval = { mode: "native", status: "not_used", original_question: query,
+              reason: concurrentVersions ? "source_conflict" : evidence.length ? "native_match"
+                : allowQueryAssistance ? "no_english_sources" : "unverified_question" };
+            const englishIds = new Set(docs.filter(d => d.manifest.language === "en").map(d => d.id));
+            if (!concurrentVersions && !evidence.length && englishIds.size && allowQueryAssistance) {
+              assistanceStarted = true;
+              let currentFiles: Record<string, string> = {};
+              const scope = (value: PlantIdentity) => JSON.stringify([value.subject, value.tenant, value.site, value.role,
+                [...value.groups].sort(), [...value.assets].sort(), [...(value.parts ?? [])].sort()]);
+              const expectedScope = scope(identity);
+              checkAssistanceContext = async () => {
+                abort.throwIfAborted();
+                const fresh = await refreshIdentity?.();
+                abort.throwIfAborted();
+                if (!fresh || scope(fresh) !== expectedScope) throw new QueryAssistanceError("context_changed");
+                const currentModel = await this.repository.model(fresh, asset);
+                const currentDocs = (await this.documents(fresh)).filter(d => this.eligible(d, fresh, asset) && d.manifest.model === row?.model);
+                const applicable = currentDocs.filter(d => englishIds.has(d.id) && d.manifest.language === "en");
+                if (currentModel?.model !== row?.model || hasConcurrentVersions(currentDocs) || !applicable.length || evidence.some(candidate =>
+                  !applicable.some(doc => doc.chunks.some(chunk => chunk.id === candidate.chunkId
+                    && normal(chunk.text).includes(normal(candidate.quote)))))) throw new QueryAssistanceError("context_changed");
+                currentFiles = Object.assign({}, ...applicable.map(d => d.files)) as Record<string, string>;
+                abort.throwIfAborted();
+              };
+              const assisted = await bounded(this.queryAssistant.assist(query, abort, checkAssistanceContext), abort);
+              await bounded(checkAssistanceContext(), abort);
+              if (assisted.status === "ready") {
+                retrieval = { mode: "assisted", status: "used", original_question: query, search_question: assisted.query };
+                evidence = await bounded(this.provider.retrieve(assisted.query, currentFiles, abort), abort);
+              } else retrieval.reason = assisted.reason;
+            }
+          }
+          const stillEligible = (await this.documents(identity)).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
           for (const e of evidence) {
             const doc = stillEligible.find((d) => d.chunks.some((c) => c.id === e.chunkId));
             const chunk = doc?.chunks.find((c) => c.id === e.chunkId);
@@ -398,7 +553,7 @@ export class Knowledge {
           const selected = evidence.length ? await bounded(this.provider.select(query, evidence, abort), abort) : { status: "no_evidence" as const, evidence: [] };
           abort.throwIfAborted();
           // Re-read authority after retrieval/selection, so revocation or expiry fails closed.
-          const current = this.documents(identity).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
+          const current = (await this.documents(identity)).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
           const citations: Citation[] = [];
           for (const e of selected.evidence) {
             const doc = current.find((d) => d.chunks.some((c) => c.id === e.chunkId));
@@ -410,7 +565,6 @@ export class Knowledge {
             if (dangerous(e.quote)) continue;
             citations.push(this.citation(doc, chunk, normal(e.quote)));
           }
-          const concurrentVersions = docs.some((d) => docs.some((other) => other.manifest.documentId === d.manifest.documentId && other.id !== d.id));
           if ((selected.status === "conflicting_source" || concurrentVersions) && citations.length >= 2) {
             result = { request_id, status: "conflicting_source", say: "Approved sources conflict. Ask the document owner or engineer to resolve them.",
               reason: "Conflicting or unresolved concurrent sources.", evidence: citations, escalate: true };
@@ -423,18 +577,25 @@ export class Knowledge {
             result = { request_id, status: "success", answer, say: `The approved document says: ${citations[0].quote} Source: ${citations[0].title}, page ${citations[0].page_start}.`,
               evidence: citations, resolved_machine: { asset_id: asset, model: row!.model }, retrieved_at: new Date().toISOString() };
           }
+          if (checkAssistanceContext) await bounded(checkAssistanceContext(), abort);
         }
       }
     } catch (e) {
       if (signal?.aborted) {
-        this.audit.log(request_id, "knowledge_cancelled", { subject: identity?.subject, tenant: identity?.tenant });
+        await this.audit.log(request_id, "knowledge_cancelled", { subject: identity?.subject, tenant: identity?.tenant });
         throw e;
       }
-      const code = e instanceof KnowledgeError ? e.code : "retrieval_unavailable";
-      const message = e instanceof Error ? e.message : String(e);
+      const assistanceError = e instanceof QueryAssistanceError;
+      if (retrieval && assistanceStarted) retrieval = { mode: "native", status: "failed", original_question: query,
+        reason: assistanceError ? e.reason : "unavailable" };
+      const code = assistanceError ? `query_assistance_${e.reason}`
+        : e instanceof KnowledgeError ? e.code : assistanceStarted ? "query_assistance_unavailable" : "retrieval_unavailable";
+      const message = assistanceError || assistanceStarted && !(e instanceof KnowledgeError)
+        ? "Question retrieval assistance could not be completed safely." : e instanceof Error ? e.message : String(e);
       result = { request_id, status: "error", say: "Plant knowledge is unavailable. No document answer was produced.", code, message, retryable: !(e instanceof KnowledgeError && e.httpStatus < 500) };
     }
-    this.audit.log(request_id, "knowledge_result", { status: result.status, subject: identity?.subject, tenant: identity?.tenant,
+    if (retrieval) result = { ...result, retrieval };
+    await this.audit.log(request_id, "knowledge_result", { status: result.status, subject: identity?.subject, tenant: identity?.tenant,
       ...(result.status === "error" ? { code: result.code, message: result.message } : {}) });
     return result;
   }

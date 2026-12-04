@@ -72,7 +72,7 @@ export const NATIVE_TERMS = nativeWords({
   "बेयरिंग": "bearing", "बेअरिंग": "bearing", "बेरिंग": "bearing",
   "मशीन": "machine", "नंबर": "number", "क्रमांक": "number",
   "कंप्रेसर": "compressor", "कॉम्प्रेसर": "compressor", "कम्प्रेसर": "compressor", "एयर": "air", "एअर": "air",
-  "लेथ": "lathe", "लॅथ": "lathe", "मिल": "mill", "सीएनसी": "cnc", "पंप": "pump",
+  "लेथ": "lathe", "लॅथ": "lathe", "मिल": "mill", "सीएनसी": "cnc", "पंप": "pump", "प्रोसेस": "process",
   "सील": "seal", "फिल्टर": "filter", "तेल": "oil", "बेल्ट": "belt",
   "প্রেস": "press", "পাম্প": "pump", "মোটর": "motor", "কম্প্রেসার": "compressor", "বেয়ারিং": "bearing",
   "মেশিন": "machine", "যন্ত্র": "machine", "নম্বর": "number", "লাইন": "line", "তেল": "oil", "ফিল্টার": "filter", "বেল্ট": "belt",
@@ -103,7 +103,7 @@ export function unsafeKnowledgeText(text: string): boolean {
 
 export const TRANSLATION_ERROR: Record<Language, string> = {
   en: "I could not safely translate the reply. Check the result on screen before retrying.",
-  hi: "उत्तर का सुरक्षित अनुवाद नहीं हो सका। दोबारा अनुरोध करने से पहले स्क्रीन पर नतीजा देखें।",
+  hi: "जवाब का सही अनुवाद नहीं हो पाया। दोबारा रिक्वेस्ट देने से पहले स्क्रीन पर नतीजा देखें।",
   mr: "हे उत्तर सध्या मराठीत सांगता येत नाही. मूळ निकाल स्क्रीनवर उपलब्ध आहे. कोणतीही कृती पुन्हा करू नका.",
   bn: "উত্তরটি নিরাপদে অনুবাদ করা যায়নি। আবার অনুরোধ করার আগে পর্দায় ফলাফল দেখুন।",
   ta: "பதிலைப் பாதுகாப்பாக மொழிபெயர்க்க முடியவில்லை. மீண்டும் கேட்பதற்கு முன் திரையில் முடிவைப் பார்க்கவும்.",

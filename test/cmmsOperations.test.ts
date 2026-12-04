@@ -11,25 +11,66 @@ import { renderOperationalReply } from "../src/operationalReply.js";
 import { receipt } from "../src/workStatus.js";
 import { pcm } from "./helpers.js";
 import { acousticEvidence } from "../src/acoustic.js";
-import { spokenWorkOrderId, spokenDigits, readbackSteps, challengeFor } from "../src/readback.js";
+import { spokenWorkOrderId, spokenDigits, readbackSteps, challengeFor, sha256Hex } from "../src/readback.js";
 import { cmmsReadSpeechMatches } from "../src/cmmsSpeech.js";
 import { LiveBridge } from "../src/liveBridge.js";
 import { LiveServerMessage } from "@google/genai";
 
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const page = (key: string, values: unknown[]) => ({ [key]: values, nextCursor: null });
+
+test("independent executors atomically claim a ticket before external dispatch", async () => {
+  const f = await fixture();
+  const other = new MaintainXExecutor(f.db, f.client, 55, 77, true);
+  const firstAction = await f.executor.prepareNote(123, "Synthetic first observation.");
+  const secondAction = await other.prepareNote(123, "Synthetic second observation.");
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const original = f.fetcher.getMockImplementation()!;
+  f.fetcher.mockImplementation(async (input, init) => {
+    if (init?.method === "POST") { entered(); await gate; }
+    return original(input, init);
+  });
+  const pending = f.executor.execute(firstAction, f.opts);
+  try {
+    await started;
+    await expect(other.execute(secondAction, { ...f.opts, idemKey: "other-process" })).rejects.toThrow(/unresolved/);
+    expect(f.writes).toHaveLength(0);
+    release();
+    expect(await pending).toMatchObject({ ok: true, created: true });
+    expect(f.writes).toHaveLength(1);
+  } finally { release(); await pending; f.db.close(); }
+});
+
+test("an unknown schedule holds every affected asset across executor restart and never replays", async () => {
+  const f = await fixture();
+  const action = await f.executor.prepareEffect({ operation: "update_pm_schedule", id: 89, locationId: 77, value: "2028-12-01" });
+  f.mode.noApply = true;
+  const outcome = await f.executor.execute(action, { ...f.opts, idemKey: "schedule-unknown" });
+  expect(outcome).toMatchObject({ ok: false, kind: "unknown" });
+  const restarted = new MaintainXExecutor(f.db, f.client, 55, 77, true);
+  const note = await restarted.prepareNote(123, "Synthetic different operation on the shared asset.");
+  await expect(restarted.execute(note, { ...f.opts, idemKey: "new-note" })).rejects.toThrow(/unresolved/);
+  expect(await restarted.execute(action, { ...f.opts, idemKey: "schedule-unknown" })).toMatchObject({ kind: "unknown" });
+  expect(f.writes).toHaveLength(1);
+  expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims").get()?.n).toBe(2);
+  f.db.close();
+});
+
 async function fixture() {
   const db = connect();
   const asset = { id: 12, name: "Compressor 12", locationId: 77, description: "Synthetic only" };
   const part = { id: 25, name: "Bearing 6205", inStockQuantity: 8, description: "Synthetic only", partTypes: [] as string[], locations: [
-    { locationId: 77, availableQuantity: 0, minimumQuantity: 5, area: "R1/BIN-01", committedQuantities: { reserved: 0 } },
-    { locationId: 88, availableQuantity: 999, area: "OTHER", committedQuantities: { reserved: 0 } },
+    { locationId: 77, availableQuantity: 0, minimumQuantity: 5, area: "R1/BIN-01", committedQuantities: { reserved: 0, kitted: 0, staged: 0 } },
+    { locationId: 88, availableQuantity: 999, area: "OTHER", committedQuantities: { reserved: 0, kitted: 0, staged: 0 } },
   ] };
   const ticket = { id: 123, organizationId: 55, locationId: 77, assetId: 12, status: "OPEN", priority: "HIGH",
     title: "Synthetic ticket", updatedAt: "2026-11-30T00:00:00Z",
     assigneeIds: [] as number[], teamIds: [] as number[], partStatus: "ASSIGNED",
     parts: [] as { id: number; name: string; quantityUsed: number; locationId: number }[],
-    procedure: { id: 9, title: "Software-only checklist", fields: [{ id: 1, label: "Fictional label", type: "TEXT", required: false, value: { text: null } }] } };
+    procedure: { id: 9, title: "Software-only checklist", fields: [{ id: 1, label: "Fictional label", type: "TEXT", required: false, value: { text: null } }] },
+    partsAvailability: "PARTS_AVAILABLE" as string | null };
   const comments: { id: number; content: string }[] = [];
   const writes: unknown[] = [];
   const mode = { lost: false, hidden: false, reject: false, readReject: false, removed: false, noApply: false, stockMismatch: false };
@@ -64,9 +105,11 @@ async function fixture() {
       if (!mode.noApply) {
         const quantity = ticket.parts[0].quantityUsed, wasReserved = ticket.partStatus === "RESERVED";
         ticket.partStatus = body.partStatus;
+        if (body.partStatus === "ISSUED") Reflect.deleteProperty(ticket, "partsAvailability");
         if (!mode.stockMismatch) {
-          if (!wasReserved) part.locations[0].availableQuantity -= quantity;
-          if (body.partStatus === "ISSUED") part.inStockQuantity -= quantity;
+          if (body.partStatus === "ISSUED") {
+            part.locations[0].availableQuantity -= quantity; part.inStockQuantity -= quantity;
+          }
           part.locations[0].committedQuantities.reserved += body.partStatus === "RESERVED" ? quantity : wasReserved ? -quantity : 0;
         }
       }
@@ -422,10 +465,44 @@ test.each(["update_pm_schedule", "reserve_parts", "consume_parts"] as const)(
     f.db.close();
   });
 
+test.each(["09:00 UTC", "10:00 UTC", "09:00 IST"])("non-midnight PM voice intent verifies the exact UTC clock: %s", async clock => {
+  const f = await effectFixture(), request = { ...pmRequest(), value: "2099-12-03T09:00:00.000Z" };
+  try {
+    f.plan.startDate = "2027-12-01T09:00:00.000Z";
+    hearEffect(f, request);
+    const heard = f.listener.opts.fn!({});
+    heard.transcript = heard.transcript!.replace("midnight UTC", clock);
+    f.listener.opts.fn = () => heard;
+    const s = new Session({ utterance: capture() }); s.requireAudioEvidence = true;
+    const proposal = await f.gateway.propose(s, "manage_cmms", effectArgs(request));
+    if (clock !== "09:00 UTC") {
+      expect(proposal).toMatchObject({ status: "blocked", reason: "effect_speech_unverified" });
+      expect(f.writes).toHaveLength(0); return;
+    }
+    expect(proposal.status).toBe("readback");
+    expect(proposal.say).toContain("nine hours zero minutes zero seconds UTC");
+    expect(s.pending!.action.effect).toMatchObject({ before: "2027-12-01T09:00:00.000Z", after: request.value });
+    f.listener.opts.fn = () => result({ transcript: "eight nine", confidence: .99 });
+    f.gateway.onPlaybackDone(s); s.utterance = capture();
+    expect(await f.gateway.handleReply(s, "eight nine", undefined, { text: "eight nine", clipSeq: 5, isCurrent: () => true }))
+      .toMatchObject({ status: "executed", result: { ok: true, kind: "schedule_update" } });
+    expect(f.writes).toEqual([{ startDate: request.value }]);
+  } finally { f.db.close(); }
+});
+
+test.each(["2027-12-02T09:00:00", "2027-12-02T09:00:00+05:30", "2099-02-30T09:00:00.000Z", "2099-12-02T25:00:00.000Z"])(
+  "PM rejects ambiguous or invalid timestamp %s without a vendor mutation", async value => {
+    const f = await fixture();
+    try {
+      await expect(f.executor.prepareEffect({ ...pmRequest(), value })).rejects.toBeInstanceOf(Error);
+      expect(f.writes).toHaveLength(0);
+    } finally { f.db.close(); }
+  });
+
 test("issuing a reserved full set consumes stock without subtracting availability twice", async () => {
   const f = await effectFixture();
   f.ticket.partStatus = "RESERVED";
-  f.part.locations[0].availableQuantity = 6;
+  f.part.locations[0].availableQuantity = 8;
   f.part.locations[0].committedQuantities.reserved = 2;
   const action = await f.executor.prepareEffect(inventoryRequest("consume_parts"));
   expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: true, kind: "inventory_update" });
@@ -433,6 +510,248 @@ test("issuing a reserved full set consumes stock without subtracting availabilit
   expect(f.part.locations[0]).toMatchObject({ availableQuantity: 6, committedQuantities: { reserved: 0 } });
   f.db.close();
 });
+
+async function issuedReservationFixture(beforeAvailability = "PARTS_AVAILABLE") {
+  const f = await effectFixture();
+  f.ticket.partStatus = "RESERVED"; f.ticket.partsAvailability = beforeAvailability;
+  f.ticket.parts[0].quantityUsed = 1;
+  f.part.inStockQuantity = f.part.locations[0].availableQuantity = 24;
+  f.part.locations[0].committedQuantities.reserved = 1;
+  const action = await f.executor.prepareEffect({ ...inventoryRequest("consume_parts"), parts: [{ id: 25, quantity: 1 }] });
+  f.mode.readReject = true;
+  expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: false, kind: "unknown" });
+  const entry = f.db.prepare("SELECT * FROM cmms_operations").get()!;
+  f.mode.readReject = false; f.fetcher.mockClear();
+  const reader = new MaintainXClient({ apiKey: "synthetic-only", organizationId: 55, readOnly: true, fetch: f.fetcher });
+  const restarted = new MaintainXExecutor(f.db, reader, 55, 77);
+  return { ...f, entry, restarted };
+}
+
+test("an applied reserved issue reconciles omitted optional derived availability read-only without changing its saved payload", async () => {
+  const f = await issuedReservationFixture();
+  try {
+    expect(JSON.parse(String(f.entry.payload)).effect).toMatchObject({ before: "RESERVED", after: "ISSUED",
+      parts: [{ quantity: 1, available: 23, inStock: 24, reserved: 1,
+        stock: { semantics: "location-on-hand-v1", onHand: 24, kitted: 0, staged: 0 } }] });
+    expect(f.ticket).toMatchObject({ partStatus: "ISSUED" });
+    expect(Object.hasOwn(f.ticket, "partsAvailability")).toBe(false);
+    expect(f.part).toMatchObject({ inStockQuantity: 23,
+      locations: [{ availableQuantity: 23, committedQuantities: { reserved: 0, kitted: 0, staged: 0 } }] });
+    expect(await f.restarted.reconcileOperation(String(f.entry.marker))).toMatchObject({ ok: true, kind: "inventory_update" });
+    expect(await f.restarted.reconcileOperation(String(f.entry.marker))).toMatchObject({ ok: true });
+    expect(f.db.prepare("SELECT * FROM cmms_operations").get()).toMatchObject({ payload: f.entry.payload, marker: f.entry.marker,
+      request_id: f.entry.request_id, created_at: f.entry.created_at, state: "verified", receipt_id: 123 });
+    expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+    expect(f.writes).toEqual([{ partStatus: "ISSUED" }]);
+    expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims").get()?.n).toBe(0);
+  } finally { f.db.close(); }
+});
+
+test.each(["null-availability", "unexpected-availability", "unexpected-before", "priority", "assignees", "quantity", "location", "on-hand", "commitments"])(
+  "derived issue availability does not mask %s drift during read-only reconciliation", async drift => {
+    const f = await issuedReservationFixture(drift === "unexpected-before" ? "PARTS_UNAVAILABLE" : "PARTS_AVAILABLE");
+    try {
+      if (drift === "null-availability") f.ticket.partsAvailability = null;
+      if (drift === "unexpected-availability") f.ticket.partsAvailability = "PARTS_UNAVAILABLE";
+      if (drift === "priority") f.ticket.priority = "LOW";
+      if (drift === "assignees") Object.assign(f.ticket, { assignees: [{ id: 777 }] });
+      if (drift === "quantity") f.ticket.parts[0].quantityUsed = 2;
+      if (drift === "location") f.ticket.parts[0].locationId = 88;
+      if (drift === "on-hand") f.part.locations[0].availableQuantity = 24;
+      if (drift === "commitments") f.part.locations[0].committedQuantities.kitted = 1;
+      expect(await f.restarted.reconcileOperation(String(f.entry.marker))).toMatchObject({ ok: false, kind: "unknown" });
+      expect(f.db.prepare("SELECT * FROM cmms_operations").get()).toMatchObject({ payload: f.entry.payload, state: "unknown" });
+      expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+      expect(f.writes).toEqual([{ partStatus: "ISSUED" }]);
+      expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims").get()?.n).toBe(3);
+    } finally { f.db.close(); }
+  });
+
+test.each([{ reserved: 0, kitted: 0, staged: 0 }, { reserved: 2, kitted: 3, staged: 4 }])(
+  "reservation and reserved issue preserve real raw-on-hand semantics with $reserved/$kitted/$staged commitments", async counters => {
+    const f = await effectFixture();
+    try {
+      f.part.inStockQuantity = f.part.locations[0].availableQuantity = 24;
+      f.part.locations[0].committedQuantities = { ...counters };
+      f.ticket.parts[0].quantityUsed = 1;
+      const available = 24 - counters.reserved - counters.kitted - counters.staged;
+      for (const operation of ["reserve_parts", "consume_parts"] as const) {
+        const request = { ...inventoryRequest(operation), parts: [{ id: 25, quantity: 1 }] };
+        const action = await f.executor.prepareEffect(request);
+        expect(action.effect).toMatchObject({ parts: [{ available: operation === "reserve_parts" ? available : available - 1,
+          inStock: 24, stock: { semantics: "location-on-hand-v1", onHand: 24, kitted: counters.kitted, staged: counters.staged } }] });
+        const outcome = await f.executor.execute(action, { ...f.opts, idemKey: operation });
+        expect(outcome).toMatchObject({ ok: true, kind: "inventory_update" });
+        expect(outcome.say).toContain(operation === "reserve_parts" ? "in stock twenty four" : "in stock twenty three");
+        expect(f.part.locations[0]).toMatchObject({ availableQuantity: operation === "reserve_parts" ? 24 : 23,
+          committedQuantities: { ...counters, reserved: counters.reserved + (operation === "reserve_parts" ? 1 : 0) } });
+        expect(f.part.inStockQuantity).toBe(operation === "reserve_parts" ? 24 : 23);
+        expect(await f.executor.stock("MX-P-25")).toBe(available - 1);
+        expect(await f.executor.cmmsRead({ operation: "part_storage", partId: "MX-P-25" }))
+          .toMatchObject({ speech: { available: available - 1 } });
+      }
+      expect(f.writes).toEqual([{ partStatus: "RESERVED" }, { partStatus: "ISSUED" }]);
+    } finally { f.db.close(); }
+  });
+
+test.each(["reserved", "kitted", "staged"] as const)("missing or malformed %s never becomes zero stock commitment", async counter => {
+  const f = await effectFixture();
+  try {
+    for (const invalid of [undefined, null, "0", -1, .5, 2147483648]) {
+      Object.assign(f.part.locations[0].committedQuantities, { [counter]: invalid });
+      await expect(f.executor.stock("MX-P-25")).rejects.toBeInstanceOf(Error);
+      await expect(f.executor.cmmsRead({ operation: "part_storage", partId: "MX-P-25" })).rejects.toBeInstanceOf(Error);
+      await expect(f.executor.prepareEffect(inventoryRequest())).rejects.toBeInstanceOf(Error);
+    }
+    expect(f.writes).toHaveLength(0);
+  } finally { f.db.close(); }
+});
+
+test.each(["overcommitted", "no-free-stock", "global-mismatch", "missing-commitments", "overflow-on-hand"])(
+  "inventory %s is blocked without clamping, global substitution or a vendor write", async condition => {
+    const f = await effectFixture();
+    try {
+      f.part.inStockQuantity = f.part.locations[0].availableQuantity = 24;
+      if (condition === "overcommitted") f.part.locations[0].committedQuantities = { reserved: 23, kitted: 1, staged: 1 };
+      if (condition === "no-free-stock") f.part.locations[0].committedQuantities = { reserved: 22, kitted: 1, staged: 1 };
+      if (condition === "global-mismatch") f.part.inStockQuantity = 100;
+      if (condition === "missing-commitments") Reflect.deleteProperty(f.part.locations[0], "committedQuantities");
+      if (condition === "overflow-on-hand") f.part.inStockQuantity = f.part.locations[0].availableQuantity = 2147483648;
+      await expect(f.executor.prepareEffect(inventoryRequest())).rejects.toBeInstanceOf(Error);
+      expect(f.writes).toHaveLength(0);
+    } finally { f.db.close(); }
+  });
+
+async function legacyReservationFixture() {
+  const f = await effectFixture();
+  f.part.inStockQuantity = f.part.locations[0].availableQuantity = 24;
+  f.ticket.parts[0].quantityUsed = 1;
+  const action = await f.executor.prepareEffect({ ...inventoryRequest(), parts: [{ id: 25, quantity: 1 }] });
+  if (!action.effect || action.effect.operation === "update_pm_schedule") throw new Error("Missing inventory fixture");
+  for (const part of action.effect.parts) delete part.stock;
+  action.issue = effectText(action.effect);
+  const payload = JSON.stringify(action), marker = `chaukas-effect-${sha256Hex("55:77:legacy-reservation")}`;
+  f.db.prepare("INSERT INTO cmms_operations(marker,request_id,payload,ticket_id,state,error,created_at,updated_at) VALUES(?,?,?,123,'unknown','postcondition',1,1)")
+    .run(marker, "legacy-reservation", payload);
+  for (const resource of ["ticket:123", "part:25", "asset:12"]) {
+    f.db.prepare("INSERT INTO cmms_resource_claims(resource,owner) VALUES(?,?)").run(`55:77:${resource}`, marker);
+  }
+  f.db.prepare("INSERT INTO cmms_operations(marker,request_id,payload,ticket_id,state,error,created_at,updated_at) VALUES('earlier-failed','earlier-request',?,123,'failed','request_deadline',1,1)")
+    .run(payload);
+  f.ticket.partStatus = "RESERVED"; f.part.locations[0].committedQuantities.reserved = 1;
+  f.fetcher.mockClear();
+  return { ...f, marker, payload };
+}
+
+test("the old available24/reserved0 snapshot reconciles the applied reserve read-only without replacing its ledger payload", async () => {
+  const f = await legacyReservationFixture();
+  try {
+    const original = f.db.prepare("SELECT * FROM cmms_operations WHERE marker=?").get(f.marker)!;
+    const failed = f.db.prepare("SELECT * FROM cmms_operations WHERE marker='earlier-failed'").get()!;
+    const restarted = new MaintainXExecutor(f.db, f.client, 55, 77, true);
+    expect(await restarted.reconcileOperation(f.marker)).toMatchObject({ ok: true, kind: "inventory_update" });
+    expect(await restarted.reconcileOperation(f.marker)).toMatchObject({ ok: true });
+    const verified = f.db.prepare("SELECT * FROM cmms_operations WHERE marker=?").get(f.marker)!;
+    expect(verified).toMatchObject({ payload: original.payload, marker: original.marker, request_id: original.request_id,
+      created_at: original.created_at, state: "verified", receipt_id: 123 });
+    expect(f.db.prepare("SELECT * FROM cmms_operations WHERE marker='earlier-failed'").get()).toEqual(failed);
+    expect(f.part.locations[0]).toMatchObject({ availableQuantity: 24, committedQuantities: { reserved: 1, kitted: 0, staged: 0 } });
+    expect(f.part.inStockQuantity).toBe(24);
+    expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+    expect(f.writes).toHaveLength(0);
+  } finally { f.db.close(); }
+});
+
+test.each(["missing-reserved", "missing-kitted", "missing-staged", "kitted", "staged", "legacy-reserved", "unknown-semantics", "saved-kitted", "saved-staged"])(
+  "legacy reconciliation remains unknown on %s and never invents counters or replays the reservation", async condition => {
+    const f = await legacyReservationFixture();
+    try {
+      if (condition.startsWith("missing-")) Reflect.deleteProperty(f.part.locations[0].committedQuantities, condition.slice(8));
+      if (condition === "kitted") f.part.locations[0].committedQuantities.kitted = 1;
+      if (condition === "staged") f.part.locations[0].committedQuantities.staged = 1;
+      if (condition === "legacy-reserved" || condition === "unknown-semantics" || condition.startsWith("saved-")) {
+        const action = JSON.parse(f.payload);
+        if (condition === "legacy-reserved") action.effect.parts[0].reserved = 1;
+        else {
+          action.effect.parts[0].stock = { semantics: condition === "unknown-semantics" ? "unknown" : "location-on-hand-v1",
+            onHand: 24, kitted: 0, staged: 0 };
+          if (condition.startsWith("saved-")) delete action.effect.parts[0].stock[condition.slice(6)];
+        }
+        f.db.prepare("UPDATE cmms_operations SET payload=? WHERE marker=?").run(JSON.stringify(action), f.marker);
+      }
+      const before = f.db.prepare("SELECT payload FROM cmms_operations WHERE marker=?").get(f.marker);
+      expect(await f.executor.reconcileOperation(f.marker)).toMatchObject({ ok: false, kind: "unknown" });
+      expect(f.db.prepare("SELECT payload FROM cmms_operations WHERE marker=?").get(f.marker)).toEqual(before);
+      expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims WHERE owner=?").get(f.marker)?.n).toBe(3);
+      expect(f.fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+      expect(f.writes).toHaveLength(0);
+    } finally { f.db.close(); }
+  });
+
+test("unchanged net stock cannot hide changed kitted/staged commitments when reconciling a new snapshot", async () => {
+  const f = await effectFixture();
+  try {
+    f.part.locations[0].committedQuantities = { reserved: 0, kitted: 1, staged: 1 };
+    const action = await f.executor.prepareEffect(inventoryRequest());
+    f.mode.stockMismatch = true;
+    expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: false, kind: "unknown" });
+    const entry = f.db.prepare("SELECT marker,payload FROM cmms_operations").get()!;
+    f.part.locations[0].committedQuantities = { reserved: 2, kitted: 2, staged: 0 };
+    expect(await f.executor.stock("MX-P-25")).toBe(4);
+    expect(await f.executor.reconcileOperation(String(entry.marker))).toMatchObject({ ok: false, kind: "unknown" });
+    expect(f.db.prepare("SELECT payload FROM cmms_operations").get()?.payload).toBe(entry.payload);
+    expect(f.writes).toHaveLength(1);
+    expect(f.db.prepare("SELECT COUNT(*) n FROM cmms_resource_claims").get()?.n).toBe(3);
+  } finally { f.db.close(); }
+});
+
+const demoPartDisclaimer = "SYNTHETIC DEMO ONLY. Fictional data for Chaukas testing; not operational or safety instructions. Compatibility with linked demo asset is fictional.";
+test.each((["reserve_parts", "consume_parts"] as const).flatMap(operation =>
+  ["text", "json"].map(format => ({ operation, format }))))(
+  "inventory $operation accepts the exact demo disclaimer in vendor description and $format imported spec without changing stock controls", async ({ operation, format }) => {
+    const f = await effectFixture();
+    try {
+      f.part.description = demoPartDisclaimer;
+      const spec = format === "text" ? demoPartDisclaimer : JSON.stringify({ description: demoPartDisclaimer });
+      f.db.prepare("UPDATE parts SET spec=? WHERE id='MX-P-25'").run(spec);
+      const action = await f.executor.prepareEffect(inventoryRequest(operation));
+      expect(action.effect).toMatchObject({ operation, parts: [{ quantity: 2, available: 8, inStock: 8, reserved: 0 }] });
+      expect(f.writes).toHaveLength(0);
+      expect(await f.executor.execute(action, f.opts)).toMatchObject({ ok: true, kind: "inventory_update" });
+      expect(f.writes).toEqual([{ partStatus: operation === "reserve_parts" ? "RESERVED" : "ISSUED" }]);
+      expect(f.part.locations[0]).toMatchObject({ availableQuantity: operation === "reserve_parts" ? 8 : 6,
+        committedQuantities: { reserved: operation === "reserve_parts" ? 2 : 0 } });
+      expect(f.part.inStockQuantity).toBe(operation === "reserve_parts" ? 8 : 6);
+      expect(f.part.description).toBe(demoPartDisclaimer);
+      expect(f.db.prepare("SELECT spec FROM parts WHERE id='MX-P-25'").get()?.spec).toBe(spec);
+    } finally { f.db.close(); }
+  });
+
+test.each(["name", "description", "partTypes", "extraFields", "spec", "partTypes-disclaimer", "extraFields-disclaimer", "near-disclaimer", "generic-negation"])(
+  "demo disclaimer does not exempt safety classification in %s", async source => {
+    const f = await effectFixture();
+    try {
+      f.part.description = demoPartDisclaimer;
+      f.db.prepare("UPDATE parts SET spec=? WHERE id='MX-P-25'").run(demoPartDisclaimer);
+      if (source === "name") {
+        f.part.name = "Demo safety bearing";
+        f.ticket.parts[0].name = f.part.name;
+        f.db.prepare("UPDATE cmms_entities SET name=? WHERE kind='part'").run(f.part.name);
+        f.db.prepare("UPDATE parts SET name=? WHERE id='MX-P-25'").run(f.part.name);
+      }
+      if (source === "description") f.part.description += " Hazardous lockout component.";
+      if (source === "partTypes") f.part.partTypes = ["Safety critical"];
+      if (source === "extraFields") Object.assign(f.part, { extraFields: [{ name: "Classification", value: "Safety critical" }] });
+      if (source === "partTypes-disclaimer") f.part.partTypes = [demoPartDisclaimer];
+      if (source === "extraFields-disclaimer") Object.assign(f.part, { extraFields: [{ name: "Classification", value: demoPartDisclaimer }] });
+      if (source === "spec") f.db.prepare("UPDATE parts SET spec=? WHERE id='MX-P-25'")
+        .run(JSON.stringify({ description: demoPartDisclaimer, classification: "Safety critical" }));
+      if (source === "near-disclaimer") f.part.description = demoPartDisclaimer.replace("not operational or safety instructions", "operational safety instructions");
+      if (source === "generic-negation") f.part.description = "Synthetic part, not safety critical.";
+      await expect(f.executor.prepareEffect(inventoryRequest())).rejects.toMatchObject({ code: "critical_or_non_demo_part_blocked" });
+      expect(f.writes).toHaveLength(0);
+    } finally { f.db.close(); }
+  });
 
 test.each(["partial", "quantity", "location", "duplicate", "implicit", "empty", "large", "critical", "stock", "unknown", "terminal", "issued", "real"])(
   "inventory %s is blocked before dispatch", async failure => {
@@ -592,7 +911,7 @@ function reportedHistory(): CmmsView {
 test("reported Hindi history uses English digits without raw debug scaffolding", () => {
   const view = reportedHistory(), before = JSON.stringify(view);
   const text = renderOperationalReply(view, "hi")!;
-  expect(text).toBe("Demo Pump one के रिकॉर्ड में three कार्य आदेश हैं। पहले कार्य आदेश का नंबर one three one four six seven six zero six है। दर्ज स्थिति: खुला। पहला रिकॉर्ड, पूरी सूची, या सारे विवरण सुनाने को कहिए।");
+  expect(text).toBe("Demo Pump one के रिकॉर्ड में three वर्क ऑर्डर हैं। पहले वर्क ऑर्डर का नंबर one three one four six seven six zero six है। रिकॉर्ड में status: खुला। पहला रिकॉर्ड, पूरी लिस्ट या पूरी जानकारी सुनाने को कहिए।");
   expect(text).not.toMatch(/matching|first ticket|SYNTHETIC|PM|proof|एक तीन एक चार/u);
   expect(JSON.stringify(view)).toBe(before);
   expect(view.rows[0].id).toBe("131467606");
@@ -605,12 +924,12 @@ test("storage quantities and minimum thresholds are distinct cardinals, with exa
     fields: [{ label: "availableQuantity", value: "24" }, { label: "minimumQuantity", value: "8" }], rows: [],
     speech: { kind: "storage", id: "21006195", available: 24, minimum: 8, storage: "R1/BIN-01" } };
   const text = renderOperationalReply(view, "hi")!;
-  expect(text).toContain("twenty four पीस उपलब्ध हैं");
-  expect(text).toContain("न्यूनतम स्टॉक सीमा eight");
+  expect(text).toContain("twenty four पीस स्टॉक में हैं");
+  expect(text).toContain("स्टॉक की minimum limit eight");
   expect(text).toContain("Rone/BIN-zero one");
   expect(text).not.toContain("दो चार उपलब्ध");
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "२४").replace("eight", "८"))).toBe(true);
-  expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "eight").replace("सीमा eight", "सीमा twenty four"))).toBe(false);
+  expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "eight").replace("limit eight", "limit twenty four"))).toBe(false);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("zero one", "one"))).toBe(false);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "2.4"))).toBe(false);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "-24"))).toBe(false);
@@ -634,9 +953,9 @@ test("ticket read keeps localized priority and note counts, with exact numeric t
   const view = reportedHistory();
   view.speech = { kind: "ticket", id: "131467606", status: "IN_PROGRESS", priority: "HIGH", notes: 24 };
   const text = renderOperationalReply(view, "hi")!;
-  expect(text).toContain("दर्ज स्थिति: काम जारी");
-  expect(text).toContain("प्राथमिकता: उच्च");
-  expect(text).toContain("दर्ज टिप्पणियाँ: twenty four");
+  expect(text).toContain("रिकॉर्ड में status: काम जारी");
+  expect(text).toContain("priority: high");
+  expect(text).toContain("रिकॉर्ड के नोट: twenty four");
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "24"))).toBe(true);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("twenty four", "25"))).toBe(false);
   expect(cmmsReadSpeechMatches(view, "hi", text, text.replace("काम जारी", "पूरा"))).toBe(false);

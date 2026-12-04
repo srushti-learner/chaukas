@@ -1,0 +1,29 @@
+steps:
+  - id: offline-checks
+    name: gcr.io/cloud-builders/docker
+    env: ['DOCKER_BUILDKIT=1']
+    args: ['build', '--target', 'ci', '--tag', 'chaukas-ci:$BUILD_ID', '.']
+  - id: runtime-image
+    name: gcr.io/cloud-builders/docker
+    env: ['DOCKER_BUILDKIT=1']
+    args: ['build', '--target', 'runtime', '--tag', 'chaukas-runtime:$BUILD_ID', '.']
+  - id: offline-runtime-smoke
+    name: gcr.io/cloud-builders/docker
+    args:
+      - run
+      - --rm
+      - --network=none
+      - --read-only
+      - --tmpfs=/tmp:rw,noexec,nosuid,size=64m
+      - --cap-drop=ALL
+      - --security-opt=no-new-privileges
+      - chaukas-runtime:$BUILD_ID
+      - node
+      - --disable-warning=ExperimentalWarning
+      - --import
+      - tsx
+      - scripts/container-smoke.mjs
+logsBucket: 'gs://chaukas-ci-logs-$PROJECT_NUMBER'
+options:
+  logging: LEGACY
+timeout: 1200s

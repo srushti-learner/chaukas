@@ -71,11 +71,13 @@ test("risk policy", () => {
   expect(tierFor("request_part", { maxQty: 20, quantities: [20] })).toBe(Tier.WRITE);
 });
 
-test("the executor is idempotent", () => {
+test("the executor is idempotent", async () => {
   const conn = freshDb();
   const ex = new Executor(conn);
-  const r1 = ex.execute(act(), { idemKey: "k1", user: "raju", tier: Tier.WRITE });
-  const r2 = ex.execute(act(), { idemKey: "k1", user: "raju", tier: Tier.WRITE });
+  const [r1, r2] = await Promise.all([
+    ex.execute(act(), { idemKey: "k1", user: "raju", tier: Tier.WRITE }),
+    ex.execute(act(), { idemKey: "k1", user: "raju", tier: Tier.WRITE }),
+  ]);
   expect(r1.created).toBe(true);
   expect(r2.created).toBe(false);
   expect(r1.id).toBe(r2.id);
@@ -83,10 +85,10 @@ test("the executor is idempotent", () => {
   expect(count(conn, "part_requests")).toBe(1);
 });
 
-test("safety-critical goes to approvals, not work orders", () => {
+test("safety-critical goes to approvals, not work orders", async () => {
   const conn = freshDb();
   const ex = new Executor(conn);
-  const r = ex.execute(newAction("request_lockout", { machineId: "MCH-014", machineLabel: "Hydraulic Press 14" }),
+  const r = await ex.execute(newAction("request_lockout", { machineId: "MCH-014", machineLabel: "Hydraulic Press 14" }),
     { idemKey: "k2", user: "raju", tier: Tier.CRITICAL });
   expect(r.kind).toBe("approval");
   expect(count(conn, "approvals")).toBe(1);

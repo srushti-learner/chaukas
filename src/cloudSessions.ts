@@ -1,0 +1,59 @@
+import { createHash, randomBytes } from "node:crypto";
+import type http from "node:http";
+import { KnowledgeError } from "./knowledge.js";
+import type { Storage } from "./storage.js";
+
+const COOKIE = "__Host-chaukas-session";
+const LIFETIME = 8 * 60 * 60 * 1000;
+const required = () => new KnowledgeError("app_session_required", "Sign in to Chaukas to start a new application session.", 401);
+const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+
+export class CloudSessions {
+  constructor(private storage: Storage, private now: () => number = Date.now) {}
+  private token(req: http.IncomingMessage): string | undefined {
+    const matches = (req.headers.cookie ?? "").split(";").map(value => value.trim()).filter(value => value.startsWith(COOKIE + "="));
+    if (matches.length !== 1) return undefined;
+    const token = matches[0].slice(COOKIE.length + 1);
+    return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined;
+  }
+  hash(req: http.IncomingMessage): string {
+    const token = this.token(req);
+    if (!token) throw required();
+    return digest(token);
+  }
+  async require(hash: string, subject: string): Promise<number> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const row = await Promise.race([
+        this.storage.get<{ expires_at: number }>({
+          sqlite: "SELECT expires_at FROM cloud_sessions WHERE id=? AND subject=?",
+          postgres: "SELECT expires_at FROM cloud_sessions WHERE id=$1 AND subject=$2",
+        }, [hash, subject]),
+        new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("Application session lookup timed out.")), 2000); timer.unref(); }),
+      ]);
+      if (!row || !Number.isFinite(row.expires_at) || row.expires_at <= this.now()) throw required();
+      return row.expires_at;
+    } finally { if (timer) clearTimeout(timer); }
+  }
+  async create(req: http.IncomingMessage, subject: string): Promise<string> {
+    const token = randomBytes(32).toString("base64url"), now = this.now();
+    await this.storage.transaction(async tx => {
+      await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE expires_at<=?", postgres: "DELETE FROM cloud_sessions WHERE expires_at<=$1" }, [now]);
+      const previous = this.token(req);
+      if (previous) await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE id=? AND subject=?",
+        postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [digest(previous), subject]);
+      await tx.run({ sqlite: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES(?,?,?)",
+        postgres: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES($1,$2,$3)" }, [digest(token), subject, now + LIFETIME]);
+    });
+    return `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${LIFETIME / 1000}`;
+  }
+  async revoke(req: http.IncomingMessage, subject: string): Promise<string | undefined> {
+    const token = this.token(req);
+    if (!token) return undefined;
+    const hash = digest(token);
+    const result = await this.storage.run({ sqlite: "DELETE FROM cloud_sessions WHERE id=? AND subject=?",
+      postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [hash, subject]);
+    return result.changes ? hash : undefined;
+  }
+  clearCookie(): string { return `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`; }
+}

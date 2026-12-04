@@ -130,7 +130,9 @@ worker record IDs/values, full readback and all existing audio/confirmation gate
 `set_ticket_priority` (`ticket_id`, `value` in NONE/LOW/MEDIUM/HIGH), and
 `assign_technician` (`ticket_id`, exact existing `technician_id`),
 `update_pm_schedule` (`schedule_id`, `location_id`, `value` as first due date
-`YYYY-MM-DD` explicitly at midnight UTC), and full-order `reserve_parts`/`consume_parts`
+`YYYY-MM-DD` explicitly at midnight UTC, or exact `YYYY-MM-DDTHH:mm:ss.SSSZ`
+UTC timestamp with the non-midnight clock explicitly heard as `at HH:mm[:ss[.SSS]] UTC`),
+and full-order `reserve_parts`/`consume_parts`
 (`ticket_id`, `location_id`, `all_parts:true`, complete `parts` array with exact string
 `part_id` and integer `quantity` for every already attached item). PM and inventory
 writes are limited to explicitly synthetic demo records, not production authority.

@@ -73,7 +73,7 @@ test("a second-listen service error is visible and cannot count as agreement", a
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out).toMatchObject({ status: "readback", second_listen: "error", vote: "unverified" });
   expect(out.say).toContain("say the machine number");
-  expect(c.audit.forTurn(s.pending!.turnId)).toEqual(expect.arrayContaining([
+  expect(await c.audit.forTurn(s.pending!.turnId)).toEqual(expect.arrayContaining([
     expect.objectContaining({ kind: "readback", payload: expect.objectContaining({ second_listen: "error", vote: "unverified" }) }),
   ]));
   c.onPlaybackDone(s);
@@ -242,7 +242,7 @@ test("the audit records the decision chain", async () => {
   c.onPlaybackDone(s);
   await c.handleReply(s, "haan");
   const turnId = (out.trace as { turn_id: string }).turn_id;
-  const rows = c.audit.forTurn(turnId);
+  const rows = await c.audit.forTurn(turnId);
   const kinds = rows.map((r) => r.kind);
   expect(kinds.slice(0, 2)).toEqual(["readback", "readback_played"]);
   expect(kinds).toContain("reply");

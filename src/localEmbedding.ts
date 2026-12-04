@@ -41,6 +41,27 @@ export function modelFingerprint(key: EmbeddingModel): string {
   const m = embeddingModels[key];
   return `${m.repository}@${m.revision}:q8:${m.pooling}:${m.prefix ? "e5-prefix" : "plain"}:512:v1`;
 }
+export async function verifyModelArtifact(key: EmbeddingModel, directory = defaultModelDirectory, manifestSha256?: string): Promise<void> {
+  const root = modelPath(key, directory);
+  const bytes = await readFile(path.join(root, "download.json"));
+  if (manifestSha256 !== undefined && (!/^[a-f0-9]{64}$/.test(manifestSha256)
+    || createHash("sha256").update(bytes).digest("hex") !== manifestSha256)) {
+    throw new KnowledgeError("local_model_unavailable", "Model artifact manifest does not match the approved deployment digest.", 503);
+  }
+  const manifest: unknown = JSON.parse(bytes.toString("utf8"));
+  if (!manifest || typeof manifest !== "object" || !("fingerprint" in manifest) || manifest.fingerprint !== modelFingerprint(key)
+    || !("files" in manifest) || !manifest.files || typeof manifest.files !== "object") {
+    throw new KnowledgeError("local_model_unavailable", "Invalid model artifact manifest.", 503);
+  }
+  for (const file of modelFiles) {
+    const expected = Reflect.get(manifest.files, file);
+    const actual = createHash("sha256").update(await readFile(path.join(root, file))).digest("hex");
+    if (typeof expected !== "string" || expected !== actual
+      || file.endsWith(".onnx") && actual !== embeddingModels[key].weightSha256) {
+      throw new KnowledgeError("local_model_unavailable", `Model artifact checksum mismatch: ${file}.`, 503);
+    }
+  }
+}
 export interface Embedder {
   readonly fingerprint: string;
   readonly dimensions: number;
@@ -66,15 +87,7 @@ export class LocalEmbedder implements Embedder {
   private async load(): Promise<void> {
     const directory = modelPath(this.key, this.directory);
     try {
-      const manifest: unknown = JSON.parse(await readFile(path.join(directory, "download.json"), "utf8"));
-      if (!manifest || typeof manifest !== "object" || !("fingerprint" in manifest) || manifest.fingerprint !== this.fingerprint
-          || !("files" in manifest) || !manifest.files || typeof manifest.files !== "object") throw new Error("Invalid model manifest.");
-      for (const file of modelFiles) {
-        const expected = Reflect.get(manifest.files, file);
-        const actual = createHash("sha256").update(await readFile(path.join(directory, file))).digest("hex");
-        if (typeof expected !== "string" || expected !== actual) throw new Error(`Model checksum mismatch: ${file}.`);
-        if (file.endsWith(".onnx") && actual !== embeddingModels[this.key].weightSha256) throw new Error("Weights do not match the pinned public model.");
-      }
+      await verifyModelArtifact(this.key, this.directory);
       const { env, pipeline } = await import("@huggingface/transformers");
       env.allowRemoteModels = false;
       env.allowLocalModels = true;

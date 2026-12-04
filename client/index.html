@@ -235,12 +235,12 @@
   #order { border-color: #bdf7ee; }
   input[type="checkbox"] { accent-color: #a28bff; }
   input[type="file"]::file-selector-button { border-radius: 8px; }
-  .artwork { position: absolute; z-index: 3; width: min(62%,800px); aspect-ratio: 1; top: min(50%,calc((100svh - 150px) / 2)); right: -3%; transform: translateY(-50%); pointer-events: none; }
+  .artwork { position: absolute; z-index: 3; width: min(68%,880px); aspect-ratio: 1; top: min(50%,calc((100svh - 150px) / 2)); right: -12%; transform: translateY(-50%); pointer-events: none; }
   .hero__media { inset: 0; background: transparent url("https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/782a4a52-4c1e-4471-bb0c-aa232927f4a6.webp") center / cover no-repeat; -webkit-mask-image: radial-gradient(ellipse,black 43%,transparent 73%); mask-image: radial-gradient(ellipse,black 43%,transparent 73%); }
   .hero__media video { object-fit: cover; }
   .feature-card { position: absolute; pointer-events: auto; display: flex; align-items: center; gap: 14px; width: min(285px,42%); padding: 15px; border: 1px solid rgba(255,255,255,.16); border-radius: 14px; color: white; text-decoration: none; background: rgba(20,20,28,.58); backdrop-filter: blur(8px) brightness(1.15) saturate(.8); box-shadow: inset 0 1px rgba(255,255,255,.09),0 12px 35px rgba(0,0,0,.15); }
   .feature-card:hover { color: white; border-color: rgba(189,247,238,.5); background: rgba(33,31,44,.78); }
-  .feature-card--knowledge { top: 24%; left: 3%; }
+  .feature-card--knowledge { top: 24%; left: 14%; }
   .feature-card--confirm { bottom: 21%; right: 3%; }
   .feature-icon { display: grid; flex: 0 0 42px; width: 42px; height: 42px; place-items: center; border-radius: 10px; background: rgba(159,240,236,.08); color: #bdf7ee; }
   .feature-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -292,6 +292,60 @@
     .hero__media video { display: none; }
     .voice-orb span { transform: scaleY(.35) !important; }
   }
+  #application, #logout-panel { grid-row: 2; }
+  #logout-panel { align-self: center; justify-self: center; max-width: 600px; padding: 24px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  #logout { padding: 12px 18px; border: 1px solid var(--line); background: rgba(255,255,255,.03); }
+  #workspace-sidebar { max-width: 1470px; margin: 0 auto; padding: 12px 0 8px; }
+  .workspace-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; color: var(--text-dim); font-size: 12px; }
+  .plant-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .plant-tabs button { min-height: 42px; padding: 10px 16px; border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--text-dim); }
+  .plant-tabs button[aria-selected="true"] { border-color: #9ff0ec; background: rgba(159,240,236,.1); color: #fff; }
+  #application[data-board-view="true"] .panel, #application[data-board-view="true"] .artwork,
+  #application[data-board-view="true"] .workspace > :not(#plant-board) { display: none; }
+  #application[data-board-view="true"] .workspace { width: 100%; max-width: none; padding: 24px 0 40px; }
+  #plant-board { min-width: 0; line-height: 1.6; }
+  #plant-board .card { padding: 20px; margin: 16px 0; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.03); }
+  #plant-board select { width: 100%; min-height: 48px; }
+  #plant-board select[multiple] { min-height: 110px; }
+  #plant-board pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
+  #plant-board button { margin: 4px 4px 4px 0; }
+  #plant-board [role="status"], #enterprise-draft { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .plant-grid, .workspace-review-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+  .plant-grid label { display: grid; gap: 6px; }
+  .workspace-review-grid { grid-template-columns: minmax(0,1.65fr) minmax(280px,1fr); align-items: start; }
+  .workspace-worker-requests .workspace-review-grid { grid-template-columns: 1fr; }
+  .workspace-page-header { margin-bottom: 22px; }
+  .workspace-page-header h1 { font: 400 clamp(30px,3vw,44px)/1.15 "DM Sans",sans-serif; margin: 10px 0; }
+  .workspace-page-header p, .workspace-eyebrow { color: var(--text-dim); }
+  .workspace-eyebrow { font-size: 12px; }
+  .workspace-agent-header { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+  .workspace-agent-header h2 { margin: 0 0 8px; }
+  .workspace-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin: 18px 0; }
+  .workspace-metric, .plant-record, .plant-note { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025); overflow-wrap: anywhere; }
+  .workspace-metric strong { display: block; margin-top: 8px; font-size: 22px; }
+  .plant-record { margin: 14px 0; }
+  .plant-record h3 { margin-top: 0; }
+  .state-badge { display: inline-block; border: 1px solid currentColor; border-radius: 20px; padding: 4px 10px; margin: 0 6px 6px 0; font-weight: 600; }
+  .state-neutral { background: #292b35; color: #e0e2e8; }
+  .state-pending, .state-unknown { background: #49371c; color: #ffe0a2; }
+  .state-approved, .state-dispatching { background: #213650; color: #c3ddff; }
+  .state-verified { background: #1b3d31; color: #b7efd1; }
+  .state-rejected, .state-failed { background: #48262a; color: #ffc9c9; }
+  .request-feedback:not(:empty), #board-status:not(:empty) { padding: 12px; border: 1px solid currentColor; border-radius: 8px; }
+  @media (max-width: 900px) {
+    .nav-cluster { gap: 8px; }
+    .workspace-review-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .brand { font-size: 20px; }
+    .brand-mark { width: 38px; height: 38px; font-size: 24px; }
+    #logout { min-height: 44px; padding: 8px 10px; font-size: 12px; }
+    .plant-grid { grid-template-columns: 1fr; }
+    .workspace-metrics { gap: 7px; }
+    .workspace-metric { padding: 10px; }
+    .workspace-metric strong { font-size: 17px; }
+  }
 </style>
 </head>
 <body>
@@ -302,27 +356,33 @@
      FORM: User-pinned Strata-inspired hero, adapted to Chaukas's real workflow. -->
 <div class="hero">
 <header>
-  <a class="brand" href="#assistant-panel" aria-label="Chaukas home" data-entrance><span class="brand-mark" aria-hidden="true">C</span><span class="brand-name">Chaukas<sup>AI</sup></span></a>
-  <div class="nav-cluster">
+  <a class="brand" href="#application" aria-label="Chaukas home" data-entrance><span class="brand-mark" aria-hidden="true">C</span><span class="brand-name">Chaukas<small id="plant-brand" class="sr-only" hidden> / Plant workspace</small></span></a>
+  <div class="nav-cluster" id="header-actions">
     <nav class="desktop-links" aria-label="Main navigation">
-      <a href="#transcript-panel" data-entrance>Transcript</a>
-      <a href="#knowledge-admin" data-entrance>Plant documents</a>
-      <a href="#developer-tools" data-entrance>Advanced</a>
+      <a id="nav-transcript" href="#transcript-panel" data-plant-tab="conversation" data-entrance>Transcript</a>
+      <a id="upload-link" href="#knowledge-admin" data-plant-tab="documents" data-entrance>Plant documents</a>
+      <a id="nav-advanced" href="#developer-tools" data-entrance>Advanced</a>
     </nav>
-    <a class="nav-cta" href="#assistant-panel">Voice assistant</a>
+    <a class="nav-cta" id="nav-conversation" href="#assistant-panel" data-plant-tab="conversation">Voice assistant</a>
+    <button id="logout" hidden>Logout</button>
     <button class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="mobileMenu" aria-label="Open menu"><span></span><span></span><span></span></button>
   </div>
 </header>
 <div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site menu" aria-hidden="true" inert>
   <nav aria-label="Mobile navigation">
-    <a href="#assistant-panel" style="--i:0">Voice assistant</a>
-    <a href="#transcript-panel" style="--i:1">Transcript</a>
-    <a href="#knowledge-admin" style="--i:2">Plant documents</a>
-    <a href="#developer-tools" style="--i:3">Advanced</a>
-    <a class="nav-cta" href="#keyboard-fallback" style="--i:4">Use keyboard</a>
+    <a id="mobile-conversation" href="#assistant-panel" data-plant-tab="conversation" style="--i:0">Voice assistant</a>
+    <a id="mobile-transcript" href="#transcript-panel" data-plant-tab="conversation" style="--i:1">Transcript</a>
+    <a id="mobile-documents" href="#knowledge-admin" data-plant-tab="documents" style="--i:2">Plant documents</a>
+    <a id="mobile-advanced" href="#developer-tools" style="--i:3">Advanced</a>
+    <a class="nav-cta" id="mobile-keyboard" href="#keyboard-fallback" data-plant-tab="conversation" style="--i:4">Use keyboard</a>
   </nav>
 </div>
-<main id="main-content" tabindex="-1" aria-label="Voice workspace">
+<section id="logout-panel" hidden aria-live="polite"><h1>Chaukas session stopped</h1><p id="logout-status"></p><button id="logout-retry" hidden>Retry logout</button></section>
+<main id="application" tabindex="-1" aria-label="Voice workspace">
+ <aside id="workspace-sidebar" hidden aria-label="Plant workspace navigation">
+  <div class="workspace-meta"><span id="workspace-plant"></span><span id="workspace-role" hidden></span><span id="workspace-location" hidden>Workspace / <strong id="workspace-view"></strong></span></div>
+  <nav class="plant-tabs" id="board-tabs" aria-label="Plant workspace sections" role="tablist" aria-orientation="horizontal"></nav>
+ </aside>
  <div class="hero-content">
  <div class="panel">
   <section id="assistant-panel">
@@ -342,6 +402,7 @@
       <a class="keyboard-cta" href="#keyboard-fallback">Use keyboard</a>
     </div>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
+    <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
   </div>
   <div class="trust-steps" aria-label="Chaukas workflow">
     <span data-entrance><strong>Listen</strong>Speak naturally</span>
@@ -368,11 +429,11 @@
        <source src="https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/435a4fe7-e43b-4e7c-af78-0be083e73569.mp4" type="video/mp4">
      </video>
    </div>
-   <a class="feature-card feature-card--knowledge" href="#knowledge-admin" data-entrance>
+   <a class="feature-card feature-card--knowledge" id="feature-documents" href="#knowledge-admin" data-plant-tab="documents" data-entrance>
      <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 3.5h9l5 5V20H5zM14 3.5V9h5M8 13h8M8 16h6"/></svg></span>
      <span><small>Plant knowledge</small><strong>Answers grounded in<br>approved documents.</strong></span>
    </a>
-   <a class="feature-card feature-card--confirm" href="#transcript-panel" data-entrance>
+   <a class="feature-card feature-card--confirm" id="feature-conversation" href="#transcript-panel" data-plant-tab="conversation" data-entrance>
      <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.4-7 10-4.2-2.6-7-5.5-7-10V6zM9 12l2 2 4-4"/></svg></span>
      <span><small>Built for trust</small><strong>Review the conversation<br>behind every request.</strong></span>
    </a>
@@ -390,6 +451,72 @@
       <button id="clear-weather-location" class="secondary" disabled>Stop sharing location</button>
       <div id="weather-location-status" class="muted" role="status">Location is requested only when weather needs it. You can also name a city.</div>
   </details>
+  <section id="plant-board" hidden aria-label="Plant workspace">
+    <div class="workspace-page-header"><div class="workspace-eyebrow" id="board-identity"></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p><p id="board-scope"></p></div>
+    <details><summary>Google / plant admission status</summary><p id="board-google-admission" class="plant-note" role="status"></p></details>
+    <div id="board-status" role="status" aria-live="polite"></div>
+    <p class="muted" id="board-state-legend">Workflow colour key: amber = pending / unknown; blue = approved / in progress; green = verified vendor receipt / recorded done; red = rejected / failed / cancelled; grey = not dispatched / open. Every state is labelled. Colours do not represent priority, ticket type or physical-work clearance.</p>
+    <p id="board-demo-self-review" class="plant-note" hidden></p>
+    <p id="board-prototype-self-approval" class="plant-note" hidden></p>
+    <section id="board-requests" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. An internal request is not a MaintainX ticket or permission to work.</p><button id="board-requests-refresh" class="secondary">Refresh requests</button><h3>Awaiting internal review</h3><div id="board-request-list"></div><section id="board-reviewed" hidden><h3>Approved and rejected requests · CMMS next steps</h3><p>Approval alone never submits a vendor record. If enabled and authorised, use the request's preview below, read the exact change, then explicitly confirm once. Unknown outcomes must be reconciled, not resubmitted.</p><div id="board-reviewed-list"></div></section></article>
+      <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="muted">Not configured</span></div><p>Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><p id="enterprise-status" class="muted" role="status"></p><label>Pending request for synthetic qualification<select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button><p class="muted">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><div id="enterprise-draft"></div></article>
+      <article class="card"><h2>Evidence desk</h2><p class="muted">Real citations appear in your conversation after a document question. A related exact quote is not proof that the question was answered.</p><button id="workspace-open-conversation" class="secondary">Open conversation and citations</button><p class="plant-note">Verify applicability and unresolved facts. No brief, quote or internal approval provides physical-work clearance.</p></article></aside>
+    </div></section>
+    <section id="board-history" hidden><p class="muted">A bounded request-history snapshot for engineer handover, not an Enterprise-generated brief or a verified shift report. Counts cover only the loaded requests (up to 200), not all plant work.</p>
+      <div class="workspace-metrics"><div class="workspace-metric">Loaded requests<strong id="board-handover-total">Not loaded</strong></div><div class="workspace-metric">Loaded pending<strong id="board-handover-open">Not loaded</strong></div><div class="workspace-metric">Loaded reviewed<strong id="board-handover-reviewed">Not loaded</strong></div></div>
+      <button id="board-history-refresh" class="secondary">Refresh handover snapshot</button><p id="board-handover-loaded" class="muted"></p><div class="workspace-review-grid"><article class="card"><h2>Carry forward unresolved requests</h2><p class="muted">Worker reports, not verified findings. Pending requests still need another authorised engineer's review.</p><div id="board-handover-pending"></div></article><article class="card"><h2>Internal decision history</h2><p class="muted">Approval or rejection is not job completion, a CMMS change or proof a human heard an update.</p><div id="board-history-list"></div></article></div>
+    </section>
+    <section id="board-cmms" class="card" hidden><h2>CMMS · live records</h2><p class="muted">Scoped live MaintainX reads. The read controls never change a ticket or stock.</p>
+      <div class="plant-grid"><label>Equipment<select id="board-cmms-asset"></select></label><label>Part<select id="board-cmms-part"></select></label>
+      <label>Read operation<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Exact ticket details / comments</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Exact ticket checklist</option></select></label>
+      <label>Exact ticket ID (ticket reads only)<input id="board-cmms-ticket" inputmode="numeric" placeholder="Explicit ticket ID"></label></div>
+      <button id="board-cmms-read">Read live CMMS</button><p id="board-cmms-state" role="status"></p><pre id="board-cmms-result"></pre>
+      <section id="board-cmms-writes" hidden><h3>Engineer-authorised synthetic CMMS changes</h3>
+        <p>Reads above never write. An authorised engineer can preview and explicitly confirm an exact vendor edit here
+          or through the same voice conversation. Worker/internal requests normally require a different engineer's review
+          followed by explicit vendor submission in request history. Approval alone never dispatches.
+          Only an operator-pinned single-account synthetic demo can exempt an individually eligible self-request.
+          No completion, cancellation, checklist completion, physical clearance or cross-organisation transfer.</p>
+        <div class="plant-grid"><label>Change<select id="board-write-operation"></select></label>
+          <label>Exact ticket or schedule ID<input id="board-write-id" inputmode="numeric"></label>
+          <label>Exact note, status, priority, technician ID or future UTC date/time (YYYY-MM-DD for midnight; YYYY-MM-DDTHH:mm:ss.SSSZ for exact time)<input id="board-write-value" maxlength="1000"></label>
+          <label>Inventory only: ALL attached part IDs and quantities (ID:quantity,ID:quantity)<input id="board-write-parts"></label></div>
+        <label><input id="board-write-all-parts" type="checkbox">For inventory, change the ENTIRE order and every listed quantity, including the previewed stock effects.</label>
+        <button id="board-write-preview" class="secondary">Preview vendor change</button><pre id="board-write-result"></pre>
+        <label><input id="board-write-confirmed" type="checkbox">I read the exact preview and explicitly confirm this vendor change, including all listed stock effects.</label>
+        <button id="board-write-submit" disabled>Confirm vendor change</button>
+        <button id="board-write-refresh" class="secondary">Refresh recorded CMMS outcomes</button><div id="board-write-operations"></div>
+      </section>
+    </section>
+    <section id="board-documents" class="card" hidden><h2>Plant documents · RAG</h2>
+      <p class="muted">Upload a text PDF, review its extracted text and checksum, then explicitly decide. Only backend-ready approved revisions can support plant answers.</p>
+      <p id="board-document-scope" class="muted"></p>
+      <fieldset id="board-document-upload-fields"><legend>Upload for review</legend><div class="plant-grid">
+      <label>Authorised equipment<select id="board-doc-asset"></select></label><label>Manufacturer model<input id="board-doc-model" maxlength="500"></label>
+      <label>Document ID<input id="board-doc-id" maxlength="500"></label><label>Title<input id="board-doc-title" maxlength="500"></label>
+      <label>Revision<input id="board-doc-revision" maxlength="500"></label><label>Language<input id="board-doc-language" placeholder="en" maxlength="100"></label>
+      <label>Effective from<input id="board-doc-effective" type="datetime-local"></label><label>Expires at (optional)<input id="board-doc-expires" type="datetime-local"></label>
+      <label>Authorised group scope<select id="board-doc-groups" multiple></select></label>
+      <label>PDF (maximum 4 MiB)<input id="board-doc-pdf" type="file" accept=".pdf,application/pdf"></label></div>
+      <button id="board-document-upload">Upload PDF for review</button></fieldset>
+      <button id="board-documents-refresh" class="secondary">Refresh document status</button><div id="board-document-list"></div>
+      <section id="board-document-review" hidden><h3>Extracted revision review</h3><p id="board-reviewed-meta"></p><pre id="board-extracted-text"></pre>
+      <label><input id="board-doc-reviewed" type="checkbox"> I reviewed this extracted text and checksum</label>
+      <label>Decision reason<input id="board-doc-reason" maxlength="2000"></label>
+      <div id="board-document-decisions"><button id="board-document-approve">Approve and index</button><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button><button id="board-document-reject" class="secondary">Reject</button></div></section>
+    </section>
+    <section id="board-people" class="card" hidden><h2>People / Plant access</h2><p id="board-admission-notice" class="plant-note"></p>
+      <p class="muted">Pending admission requires separate Google/IAP operator admission. Creating a row does not grant IAP access. An IAM grant alone is not active membership: the person's first verified Google entry with matching email/subject must be recorded. Assignments are always limited to this authenticated plant.</p>
+      <button id="board-people-refresh" class="secondary">Refresh people</button><div id="board-people-list"></div>
+      <h3 id="board-person-heading">Add plant assignment</h3><p id="board-person-plant"></p>
+      <p class="muted">Equipment and part access follows plant membership and role, within the operator-approved plant boundary. No individual equipment or part grants are needed.</p>
+      <div class="plant-grid"><label>Email<input id="board-person-email" type="email" maxlength="500"></label>
+      <label>Role<select id="board-person-role"><option value="worker">Worker</option><option value="engineer">Engineer</option><option value="admin">Admin</option></select></label>
+      <label id="board-engineer-option" hidden><span>Additional engineer authority (admin only)</span><input id="board-person-engineer" type="checkbox"></label></div>
+      <button id="board-person-save">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button><p id="board-person-status" role="status" aria-live="polite"></p>
+    </section>
+    <p class="muted">Gemini Enterprise review, when explicitly configured, is limited to synthetic qualification context. It is not native indexed enterprise search or delegated per-person Google document access and does not replace existing plant gates.</p>
+  </section>
     <details class="card" id="knowledge-admin"><summary>Plant documents</summary>
       <p class="muted" id="plant-context">Loading local plant settings...</p>
       <p class="muted">Upload an authorised document folder with matching PDF/manifest pairs and an assets.csv, or use the single-PDF controls below. Review and approve documents before they are used in answers.</p>
@@ -423,8 +550,7 @@
       <div id="document-status" role="status" class="muted"></div>
       </details>
     </details>
-  <details class="card" id="developer-tools"><summary>Advanced / Developer tools</summary>
-  <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
+  <details class="card" id="developer-tools" hidden><summary>Advanced / Developer tools</summary>
   <div class="row">
     <label>Voice <select id="live-voice"><option value="">Model default</option></select></label>
     <label>Delivery <select id="voice-style"><option value="conversational">Calm conversational</option><option value="steady">Calm steady</option></select></label>
@@ -469,6 +595,12 @@ const progressAvailability = new Map();
 let folderPlan;
 let lastMessage, lastSpeaker;
 let voiceState = "paused", voiceWanted = false, voiceGeneration = 0, startingVoice, voiceRetries = 0, voiceRetryTimer, voiceStableTimer;
+let cloudMode = false, authenticationBlocked = false;
+let loggingOut = false, logoutRequest = false, pageAbort, sessionChannel;
+let plantDemoEnabled = false, boardContext, boardKnowledge, boardPerson, boardReview;
+let boardGeneration = 0, boardRefresh = 0, boardDocumentRefresh = 0, boardReviewSequence = 0, boardPeopleRefresh = 0, boardCmmsSequence = 0;
+let boardWritesEnabled = false, boardDispatchEnabled = false, boardWritePreview, boardWriteSequence = 0, boardOperationSequence = 0;
+let boardTabName, boardDocumentPoll, boardPollRemaining = 20;
 let lastSpeechAt = 0, spokenCaption = "", replyCaption = "";
 let connectionVoiceKey, voiceChange, submissionBusy = false, receiptOnly = false;
 const $ = id => document.getElementById(id);
@@ -476,8 +608,8 @@ const log = (m) => { $("trace").textContent = m + "\n" + $("trace").textContent.
 const voiceKey = audition => `${$("live-voice").value}/${$("voice-style").value}/${audition}`;
 function updateVoiceControls() {
   $("live-voice").disabled = $("voice-style").disabled = voiceWanted || submissionBusy;
-  $("voice-sample").disabled = !voiceEnabled || voiceWanted || submissionBusy;
-  $("start").disabled = !voiceEnabled || voiceWanted || submissionBusy;
+  $("voice-sample").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
+  $("start").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
 }
 const say = (who, t) => {
   if (lastMessage && lastSpeaker === who && who === "chaukas") { lastMessage.textContent += t; return; }
@@ -523,6 +655,12 @@ async function activateHandsFree(retry = false) {
   }
 }
 function recoverVoice(message) {
+  if (authenticationBlocked || submissionBusy) {
+    stop(); setVoiceState("blocked", authenticationBlocked
+      ? "Your authorised session ended. Refresh this page to sign in again."
+      : "Submission outcome unknown. Check the recorded result; it was not replayed.");
+    return;
+  }
   const wanted = voiceWanted;
   stop();
   if (!wanted) {
@@ -539,10 +677,10 @@ function recoverVoice(message) {
   setVoiceState("connecting", message + " Reconnecting automatically...");
   voiceRetryTimer = setTimeout(() => {
     if (generation === voiceGeneration && voiceWanted) activateHandsFree(true);
-  }, 1000 * voiceRetries);
+  }, Math.min(5000, 1000 * voiceRetries) * (0.75 + Math.random() * 0.5));
 }
 function updateWeatherLocationControls() {
-  $("weather-location-controls").hidden = !weatherLocationEnabled;
+  $("weather-location-controls").hidden = plantDemoEnabled || !weatherLocationEnabled;
 }
 function clearWeatherLocation(message = automaticWeatherLocation
   ? "Location is requested only when weather needs it. You can also name a city."
@@ -553,7 +691,7 @@ function clearWeatherLocation(message = automaticWeatherLocation
   weatherLocation = undefined;
   clearTimeout(weatherLocationTimer);
   weatherLocationTimer = undefined;
-  if (notify && liveReady && ws?.readyState === WebSocket.OPEN) {
+  if (notify && !plantDemoEnabled && liveReady && ws?.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "weather_location", location: null, ...(pending ? { request_id: pending } : {}) }));
   }
   $("clear-weather-location").disabled = true;
@@ -561,7 +699,7 @@ function clearWeatherLocation(message = automaticWeatherLocation
   updateWeatherLocationControls();
 }
 function sendWeatherLocation(requestId) {
-  if (!weatherLocation || !liveReady || ws?.readyState !== WebSocket.OPEN) return false;
+  if (plantDemoEnabled || !weatherLocationEnabled || !weatherLocation || !liveReady || ws?.readyState !== WebSocket.OPEN) return false;
   if (Date.now() - weatherLocation.observedAt > 5 * 60000) {
     clearWeatherLocation("Location expired; it will be refreshed automatically for weather.", false);
     return false;
@@ -570,6 +708,7 @@ function sendWeatherLocation(requestId) {
   return true;
 }
 async function requestWeatherLocation(requestId) {
+  if (plantDemoEnabled) { log("ERROR Weather and browser location are disabled in this plant workspace."); return; }
   if (typeof requestId !== "string" || !/^[a-z0-9-]{1,128}$/i.test(requestId)) { log("ERROR Invalid weather location request."); return; }
   if (!liveReady || ws?.readyState !== WebSocket.OPEN) return;
   const socket = ws;
@@ -586,7 +725,7 @@ async function requestWeatherLocation(requestId) {
     $("clear-weather-location").disabled = false;
     const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject,
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
-    if (request !== weatherLocationRequest || socket !== ws) return;
+    if (plantDemoEnabled || request !== weatherLocationRequest || socket !== ws) return;
     const { latitude, longitude, accuracy } = position.coords;
     if (![latitude, longitude, accuracy, position.timestamp].every(value => typeof value === "number" && Number.isFinite(value))
       || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0 || accuracy > 10000
@@ -609,11 +748,20 @@ async function requestWeatherLocation(requestId) {
     if (socket === ws && liveReady && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "weather_location", location: null, request_id: requestId }));
   } finally { if (pendingWeatherLocationId === requestId) pendingWeatherLocationId = undefined; }
 }
-async function api(url, body) {
-  const response = await fetch(url, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
-  });
+async function requestJson(url, body, method = "POST") {
+  if (loggingOut || authenticationBlocked) throw new Error("This application session has ended.");
+  pageAbort ??= new AbortController();
+  const response = await fetch(url, { signal: pageAbort.signal, ...(body === undefined ? {} : {
+    method, headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+  }) });
+  if (loggingOut || authenticationBlocked) throw new Error("This application session has ended.");
   const value = await response.json();
+  if (loggingOut || authenticationBlocked) throw new Error("This application session has ended.");
+  if (response.status === 401 || value.code === "authentication_required") {
+    authenticationBlocked = true;
+    clearPlantBoard(); pageAbort?.abort();
+    stop(); setVoiceState("blocked", "Your authorised session ended. Refresh this page to sign in again.");
+  }
   if (value.code === "local_access_denied") {
     stop(); setVoiceState("blocked", value.message || "This page cannot access the local Chaukas server.");
   }
@@ -624,6 +772,55 @@ async function api(url, body) {
   }
   return value;
 }
+const api = (url, body) => requestJson(url, body);
+function stopForLogout() {
+  loggingOut = authenticationBlocked = true;
+  clearPlantBoard();
+  voiceEnabled = false;
+  pageAbort?.abort();
+  stop();
+  voiceChange?.reject(new Error("Signed out.")); voiceChange = undefined;
+  folderPlan = lastMessage = lastSpeaker = currentWork = progressRequest = undefined;
+  spokenCaption = replyCaption = "";
+  progressAvailability.clear(); lats.length = 0;
+  submissionBusy = receiptOnly = false;
+  for (const id of ["chat", "order", "receipts", "cmms-reads", "knowledge-answer", "knowledge-sources", "gemini-answer", "trace",
+    "document-content", "folder-preview", "folder-management", "folder-details", "folder-status", "folder-action-status",
+    "document-status", "plant-context", "voice-caption", "progress-caption", "work-stage", "work-detail", "assignment-context"]) {
+    $(id).textContent = "";
+  }
+  for (const id of ["knowledge-query", "knowledge-machine", "document-manifest", "asset-id", "asset-model", "asset-display-name",
+    "asset-line", "document-id", "document-checksum", "document-reason", "document-folder", "document-pdf", "document-manifest-file"]) {
+    $(id).value = "";
+  }
+  $("application").hidden = $("application").inert = true;
+  $("logout").hidden = $("header-actions").hidden = $("mobileMenu").hidden = true;
+  $("logout-panel").hidden = false;
+}
+async function logout() {
+  if (!cloudMode || logoutRequest) return;
+  logoutRequest = true;
+  stopForLogout();
+  $("logout-status").textContent = "Stopping the server session...";
+  $("logout-retry").hidden = true;
+  try {
+    const response = await fetch("/auth/logout", { method: "POST", headers: { "content-type": "application/json" },
+      body: "{}", signal: AbortSignal.timeout(10000) });
+    if (!response.ok) throw new Error("Logout not confirmed.");
+    sessionChannel?.postMessage("signed_out");
+    location.replace("/");
+  } catch {
+    $("logout-status").textContent = "Microphone and local view cleared, but server logout could not be confirmed. Retry; do not assume server access has ended.";
+    $("logout-retry").hidden = false;
+  } finally { logoutRequest = false; }
+}
+$("logout").onclick = $("logout-retry").onclick = logout;
+globalThis.addEventListener?.("pageshow", event => {
+  if (cloudMode && event.persisted) { stopForLogout(); location.replace("/"); }
+});
+globalThis.addEventListener?.("pagehide", () => {
+  if (plantDemoEnabled) stopForLogout();
+});
 function appendKnowledgeEvidence(evidence) {
   for (const c of evidence || []) {
     const d = document.createElement("div");
@@ -636,12 +833,21 @@ function appendKnowledgeEvidence(evidence) {
     d.append(link, quote); $("knowledge-sources").append(d);
   }
 }
+function appendRetrievalAssistance(retrieval) {
+  if (!retrieval) return;
+  const note = document.createElement("p");
+  note.textContent = retrieval.status === "used"
+    ? `Question-only search assistance: ${retrieval.search_question}. Original: ${retrieval.original_question}. Search wording is not evidence.`
+    : `Native search; question assistance ${retrieval.status}: ${retrieval.reason}. Rephrase or clarify the question if needed.`;
+  $("knowledge-sources").append(note);
+}
 function showKnowledge(m) {
   $("knowledge").hidden = false;
   $("knowledge-answer").textContent = `Approved plant sources (${m.status}): ${m.message || ""}`;
   if (!useGeminiAnswers) say("chaukas", m.answer || m.say || m.message || "No supported answer was found.");
   if (useGeminiAnswers) { $("gemini-answer").hidden = false; $("gemini-answer").textContent = "Gemini: "; }
   $("knowledge-sources").textContent = "";
+  appendRetrievalAssistance(m.retrieval);
   appendKnowledgeEvidence(m.evidence);
 }
 function showAnswerSource(m) {
@@ -668,6 +874,7 @@ function showAnswerSource(m) {
     const heading = document.createElement("p");
     heading.textContent = `${component.source}: ${component.status}${component.retrieved_at ? "; checked " + component.retrieved_at : ""}`;
     $("knowledge-sources").append(heading);
+    if (component.source === "documents") appendRetrievalAssistance(component.record?.retrieval);
     const localEvidence = component.source === "documents" && component.record?.status === "success" ? component.record.evidence : undefined;
     if (localEvidence) appendKnowledgeEvidence(localEvidence);
     for (const citation of localEvidence ? [] : component.citations || []) {
@@ -768,6 +975,7 @@ async function planDocumentFolder(files) {
   return { entries, assets, ignored };
 }
 function renderFolderPlan() {
+  if (loggingOut) return;
   $("folder-preview").textContent = "";
   $("folder-management").textContent = "";
   for (const entry of folderPlan.entries) {
@@ -814,9 +1022,30 @@ async function loadPlantContext() {
   $("plant-context").textContent = `Local plant: ${context.tenant} / ${context.site}. Manifest groups: ${context.groups.join(", ")}.`;
   return context;
 }
+function updateNavigationAccess(panels) {
+  const conversation = !plantDemoEnabled || panels.includes("conversation");
+  const documents = !cloudMode || panels.includes("documents");
+  for (const id of ["nav-transcript", "nav-conversation", "mobile-conversation", "mobile-transcript", "mobile-keyboard", "feature-conversation"]) {
+    $(id).hidden = !conversation;
+  }
+  for (const id of ["upload-link", "mobile-documents", "feature-documents"]) $(id).hidden = !documents;
+  for (const id of ["nav-advanced", "mobile-advanced"]) $(id).hidden = cloudMode;
+}
 async function initLocalApp() {
   const config = await api("/config");
-  weatherLocationEnabled = config.weatherLocationEnabled === true;
+  cloudMode = config.mode === "cloud-run";
+  plantDemoEnabled = cloudMode && config.plantDemoEnabled === true;
+  updateNavigationAccess([]);
+  $("logout").hidden = !cloudMode;
+  if (cloudMode && typeof BroadcastChannel !== "undefined" && !sessionChannel) {
+    sessionChannel = new BroadcastChannel("chaukas-session");
+    sessionChannel.onmessage = event => {
+      if (event.data === "signed_out") { stopForLogout(); location.replace("/"); }
+    };
+  }
+  weatherLocationEnabled = !plantDemoEnabled && config.weatherLocationEnabled === true;
+  if (plantDemoEnabled) clearWeatherLocation("Weather and browser location are disabled in this plant workspace.", false);
+  $("developer-tools").hidden = cloudMode;
   voiceEnabled = config.voiceEnabled === true;
   $("rnnoise").disabled = config.denoisingCandidateEnabled !== true;
   for (const choice of config.voiceChoices || []) {
@@ -834,14 +1063,786 @@ async function initLocalApp() {
   $("start").disabled = !voiceEnabled;
   $("knowledge-ask").disabled = !config.documentsEnabled && !useGeminiAnswers;
   $("document-folder").disabled = $("document-pdf").disabled = $("document-manifest-file").disabled = !config.documentsEnabled;
-  $("knowledge-admin").hidden = false;
-  if (config.documentsEnabled) await loadPlantContext();
+  $("knowledge-admin").hidden = cloudMode;
+  if (cloudMode) {
+    for (const id of ["asset-register", "document-upload", "folder-upload", "document-approve", "document-reindex", "document-revoke"]) {
+      $(id).disabled = true;
+    }
+    $("document-folder").disabled = $("document-pdf").disabled = $("document-manifest-file").disabled = true;
+    $("plant-context").dataset.role = config.role;
+  }
+  if (config.documentsEnabled && !plantDemoEnabled) await loadPlantContext();
   else $("plant-context").textContent = "Document retrieval is disabled. Set RAG_ENABLED=true and restart to enable uploads.";
+  if (cloudMode && !plantDemoEnabled) $("plant-context").textContent = `Cloud pilot (${config.role}). `
+    + `Authorised plant: ${config.plant.tenant} / ${config.plant.site}. `
+    + "Read-only access; onboarding, uploads, approvals and CMMS writes are disabled.";
+  if (plantDemoEnabled) await initPlantBoard(config);
   setVoiceState(voiceEnabled ? "paused" : "blocked", voiceEnabled
     ? "Ready when you are."
     : "Voice unavailable: Gemini service access is not configured.");
 }
 
+const boardTextIds = ["board-identity", "board-scope", "board-google-admission", "board-tabs", "board-status", "board-person-status", "board-request-list", "board-history-list", "board-reviewed-list", "board-cmms-state",
+  "board-cmms-result", "board-document-scope", "board-document-list", "board-reviewed-meta", "board-extracted-text",
+  "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
+  "workspace-heading", "workspace-description", "board-handover-total", "board-handover-open", "board-handover-reviewed",
+  "board-handover-loaded", "board-handover-pending", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
+  "board-demo-self-review", "board-prototype-self-approval"];
+const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
+  "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
+const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
+function clearPlantBoard() {
+  boardRequestMessages.clear(); enterpriseEligibility.clear();
+  boardPersonSaving = boardPersonStale = false;
+  boardWritesEnabled = boardDispatchEnabled = false; boardWritePreview = undefined; boardWriteSequence++; boardOperationSequence++;
+  $("board-demo-self-review").hidden = true;
+  $("board-prototype-self-approval").hidden = true;
+  $("board-reviewed").hidden = true;
+  $("board-cmms-writes").hidden = true; $("board-write-result").textContent = $("board-write-operations").textContent = "";
+  for (const id of ["board-write-id", "board-write-value", "board-write-parts"]) $(id).value = "";
+  $("board-write-operation").textContent = "";
+  $("board-write-confirmed").checked = $("board-write-all-parts").checked = false;
+  $("board-write-submit").disabled = true;
+  clearEnterpriseReview();
+  $("enterprise-request").value = "";
+  clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined; boardTabName = undefined; boardPollRemaining = 20;
+  boardGeneration++; boardRefresh++; boardDocumentRefresh++; boardPeopleRefresh++; boardReviewSequence++; boardCmmsSequence++;
+  boardContext = boardKnowledge = boardPerson = boardReview = undefined;
+  for (const id of boardTextIds) $(id).textContent = "";
+  for (const id of boardInputIds) $(id).value = "";
+  for (const id of boardSelectIds) $(id).textContent = "";
+  $("board-person-role").value = "worker";
+  $("board-person-engineer").checked = $("board-doc-reviewed").checked = false;
+  $("board-cmms-operation").value = "asset_details";
+  $("board-person-heading").textContent = "Add plant assignment";
+  $("board-person-email").disabled = false;
+  $("plant-board").hidden = true; $("board-document-review").hidden = true;
+  $("assistant-panel").hidden = false;
+  $("developer-tools").hidden = true;
+  $("application").dataset.boardView = "false";
+  updateNavigationAccess([]);
+  $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = true;
+  $("workspace-review-aside").hidden = true;
+}
+const boardActive = generation => generation === boardGeneration && !!boardContext && !loggingOut && !authenticationBlocked;
+function boardError(error, generation) {
+  if (boardActive(generation)) $("board-status").textContent = `Error: ${error.message}`;
+}
+const boardEngineer = () => boardContext?.engineer === true && boardContext?.permissions.requestsReview === true;
+function boardNode(tag, text, className) {
+  const node = document.createElement(tag); if (text !== undefined) node.textContent = text;
+  if (className) node.className = className; return node;
+}
+function boardButton(text, handler, parent) {
+  const button = boardNode("button", text, "secondary"); button.onclick = handler; parent.append(button); return button;
+}
+function boardOptions(id, choices, selected = []) {
+  const select = $(id); select.textContent = "";
+  for (const choice of choices) {
+    const option = boardNode("option", choice.name || choice.id);
+    option.value = choice.id; option.selected = selected.includes(choice.id); option.disabled = choice.disabled === true; select.append(option);
+  }
+}
+const boardSelected = id => Array.from($(id).selectedOptions || []).map(option => option.value);
+let enterpriseReady = false, enterpriseSequence = 0;
+const enterpriseEligibility = new Map(), boardRequestMessages = new Map();
+function enterpriseSelectionEligible() {
+  return enterpriseReady && enterpriseEligibility.get($("enterprise-request").value)?.eligible === true;
+}
+function clearEnterpriseReview() {
+  enterpriseSequence++; enterpriseReady = false;
+  $("enterprise-prepare").disabled = true;
+  $("enterprise-request").disabled = false;
+  $("enterprise-draft").textContent = "";
+}
+$("enterprise-request").onchange = () => {
+  enterpriseSequence++;
+  $("enterprise-draft").textContent = "";
+  $("enterprise-status").textContent = enterpriseEligibility.get($("enterprise-request").value)?.message || "No eligible synthetic request selected.";
+  $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
+};
+async function refreshEnterpriseStatus() {
+  const generation = boardGeneration;
+  clearEnterpriseReview();
+  try {
+    const status = await requestJson("/api/v1/plant/enterprise/status");
+    if (!boardActive(generation) || !boardEngineer()) return;
+    enterpriseReady = status.status === "synthetic_qualification" && status.syntheticOnly === true && status.draftOnly === true;
+    $("enterprise-integration-status").textContent = enterpriseReady ? "Synthetic qualification only - checks required per call" : "Not configured";
+    $("enterprise-status").textContent = status.message || "Enterprise integration status could not be verified.";
+    $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
+    if (enterpriseReady && !Array.from(enterpriseEligibility.values()).some(value => value.eligible)) {
+      $("enterprise-status").textContent = "No loaded pending request is eligible for the current synthetic qualification. Human review remains separate; general plant transfer is not enabled.";
+    }
+  } catch (error) {
+    if (boardActive(generation)) {
+      $("enterprise-integration-status").textContent = "Unavailable";
+      $("enterprise-status").textContent = `Error: ${error.message}`;
+    }
+  }
+}
+$("enterprise-prepare").onclick = async () => {
+  if (!boardActive(boardGeneration) || !boardEngineer() || !enterpriseSelectionEligible()) return;
+  const id = $("enterprise-request").value;
+  if (!/^[1-9]\d*$/.test(id)) { $("enterprise-status").textContent = "Select a pending synthetic qualification request."; return; }
+  const generation = boardGeneration, sequence = ++enterpriseSequence;
+  $("enterprise-draft").textContent = "";
+  $("enterprise-status").textContent = "Preparing a synthetic-only draft. No decision or maintenance action is being taken.";
+  $("enterprise-prepare").disabled = true;
+  $("enterprise-request").disabled = true;
+  try {
+    const result = await requestJson(`/api/v1/plant/requests/${encodeURIComponent(id)}/review`, {});
+    if (!boardActive(generation) || sequence !== enterpriseSequence || !boardEngineer()) return;
+    if (result.draftOnly !== true || result.scope !== "synthetic_qualification" || result.requestId !== Number(id)) throw new Error("Unexpected review response.");
+    const target = $("enterprise-draft");
+    target.append(boardNode("h3", `AI DRAFT - request ${result.requestId} - ${result.draft.status}`),
+      boardNode("p", "Synthetic qualification only. Not evidence, a decision, physical verification or authorisation."),
+      boardNode("p", result.draft.summary));
+    for (const [heading, values] of [["Reported, not verified", result.draft.reportedFacts],
+      ["Missing evidence", result.draft.missingEvidence], ["Conflicts", result.draft.conflicts], ["Cautions", result.draft.cautions]]) {
+      target.append(boardNode("h4", heading));
+      for (const value of values) target.append(boardNode("p", value));
+    }
+    target.append(boardNode("h4", "Draft source-linked facts - verify the inference"));
+    for (const fact of result.draft.supportedFacts) target.append(boardNode("p", `${fact.text} [${fact.evidenceIds.join(", ")}]`));
+    target.append(boardNode("h4", "Exact authorised input evidence"));
+    for (const source of result.evidence) {
+      target.append(boardNode("p", `${source.id} - ${source.documentId} - revision ${source.revision} - page ${source.page} - SHA256 ${source.sha256}`),
+        boardNode("blockquote", source.quote));
+    }
+    for (const limitation of result.limitations) target.append(boardNode("p", limitation, "muted"));
+    $("enterprise-status").textContent = `Draft received ${new Date(result.reviewedAt).toLocaleString()}. Stock not fetched; compatibility unverified.`;
+  } catch (error) {
+    if (boardActive(generation) && sequence === enterpriseSequence) {
+      $("enterprise-draft").textContent = "";
+      $("enterprise-status").textContent = `Error: ${error.message}`;
+    }
+  } finally {
+    if (boardActive(generation) && sequence === enterpriseSequence) {
+      $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
+      $("enterprise-request").disabled = false;
+    }
+  }
+};
+function boardTab(name) {
+  if (!boardActive(boardGeneration)) return;
+  const active = Array.from($("board-tabs").children).find(tab => tab.dataset.panel === name);
+  if (!active) return;
+  clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined;
+  boardTabName = name; boardPollRemaining = 20;
+  for (const tab of $("board-tabs").children) {
+    const selected = tab.dataset.panel === name;
+    tab.setAttribute("aria-selected", String(selected)); tab.tabIndex = selected ? 0 : -1;
+    if (tab.dataset.panel !== "conversation") $("board-" + tab.dataset.panel).hidden = !selected;
+  }
+  $("assistant-panel").hidden = name !== "conversation";
+  $("developer-tools").hidden = cloudMode || name !== "conversation";
+  $("plant-board").hidden = name === "conversation";
+  $("application").dataset.boardView = String(name !== "conversation");
+  $("application").scrollTop = 0;
+  $("workspace-view").textContent = active.textContent;
+  $("workspace-heading").textContent = name === "requests" && boardEngineer()
+    ? "A second pair of eyes. Not a second decision-maker." : active.textContent;
+  $("workspace-description").textContent = ({
+    requests: "Keep reported conditions, evidence and unknowns separate. A different authorised engineer makes the internal decision.",
+    history: "Start the next shift with context. Carry forward unresolved requests, not inferred outcomes.",
+    cmms: "Fresh authorised records, read separately from document search. Engineer writes are separately gated and require an exact preview and confirmation.",
+    documents: "Review approved plant knowledge, applicability and exact source revisions.",
+    people: "Plant membership and role, without individual equipment or part grants.",
+  })[name] || "";
+  if (name === "documents" && boardKnowledge) void refreshBoardDocuments();
+}
+$("workspace-open-conversation").onclick = () => boardTab("conversation");
+async function initPlantBoard(config) {
+  const generation = boardGeneration;
+  const context = await requestJson("/api/v1/plant/context");
+  if (generation !== boardGeneration || loggingOut || authenticationBlocked) return;
+  boardContext = context;
+  document.body?.classList.add("plant-demo");
+  $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = false;
+  $("workspace-plant").textContent = `${context.tenant} / ${context.site}`;
+  $("workspace-role").textContent = `${context.role}${context.role === "admin" && context.engineer ? " + engineer" : ""}`;
+  $("plant-brand").hidden = false; $("upload-link").hidden = true; $("plant-board").hidden = false;
+  $("workspace-review-aside").hidden = !boardEngineer();
+  $("enterprise-prepare").disabled = true;
+  $("board-requests").className = boardEngineer() ? "" : "workspace-worker-requests";
+  $("board-reviewed").hidden = !boardEngineer();
+  $("transcript-panel").open = true;
+  $("welcome-heading").textContent = "Ask naturally. See the evidence.";
+  $("assignment-context").textContent = "Speak in your language. Approved sources and confirmation gates stay in place.";
+  $("board-identity").textContent = `${context.role}${context.role === "admin" && context.engineer === true ? " + engineer" : ""} workspace`;
+  $("board-scope").textContent = `${context.tenant} / ${context.site} · ${context.assets.length} authorised equipment`;
+  $("board-google-admission").textContent = context.admissionNotice;
+  $("board-requests-heading").textContent = context.role === "worker" ? "Your internal request updates" : "Internal requests";
+  const tabs = [];
+  if (context.role === "worker" || boardEngineer()) tabs.push(["conversation", "Conversation"],
+    ["requests", boardEngineer() ? "Engineer review" : "My requests"]);
+  if (context.engineer === true && context.permissions.cmmsRead) tabs.push(["cmms", "CMMS"]);
+  if (boardEngineer()) tabs.push(["history", "Shift handover"]);
+  if (context.permissions.documentsUpload || context.permissions.documentsApprove) tabs.push(["documents", "Documents"]);
+  if (context.role === "admin" && context.permissions.peopleManage) tabs.push(["people", "People / Plant access"]);
+  for (const [panel, label] of tabs) {
+    const button = boardButton(label, () => boardTab(panel), $("board-tabs"));
+    button.dataset.panel = panel; button.setAttribute("role", "tab"); button.setAttribute("aria-controls", panel === "conversation" ? "assistant-panel" : "board-" + panel);
+    button.onkeydown = event => {
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const buttons = Array.from($("board-tabs").children), index = buttons.indexOf(button);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+        : (index + (["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : -1) + buttons.length) % buttons.length;
+      boardTab(buttons[next].dataset.panel); buttons[next].focus();
+    };
+  }
+  updateNavigationAccess(tabs.map(([panel]) => panel));
+  if (tabs.length) boardTab(boardEngineer() ? "requests" : tabs[0][0]);
+  boardOptions("board-cmms-asset", context.assets); boardOptions("board-cmms-part", context.parts);
+  $("board-person-plant").textContent = `Fixed plant: ${context.tenant} / ${context.site}`;
+  $("board-admission-notice").textContent = context.admissionNotice;
+  if (boardEngineer()) await refreshCmmsWriteStatus();
+  if (context.role === "worker" || boardEngineer()) await refreshBoardRequests();
+  if (!boardActive(generation)) return;
+  if (context.role === "admin" && context.permissions.peopleManage) await refreshBoardPeople();
+  if (!boardActive(generation)) return;
+  if (config.documentsEnabled && (context.permissions.documentsUpload || context.permissions.documentsApprove)) {
+    $("board-document-upload-fields").hidden = true;
+    try {
+      const knowledge = await requestJson("/api/v1/knowledge/context");
+      if (!boardActive(generation)) return;
+      if (knowledge.tenant !== context.tenant || knowledge.site !== context.site) throw new Error("Document context changed. Reload before uploading.");
+      boardKnowledge = knowledge;
+      const allowed = new Set(knowledge.assets.map(asset => typeof asset === "string" ? asset : asset.id || asset.asset));
+      boardOptions("board-doc-asset", context.assets.filter(asset => allowed.has(asset.id)));
+      boardOptions("board-doc-groups", knowledge.groups.map(group => ({ id: group })), knowledge.groups);
+      $("board-document-scope").textContent = `Authenticated plant: ${knowledge.tenant} / ${knowledge.site}. Group choices come from your authenticated access.`;
+      $("board-document-upload-fields").hidden = !context.permissions.documentsUpload;
+      $("board-document-decisions").hidden = !context.permissions.documentsApprove;
+      await refreshBoardDocuments();
+    } catch (error) { boardError(error, generation); }
+  } else {
+    $("board-document-upload-fields").hidden = true;
+    $("board-document-scope").textContent = "Document retrieval is disabled on this server.";
+  }
+}
+function boardStateBadge(label, state) {
+  const states = {
+    pending: ["Pending review", "pending"], approved: ["Approved internally", "approved"], rejected: ["Rejected internally", "rejected"],
+    not_dispatched: ["Not dispatched", "neutral"], dispatching: ["Dispatching - no verified receipt yet", "dispatching"],
+    verified: ["Verified", "verified"], unknown: ["Unknown - reconcile, do not resubmit", "unknown"], failed: ["Failed - no verified success", "failed"],
+    OPEN: ["Open", "neutral"], IN_PROGRESS: ["In progress", "dispatching"], ON_HOLD: ["On hold", "pending"],
+    DONE: ["Recorded done - not physical verification", "verified"], CANCELED: ["Cancelled", "rejected"], SKIPPED: ["Skipped", "neutral"],
+  };
+  const entry = Object.hasOwn(states, state) ? states[state] : [`Unrecognised state: ${String(state)}`, "unknown"];
+  return boardNode("span", `${label}: ${entry[0]}`, `state-badge state-${entry[1]}`);
+}
+function boardRequestRecord(request) {
+  const row = boardNode("article", undefined, "plant-record"), message = boardRequestMessages.get(request.id);
+  const feedback = boardNode("p", message?.text || "", `request-feedback state-${message?.tone || "neutral"}`);
+  feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite");
+  row.append(boardNode("h3", `Request ${request.id} · Type: ${request.kind}`),
+    boardStateBadge("Internal request", request.status), boardStateBadge("CMMS dispatch", request.cmms?.state || "not_dispatched"),
+    boardNode("p", `${request.asset} · Requested by ${request.requester}`),
+    boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`),
+    boardNode("pre", JSON.stringify(request.payload, null, 2)),
+    boardNode("p", `${request.reason || "No decision yet."}${request.decided_by ? " · Reviewer: " + request.decided_by : ""}`),
+    boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal approval is not vendor submission or physical clearance.`),
+    boardNode("p", request.cmms ? `${request.cmms.receipt?.say || "No verified receipt yet; reconcile only."}`
+      : "No CMMS dispatch recorded. MaintainX was not changed by this request."), feedback);
+  if (request.prototypeSelfApprovalEligible === true || request.reviewMode === "prototype-self-approval") {
+    row.append(boardNode("p", "Prototype self-approval: not independent review. No physical clearance or work completion. CMMS and Enterprise permissions are unchanged."));
+  } else if (request.demoSelfReviewEligible === true || request.reviewMode === "single-account-synthetic-demo") {
+    row.append(boardNode("p", "Single-account synthetic demo: not independent review. No physical clearance or work completion."));
+  }
+  return { row, feedback };
+}
+async function refreshBoardRequests() {
+  const generation = boardGeneration, sequence = ++boardRefresh;
+  enterpriseSequence++; enterpriseEligibility.clear(); $("enterprise-prepare").disabled = true; $("enterprise-draft").textContent = "";
+  try {
+    const result = await requestJson("/api/v1/plant/requests?status=all");
+    if (!boardActive(generation) || sequence !== boardRefresh) return;
+    $("board-prototype-self-approval").hidden = !boardEngineer() || result.prototypeSelfApprovalEnabled !== true;
+    $("board-prototype-self-approval").textContent = $("board-prototype-self-approval").hidden ? ""
+      : "Prototype self-approval enabled for current authorised engineers in this plant scope; not independent review. Self-rejection still requires a different engineer. This does not enable CMMS dispatch or Enterprise transfer.";
+    $("enterprise-request").disabled = false;
+    $("enterprise-status").textContent = "";
+    const pending = boardEngineer() ? result.requests.filter(request => request.status === "pending") : [];
+    for (const request of pending) enterpriseEligibility.set(String(request.id), request.enterpriseReview || {
+      eligible: false, message: "Enterprise eligibility is unavailable. Refresh before requesting any synthetic transfer." });
+    boardOptions("enterprise-request", pending.map(request => ({ id: String(request.id),
+      name: `Request ${request.id} - ${request.asset}${request.enterpriseReview?.eligible === true ? "" : " - not eligible"}`,
+      disabled: request.enterpriseReview?.eligible !== true })));
+    $("enterprise-request").value = String(pending.find(request => request.enterpriseReview?.eligible === true)?.id || "");
+    $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
+    $("board-request-list").textContent = ""; $("board-history-list").textContent = ""; $("board-reviewed-list").textContent = "";
+    $("board-handover-pending").textContent = "";
+    for (const request of result.requests) {
+      const { row, feedback } = boardRequestRecord(request);
+      row.id = `board-request-${request.id}`;
+      row.tabIndex = -1;
+      const active = () => boardActive(generation) && sequence === boardRefresh;
+      const report = (text, tone) => {
+        if (!active()) return;
+        boardRequestMessages.set(request.id, { text, tone });
+        feedback.textContent = text; feedback.className = `request-feedback state-${tone}`;
+        $("board-status").textContent = text;
+      };
+      if (boardEngineer() && request.status === "pending") {
+        row.append(boardNode("p", request.enterpriseReview?.message || "Enterprise eligibility unavailable; no synthetic transfer is enabled for this request."));
+      }
+      if (request.status === "approved" && boardEngineer() && !boardDispatchEnabled) {
+        row.append(boardNode("p", "CMMS submission/reconciliation is unavailable in the current write configuration. Approval did not submit a record; recorded outcomes are retained, never resubmitted."));
+      }
+      if (request.status === "approved" && boardEngineer() && boardDispatchEnabled) {
+        const output = boardNode("pre"), controls = boardNode("div");
+        row.append(output, controls);
+        const path = `/api/v1/plant/requests/${encodeURIComponent(request.id)}/cmms`;
+        boardButton(request.cmms ? "Reconcile CMMS outcome (no replay)" : "Preview approved CMMS submission", async () => {
+          if (!active() || !boardEngineer() || !boardWritesEnabled) return;
+          controls.textContent = "";
+          try {
+            if (request.cmms) {
+              const result = await requestJson(path + "/reconcile", {});
+              if (!active()) return;
+              report(`Request ${request.id}: ${result.say}`, result.ok ? "verified" : "unknown");
+              await refreshBoardRequests(); return;
+            }
+            const preview = await requestJson(path + "/preview");
+            if (!active()) return;
+            output.textContent = JSON.stringify(preview.preview, null, 2) + "\n" + preview.message;
+            const label = boardNode("label", "I read this exact vendor change and explicitly confirm submission once.");
+            const check = document.createElement("input"); check.type = "checkbox"; label.append(check); controls.append(label);
+            boardButton("Confirm vendor submission", async () => {
+              if (!active() || !boardEngineer() || !boardWritesEnabled || !check.checked) return;
+              controls.textContent = "";
+              report(`Request ${request.id}: dispatching. No verified vendor receipt yet. Do not resubmit.`, "dispatching");
+              try {
+                const result = await requestJson(path + "/submit", { digest: preview.digest, confirmed: true });
+                if (!active()) return;
+                report(`Request ${request.id}: ${result.say}`, result.ok ? "verified" : "unknown");
+                await refreshBoardRequests();
+              } catch (error) {
+                if (active()) { report(`Request ${request.id}: no verified CMMS success. ${error.message} Reconcile the recorded outcome; do not resubmit.`, "unknown"); await refreshBoardRequests(); }
+              }
+            }, controls);
+          } catch (error) { report(`Request ${request.id}: ${error.message}`, "failed"); }
+        }, row);
+      }
+      if (boardEngineer() && boardContext.permissions.cmmsRead && Number.isSafeInteger(request.vendor_ticket_id) && request.vendor_ticket_id > 0) {
+        boardButton(`Read linked CMMS ticket ${request.vendor_ticket_id}`, () => {
+          if (!active()) return;
+          boardTab("cmms"); $("board-cmms-operation").value = "ticket_details";
+          $("board-cmms-ticket").value = String(request.vendor_ticket_id); return $("board-cmms-read").onclick();
+        }, row);
+      }
+      if (request.status === "pending" && boardEngineer()) {
+        const label = boardNode("label", "Engineer decision reason");
+        const reason = document.createElement("input"); reason.maxLength = 2000; label.append(reason); row.append(label);
+        row.append(boardNode("p", request.decisionEligibility?.message || "Decision eligibility unavailable. Refresh requests before deciding."));
+        for (const decision of ["approved", "rejected"]) {
+          const eligible = request.decisionEligibility?.[decision === "approved" ? "approve" : "reject"] === true;
+          const button = boardButton(decision === "approved"
+          ? request.prototypeSelfApprovalEligible === true ? "Approve own request (prototype)"
+            : request.demoSelfReviewEligible === true ? "Approve single-account synthetic demo" : "Approve internal request" : "Reject request", async () => {
+          if (!active() || !boardEngineer() || !eligible) return;
+          if (!reason.value.trim()) { report(`Request ${request.id}: enter an engineer decision reason. No decision saved.`, "failed"); return; }
+          const buttons = Array.from(row.children).filter(child => child.tagName === "BUTTON");
+          const disabled = buttons.map(button => button.disabled);
+          buttons.forEach(button => { button.disabled = true; });
+          let saved = false;
+          report(`Request ${request.id}: saving internal decision. No vendor submission.`, "pending");
+          try {
+            const result = await requestJson(`/api/v1/plant/requests/${encodeURIComponent(request.id)}/decision`,
+              { decision, reason: reason.value.trim(), version: request.version });
+            if (active()) {
+              saved = true;
+              report(`Request ${request.id} ${result.status} internally. ${result.message || ""} ${result.status === "approved"
+                ? "CMMS is separate: use the approved request's preview below if authorised; approval never dispatches automatically."
+                : "Rejected requests cannot be dispatched to CMMS."}`, result.status === "approved" ? "approved" : "rejected");
+              const refreshed = await refreshBoardRequests();
+              if (refreshed && boardActive(generation) && boardTabName === "requests") {
+                const current = $(`board-request-${request.id}`);
+                current?.scrollIntoView?.({ block: "start" }); current?.focus();
+              } else if (!refreshed && boardActive(generation)) {
+                $("board-status").textContent = `Request ${request.id} decision saved as ${result.status}, but the list could not refresh. Refresh requests before the next step; do not repeat the decision.`;
+              }
+            }
+          } catch (error) {
+            if (active()) { report(`Request ${request.id} decision not ${error.status >= 400 && error.status < 500 ? "saved" : "confirmed"}: ${error.message}`, "failed"); await refreshBoardRequests(); }
+          }
+          finally { if (boardActive(generation) && !saved) buttons.forEach((button, index) => { button.disabled = disabled[index]; }); }
+        }, row);
+          button.disabled = !eligible;
+        }
+      }
+      const target = request.status === "pending" || boardContext.role === "worker" ? "board-request-list" : "board-reviewed-list";
+      $(target).append(row);
+      if (boardEngineer() && request.status !== "pending") {
+        const history = boardRequestRecord(request).row;
+        boardButton("Open request and CMMS next step in Engineer review", () => {
+          if (!active()) return;
+          boardTab("requests"); row.scrollIntoView?.({ block: "start" }); row.focus();
+        }, history);
+        $("board-history-list").append(history);
+      }
+      if (boardEngineer() && request.status === "pending") {
+        const pending = boardNode("article", undefined, "plant-record");
+        pending.append(boardNode("h3", `Request ${request.id} · ${request.asset}`),
+          boardNode("p", `Reported by ${request.requester} · ${new Date(request.created_at * 1000).toLocaleString()}`),
+          boardNode("pre", JSON.stringify(request.payload, null, 2)),
+          boardNode("p", "Pending internal review. Reported condition and equipment clearance are not verified."));
+        $("board-handover-pending").append(pending);
+      }
+    }
+    if (boardEngineer()) {
+      const pending = result.requests.filter(request => request.status === "pending").length;
+      const reviewed = result.requests.filter(request => ["approved", "rejected"].includes(request.status)).length;
+      $("board-handover-total").textContent = String(result.requests.length);
+      $("board-handover-open").textContent = String(pending);
+      $("board-handover-reviewed").textContent = String(reviewed);
+      $("board-handover-loaded").textContent = `Loaded at ${new Date().toLocaleString()}. Internal request snapshot only; no Enterprise synthesis or CMMS condition verification.`;
+      if (!pending) $("board-handover-pending").textContent = "No pending requests in this loaded snapshot.";
+    }
+    if (!$("board-request-list").children.length) $("board-request-list").textContent = "No pending requests in this scope.";
+    if (!$("board-reviewed-list").children.length) $("board-reviewed-list").textContent = "No decided requests in this scope.";
+    if (!$("board-history-list").children.length) $("board-history-list").textContent = "No decided requests in this scope.";
+    if (boardEngineer()) await refreshEnterpriseStatus();
+    return true;
+  } catch (error) {
+    if (sequence === boardRefresh && boardActive(generation)) {
+      $("board-prototype-self-approval").hidden = true; $("board-prototype-self-approval").textContent = "";
+      boardError(error, generation);
+    }
+    return false;
+  }
+}
+$("board-requests-refresh").onclick = $("board-history-refresh").onclick = refreshBoardRequests;
+async function refreshCmmsWriteStatus() {
+  const generation = boardGeneration;
+  try {
+    const status = await requestJson("/api/v1/plant/cmms/write/status");
+    if (!boardActive(generation)) return;
+    boardWritesEnabled = boardEngineer() && status.enabled === true && status.syntheticOnly === true;
+    boardDispatchEnabled = boardWritesEnabled && Array.isArray(status.operations) && status.operations.includes("create_work_order");
+    $("board-demo-self-review").hidden = !boardWritesEnabled || status.singleAccountSyntheticDemo !== true;
+    $("board-demo-self-review").textContent = $("board-demo-self-review").hidden ? ""
+      : "Pinned single-account synthetic CMMS exception for this engineer only; not independent review. Only explicitly labelled, operator-scoped synthetic self-requests qualify for that exception. Internal prototype approval, if enabled separately, does not widen CMMS rights. Self-rejection still requires a different engineer.";
+    $("board-cmms-writes").hidden = !boardWritesEnabled;
+    boardOptions("board-write-operation", (status.operations || []).filter(op => op !== "create_work_order").map(op => ({ id: op, name: op.replaceAll("_", " ") })));
+  } catch (error) {
+    if (!boardActive(generation)) return;
+    boardWritesEnabled = boardDispatchEnabled = false; $("board-cmms-writes").hidden = true; boardError(error, generation);
+    $("board-demo-self-review").hidden = true; $("board-demo-self-review").textContent = "";
+  }
+}
+function clearCmmsWritePreview() {
+  boardWriteSequence++; boardWritePreview = undefined;
+  $("board-write-confirmed").checked = false; $("board-write-submit").disabled = true; $("board-write-result").textContent = "";
+}
+for (const id of ["board-write-operation", "board-write-id", "board-write-value", "board-write-parts", "board-write-all-parts"]) {
+  $(id).oninput = clearCmmsWritePreview;
+  $(id).onchange = clearCmmsWritePreview;
+}
+$("board-write-preview").onclick = async () => {
+  clearCmmsWritePreview();
+  const generation = boardGeneration, sequence = boardWriteSequence;
+  if (!boardEngineer() || !boardWritesEnabled) return;
+  try {
+    const operation = $("board-write-operation").value, recordId = $("board-write-id").value.trim();
+    if (!/^[1-9]\d*$/.test(recordId)) throw new Error("Enter an exact ticket or schedule ID.");
+    const input = { operation, [operation === "update_pm_schedule" ? "scheduleId" : "ticketId"]: recordId };
+    if (["reserve_parts", "consume_parts"].includes(operation)) {
+      const parts = $("board-write-parts").value.trim();
+      if (!$("board-write-all-parts").checked || !/^[1-9]\d*:[1-9]\d*(,[1-9]\d*:[1-9]\d*)*$/.test(parts)) throw new Error("Confirm ALL parts with exact ID:quantity pairs.");
+      input.allParts = true; input.parts = parts.split(",").map(line => { const [id, quantity] = line.split(":"); return { id, quantity }; });
+    } else input.value = $("board-write-value").value;
+    const preview = await requestJson("/api/v1/plant/cmms/write/preview", input);
+    if (!boardActive(generation) || sequence !== boardWriteSequence) return;
+    boardWritePreview = preview;
+    $("board-write-result").textContent = JSON.stringify(preview.preview, null, 2) + "\n" + preview.message;
+    $("board-write-submit").disabled = false;
+  } catch (error) { boardError(error, generation); }
+};
+$("board-write-submit").onclick = async () => {
+  const generation = boardGeneration, preview = boardWritePreview;
+  if (!boardEngineer() || !boardWritesEnabled || !preview || !$("board-write-confirmed").checked) return;
+  clearCmmsWritePreview();
+  const sequence = boardWriteSequence;
+  try {
+    const result = await requestJson("/api/v1/plant/cmms/write/submit", { input: preview.input, digest: preview.digest, confirmed: true });
+    if (!boardActive(generation)) return;
+    if (sequence === boardWriteSequence) $("board-write-result").textContent = `${result.say}\nOperation: ${result.externalId || "No verified operation ID"}\n`
+      + (result.ok ? "Verified recorded change; not physical-work verification." : "No verified success. Reconcile only; do not retry an uncertain change.");
+    await refreshCmmsOperations();
+  } catch (error) { boardError(error, generation); }
+};
+async function refreshCmmsOperations() {
+  const generation = boardGeneration, sequence = ++boardOperationSequence;
+  if (!boardEngineer() || !boardWritesEnabled) return;
+  try {
+    const result = await requestJson("/api/v1/plant/cmms/write/operations");
+    if (!boardActive(generation) || sequence !== boardOperationSequence) return;
+    $("board-write-operations").textContent = result.message;
+    for (const operation of result.operations) {
+      const row = boardNode("article", undefined, "plant-record");
+      row.append(boardNode("p", `${operation.operation} · ${operation.asset} · ${operation.state} · receipt ${operation.receiptId ?? "unverified"}`),
+        boardNode("p", operation.id));
+      boardButton("Reconcile recorded outcome (no replay)", async () => {
+        if (!boardActive(generation) || !boardEngineer() || !boardWritesEnabled) return;
+        try {
+          const outcome = await requestJson("/api/v1/plant/cmms/write/reconcile", { operationId: operation.id });
+          if (!boardActive(generation)) return;
+          $("board-write-result").textContent = outcome.say; await refreshCmmsOperations();
+        } catch (error) { boardError(error, generation); }
+      }, row);
+      $("board-write-operations").append(row);
+    }
+  } catch (error) { boardError(error, generation); }
+}
+$("board-write-refresh").onclick = refreshCmmsOperations;
+$("board-cmms-read").onclick = async () => {
+  const generation = boardGeneration, sequence = ++boardCmmsSequence;
+  if (!boardActive(generation) || boardContext.engineer !== true || !boardContext.permissions.cmmsRead) return;
+  try {
+    const operation = $("board-cmms-operation").value, params = new URLSearchParams({ operation });
+    if (["ticket_details", "checklist"].includes(operation)) {
+      const ticket = $("board-cmms-ticket").value.trim();
+      if (!/^[1-9]\d*$/.test(ticket) || !Number.isSafeInteger(Number(ticket))) throw new Error("Enter an exact positive ticket ID.");
+      params.set("ticketId", ticket);
+    } else if (operation === "part_storage") {
+      if (!$("board-cmms-part").value) throw new Error("Choose an authorised part.");
+      params.set("partId", $("board-cmms-part").value);
+    } else {
+      if (!$("board-cmms-asset").value) throw new Error("Choose authorised equipment.");
+      params.set("assetId", $("board-cmms-asset").value);
+      if (operation === "find_tickets") params.set("openOnly", "true");
+    }
+    $("board-cmms-result").textContent = "Reading current scoped CMMS data...";
+    const result = await requestJson("/api/v1/plant/cmms?" + params);
+    if (!boardActive(generation) || sequence !== boardCmmsSequence) return;
+    const view = result.result || result;
+    $("board-cmms-state").textContent = "";
+    const ticketState = operation === "ticket_details" && view.fields.find(field => field.label === "status");
+    if (ticketState) $("board-cmms-state").append(boardStateBadge("CMMS ticket", ticketState.value));
+    $("board-cmms-result").textContent = `${view.title} · ${view.subject}\n${view.headline}\n`
+      + view.fields.map(field => `${field.label}: ${field.value}`).join("\n") + "\n"
+      + view.rows.map(row => `${row.id} · ${row.label} · ${row.value}${row.recordedAt ? " · " + row.recordedAt : ""}`).join("\n");
+  } catch (error) { boardError(error, generation); if (boardActive(generation) && sequence === boardCmmsSequence) $("board-cmms-state").textContent = $("board-cmms-result").textContent = ""; }
+};
+let boardPersonSaving = false, boardPersonStale = false;
+function boardAdmissionResult(result) {
+  if (result.admissionError || result.admissionJob === "not_started") {
+    return `Admission job not confirmed: ${result.admissionError || "not_started"}. ${result.message || "Retry the operator admission job or contact the operator."}`;
+  }
+  if (result.admissionJob === "requested") return "Operator admission job requested, not proof of a completed IAP grant, grant removal or verified Google entry. Refresh to verify status. Account/Workspace restrictions and second-account qualification are not verified here.";
+  return "Google/IAP admission is separately controlled. Refresh to verify admission or grant removal; an IAM grant alone does not make the membership active.";
+}
+function boardPersonFeedback(text, tone) {
+  $("board-person-status").textContent = $("board-status").textContent = text;
+  $("board-person-status").className = `request-feedback state-${tone}`;
+}
+function resetBoardPerson() {
+  boardPersonStale = false;
+  boardPerson = undefined; $("board-person-email").value = ""; $("board-person-email").disabled = false;
+  $("board-person-role").value = "worker"; $("board-person-engineer").checked = false;
+  $("board-engineer-option").hidden = true; $("board-person-heading").textContent = "Add plant assignment";
+  $("board-person-save").disabled = boardPersonSaving;
+}
+async function refreshBoardPeople() {
+  const generation = boardGeneration, sequence = ++boardPeopleRefresh;
+  if (!boardActive(generation) || boardContext.role !== "admin" || !boardContext.permissions.peopleManage) return;
+  try {
+    const result = await requestJson("/api/v1/plant/people");
+    if (!boardActive(generation) || sequence !== boardPeopleRefresh) return;
+    if (boardPerson && !result.people.some(person => person.id === boardPerson.id && person.version === boardPerson.version)) {
+      boardPersonStale = true;
+      $("board-person-save").disabled = true;
+      boardPersonFeedback("The selected assignment changed. Select Edit assignment on the refreshed row before saving; your previous version will not be reused.", "unknown");
+    }
+    $("board-admission-notice").textContent = result.admissionNotice; $("board-people-list").textContent = "";
+    for (const person of result.people) {
+      const row = boardNode("article", undefined, "plant-record");
+      row.append(boardNode("h3", `${person.email} · ${person.role}${person.role === "admin" && person.engineer ? " + engineer" : ""}`),
+        boardNode("p", `${person.status} · ${person.enabled ? "Assignment enabled" : "Assignment suspended"} · Plant-wide access according to role`),
+        boardNode("p", `Google/IAP admission: ${person.admission || "not reported"}`));
+      if (person.status === "pending_admission") row.append(boardNode("p", person.admission === "granted"
+        ? "Backend reports an IAP grant, not active membership. Waiting for the first verified Google entry with matching email/subject; account/Workspace restrictions are not verified here."
+        : "Separate Google/IAP operator admission required. This assignment does not grant IAP access. An IAP grant is not active membership; waiting for the actual grant and first verified Google entry with matching email/subject."));
+      if (person.status === "suspended") row.append(boardNode("p", person.admission === "removed"
+        ? "Backend reports the Google/IAP grant removed. The plant assignment remains suspended."
+        : "Plant assignment suspended. Google/IAP grant removal is not yet confirmed; retry the operator admission job or contact the operator."));
+      if (person.admissionError) row.append(boardNode("p", `Admission error: ${person.admissionError}`));
+      boardButton("Edit assignment", () => {
+        if (!boardActive(generation) || boardPersonSaving) return;
+        boardPerson = person; boardPersonStale = false; $("board-person-heading").textContent = "Update plant assignment";
+        $("board-person-email").value = person.email; $("board-person-email").disabled = true;
+        $("board-person-role").value = person.role; $("board-person-engineer").checked = person.role === "admin" && person.engineer === true;
+        $("board-engineer-option").hidden = person.role !== "admin";
+        $("board-person-save").disabled = false;
+        boardPersonFeedback(`Editing ${person.email}, version ${person.version}. Changes require an explicit save. Google/IAP admission remains separate.`, "neutral");
+      }, row);
+      boardButton(person.enabled ? "Suspend assignment" : "Enable assignment", async () => {
+        if (!boardActive(generation)) return;
+        try {
+          const result = await requestJson(`/api/v1/plant/people/${encodeURIComponent(person.id)}`, { version: person.version,
+            role: person.role, engineer: person.role === "admin" && person.engineer === true,
+            enabled: !person.enabled }, "PATCH");
+          if (boardActive(generation)) {
+            $("board-status").textContent = `${person.enabled ? "Plant assignment suspended. Verify Google/IAP grant removal separately." : "Plant assignment enabled, not proof of verified Google entry."} ${boardAdmissionResult(result)}`;
+            resetBoardPerson(); await refreshBoardPeople();
+          }
+        } catch (error) { boardError(error, generation); }
+      }, row);
+      if (person.status === "pending_admission" || person.status === "suspended" && person.admission !== "removed" || person.admissionError) {
+        const retry = boardButton(person.status === "suspended" ? "Retry Google/IAP grant removal" : "Retry Google/IAP admission", async () => {
+          if (!boardActive(generation) || boardContext.role !== "admin" || !boardContext.permissions.peopleManage) return;
+          retry.disabled = true;
+          try {
+            const result = await requestJson(`/api/v1/plant/people/${encodeURIComponent(person.id)}/admission`, {});
+            if (!boardActive(generation)) return;
+            $("board-status").textContent = boardAdmissionResult(result);
+            await refreshBoardPeople();
+          } catch (error) { boardError(error, generation); }
+          finally { if (boardActive(generation)) retry.disabled = false; }
+        }, row);
+      }
+      $("board-people-list").append(row);
+    }
+  } catch (error) { boardError(error, generation); }
+}
+$("board-people-refresh").onclick = refreshBoardPeople;
+$("board-person-cancel").onclick = () => { if (boardContext && !boardPersonSaving) resetBoardPerson(); };
+$("board-person-role").onchange = () => {
+  $("board-engineer-option").hidden = $("board-person-role").value !== "admin"; $("board-person-engineer").checked = false;
+};
+$("board-person-save").onclick = async () => {
+  const generation = boardGeneration;
+  if (!boardActive(generation) || boardContext.role !== "admin" || !boardContext.permissions.peopleManage || boardPersonSaving || $("board-person-save").disabled) return;
+  boardPersonSaving = true;
+  try {
+    const role = $("board-person-role").value;
+    const body = { role, engineer: role === "admin" && $("board-person-engineer").checked };
+    $("board-person-save").disabled = true;
+    let result;
+    if (boardPerson) result = await requestJson(`/api/v1/plant/people/${encodeURIComponent(boardPerson.id)}`,
+      { ...body, version: boardPerson.version, enabled: boardPerson.enabled }, "PATCH");
+    else {
+      const email = $("board-person-email").value.trim();
+      if (!email || !email.includes("@")) throw new Error("Supply the person's email.");
+      result = await requestJson("/api/v1/plant/people", { ...body, email });
+    }
+    if (boardActive(generation)) {
+      boardPersonFeedback("Plant assignment saved. " + boardAdmissionResult(result), "approved");
+      resetBoardPerson(); await refreshBoardPeople();
+    }
+  } catch (error) {
+    if (boardActive(generation)) {
+      boardPersonFeedback(`Assignment save not confirmed: ${error.message}${error.status === 409
+        ? " Select Edit assignment on the existing refreshed row; duplicate creation is not an update and no automatic upsert was performed."
+        : boardPersonStale ? " The selected assignment changed; choose Edit assignment on the refreshed row before saving." : ""}`, "failed");
+      if (error.status === 409) { resetBoardPerson(); await refreshBoardPeople(); }
+    }
+  }
+  finally { if (boardActive(generation)) { boardPersonSaving = false; $("board-person-save").disabled = boardPersonStale; } }
+};
+async function refreshBoardDocuments() {
+  const generation = boardGeneration, sequence = ++boardDocumentRefresh;
+  if (!boardActive(generation) || !boardKnowledge) return;
+  clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined;
+  try {
+    const result = await requestJson("/api/v1/knowledge/documents");
+    if (!boardActive(generation) || sequence !== boardDocumentRefresh) return;
+    $("board-document-list").textContent = "";
+    for (const entry of result.documents) {
+      const row = boardNode("article", undefined, "plant-record");
+      row.append(boardNode("h3", `${entry.manifest.title} · revision ${entry.manifest.revision}`),
+        boardNode("p", `Status: ${entry.status}${entry.error ? " · " + entry.error : ""}`),
+        boardNode("p", entry.status === "ready" ? "Backend reports ready. Retrieval still applies scope and source checks." : "Not ready for answers. Refresh to check indexing progress."));
+      boardButton("Review extracted revision", () => reviewBoardDocument(entry.document_id || entry.id), row);
+      $("board-document-list").append(row);
+    }
+    if (!result.documents.length) $("board-document-list").textContent = "No documents in your authorised scope.";
+    const indexing = result.documents.filter(entry => entry.status === "indexing").map(entry => entry.document_id || entry.id);
+    if (indexing.length && boardTabName === "documents" && document.visibilityState !== "hidden" && boardPollRemaining > 0) {
+      boardDocumentPoll = setTimeout(async () => {
+        boardDocumentPoll = undefined;
+        if (!boardActive(generation) || boardTabName !== "documents" || document.visibilityState === "hidden" || sequence !== boardDocumentRefresh) return;
+        boardPollRemaining--;
+        try {
+          for (const id of indexing) {
+            const updated = await requestJson(`/api/v1/knowledge/documents/${encodeURIComponent(id)}`);
+            if (!boardActive(generation) || boardTabName !== "documents" || document.visibilityState === "hidden" || sequence !== boardDocumentRefresh) return;
+            $("board-status").textContent = `Document ${updated.manifest.title}: ${updated.status}${updated.error ? " · " + updated.error : ""}.`;
+          }
+          await refreshBoardDocuments();
+        } catch (error) { boardError(error, generation); }
+      }, 2000);
+    } else if (indexing.length && boardTabName === "documents" && boardPollRemaining === 0) {
+      $("board-status").textContent = "Indexing is still pending. Automatic checks paused; use Refresh document status to check again.";
+    }
+  } catch (error) { boardError(error, generation); }
+}
+async function reviewBoardDocument(id) {
+  const generation = boardGeneration, sequence = ++boardReviewSequence;
+  if (!boardActive(generation)) return;
+  boardReview = undefined; $("board-document-review").hidden = true;
+  $("board-extracted-text").textContent = $("board-reviewed-meta").textContent = "";
+  $("board-doc-reviewed").checked = false; $("board-doc-reason").value = "";
+  try {
+    const result = await requestJson(`/api/v1/knowledge/documents/${encodeURIComponent(id)}`);
+    if (!boardActive(generation) || sequence !== boardReviewSequence) return;
+    boardReview = { id, checksum: result.checksum };
+    $("board-reviewed-meta").textContent = `${result.manifest.title} · ${result.status}\nChecksum: ${result.checksum}`;
+    $("board-extracted-text").textContent = result.chunks.map(chunk => `PAGE ${chunk.page}\n${chunk.text}`).join("\n\n");
+    $("board-document-review").hidden = false;
+  } catch (error) { boardError(error, generation); }
+}
+$("board-documents-refresh").onclick = () => { boardPollRemaining = 20; return refreshBoardDocuments(); };
+$("board-document-upload").onclick = async () => {
+  const generation = boardGeneration;
+  if (!boardActive(generation) || !boardKnowledge || !boardContext.permissions.documentsUpload) return;
+  try {
+    const asset = $("board-doc-asset").value, model = $("board-doc-model").value.trim(), groups = boardSelected("board-doc-groups");
+    if (!asset || !boardContext.assets.some(entry => entry.id === asset) || !model || !groups.length
+      || groups.some(group => !boardKnowledge.groups.includes(group))) throw new Error("Choose authorised equipment, model and group scope.");
+    const manifest = { documentId: $("board-doc-id").value.trim(), title: $("board-doc-title").value.trim(),
+      revision: $("board-doc-revision").value.trim(), language: $("board-doc-language").value.trim(),
+      tenant: boardKnowledge.tenant, site: boardKnowledge.site, assets: [asset], model, groups,
+      effectiveAt: new Date($("board-doc-effective").value).getTime(), source: "Engineer uploaded plant PDF" };
+    if (!manifest.documentId || !manifest.title || !manifest.revision || !manifest.language || !Number.isFinite(manifest.effectiveAt)) throw new Error("Complete document ID, title, revision, language and effective date.");
+    if ($("board-doc-expires").value) {
+      manifest.expiresAt = new Date($("board-doc-expires").value).getTime();
+      if (!Number.isFinite(manifest.expiresAt) || manifest.expiresAt <= manifest.effectiveAt) throw new Error("Expiry must be after the effective date.");
+    }
+    const file = $("board-doc-pdf").files[0];
+    if (!file || !/\.pdf$/i.test(file.name) || file.size > 4 * 1024 * 1024 || !file.size) throw new Error("Select a text PDF of at most 4 MiB.");
+    $("board-document-upload").disabled = true;
+    await requestJson("/api/v1/knowledge/assets", { asset, model });
+    if (!boardActive(generation)) return;
+    const uploaded = await uploadDocument(file, manifest, 4 * 1024 * 1024);
+    if (!boardActive(generation)) return;
+    $("board-doc-pdf").value = "";
+    $("board-status").textContent = "Uploaded for review, not approved. Review the extracted revision and checksum before deciding.";
+    await refreshBoardDocuments();
+    if (boardActive(generation)) await reviewBoardDocument(uploaded.document_id || uploaded.id);
+  } catch (error) { boardError(error, generation); }
+  finally { if (boardActive(generation)) $("board-document-upload").disabled = false; }
+};
+for (const [button, decision] of [["approve", "approved"], ["reindex", "reindex"], ["revoke", "revoked"], ["reject", "rejected"]]) {
+  $("board-document-" + button).onclick = async () => {
+    const generation = boardGeneration, reviewed = boardReview;
+    if (!boardActive(generation) || !boardContext.permissions.documentsApprove) return;
+    try {
+      if (!reviewed || !$("board-doc-reviewed").checked || !$("board-doc-reason").value.trim()) throw new Error("Review the extracted text and checksum, confirm review, and enter a decision reason.");
+      boardReview = undefined; $("board-doc-reviewed").checked = false;
+      const result = await requestJson(`/api/v1/knowledge/documents/${encodeURIComponent(reviewed.id)}/decision`,
+        { checksum: reviewed.checksum, decision, reason: $("board-doc-reason").value.trim() });
+      if (!boardActive(generation)) return;
+      $("board-status").textContent = `Document status: ${result.status}${result.error ? " · " + result.error : ""}. Refresh to verify backend readiness.`;
+      $("board-document-review").hidden = true; $("board-extracted-text").textContent = $("board-reviewed-meta").textContent = ""; $("board-doc-reason").value = "";
+      await refreshBoardDocuments();
+    } catch (error) { boardError(error, generation); }
+  };
+}
 function downsample(f32, inRate) {
   if (inRate === TARGET_RATE) return f32;
   const ratio = inRate / TARGET_RATE, n = Math.floor(f32.length / ratio), out = new Float32Array(n);
@@ -863,8 +1864,8 @@ async function prepareVoiceChange() {
   let timer;
   try {
     await new Promise((resolve, reject) => {
-      voiceChange = { resolve, reject };
-      timer = setTimeout(() => reject(new Error("The server did not approve the voice change.")), 10000);
+      voiceChange = { resolve, reject, socket: ws };
+      timer = setTimeout(() => reject(new Error("Timed out waiting for the server to acknowledge the voice change.")), 10000);
       ws.send(JSON.stringify({ type: "prepare_voice_change" }));
     });
     const socket = ws; ws = undefined;
@@ -877,6 +1878,8 @@ async function prepareVoiceChange() {
 }
 
 async function connectLive(audition = false) {
+  if (authenticationBlocked) throw new Error("Refresh this page to renew your authorised session.");
+  if (cloudMode) await api("/config");
   const key = voiceKey(audition);
   if (liveReady && ws?.readyState === WebSocket.OPEN && connectionVoiceKey === key) { await resumeAudio(playCtx); return; }
   if (ws?.readyState === WebSocket.OPEN) await prepareVoiceChange();
@@ -913,8 +1916,15 @@ async function connectLive(audition = false) {
       clearTimeout(timer); reject(new Error("Could not connect to the Chaukas voice server."));
       if (socketReady && ws === socket && voiceWanted) recoverVoice("Voice connection interrupted.");
     };
-    socket.onclose = () => {
+    socket.onclose = event => {
       clearTimeout(timer);
+      if (voiceChange?.socket === socket) voiceChange.reject(new Error("Voice connection closed before the voice change was acknowledged. No new voice was started."));
+      if (event?.code === 4401 || event?.code === 4403) {
+        authenticationBlocked = true; clearPlantBoard(); pageAbort?.abort();
+        stop(); setVoiceState("blocked", "Your authorised session ended. Refresh this page to sign in again.");
+        if (!socketReady) reject(new Error("Authorised session required."));
+        return;
+      }
       if (!socketReady) reject(new Error("Gemini connection closed before it became ready."));
       if (ws !== socket) return;
       if (voiceChange) return;
@@ -1026,8 +2036,8 @@ async function start(retry = false) {
 }
 
 function stop() {
-  const keepReceipt = submissionBusy && ws?.readyState === WebSocket.OPEN;
-  if (!keepReceipt && currentWork && !["success", "error", "unknown", "cancelled", "needs_input"].includes(currentWork.stage)) {
+  const keepReceipt = !authenticationBlocked && submissionBusy && ws?.readyState === WebSocket.OPEN;
+  if (!keepReceipt && currentWork && !["success", "error", "unknown", "cancelled", "needs_input", "recorded_for_review"].includes(currentWork.stage)) {
     $("work-stage").textContent = "Voice disconnected; no new result confirmed";
   }
   voiceGeneration++; voiceWanted = false; startingVoice = undefined;
@@ -1056,7 +2066,7 @@ function stop() {
 }
 
 function playPcm(ab, progress = false) {
-  if (receiptOnly) return;
+  if (receiptOnly || loggingOut || authenticationBlocked) return;
   const i16 = new Int16Array(ab), f32 = new Float32Array(i16.length);
   for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
   const b = playCtx.createBuffer(1, f32.length, OUT_RATE); b.copyToChannel(f32, 0);
@@ -1130,6 +2140,7 @@ function showOrder(c) {
 }
 
 function onServer(e) {
+  if (loggingOut) return;
   if (e.data instanceof ArrayBuffer) { stopProgress(); playPcm(e.data); return; }
   const m = JSON.parse(e.data);
   if (m.type === "progress_availability") {
@@ -1144,6 +2155,7 @@ function onServer(e) {
       retrieving_documents: "Retrieving approved documents", generating_answer: "Preparing the authorised reply",
       awaiting_playback: "Wait for the complete readback", awaiting_confirmation: "Waiting for your confirmation",
       needs_input: "More details needed; no success confirmed", submitting: "Submitting the confirmed request",
+      recorded_for_review: "Internal request recorded; engineer decision is separate",
       reconciling: "Checking the exact vendor receipt", success: "Request completed", error: "Request failed",
       unknown: "Outcome unknown; do not resubmit", cancelled: "Request cancelled" };
     $("work-status").hidden = false;
@@ -1167,10 +2179,13 @@ function onServer(e) {
     if (m.request_id === currentWork?.request_id) $("progress-caption").textContent = m.message;
   }
   else if (m.type === "receipt") {
+    if (plantDemoEnabled && boardContext && (boardContext.role === "worker" || boardEngineer())) void refreshBoardRequests();
     if (currentWork && m.request_id !== currentWork.request_id) return;
     const el = $("receipts"); el.hidden = false;
     const entry = document.createElement("div");
-    entry.textContent = (m.kind === "note" && m.state === "confirmed"
+    entry.textContent = (m.kind === "internal_request" && m.state === "recorded_for_review" && Number.isSafeInteger(m.internal_request_id) && m.internal_request_id > 0
+      ? `Chaukas internal request ${m.internal_request_id} recorded for engineer review. This receipt is not approval, a CMMS ticket or physical clearance.`
+      : m.kind === "note" && m.state === "confirmed"
       ? `Verified ${m.provider} note ${m.record_id} on ticket ${m.ticket_id}. Not independently verified physical work or engineer approval.`
       : m.kind === "ticket_update" && m.state === "confirmed"
       ? `Verified ${m.provider} metadata change on ticket ${m.ticket_id}. Not physical-work verification or engineer approval.`
@@ -1208,7 +2223,9 @@ function onServer(e) {
   }
   else if (m.type === "voice_change_ready") voiceChange?.resolve();
   else if (m.type === "voice_change_rejected") voiceChange?.reject(new Error(m.message));
-  else if (m.type === "access_denied") { stop(); setVoiceState("blocked", m.message); }
+  else if (m.type === "access_denied" || m.type === "authentication_required") {
+    authenticationBlocked = true; clearPlantBoard(); pageAbort?.abort(); stop(); setVoiceState("blocked", m.message);
+  }
   else if (m.type === "language") {
     conversationLanguage = m.language; showProgressAvailability();
     $("conversation-language-status").textContent = "Reply language: " + ({ en: "English", hi: "Hindi", mr: "Marathi", bn: "Bengali", ta: "Tamil", te: "Telugu" }[m.language] || m.language) + " (automatic)";
@@ -1271,6 +2288,8 @@ $("clear-weather-location").onclick = () => {
   clearWeatherLocation("Automatic location is disabled for this page. Enter a city instead.");
 };
 document.addEventListener?.("visibilitychange", () => {
+  if (plantDemoEnabled && document.visibilityState === "hidden") { clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined; }
+  else if (boardContext && boardTabName === "documents") void refreshBoardDocuments();
   if (document.visibilityState === "hidden" && voiceWanted) {
     stop(); setVoiceState("paused", "Voice paused because this page is hidden. Enable voice to resume.");
   }
@@ -1297,13 +2316,15 @@ $("knowledge-ask").onclick = async () => {
 };
 $("knowledge-query").onkeydown = e => { if (e.key === "Enter" && !e.isComposing && !$("knowledge-ask").disabled) { e.preventDefault(); $("knowledge-ask").onclick(); } };
 const adminAction = (fn, target = "document-status") => async () => {
+  if (loggingOut) return;
   try {
     const result = await fn();
+    if (loggingOut) return;
     const labels = { ready: "Ready", awaiting_approval: "Needs review", indexing: "Indexing", failed: "Failed", revoked: "Revoked", rejected: "Rejected", superseded: "Superseded" };
     if (typeof result.status === "string") $(target).textContent = (labels[result.status] || result.status) + (result.error ? `: ${result.error}` : "");
     else if (result.ok === true) $(target).textContent = "Asset/model mapping saved.";
     else throw new Error("The control returned an unexpected response.");
-  } catch (e) { $(target).textContent = `Error: ${e.message}`; }
+  } catch (e) { if (!loggingOut) $(target).textContent = `Error: ${e.message}`; }
 };
 $("asset-register").onclick = adminAction(() => {
   const displayName = $("asset-display-name").value.trim(), line = $("asset-line").value.trim();
@@ -1313,12 +2334,15 @@ $("asset-register").onclick = adminAction(() => {
 $("document-manifest-file").onchange = adminAction(async () => {
   const file = $("document-manifest-file").files[0];
   if (!file) throw new Error("Choose a manifest JSON file.");
-  $("document-manifest").value = JSON.stringify(JSON.parse(await file.text()), null, 2);
+  const content = await file.text();
+  if (loggingOut) throw new Error("This application session has ended.");
+  $("document-manifest").value = JSON.stringify(JSON.parse(content), null, 2);
   return { status: "Manifest loaded; choose its matching PDF." };
 });
-async function uploadDocument(file, manifest) {
-  if (!file || !/\.pdf$/i.test(file.name) || file.size > 600000) throw new Error("Use the PDF document chooser to select a text PDF of at most 600 KB.");
+async function uploadDocument(file, manifest, limit = 600000) {
+  if (!file || !/\.pdf$/i.test(file.name) || file.size > limit) throw new Error(`Use the PDF document chooser to select a text PDF of at most ${limit === 600000 ? "600 KB" : "4 MiB"}.`);
   const bytes = new Uint8Array(await file.arrayBuffer());
+  if (loggingOut || authenticationBlocked) throw new Error("This application session has ended.");
   let binary = ""; for (const b of bytes) binary += String.fromCharCode(b);
   return api("/api/v1/knowledge/documents", { manifest, pdfBase64: btoa(binary) });
 }
@@ -1333,11 +2357,12 @@ $("document-folder").onchange = adminAction(async () => {
   $("folder-status").textContent = "Checking PDF/manifest pairs...";
   try {
     const plan = await planDocumentFolder(Array.from($("document-folder").files));
+    if (loggingOut) throw new Error("This application session has ended.");
     folderPlan = plan;
     renderFolderPlan();
     return { status: "Ready. Click Upload and index to approve and publish the valid documents." };
   } catch (error) {
-    $("folder-status").textContent = `Error: ${error.message}`;
+    if (!loggingOut) $("folder-status").textContent = `Error: ${error.message}`;
     throw error;
   }
 }, "folder-action-status");

@@ -1,7 +1,7 @@
 (() => {
   const toggle = document.getElementById("menu-toggle");
   const menu = document.getElementById("mobileMenu");
-  const main = document.getElementById("main-content");
+  const main = document.getElementById("application");
   const footer = document.getElementById("safety-note");
   const brand = document.querySelector(".brand");
   const wideScreen = matchMedia("(min-width: 901px)");
@@ -23,6 +23,8 @@
     });
   }
 
+  const menuLinks = () => [...menu.querySelectorAll("a")].filter(link => !link.hidden);
+
   function setMenu(open, restoreFocus = true) {
     if (open) returnFocus = document.activeElement;
     toggle.setAttribute("aria-expanded", String(open));
@@ -32,7 +34,7 @@
     menu.setAttribute("aria-hidden", String(!open));
     main.inert = footer.inert = brand.inert = open;
     document.body.classList.toggle("menu-open", open);
-    if (open) menu.querySelector("a").focus();
+    if (open) (menuLinks()[0] || toggle).focus();
     else if (restoreFocus) returnFocus?.focus();
   }
 
@@ -46,7 +48,7 @@
       event.preventDefault();
       setMenu(false);
     } else if (event.key === "Tab") {
-      const controls = [toggle, ...menu.querySelectorAll("a")];
+      const controls = [toggle, ...menuLinks()];
       const index = controls.indexOf(document.activeElement);
       if (event.shiftKey && index <= 0) {
         event.preventDefault();
@@ -66,13 +68,23 @@
 
   document.querySelectorAll('a[href^="#"]').forEach(link => {
     link.addEventListener("click", event => {
-      const target = document.getElementById(link.hash.slice(1));
+      let target = document.getElementById(link.hash.slice(1));
       if (!target) return;
       event.preventDefault();
       if (toggle.getAttribute("aria-expanded") === "true") setMenu(false, false);
+      if (document.body.classList.contains("plant-demo") && link.dataset.plantTab) {
+        const tab = [...document.getElementById("board-tabs").children]
+          .find(item => item.dataset.panel === link.dataset.plantTab);
+        if (!tab) {
+          console.warn("The requested plant workspace section is unavailable.");
+          return;
+        }
+        tab.click();
+        if (link.dataset.plantTab === "documents") target = document.getElementById("board-documents");
+      }
       if (target instanceof HTMLDetailsElement) target.open = true;
       main.scrollTo({
-        top: main.scrollTop + target.getBoundingClientRect().top - main.getBoundingClientRect().top - 12,
+        top: target === main ? 0 : main.scrollTop + target.getBoundingClientRect().top - main.getBoundingClientRect().top - 12,
         behavior: reducedMotion.matches ? "instant" : "smooth",
       });
       const focusTarget = target.querySelector("summary") || target;

@@ -16,6 +16,8 @@ export interface SourceRequest {
   operation?: string;
   ticket_id?: string;
   include_record_id?: boolean;
+  // Gateway-only provenance, never copied from model/tool arguments.
+  original_document_question?: true;
 }
 export interface PublicCitation { title: string; url: string }
 export interface SourcePiece {
@@ -103,14 +105,14 @@ export function validatePublicQuery(query: string, workerText: string, index: Al
 
 const LABELS: Record<Language, Record<SourceKind, string>> = {
   en: { general: "In general", web: "Public web sources", documents: "Approved plant documents", cmms: "Fresh CMMS records" },
-  hi: { general: "आम तौर पर", web: "वेब पर मिली सामान्य जानकारी", documents: "मंज़ूर प्लांट दस्तावेज़", cmms: "सीएमएमएस के ताज़ा रिकॉर्ड" },
+  hi: { general: "आम तौर पर", web: "वेब की सामान्य जानकारी", documents: "approve हुए प्लांट docs", cmms: "CMMS के ताज़ा रिकॉर्ड" },
   mr: { general: "सर्वसाधारण माहिती", web: "वेबवरील सार्वजनिक माहिती", documents: "मंजूर प्रकल्प दस्तऐवज", cmms: "सीएमएमएसमधील ताज्या नोंदी" },
   bn: { general: "সাধারণভাবে", web: "ওয়েবের সাধারণ তথ্য", documents: "অনুমোদিত কারখানার নথি", cmms: "সিএমএমএসের নতুন রেকর্ড" },
   ta: { general: "பொதுவாக", web: "பொது இணையத் தகவல்", documents: "அங்கீகரித்த ஆலை ஆவணங்கள்", cmms: "புதிய சிஎம்எம்எஸ் பதிவுகள்" },
   te: { general: "సాధారణంగా", web: "పబ్లిక్ వెబ్ సమాచారం", documents: "ఆమోదించిన ప్లాంట్ పత్రాలు", cmms: "తాజా సిఎంఎంఎస్ రికార్డులు" },
 };
 const MORE: Record<Language, string> = {
-  en: "There is more. Say continue when you are ready.", hi: "अभी और जानकारी है। आगे सुनने के लिए जारी रखो कहिए।",
+  en: "There is more. Say continue when you are ready.", hi: "अभी और जानकारी है। सुनने के लिए आगे पढ़ो कहिए।",
   mr: "आणखी माहिती आहे. तयार झाल्यावर पुढे सांगा म्हणा.", bn: "আরও তথ্য আছে। শুনতে চাইলে চালিয়ে যেতে বলুন।",
   ta: "இன்னும் தகவல் உள்ளது. தயாரானதும் தொடரச் சொல்லுங்கள்.", te: "ఇంకా సమాచారం ఉంది. సిద్ధమైనప్పుడు కొనసాగించమని చెప్పండి.",
 };
@@ -127,7 +129,7 @@ export class SourceConversation {
   delivered(token: string): void { if (this.last?.token === token) this.last.delivered = true; }
   resetPresentation(): void { if (this.last) { this.last.page = 0; this.last.delivered = false; this.last.token = ""; } }
   async answer(action: SourceAction, requests: SourceRequest[], scope: string, language: Language,
-    requirePlayback: boolean, resolve: Resolver, validate: (request: SourceRequest) => void, signal: AbortSignal,
+    requirePlayback: boolean, resolve: Resolver, validate: (request: SourceRequest) => void | Promise<void>, signal: AbortSignal,
     renderCached: (piece: SourcePiece) => SourcePiece = piece => piece): Promise<SourcedRead> {
     const generation = ++this.generation, previous = this.last;
     if (action !== "ask" && (!previous || previous.scope !== scope || previous.expires < Date.now())) {
@@ -135,7 +137,7 @@ export class SourceConversation {
     }
     const plan = action === "ask" ? requests : previous!.requests;
     if (!plan.length || plan.length > 4) throw new Error("Ask for one to four clearly identified sources.");
-    if (action === "ask") for (const request of plan) validate(request);
+    if (action === "ask") for (const request of plan) await validate(request);
     const pieces: SourcePiece[] = [];
     for (const [i, request] of plan.entries()) {
       signal.throwIfAborted();

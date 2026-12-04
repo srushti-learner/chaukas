@@ -206,6 +206,81 @@ voice sharing is disabled. A genuinely translated document explanation still
 requires additional semantic qualification; multilingual query routing alone
 is not proof of translated-answer quality.
 
+#### Optional question-only retrieval assistance
+
+`RAG_QUERY_ASSISTANCE=google` explicitly enables a **default-off** fallback for
+native-script Hindi, Marathi, Bengali, Tamil and Telugu questions against English
+reference documents. `off` retains the existing local/offline retrieval behavior,
+with no new model requests or result metadata. This is separate from
+`RAG_TRANSFER_APPROVED`: enabling assistance permits question transfer, **not**
+document/excerpt transfer or voice sharing. Offline demos reject this option.
+
+The original question first runs through the unchanged local BGE-M3 retrieval.
+Only an empty evidence set with applicable approved English sources can invoke
+assistance. Native matches, ambiguous machines, safety/access refusals and index
+failures do not trigger it. Known concurrent approved revisions decline assistance
+without transfers (`source_conflict`) and retain escalation; newly detected
+concurrent revisions also fence further assistance. Existing source-conflict and
+abstention gates still apply after retrieval. English questions remain on the native path.
+Recognised negation, conditional/comparative wording, or uncertain meaning
+declines assistance; rephrase or ask the document owner rather than dropping a
+qualification. Recognition is conservative and incomplete, not a language parser.
+
+The existing Google text route (`REPLY_TRANSLATION_MODEL` and
+`REPLY_TRANSLATION_LOCATION`) receives only the bounded question, with recognised
+numeric values, units and identifier tokens masked as exact-count placeholders.
+It receives no separate machine argument, identity, registry, PDF, excerpt,
+citations, past turns or retrieved text. A second question-only request compares
+the original and proposed English wording. Both use the same configured model:
+**this is probabilistic screening, not an equivalence or independence guarantee**.
+Unrecognised terminology and subtle meaning changes can still escape it.
+
+Strict output/placeholder guards reject fabricated, dropped or reordered protected
+values, including recognised signs, decimals and units. Safe grammatical
+reordering of multiple values can therefore also be refused conservatively.
+Only accepted search wording can rerun local retrieval against the same freshly
+checked scope, still at **0.59** and with existing conflict/abstention rules.
+The original question remains the selection/safety question. Machine resolution,
+model/source eligibility, authorization, exact quote/citation checks and
+quote-only answers do not derive authority from generated wording.
+Caller authorization and applicable source eligibility are rechecked before
+each remote transfer, before assisted local retrieval and before output.
+
+There are at most two generation requests (512 + 128 maximum output tokens),
+with SDK HTTP retries disabled (`attempts: 1`), automatic continuation/function
+calling disabled, one candidate, no application retries and the same overall
+15-second Knowledge deadline/cancellation. Missing/non-STOP finish reasons,
+continuation tokens and non-text outputs are rejected, never automatically resumed.
+Client cancellation does not guarantee cancellation of provider-side work or
+applicable billing; these controls are not a hard dollar cap. Google usage is separately
+labelled `rag_query_translation` / `rag_query_verification`. Provider failures,
+invalid outputs and timeouts are sanitized structured errors, not a successful
+answer or silent fallback. No query cache or raw-question/model-output logging is
+added. The authenticated response/client panel exposes additive `retrieval`
+metadata: native/assisted mode, original question, accepted search wording when
+used, and an explicit not-used/failure reason. This metadata never supplies
+factual evidence.
+Non-success Live document components retain status and assistance metadata only,
+not conflict excerpts or private error diagnostics; voice-sharing approval is unchanged.
+
+With assistance enabled, single-source Live document requests use the actual
+worker question rather than Live's proposed English rewrite; the typed UI's
+separate machine-context envelope is removed. Mixed-source model-selected
+subquestions keep native retrieval but cannot invoke the new remote fallback
+(`unverified_question`); ask the document question separately. Original-question
+provenance is retained across connection-local source refreshes.
+
+The historical 0.59 calibration did not include Tamil and rejected some correctly
+ranked held-out queries. `qualify:model` remains an **unchanged raw-embedding
+diagnostic**; assistance neither fixes nor waives that diagnostic's Tamil failure.
+The separate `qualify:rag` runner exercises actual `Knowledge.ask` and actual BGE
+against independently supplied synthetic cases (see [Cloud Run](CLOUD_RUN.md)).
+Offline mock tests establish guards/control flow only. Real-provider, Linux,
+held-out qualification is still required; no new six-language accuracy or
+plant-domain answerability claim follows from mocks or translation alone.
+
+### Existing voice reply translation
+
 `REPLY_TRANSLATION_MODEL=gemini-3.5-flash` and
 `REPLY_TRANSLATION_LOCATION=global` configure the text call. The global Vertex
 text route was verified on the configured project; the Live voice route stays
@@ -498,8 +573,10 @@ users. Requests require a loopback peer and Host; cross-site reads and mismatche
 Origin headers are denied. HTTP mutations require the exact localhost-page
 Origin. Browser WebSockets must match it; local Node WebSocket clients may omit
 Origin. No forwarded-IP headers grant access. Do not expose the server through
-a tunnel or reverse proxy. `CHAUKAS_ENV=production` is refused; remote/multi-user
-deployment needs separately designed access controls.
+a tunnel or reverse proxy. `CHAUKAS_ENV=production` is refused in this local mode.
+The distinct [restricted Cloud Run pilot](CLOUD_RUN.md) has signed IAP, shared
+role revocation, PostgreSQL and private object storage; its onboarding/writes
+remain disabled. Local access checks are not weakened to support that mode.
 
 Local document permissions use `technicians` and `engineers` groups in one plant.
 The operator can manage registered assets and approve/revoke documents. Tenant,
@@ -627,8 +704,8 @@ played or execute a CMMS operation. Interrupted/cancelled results stay silent.
 
 ## Hosting is a separate choice
 
-The current backend runs on the machine executing `npm start`; no Google Cloud
-deployment was performed. The existing plan targets Cloud Run in Mumbai, but
+The default backend runs on the machine executing `npm start`; repository preparation
+does not deploy it. The restricted pilot targets Cloud Run in `us-central1`, but
 local embeddings do not require that deployment. An on-premises server or a
 single VM with a persistent disk can run the same Node/ONNX/SQLite code.
 
@@ -636,7 +713,8 @@ If hosted on Google Cloud, embedding inference is still local to that backend,
 but the original documents/index are **on Google infrastructure** and compute/
 storage can consume credit. This is not equivalent to keeping data on-premises.
 Cloud Run's ephemeral disk and multiple instances cannot safely host this
-single-process SQLite prototype without a separate persistent/shared-storage
-design. No such production migration is included here.
+SQLite local mode. The [Cloud Run pilot](CLOUD_RUN.md) uses managed PostgreSQL
+and private objects instead, with no existing-data migration. Production,
+Linux inference and concurrent-cloud capacity qualification remain separate gates.
 
 Model reference: [BGE-M3](https://huggingface.co/BAAI/bge-m3).

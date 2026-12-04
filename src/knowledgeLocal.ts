@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "./db.js";
+import { asStorage, type Storage } from "./storage.js";
+import { KnowledgeRepository, type IndexClaim } from "./knowledgeStorage.js";
 import { KnowledgeError, type Chunk, type Evidence, type KnowledgeProvider } from "./knowledge.js";
 import { LocalEmbedder, cosine, embeddingModels, modelFingerprint, type Embedder, type EmbeddingModel } from "./localEmbedding.js";
 
@@ -24,15 +26,17 @@ export function splitExcerpts(text: string): string[] {
 }
 
 export class LocalKnowledgeProvider implements KnowledgeProvider {
+  private store: Storage;
   private loading?: Promise<LocalEmbedder>;
   private fingerprint: string;
   private dimensions: number;
   private minimumScore: number;
-  constructor(private conn: Db, private options: LocalKnowledgeOptions, private injected?: Embedder) {
+  constructor(conn: Db | Storage, private options: LocalKnowledgeOptions, private injected?: Embedder) {
+    this.store = asStorage(conn);
     this.fingerprint = (injected?.fingerprint ?? modelFingerprint(options.model)) + ":excerpts-v1";
     this.dimensions = injected?.dimensions ?? embeddingModels[options.model].dimensions;
     this.minimumScore = embeddingModels[options.model].minimumScore;
-    conn.exec(`CREATE TABLE IF NOT EXISTS knowledge_local_vectors(
+    if (!("dialect" in conn)) conn.exec(`CREATE TABLE IF NOT EXISTS knowledge_local_vectors(
       chunk_id TEXT NOT NULL, fingerprint TEXT NOT NULL, ordinal INTEGER NOT NULL,
       checksum TEXT NOT NULL, quote TEXT NOT NULL, vector BLOB NOT NULL,
       PRIMARY KEY(chunk_id,fingerprint,ordinal));`);
@@ -54,11 +58,13 @@ export class LocalKnowledgeProvider implements KnowledgeProvider {
     return vector;
   }
 
-  async upload(chunk: Chunk, signal: AbortSignal, reindex = false): Promise<string> {
+  async upload(chunk: Chunk, signal: AbortSignal, reindex = false, claim?: IndexClaim): Promise<string> {
     signal.throwIfAborted();
     const checksum = createHash("sha256").update(chunk.text).digest("hex");
-    const existing = this.conn.prepare("SELECT checksum,vector FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=?")
-      .all(chunk.id, this.fingerprint);
+    const existing = await this.store.all({
+      sqlite: "SELECT checksum,vector FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=?",
+      postgres: "SELECT checksum,vector FROM knowledge_local_vectors WHERE chunk_id=$1 AND fingerprint=$2",
+    }, [chunk.id, this.fingerprint]);
     if (existing.length) {
       if (existing.some((r) => r.checksum !== checksum)) throw new KnowledgeError("index_mismatch", "Immutable local chunk content changed.", 503);
       if (!reindex) {
@@ -70,20 +76,25 @@ export class LocalKnowledgeProvider implements KnowledgeProvider {
     const vectors = await (await this.embedder()).embed(quotes, "passage", signal);
     signal.throwIfAborted();
     if (vectors.length !== quotes.length) throw new KnowledgeError("invalid_embedding", "Model omitted excerpt vectors.", 503);
-    this.conn.exec("BEGIN");
-    try {
-      this.conn.prepare("DELETE FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=?").run(chunk.id, this.fingerprint);
+    await this.store.transaction(async tx => {
+      signal.throwIfAborted();
+      if (claim) await new KnowledgeRepository(tx).owned(tx, claim);
+      await tx.run({
+        sqlite: "DELETE FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=?",
+        postgres: "DELETE FROM knowledge_local_vectors WHERE chunk_id=$1 AND fingerprint=$2",
+      }, [chunk.id, this.fingerprint]);
       for (let i = 0; i < quotes.length; i++) {
         if (vectors[i].length !== this.dimensions) throw new KnowledgeError("invalid_embedding", "Model vector dimensions changed.", 503);
         cosine(vectors[i], vectors[i]);
         const bytes = Buffer.alloc(this.dimensions * 4);
         vectors[i].forEach((v, j) => bytes.writeFloatLE(v, j * 4));
         this.decode(bytes);
-        this.conn.prepare("INSERT OR IGNORE INTO knowledge_local_vectors VALUES(?,?,?,?,?,?)")
-          .run(chunk.id, this.fingerprint, i, checksum, quotes[i], bytes);
+        await tx.run({
+          sqlite: "INSERT INTO knowledge_local_vectors VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+          postgres: "INSERT INTO knowledge_local_vectors VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",
+        }, [chunk.id, this.fingerprint, i, checksum, quotes[i], bytes]);
       }
-      this.conn.exec("COMMIT");
-    } catch (e) { this.conn.exec("ROLLBACK"); throw e; }
+    });
     return this.handle(chunk.id);
   }
 
@@ -99,8 +110,10 @@ export class LocalKnowledgeProvider implements KnowledgeProvider {
     // Exact cosine search is sufficient for the bounded prototype; SQL limits the candidate set before scoring.
     for (const id of ids) {
       signal.throwIfAborted();
-      const rows = this.conn.prepare("SELECT quote,vector FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=? ORDER BY ordinal")
-        .all(id, this.fingerprint);
+      const rows = await this.store.all({
+        sqlite: "SELECT quote,vector FROM knowledge_local_vectors WHERE chunk_id=? AND fingerprint=? ORDER BY ordinal",
+        postgres: "SELECT quote,vector FROM knowledge_local_vectors WHERE chunk_id=$1 AND fingerprint=$2 ORDER BY ordinal",
+      }, [id, this.fingerprint]);
       if (!rows.length) throw new KnowledgeError("index_mismatch", "An approved local index is missing; ask an engineer to re-index the reviewed document.", 503);
       for (const row of rows) {
         if (typeof row.quote !== "string" || !row.quote.trim()) throw new KnowledgeError("index_mismatch", "Stored local quote is invalid.", 503);

@@ -5,6 +5,8 @@
  * confirm LIVE_MODEL and SECOND_LISTEN_MODEL on Day 1 (see docs/LATENCY.md).
  */
 
+import { parseCmmsWritePolicy } from "./cmmsWritePolicy.js";
+
 export type Sensitivity = "HIGH" | "LOW";
 export const LIVE_VOICES = ["Zephyr", "Kore", "Orus", "Autonoe", "Umbriel", "Erinome", "Laomedeia", "Schedar",
   "Achird", "Sadachbia", "Puck", "Fenrir", "Aoede", "Enceladus", "Algieba", "Algenib", "Achernar",
@@ -24,6 +26,22 @@ export function validateVoiceStyle(style: string): "conversational" | "steady" {
 }
 
 export interface Config {
+  deploymentMode: "local" | "cloud-run";
+  plantDemoEnabled: boolean;
+  plantPrototypeSelfApprovalEnabled: boolean;
+  enterpriseReviewEnabled: boolean;
+  enterpriseReviewAssistant: string;
+  enterpriseReviewQualification: string;
+  databaseUrl: string;
+  cloudSqlInstance: string;
+  postgresDatabase: string;
+  postgresUser: string;
+  canonicalOrigin: string;
+  iapService: string;
+  cloudIdentityPolicy: string;
+  ragArtifactManifestSha256: string;
+  originalBucket: string;
+  originalPrefix: string;
   environment: "development" | "preproduction" | "production";
   // --- models (confirm on Day 1)
   liveModel: string;
@@ -94,16 +112,37 @@ export interface Config {
   maintainxOrganizationId: number;
   maintainxLocationId: number;
   maintainxWritesEnabled: boolean;
+  plantCmmsWritePolicy: string;
+  maintainxReadOnly: boolean;
+  maintainxSecretVersion: string;
+  maintainxSecretProjectNumber: string;
   plantTenant: string;
   plantSite: string;
   ragEnabled: boolean;
   ragLocalModel: string;
   ragLocalModelDirectory: string;
   ragTransferApproved: boolean;
+  ragQueryAssistance: boolean;
 }
 
 export function defaultConfig(overrides: Partial<Config> = {}): Config {
   return {
+    deploymentMode: "local",
+    plantDemoEnabled: false,
+    plantPrototypeSelfApprovalEnabled: false,
+    enterpriseReviewEnabled: false,
+    enterpriseReviewAssistant: "",
+    enterpriseReviewQualification: "",
+    databaseUrl: "",
+    cloudSqlInstance: "",
+    postgresDatabase: "",
+    postgresUser: "",
+    canonicalOrigin: "",
+    iapService: "",
+    cloudIdentityPolicy: "",
+    ragArtifactManifestSha256: "",
+    originalBucket: "",
+    originalPrefix: "",
     environment: "development",
     liveModel: "gemini-3.8-live",
     secondListenModel: "gemini-3.5-flash",
@@ -145,12 +184,17 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     maintainxOrganizationId: 0,
     maintainxLocationId: 0,
     maintainxWritesEnabled: false,
+    plantCmmsWritePolicy: "",
+    maintainxReadOnly: false,
+    maintainxSecretVersion: "",
+    maintainxSecretProjectNumber: "",
     plantTenant: "local-plant",
     plantSite: "local-site",
     ragEnabled: false,
     ragLocalModel: "bge-m3",
     ragLocalModelDirectory: ".cache/embeddings",
     ragTransferApproved: false,
+    ragQueryAssistance: false,
     ...overrides,
   };
 }
@@ -166,6 +210,24 @@ export function configFromEnv(): Config {
   const s = (name: string, cur: string) => env(name) ?? cur;
   const n = (name: string, cur: number) => (env(name) !== undefined ? Number(env(name)) : cur);
   const b = (name: string, cur: boolean) => (env(name) !== undefined ? bool(env(name)!) : cur);
+  const mode = s("DEPLOYMENT_MODE", "local");
+  if (mode !== "local" && mode !== "cloud-run") throw new Error("DEPLOYMENT_MODE must be local or cloud-run.");
+  d.deploymentMode = mode;
+  d.plantDemoEnabled = b("PLANT_DEMO_ENABLED", false);
+  d.plantPrototypeSelfApprovalEnabled = b("PLANT_PROTOTYPE_SELF_APPROVAL_ENABLED", false);
+  d.enterpriseReviewEnabled = b("ENTERPRISE_REVIEW_ENABLED", false);
+  d.enterpriseReviewAssistant = s("ENTERPRISE_REVIEW_ASSISTANT", "");
+  d.enterpriseReviewQualification = s("ENTERPRISE_REVIEW_QUALIFICATION", "");
+  d.databaseUrl = s("DATABASE_URL", "");
+  d.cloudSqlInstance = s("CLOUD_SQL_INSTANCE", "");
+  d.postgresDatabase = s("PGDATABASE", "");
+  d.postgresUser = s("PGUSER", "");
+  d.canonicalOrigin = s("CANONICAL_ORIGIN", "");
+  d.iapService = s("IAP_SERVICE", "");
+  d.cloudIdentityPolicy = s("CLOUD_IDENTITY_POLICY", "");
+  d.ragArtifactManifestSha256 = s("RAG_ARTIFACT_MANIFEST_SHA256", "");
+  d.originalBucket = s("ORIGINAL_BUCKET", "");
+  d.originalPrefix = s("ORIGINAL_PREFIX", "");
 
   const environment = s("CHAUKAS_ENV", "preproduction");
   if (environment !== "development" && environment !== "preproduction" && environment !== "production") {
@@ -212,6 +274,10 @@ export function configFromEnv(): Config {
   d.maintainxOrganizationId = n("MAINTAINX_ORGANIZATION_ID", 0);
   d.maintainxLocationId = n("MAINTAINX_LOCATION_ID", 0);
   d.maintainxWritesEnabled = b("MAINTAINX_WRITES_ENABLED", false);
+  d.plantCmmsWritePolicy = s("PLANT_CMMS_WRITE_POLICY", "");
+  d.maintainxReadOnly = b("MAINTAINX_READ_ONLY", false);
+  d.maintainxSecretVersion = s("MAINTAINX_SECRET_VERSION", "");
+  d.maintainxSecretProjectNumber = s("MAINTAINX_SECRET_PROJECT_NUMBER", "");
   if (provider === "maintainx" && [d.maintainxOrganizationId, d.maintainxLocationId].some((x) => !Number.isSafeInteger(x) || x <= 0)) {
     throw new Error("MaintainX requires positive MAINTAINX_ORGANIZATION_ID and MAINTAINX_LOCATION_ID.");
   }
@@ -226,5 +292,70 @@ export function configFromEnv(): Config {
   d.ragLocalModel = s("RAG_LOCAL_MODEL", d.ragLocalModel);
   d.ragLocalModelDirectory = s("RAG_LOCAL_MODEL_DIR", d.ragLocalModelDirectory);
   d.ragTransferApproved = b("RAG_TRANSFER_APPROVED", d.ragTransferApproved);
+  const assistance = s("RAG_QUERY_ASSISTANCE", "off");
+  if (assistance !== "off" && assistance !== "google") throw new Error("RAG_QUERY_ASSISTANCE must be off or google.");
+  d.ragQueryAssistance = assistance === "google";
+  validateDeploymentConfig(d);
   return d;
+}
+
+export function validateDeploymentConfig(cfg: Config): void {
+  if (cfg.plantPrototypeSelfApprovalEnabled && (!cfg.plantDemoEnabled || cfg.deploymentMode !== "cloud-run")) {
+    throw new Error("Prototype self-approval requires authenticated Cloud Run plant membership.");
+  }
+  if (cfg.enterpriseReviewEnabled && (!cfg.plantDemoEnabled || cfg.deploymentMode !== "cloud-run" || !cfg.ragEnabled)) {
+    throw new Error("Enterprise review requires authenticated plant membership and approved local knowledge in Cloud Run.");
+  }
+  if (cfg.plantDemoEnabled && (cfg.deploymentMode !== "cloud-run" || cfg.cmmsProvider !== "maintainx")) {
+    throw new Error("The plant demo requires authenticated Cloud Run with read-only MaintainX.");
+  }
+  if (cfg.ragQueryAssistance && !cfg.ragEnabled) throw new Error("Question assistance requires RAG_ENABLED=true.");
+  if (cfg.deploymentMode !== "cloud-run") return;
+  if (cfg.environment !== "production") throw new Error("Cloud Run requires CHAUKAS_ENV=production.");
+  let origin: URL;
+  try { origin = new URL(cfg.canonicalOrigin); }
+  catch { throw new Error("Cloud Run requires CANONICAL_ORIGIN."); }
+  if (cfg.databaseUrl || !/^[a-z0-9-]+:[a-z0-9-]+:[a-z0-9-]+$/.test(cfg.cloudSqlInstance)
+    || !cfg.postgresDatabase || !cfg.postgresUser || process.env.PGPASSWORD || process.env.PGHOST
+    || process.env.PGSSLMODE || process.env.PGSERVICE || process.env.PGPASSFILE) {
+    throw new Error("Cloud Run requires Cloud SQL IAM connector instance/database/user without URL, password or transport overrides.");
+  }
+  if (origin.protocol !== "https:" || origin.origin !== cfg.canonicalOrigin || origin.username || origin.password) {
+    throw new Error("CANONICAL_ORIGIN must be an exact HTTPS origin without a path.");
+  }
+  if (!/^[a-z][a-z0-9-]{0,62}$/.test(cfg.iapService)) throw new Error("Cloud Run requires IAP_SERVICE.");
+  if (!cfg.useVertex || !cfg.vertexProject) throw new Error("Cloud Run requires Vertex with attached service-account ADC and an explicit project.");
+  if (["GOOGLE_APPLICATION_CREDENTIALS", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+    "GOOGLE_CREDENTIALS", "GOOGLE_CREDENTIALS_JSON", "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE",
+    "GOOGLE_AUTH_ACCESS_TOKEN", "MAINTAINX_API_KEY", "GCE_METADATA_HOST", "GCE_METADATA_IP"].some(name => !!process.env[name])) {
+    throw new Error("Credential files, key JSON, API keys and credential overrides are forbidden in Cloud Run.");
+  }
+  if (cfg.maintainxWritesEnabled || cfg.plantCmmsWritePolicy) {
+    if (!cfg.maintainxWritesEnabled || !cfg.plantCmmsWritePolicy || !cfg.plantDemoEnabled || cfg.cmmsProvider !== "maintainx") {
+      throw new Error("Cloud writes require plant membership, MaintainX and an explicit synthetic write policy; reads remain read-only.");
+    }
+    const policy = parseCmmsWritePolicy(cfg.plantCmmsWritePolicy);
+    if (policy.tenant !== cfg.plantTenant || policy.site !== cfg.plantSite
+      || policy.organizationId !== cfg.maintainxOrganizationId || policy.locationId !== cfg.maintainxLocationId) {
+      throw new Error("CMMS write policy must match the configured plant and vendor scope.");
+    }
+  }
+  if (cfg.cmmsProvider === "maintainx") {
+    const secret = /^projects\/([^/]+)\/secrets\/[a-zA-Z0-9_-]{1,255}\/versions\/[1-9]\d{0,18}$/.exec(cfg.maintainxSecretVersion);
+    if (!cfg.maintainxReadOnly || secret?.[1] !== cfg.vertexProject || !/^[1-9]\d{0,19}$/.test(cfg.maintainxSecretProjectNumber)
+      || cfg.cloudSqlInstance.split(":")[0] !== cfg.vertexProject
+      || [cfg.maintainxOrganizationId, cfg.maintainxLocationId].some(value => !Number.isSafeInteger(value) || value <= 0 || value > 2147483647)
+      || !cfg.plantTenant.trim() || !cfg.plantSite.trim()) {
+      throw new Error("Cloud MaintainX requires explicit read-only mode, pinned same-project secret version, positive scope IDs and plant scope.");
+    }
+  } else if (cfg.maintainxSecretVersion || cfg.maintainxSecretProjectNumber || cfg.maintainxReadOnly) {
+    throw new Error("Cloud MaintainX settings require CMMS_PROVIDER=maintainx.");
+  }
+  if (!cfg.ragEnabled || cfg.ragLocalModel !== "bge-m3" || !cfg.ragLocalModelDirectory.startsWith("/")) {
+    throw new Error("Cloud Run requires RAG and an immutable absolute BGE-M3 model artifact directory.");
+  }
+  if (!/^[a-f0-9]{64}$/.test(cfg.ragArtifactManifestSha256) || !cfg.originalBucket || !cfg.originalPrefix
+    || cfg.originalPrefix.startsWith("/") || cfg.originalPrefix.split("/").includes("..")) {
+    throw new Error("Cloud Run requires a pinned model manifest digest and an explicit private originals bucket/prefix.");
+  }
 }

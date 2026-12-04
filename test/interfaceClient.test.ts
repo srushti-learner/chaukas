@@ -7,16 +7,25 @@ const source = readFileSync(new URL("../client/interface.js", import.meta.url), 
 function fixture(reduce = false, rejectPlayback = false) {
   class Control extends EventTarget {
     attributes = new Map<string, string>();
+    classes = new Set<string>();
+    dataset: Record<string, string> = {};
+    children: Control[] = [];
+    hidden = false;
     inert = false;
     disabled = false;
     textContent = "";
+    clicks = 0;
     scrollTop = 0;
     scrollPosition?: { top: number };
-    classList = { toggle() {} };
+    classList = {
+      toggle: (name: string, force: boolean) => { if (force) this.classes.add(name); else this.classes.delete(name); },
+      contains: (name: string) => this.classes.has(name),
+    };
     setAttribute(name: string, value: string) { this.attributes.set(name, value); }
     getAttribute(name: string) { return this.attributes.get(name) ?? null; }
     hasAttribute(name: string) { return this.attributes.has(name); }
     focus() { document.activeElement = this; }
+    click() { this.clicks++; this.dispatchEvent(new Event("click")); }
     getBoundingClientRect() { return { top: 100 }; }
     scrollTo(position: { top: number }) { this.scrollPosition = position; }
     querySelector(_selector: string): Control | null { return null; }
@@ -41,13 +50,17 @@ function fixture(reduce = false, rejectPlayback = false) {
   const toggle = new Control(), main = new Control(), footer = new Control();
   const menu = new Control(), brand = new Control(), film = new Film(), filmToggle = new Control();
   const documents = new Details(), summary = new Control();
+  const boardTabs = new Control(), boardDocuments = new Control(), documentsTab = new Control();
+  documentsTab.dataset.panel = "documents";
+  boardTabs.children = [documentsTab];
   documents.querySelector = () => summary;
   const links = Array.from({ length: 5 }, () => Object.assign(new Control(), { hash: "#knowledge-admin" }));
   menu.querySelector = () => links[0];
   menu.querySelectorAll = () => links;
   const elements = new Map<string, Control>([
-    ["menu-toggle", toggle], ["mobileMenu", menu], ["main-content", main],
+    ["menu-toggle", toggle], ["mobileMenu", menu], ["application", main],
     ["safety-note", footer], ["film-toggle", filmToggle], ["knowledge-admin", documents],
+    ["board-tabs", boardTabs], ["board-documents", boardDocuments],
   ]);
   const document = Object.assign(new EventTarget(), {
     activeElement: toggle, body: new Control(), hidden: false,
@@ -65,7 +78,7 @@ function fixture(reduce = false, rejectPlayback = false) {
     document.dispatchEvent(event);
     return event;
   }
-  return { document, toggle, main, footer, menu, brand, links, documents, summary, film, filmToggle, wide, reduced, key };
+  return { document, toggle, main, footer, menu, brand, links, documents, summary, boardDocuments, documentsTab, film, filmToggle, wide, reduced, key };
 }
 
 test("mobile menu isolates the workspace, wraps keyboard focus, and restores focus on Escape", () => {
@@ -100,6 +113,20 @@ test("menu navigation opens the requested document controls and moves focus; des
   ui.wide.change(true);
   expect(ui.toggle.getAttribute("aria-expanded")).toBe("false");
   expect(ui.document.activeElement).toBe(ui.brand);
+});
+
+test("cloud navigation opens the permitted plant tab and skips hidden menu links", () => {
+  const ui = fixture();
+  ui.document.body.classList.toggle("plant-demo", true);
+  ui.links[0].hidden = true;
+  ui.links[2].dataset.plantTab = "documents";
+  ui.toggle.dispatchEvent(new Event("click"));
+  expect(ui.document.activeElement).toBe(ui.links[1]);
+  ui.links[2].dispatchEvent(new Event("click", { cancelable: true }));
+  expect(ui.documentsTab.clicks).toBe(1);
+  expect(ui.documents.open).toBe(false);
+  expect(ui.document.activeElement).toBe(ui.boardDocuments);
+  expect(ui.menu.inert).toBe(true);
 });
 
 test("film respects reduced motion and page visibility without overriding a manual pause", () => {
