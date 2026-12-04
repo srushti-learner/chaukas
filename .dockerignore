@@ -10,7 +10,12 @@
 !src/**/*.ts
 !client/
 !client/index.html
+!client/signed-out.html
+!client/interface.js
 !client/rnnoise-worklet.js
+!client/fonts/
+!client/fonts/*.woff2
+!client/fonts/*-OFL.txt
 !client/progress-speech.js
 !scripts/
 !scripts/**/*.ts

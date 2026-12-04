@@ -121,11 +121,12 @@ export class PlantMemberships {
   }
   async context(identity: PlantIdentity) {
     const current = await this.require(identity);
-    const [assets, parts] = await Promise.all([
+    const [member, assets, parts] = await Promise.all([
+      this.db.get<{ email: string }>(statement("SELECT email FROM plant_members WHERE id=?", "SELECT email FROM plant_members WHERE id=$1"), [current.membershipId]),
       this.db.all<{ id: string; name: string }>(statement("SELECT id,name FROM machines ORDER BY id", "SELECT id,name FROM machines ORDER BY id")),
       this.db.all<{ id: string; name: string }>(statement("SELECT id,name FROM parts ORDER BY id", "SELECT id,name FROM parts ORDER BY id")),
     ]);
-    return { role: current.plantRole, engineer: current.maintenanceEngineer, tenant: current.tenant, site: current.site, plantVersion: current.plantVersion,
+    return { email: member?.email, role: current.plantRole, engineer: current.maintenanceEngineer, tenant: current.tenant, site: current.site, plantVersion: current.plantVersion,
       assets: assets.filter(row => current.assets.includes(row.id)), parts: parts.filter(row => current.parts?.includes(row.id)),
       permissions: { requestsCreate: hasPlantPermission(current, "requests:create"), requestsReview: current.maintenanceEngineer,
         documentsUpload: current.maintenanceEngineer, documentsApprove: current.maintenanceEngineer,

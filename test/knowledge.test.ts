@@ -244,3 +244,9 @@ test("cancelled knowledge result stays silent even when the provider completes",
   release();
   await expect(pending).rejects.toThrow("cancelled");
 });
+
+test("assetModels returns registered models only to engineers for their assigned equipment", async () => {
+  const { k } = await setup();
+  expect(await k.assetModels(demoEngineer)).toMatchObject({ "MCH-004": "DEMO-A", "MCH-014": "DEMO-B" });
+  expect(await k.assetModels(demoReader)).toEqual({});
+});

@@ -2,170 +2,855 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chaukas</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080a1c">
+<meta name="description" content="Chaukas. Your plant, connected by voice. Speak naturally, get grounded answers, and confirm actions before they happen.">
+<title>Chaukas — Your plant, connected by voice</title>
+<link rel="preload" href="/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+  :root {
+    color-scheme: dark;
+    --bg: #000;
+    --text: #fff;
+    --text-dim: rgba(255,255,255,.62);
+    --text-dimmer: rgba(255,255,255,.42);
+    --line: rgba(255,255,255,.14);
+    --line-strong: rgba(255,255,255,.26);
+    --fill-ghost: rgba(255,255,255,.05);
+    --fill-solid: rgba(255,255,255,.10);
+    --gutter: clamp(20px,5vw,100px);
+    --ease-premium: cubic-bezier(.16,1,.3,1);
+    --font-display: "Sora","Helvetica Neue",Helvetica,Arial,sans-serif;
+    --font-mono: "JetBrains Mono",ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { font-family: system-ui, sans-serif; margin: 0; background: #eef3f7; color: #172b46; }
-  header { background: #142e4c; color: #fff; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
-  .brand { font-weight: 750; font-size: 23px; letter-spacing: -.5px; }
-  main { max-width: 1000px; margin: 0 auto; padding: 28px 20px; }
-  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-  button { font-size: 16px; padding: 13px 20px; min-height: 48px; border: 0; border-radius: 12px; background: #1f3a7a; color: #fff; cursor: pointer; }
-  button:disabled { background: #9aa3b8; }
-  button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #008c95; outline-offset: 3px; }
-  .secondary { background: #e6edf4; color: #172b46; }
-  header .secondary { background: #ffffff18; color: white; }
-  .card { background: #fff; border-radius: 18px; padding: 24px; margin-bottom: 18px; border: 1px solid #dbe4ee; box-shadow: 0 3px 12px #122d4a08; }
-  .big { font-size: 28px; font-weight: 700; color: #8a2346; }
-  .muted { color: #53657b; font-size: 14px; line-height: 1.6; }
-  .ev { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
-  label { font-size: 14px; }
-  #order { border: 3px solid #1f3a7a; display: none; }
-  #order.critical { border-color: #8a2346; }
-  #order h2 { margin: 0 0 6px; font-size: 20px; }
-  #order .line { display: flex; gap: 12px; font-size: 26px; padding: 6px 0; opacity: 0.45; }
-  #order .line.now { opacity: 1; font-weight: 700; }
-  #order .line .k { min-width: 110px; font-size: 16px; font-weight: 400; color: #616161; padding-top: 7px; }
-  #order .ask { font-size: 20px; margin-top: 8px; color: #1f3a7a; font-weight: 600; }
-  #order .note { font-size: 13px; color: #616161; margin-top: 4px; }
-  #knowledge textarea { box-sizing: border-box; max-width: 100%; }
-  #document-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+  body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-display); font-weight: 300; -webkit-font-smoothing: antialiased; }
+  body.menu-open { overflow: hidden; }
+  .hero { position: relative; width: 100%; height: 100vh; height: 100svh; min-height: 640px; overflow: hidden; display: grid; grid-template-rows: auto minmax(0,1fr) auto; isolation: isolate; }
+  .hero__scrim { position: absolute; inset: 0; z-index: -1; background: linear-gradient(to right,transparent 0%,transparent 45%,rgba(0,0,0,.45) 72%,rgba(0,0,0,.72) 100%),linear-gradient(to bottom,rgba(0,0,0,.55) 0%,transparent 22%,transparent 78%,rgba(0,0,0,.65) 100%); pointer-events: none; }
+  a { color: var(--text); text-underline-offset: 4px; transition: color .25s ease; }
+  a:hover { color: var(--text-dim); }
+  button, input, textarea, select { font: inherit; }
+  button, .nav-cta { min-height: 48px; border: 1px solid transparent; border-radius: 0; padding: 16px 20px; background: var(--fill-solid); color: var(--text); cursor: pointer; font-family: var(--font-mono); font-size: 11px; font-weight: 400; line-height: 1.5; letter-spacing: .14em; text-transform: uppercase; transition: background .25s ease,border-color .25s ease,color .25s ease; }
+  button:hover:not(:disabled) { background: rgba(255,255,255,.17); }
+  button:disabled { color: var(--text-dimmer); background: var(--fill-ghost); cursor: not-allowed; }
+  :is(button,input,textarea,select,summary,a,[tabindex]):focus-visible { outline: 1px solid rgba(255,255,255,.7); outline-offset: 3px; }
+  .secondary { background: var(--fill-ghost); border-color: var(--line); }
+  header { position: relative; z-index: 60; display: flex; justify-content: space-between; align-items: center; gap: 32px; padding: max(clamp(20px,2.4vw,34px),env(safe-area-inset-top)) max(var(--gutter),env(safe-area-inset-right)) clamp(20px,2.4vw,34px) max(var(--gutter),env(safe-area-inset-left)); }
+  .brand { font-size: clamp(20px,1.75vw,30px); letter-spacing: .16em; font-weight: 200; text-decoration: none; text-transform: uppercase; line-height: 1; }
+  .nav-cluster, .desktop-links { display: flex; align-items: center; gap: clamp(24px,3.2vw,62px); }
+  .desktop-links { gap: clamp(20px,2.8vw,56px); }
+  .desktop-links a, .nav-cta { font-family: var(--font-mono); font-size: clamp(11px,.78vw,14px); font-weight: 400; text-transform: uppercase; text-decoration: none; letter-spacing: .18em; }
+  .nav-cta { padding: clamp(12px,1vw,17px) clamp(20px,1.8vw,32px); background: transparent; border-color: var(--line-strong); }
+  .nav-cta:hover { color: #fff; background: var(--fill-ghost); border-color: rgba(255,255,255,.5); }
+  .menu-toggle { display: none; position: relative; width: 44px; height: 44px; min-height: 44px; padding: 0; background: transparent; }
+  .menu-toggle span { position: absolute; top: 16px; left: 50%; width: 22px; height: 1px; background: #fff; transform: translateX(-50%); transition: transform .45s var(--ease-premium),top .45s var(--ease-premium),opacity .25s ease; }
+  .menu-toggle span:nth-child(2) { top: 22px; }
+  .menu-toggle span:nth-child(3) { top: 28px; }
+  .menu-toggle[aria-expanded="true"] span:first-child { top: 22px; transform: translateX(-50%) rotate(45deg); }
+  .menu-toggle[aria-expanded="true"] span:nth-child(2) { opacity: 0; transform: translateX(-50%) scaleX(0); }
+  .menu-toggle[aria-expanded="true"] span:nth-child(3) { top: 22px; transform: translateX(-50%) rotate(-45deg); }
+  .mobile-menu { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(4,4,6,.94); backdrop-filter: blur(28px) saturate(140%); clip-path: circle(3% at calc(100% - 42px) 42px); opacity: 0; pointer-events: none; transition: clip-path .7s var(--ease-premium),opacity .45s ease; }
+  .mobile-menu.is-open { clip-path: circle(150% at calc(100% - 42px) 42px); opacity: 1; pointer-events: auto; }
+  .mobile-menu nav { display: flex; flex-direction: column; align-items: center; gap: 24px; }
+  .mobile-menu a { font-family: var(--font-mono); font-size: clamp(20px,5.5vw,28px); font-weight: 400; letter-spacing: .14em; text-transform: uppercase; text-decoration: none; padding: 8px 0; opacity: 0; transform: translateY(16px); transition: opacity .4s ease,transform .5s var(--ease-premium); }
+  .mobile-menu.is-open a { opacity: 1; transform: translateY(0); transition-delay: calc(180ms + var(--i) * 70ms); }
+  .mobile-menu .nav-cta { padding: 16px 40px; font-size: 12px; letter-spacing: .22em; }
+  main { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; padding: 20px max(var(--gutter),env(safe-area-inset-right)) 20px max(var(--gutter),env(safe-area-inset-left)); display: flex; flex-direction: column; align-items: flex-end; scroll-behavior: smooth; }
+  .panel { width: min(36vw,620px); min-width: 380px; margin-block: auto; flex-shrink: 0; padding-block: 12px; }
   h1, h2, h3 { line-height: 1.2; }
-  #welcome-heading { margin-bottom: 8px; }
-  .voice-controls { padding: 20px 0; }
-  #start { background: #087c85; font-size: 20px; padding: 18px 30px; }
-  #start:disabled { background: #9aa3b8; }
-  input:not([type="checkbox"]):not([type="file"]), textarea { padding: 12px; border: 1px solid #b6c5d5; border-radius: 10px; min-height: 48px; font: inherit; width: 100%; }
+  #welcome-heading { font-size: clamp(54px,6.2vw,118px); font-weight: 200; line-height: .95; letter-spacing: .03em; text-transform: uppercase; margin: clamp(28px,3vw,52px) 0 0; }
+  #assignment-context { font: 300 clamp(11px,.94vw,17px)/1.6 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; margin: clamp(14px,1.4vw,24px) 0 0; }
+  .muted { color: var(--text-dim); font-size: 13px; line-height: 1.7; }
+  .voice-stage { padding: clamp(24px,2.4vw,36px) 0 24px; }
+  #status { display: block; font-size: clamp(17px,1.3vw,21px); font-weight: 300; line-height: 1.5; overflow-wrap: anywhere; }
+  #voice-help { margin: 10px 0 0; max-width: 48ch; }
+  #voice-caption { font-size: clamp(17px,1.3vw,21px); line-height: 1.7; overflow-wrap: anywhere; max-height: 30svh; overflow-y: auto; }
+  #voice-caption:not(:empty) { margin-top: 20px; padding: 16px 0; border-block: 1px solid var(--line); }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .voice-controls { margin: 24px 0 14px; }
+  .voice-controls button { width: 100%; padding: clamp(17px,1.6vw,27px) 20px; letter-spacing: .22em; }
+  #conversation-language-status { display: block; font: 300 10px/1.7 var(--font-mono); letter-spacing: .04em; text-align: center; }
+  .card { border: 0; border-top: 1px solid var(--line); padding: 18px 0; margin: 0; overflow-wrap: anywhere; }
+  details.card { padding: 0; }
+  details.card[open] { padding-bottom: 24px; }
+  summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; list-style: none; cursor: pointer; min-height: 52px; padding: 16px 2px; font: 400 11px/1.6 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "+"; color: var(--text-dim); font-size: 18px; line-height: 1; }
+  details[open] > summary::after { content: "\2212"; }
+  summary:hover { color: var(--text-dim); }
+  #order, #work-status, #receipts, #cmms-reads, #knowledge { background: rgba(0,0,0,.88); padding: 20px; margin-bottom: 16px; border: 1px solid var(--line-strong); }
+  #order { display: none; border-color: #fff; }
+  #order.critical { border-width: 2px; }
+  #order h2 { margin: 0 0 12px; font-size: 20px; font-weight: 400; }
+  #order .line { display: flex; gap: 12px; font-size: 22px; padding: 6px 0; color: var(--text-dim); }
+  #order .line.now { color: #fff; font-weight: 400; }
+  #order .line .k { min-width: 90px; font-size: 13px; padding-top: 6px; color: var(--text-dim); }
+  #order .line span { overflow-wrap: anywhere; min-width: 0; }
+  #order .ask { font-size: 18px; margin-top: 16px; font-weight: 400; }
+  #order .note { font-size: 13px; color: var(--text-dim); margin-top: 8px; line-height: 1.7; }
+  #progress-interrupt { width: 100%; margin-top: 16px; }
+  #progress-caption, #work-detail { margin-top: 8px; }
+  input:not([type="checkbox"]):not([type="file"]), textarea, select { padding: 12px 2px; border: 0; border-bottom: 1px solid var(--line-strong); border-radius: 0; background: transparent; color: #fff; min-height: 48px; width: 100%; font-size: 16px; transition: border-color .25s ease; }
+  input::placeholder, textarea::placeholder { color: var(--text-dim); opacity: 1; }
+  input:focus, textarea:focus { border-bottom-color: rgba(255,255,255,.85); }
+  input:focus::placeholder, textarea:focus::placeholder { color: var(--text-dimmer); }
+  select { width: auto; max-width: 100%; }
+  select option { background: #101010; }
+  input[type="checkbox"] { accent-color: #fff; width: 18px; height: 18px; vertical-align: middle; }
+  input[type="file"] { display: block; font-size: 12px; max-width: 100%; margin: 10px 0 16px; }
+  input[type="file"]::file-selector-button { background: var(--fill-solid); border: 1px solid var(--line-strong); color: #fff; min-height: 44px; padding: 10px; margin-right: 10px; cursor: pointer; }
+  label { font-size: 13px; line-height: 1.7; }
+  fieldset { border: 1px solid var(--line); padding: 16px; margin: 20px 0; min-width: 0; }
+  legend { color: var(--text-dim); font: 400 11px/1.5 var(--font-mono); padding: 0 8px; }
+  #knowledge-admin button, #knowledge-advanced > button { margin-top: 12px; }
+  #knowledge-advanced { border-top: 1px solid var(--line); margin-top: 24px; }
+  #knowledge-advanced label { display: block; margin-top: 12px; }
+  #document-content { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; font-size: 12px; }
+  .ev { font-family: var(--font-mono); font-size: 11px; line-height: 1.7; white-space: pre-wrap; }
+  .big { font-size: 28px; font-weight: 300; }
   .composer { display: flex; gap: 10px; align-items: flex-end; }
-  .composer label { flex: 1; }
+  .composer label { flex: 1; min-width: 0; }
   .composer button { flex-shrink: 0; }
   .machine-context { max-width: 420px; margin-bottom: 16px; }
   .machine-context label { display: block; margin-bottom: 6px; }
-  .message { border-radius: 14px; padding: 16px; margin-bottom: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: #f0f5f9; }
-  .message.user { background: #e0f2f2; margin-left: 32px; }
-  .message strong { display: block; font-size: 13px; margin-bottom: 6px; color: #53657b; }
-  #chat:empty::before { content: "Ask about your plant, general knowledge, weather or today's date."; color: #53657b; display: block; padding: 20px 0; }
-  body.plant-demo #chat:empty::before { content: "Ask about your plant, general knowledge or today's date."; }
-  #knowledge-sources > div { border: 1px solid #dbe4ee; padding: 14px; border-radius: 12px; margin-top: 10px; }
-  a { color: #185f9d; }
-  .source-panel { border-top: 1px solid #dbe4ee; padding-top: 16px; margin-top: 20px; }
-  fieldset { border: 1px solid #dbe4ee; border-radius: 12px; padding: 16px; margin: 16px 0; }
-  summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
-  #knowledge-advanced { border-top: 1px solid #dbe4ee; margin-top: 20px; }
-  #developer-tools { margin-top: 24px; }
-  .voice-stage { text-align: center; padding: 36px 20px 24px; }
-  .voice-orb { width: 170px; height: 170px; margin: 0 auto 32px; position: relative; border-radius: 50%; background: radial-gradient(circle at 30% 25%, #8fe2e8, #087c85 60%, #14355c); box-shadow: 0 0 60px #087c8528; transition: transform .12s, background .4s; }
-  .voice-orb::before { content: ""; position: absolute; inset: -16px; border: 2px solid #087c8530; border-radius: 50%; }
-  .voice-orb[data-state="listening"]::before { animation: breathe 3s ease-in-out infinite; }
-  .voice-orb[data-state="hearing"] { box-shadow: 0 0 70px #087c8550; }
-  .voice-orb[data-state="thinking"], .voice-orb[data-state="connecting"] { background: conic-gradient(#087c85, #5365c5, #8fe2e8, #087c85); animation: orbit 4s linear infinite; }
-  .voice-orb[data-state="speaking"] { background: radial-gradient(circle at 30% 25%, #b2c4ff, #5365c5 60%, #14355c); animation: breathe 1s ease-in-out infinite; }
-  .voice-orb[data-state="paused"], .voice-orb[data-state="blocked"], .voice-orb[data-state="error"] { background: radial-gradient(circle at 30% 25%, #e0e6ed, #7d8da2); box-shadow: none; }
-  #status { display: block; font-size: 24px; font-weight: 650; color: #172b46; margin: 16px auto; }
-  #voice-caption { max-width: 680px; margin: 16px auto; font-size: 20px; line-height: 1.6; overflow-wrap: anywhere; }
-  .voice-controls { justify-content: center; padding: 12px 0; }
-  #knowledge { padding: 18px 24px; }
-  #keyboard-fallback { margin-top: 20px; }
-  #chat:empty::before { content: "Your spoken conversation appears here."; }
-  @keyframes breathe { 50% { transform: scale(1.08); opacity: .75; } }
-  @keyframes orbit { to { transform: rotate(360deg); } }
-  @media(prefers-reduced-motion: reduce) { .voice-orb, .voice-orb::before { animation: none !important; transition: none; transform: none !important; } }
-  @media(max-width: 600px) { main { padding: 18px 12px; } .card { padding: 20px; } .composer { flex-wrap: wrap; } .composer label { flex-basis: 100%; } .composer button { width: 100%; } }
-  body.plant-demo #developer-tools { max-width: 960px; margin: 24px auto; }
-  body.plant-demo .voice-stage { padding: 32px 0 16px; }
-  #plant-board { min-width: 0; }
-  .plant-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
-  .plant-tabs button { background: #e6edf4; color: #172b46; padding: 10px 16px; }
-  .plant-tabs button[aria-selected="true"] { background: #087c85; color: white; }
-  .plant-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-  .plant-grid label { display: grid; gap: 6px; }
-  #plant-board select { width: 100%; padding: 12px; min-height: 48px; border: 1px solid #b6c5d5; border-radius: 10px; background: white; color: #172b46; font: inherit; }
+  .message { padding: 16px 0; border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.7; }
+  .message.user { margin-left: 24px; }
+  .message strong { display: block; font: 400 10px/1.5 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; margin-bottom: 8px; color: var(--text-dim); }
+  #chat:empty::before { content: "Your spoken conversation appears here."; color: var(--text-dim); display: block; padding: 16px 0; font-size: 13px; }
+  #knowledge-sources > div { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; }
+  #knowledge-sources iframe { max-width: 100%; background: #fff; }
+  footer { text-align: center; border-top: 1px solid var(--line); padding: clamp(18px,1.7vw,30px) max(var(--gutter),env(safe-area-inset-right)) max(clamp(18px,1.7vw,30px),env(safe-area-inset-bottom)) max(var(--gutter),env(safe-area-inset-left)); color: var(--text-dim); font-size: clamp(11px,.82vw,16px); line-height: 1.6; }
+  footer p { margin: 0; }
+  @media (max-width: 1100px) { .panel { width: min(70vw,520px); min-width: 0; } }
+  @media (max-width: 900px) { .desktop-links, .nav-cluster > .nav-cta { display: none; } .menu-toggle { display: block; } }
+  @media (max-width: 720px) {
+    .hero__scrim { background: linear-gradient(to bottom,rgba(0,0,0,.6) 0%,rgba(0,0,0,.25) 30%,rgba(0,0,0,.75) 100%); }
+    main { align-items: center; padding-block: 24px; }
+    .panel { width: 100%; }
+    #welcome-heading { font-size: clamp(54px,12vw,86px); }
+    #assignment-context { font-size: 11px; }
+    .voice-stage { padding-top: 28px; }
+    #voice-help { max-width: 42ch; }
+    .composer { flex-wrap: wrap; }
+    .composer label { flex-basis: 100%; }
+    .composer button { width: 100%; }
+  }
+  @media (max-width: 380px) { #welcome-heading { font-size: clamp(40px,12.5vw,48px); } }
+  @media (max-height: 640px) {
+    .hero { min-height: 100svh; }
+    header { padding-block: max(10px,env(safe-area-inset-top)) 10px; }
+    main { padding-block: 12px; }
+    #welcome-heading { font-size: clamp(36px,7vw,64px); margin-top: 20px; }
+    #assignment-context { margin-top: 12px; }
+    .voice-stage { padding-block: 18px; }
+    .voice-controls { margin-top: 16px; }
+    .voice-controls button { padding-block: 12px; }
+    footer { padding-block: 12px max(12px,env(safe-area-inset-bottom)); font-size: 11px; }
+    .mobile-menu nav { gap: 10px; }
+    .mobile-menu a { font-size: 18px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  }
+  @font-face { font-family: "DM Sans"; src: url("/fonts/dm-sans-latin.woff2") format("woff2"); font-style: normal; font-weight: 300 700; font-display: swap; }
+  @font-face { font-family: "Inter"; src: url("/fonts/inter-latin.woff2") format("woff2"); font-style: normal; font-weight: 300 700; font-display: swap; }
+  :root {
+    --bg: #080a1c;
+    --text: #fff;
+    --text-dim: #d3d3d7;
+    --text-dimmer: #b9b8bb;
+    --line: rgba(255,255,255,.16);
+    --line-strong: rgba(255,255,255,.24);
+    --fill-ghost: rgba(255,255,255,.04);
+    --fill-solid: rgba(255,255,255,.08);
+    --font-display: "Inter", sans-serif;
+    --font-mono: "Inter", sans-serif;
+    --gutter: clamp(24px, 6vw, 105px);
+  }
+  body { background: var(--bg); font-family: "Inter", sans-serif; color: #fff; font-weight: 400; }
+  .hero { min-height: 640px; background-color: var(--bg); background-image: linear-gradient(rgba(255,255,255,.027) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.027) 1px,transparent 1px); background-size: 64px 64px; }
+  .hero::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(ellipse at 68% 46%,rgba(31,42,143,.12),transparent 52%),linear-gradient(to bottom,transparent 80%,var(--bg)); }
+  header { max-width: 1680px; width: 100%; margin: 0 auto; padding: max(25px,env(safe-area-inset-top)) var(--gutter) 18px; }
+  .brand { display: inline-flex; align-items: center; gap: 12px; color: #bdbdc1; font-family: "DM Sans",sans-serif; font-size: 24px; font-weight: 600; letter-spacing: -.05em; text-transform: none; }
+  .brand-mark img { width: 68%; height: 68%; object-fit: contain; display: block; }
+  .brand-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: linear-gradient(140deg,#151d6d,#26339f); color: #fff; font-size: 29px; font-weight: 700; line-height: 1; letter-spacing: 0; box-shadow: 0 8px 26px rgba(58,72,201,.3); }
+  .brand-name { white-space: nowrap; }
+  .brand-name sup { margin-left: 3px; position: relative; top: -.35em; color: #ff7a4d; font: 600 9px/1 "Inter",sans-serif; letter-spacing: .03em; }
+  .desktop-links { gap: clamp(20px,2.4vw,36px); }
+  .desktop-links a, .nav-cta { color: #b9b8bb; font: 500 13px/1.3 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .nav-cta { color: #fff; padding: 14px 22px; border-radius: 999px; background: rgba(255,255,255,.02); border: 1px solid var(--line); backdrop-filter: blur(8px) brightness(1.15) saturate(.8); box-shadow: inset 0 1px rgba(255,255,255,.06); }
+  button { border-radius: 999px; font-family: "Inter",sans-serif; font-weight: 550; font-size: 13px; letter-spacing: 0; text-transform: none; }
+  button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid #ff7a4d; outline-offset: 3px; }
+  .menu-toggle { border: 1px solid var(--line); background: rgba(255,255,255,.05); border-radius: 50%; }
+  main { display: block; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 var(--gutter); }
+  .hero-content { position: relative; width: 100%; max-width: 1470px; min-height: 100%; margin: 0 auto; }
+  .panel, .workspace { position: relative; z-index: 2; width: min(52%,680px); min-width: 0; }
+  .panel { padding: clamp(32px,5vh,58px) 0 0; }
+  #welcome-heading { margin: 22px 0 0; font: 400 clamp(50px,5.1vw,76px)/1.08 "DM Sans",sans-serif; letter-spacing: -.055em; text-transform: none; }
+  #welcome-heading span { display: block; }
+  #assignment-context { max-width: 515px; margin: 22px 0 0; color: #d3d3d7; font: 400 clamp(15px,1.15vw,18px)/1.65 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .voice-stage { padding: 26px 0 24px; }
+  #status { font-size: 15px; line-height: 1.5; font-weight: 550; }
+  #voice-help { margin-top: 5px; font-size: 13px; color: #b9b8bb; }
+  #voice-caption { max-height: 25svh; font-size: 16px; }
+  .voice-controls { justify-content: flex-start; margin: 20px 0 12px; gap: 10px; }
+  .voice-controls button { width: auto; min-width: 170px; padding: 15px 24px; letter-spacing: 0; text-align: center; }
+  .voice-controls #start, .voice-controls #stop { background: linear-gradient(110deg,#1f2a8f,#3a48c9); color: white; }
+  .voice-controls button:disabled { background: rgba(255,255,255,.08) !important; color: #b9b8bb !important; }
+  #conversation-language-status { text-align: left; color: #b9b8bb; font: 400 11px/1.6 "Inter",sans-serif; }
+  .card { border-color: var(--line); }
+  summary { font: 500 13px/1.5 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  #order, #work-status, #receipts, #cmms-reads, #knowledge { border-radius: 12px; background: #15141d; border: 1px solid var(--line-strong); }
+  #order { border-color: #ffb595; }
+  input[type="checkbox"] { accent-color: #a28bff; }
+  input[type="file"]::file-selector-button { border-radius: 8px; }
+  footer { position: relative; max-width: 1680px; width: 100%; margin: 0 auto; border: 0; padding: 14px var(--gutter) max(20px,env(safe-area-inset-bottom)); color: #b9b8bb; }
+  .footer-content { display: flex; justify-content: center; align-items: center; gap: clamp(18px,3vw,48px); flex-wrap: wrap; font-size: 12px; }
+  .footer-content span { color: #bcbcbf; font-family: "DM Sans",sans-serif; font-weight: 600; }
+  @media (max-width: 900px) {
+    .hero { height: 100vh; height: 100svh; min-height: 0; }
+    header { padding: max(18px,env(safe-area-inset-top)) var(--gutter) 12px; }
+    .mobile-menu { display: block; clip-path: none; background: rgba(8,10,28,.4); backdrop-filter: none; opacity: 0; transition: opacity .25s ease; }
+    .mobile-menu.is-open { clip-path: none; }
+    .mobile-menu nav { position: absolute; top: max(76px,calc(env(safe-area-inset-top) + 60px)); right: var(--gutter); width: min(300px,calc(100vw - 40px)); align-items: stretch; gap: 0; padding: 12px; border: 1px solid var(--line); border-radius: 18px; background: rgba(14,17,40,.95); backdrop-filter: blur(20px); box-shadow: 0 16px 40px rgba(0,0,0,.35); }
+    .mobile-menu a { padding: 13px 15px; border-radius: 10px; color: #fff; font: 500 15px/1.4 "Inter",sans-serif; text-transform: none; letter-spacing: 0; transform: none; }
+    .mobile-menu .nav-cta { text-align: center; font-size: 14px; letter-spacing: 0; }
+    .hero-content { display: flex; flex-direction: column; min-height: 0; }
+    .panel, .workspace { width: 100%; max-width: 600px; margin: 0; }
+    .panel { padding: 38px 0 10px; }
+    footer { padding-block: 12px max(16px,env(safe-area-inset-bottom)); }
+    .footer-content { gap: 8px 20px; font-size: 11px; }
+  }
+  @media (max-width: 520px) {
+    :root { --gutter: 22px; }
+    .panel { padding-top: 30px; }
+    #welcome-heading { font-size: clamp(42px,11vw,56px); }
+    #assignment-context { font-size: 15px; }
+    .voice-controls button { min-width: 0; flex: 1; }
+    .composer { flex-wrap: wrap; }
+    .composer label { flex-basis: 100%; }
+    .composer button { width: 100%; }
+  }
+  @media (max-height: 640px) and (min-width: 901px) {
+    .hero { min-height: 0; }
+    #welcome-heading { font-size: 42px; }
+    .panel { padding-top: 20px; }
+    .voice-stage { padding: 18px 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+  }
+  /* Conversation: one centred, voice-reactive orb (Gemini Live style). --level is driven by the microphone. */
+  .panel { width: 100%; max-width: 720px; margin: 0 auto; padding: clamp(20px,4vh,48px) 0 8px; text-align: center; }
+  #welcome-heading { margin: 0; font: 400 clamp(30px,3vw,42px)/1.15 "DM Sans",sans-serif; letter-spacing: -.035em; text-transform: none; }
+  #welcome-heading span { display: inline; }
+  #assignment-context { max-width: 42ch; margin: 10px auto 0; color: #b9b8bb; font: 400 15px/1.6 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .voice-stage { display: flex; flex-direction: column; align-items: center; padding: 8px 0 20px; }
+  .voice-orb { --level: 0; --size: clamp(200px,34vh,300px); position: relative; width: var(--size); height: var(--size); margin: clamp(18px,4vh,40px) auto clamp(18px,3vh,30px);
+    display: block; transform: scale(calc(1 + var(--level) * .16)); transition: transform .12s linear, filter .6s ease, opacity .6s ease; }
+  .voice-orb span { position: absolute; inset: 0; border-radius: 50%; }
+  .orb-glow { inset: -22% !important; background: radial-gradient(circle,rgba(58,72,201,.55) 0%,rgba(238,79,38,.18) 42%,transparent 68%); filter: blur(28px); opacity: .7; animation: orb-breathe 5s ease-in-out infinite; }
+  .orb-blob { mix-blend-mode: screen; filter: blur(14px); opacity: .9; }
+  .orb-blob--a { background: radial-gradient(circle at 35% 35%,#5b6aff 0%,#2a36b8 45%,transparent 72%); animation: orb-morph-a 9s ease-in-out infinite, orb-spin 18s linear infinite; }
+  .orb-blob--b { background: radial-gradient(circle at 65% 60%,#ff7a4d 0%,#ee4f26 30%,transparent 66%); animation: orb-morph-b 11s ease-in-out infinite, orb-spin 24s linear infinite reverse; }
+  .orb-blob--c { background: radial-gradient(circle at 50% 80%,#ffb595 0%,rgba(238,79,38,.4) 30%,transparent 60%); opacity: .55; animation: orb-morph-a 13s ease-in-out infinite reverse, orb-spin 30s linear infinite; }
+  .orb-core { inset: 18% !important; background: radial-gradient(circle at 40% 35%,rgba(255,255,255,.55),rgba(255,255,255,.06) 45%,transparent 70%); filter: blur(6px); mix-blend-mode: screen; opacity: .5; }
+  .voice-orb:is([data-state="paused"],[data-state="blocked"],[data-state="error"]) { filter: saturate(.45) brightness(.7); opacity: .75; }
+  .voice-orb:is([data-state="paused"],[data-state="blocked"],[data-state="error"]) .orb-blob { animation-duration: 18s, 40s; }
+  .voice-orb[data-state="listening"] { animation: orb-listen 3.2s ease-in-out infinite; }
+  .voice-orb[data-state="hearing"] .orb-blob { animation-duration: 3s, 6s; }
+  .voice-orb[data-state="hearing"] .orb-glow { opacity: calc(.6 + var(--level) * .4); }
+  .voice-orb:is([data-state="thinking"],[data-state="connecting"],[data-state="permission"]) .orb-blob { animation-duration: 2.4s, 2.2s; }
+  .voice-orb:is([data-state="thinking"],[data-state="connecting"],[data-state="permission"]) { animation: orb-think 1.6s ease-in-out infinite; }
+  .voice-orb[data-state="speaking"] { animation: orb-speak .9s ease-in-out infinite alternate; }
+  .voice-orb[data-state="speaking"] .orb-blob { animation-duration: 2.6s, 5s; }
+  .voice-orb[data-state="speaking"] .orb-glow { animation-duration: 1.2s; opacity: 1; }
+  @keyframes orb-spin { to { rotate: 360deg; } }
+  @keyframes orb-morph-a { 0%,100% { border-radius: 50% 46% 54% 48% / 50% 54% 46% 50%; } 33% { border-radius: 58% 42% 46% 54% / 44% 58% 42% 56%; } 66% { border-radius: 44% 56% 52% 48% / 56% 44% 56% 44%; } }
+  @keyframes orb-morph-b { 0%,100% { border-radius: 46% 54% 50% 50% / 54% 46% 54% 46%; } 50% { border-radius: 56% 44% 58% 42% / 42% 58% 44% 56%; } }
+  @keyframes orb-breathe { 50% { transform: scale(1.08); opacity: .9; } }
+  @keyframes orb-listen { 50% { transform: scale(1.04); } }
+  @keyframes orb-think { 50% { transform: scale(.94); filter: brightness(1.2); } }
+  @keyframes orb-speak { from { transform: scale(1); } to { transform: scale(1.1); } }
+  #status { font-size: 17px; font-weight: 500; }
+  #voice-help { max-width: 44ch; margin: 6px auto 0; }
+  #voice-caption { width: 100%; max-width: 620px; margin-inline: auto; font-size: 17px; }
+  .voice-controls { justify-content: center; margin: 22px 0 10px; }
+  #conversation-language-status, #delay-audio-status { text-align: center !important; }
+  #application:not([data-board-view="true"]) .workspace { width: 100%; max-width: 720px; margin: 0 auto; }
+  @media (max-width: 520px) { .voice-orb { --size: min(62vw,240px); } #welcome-heading { font-size: 28px; } .voice-controls { flex-wrap: nowrap; } }
+  @media (max-height: 640px) { .voice-orb { --size: 150px; margin-block: 12px; } }
+  @media (prefers-reduced-motion: reduce) { .voice-orb, .voice-orb span { animation: none !important; } }
+  /* Keep the conversation quiet: helper copy stays available to screen readers only. */
+  .sr-only, #voice-help, #conversation-language-status, #delay-audio-status, .voice-orb[data-state="paused"] + #status {
+    position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  #assistant-panel #assignment-context { display: none; }
+  #voice-caption:not(:empty) { border: 0; padding: 4px 0; color: #e7e6ea; }
+  /* "Can't speak?" is a quiet secondary path that opens a chat-style input. */
+  #keyboard-fallback { width: 100%; max-width: 560px; margin: 4px auto 0; text-align: center; }
+  #keyboard-fallback > summary { display: inline-block; list-style: none; cursor: pointer; padding: 10px 14px; border-radius: 999px; color: #9b9aa3; font: 400 13.5px/1.4 "Inter",sans-serif; }
+  #keyboard-fallback > summary::-webkit-details-marker { display: none; }
+  #keyboard-fallback > summary span { color: #ff9a74; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255,154,116,.4); }
+  #keyboard-fallback > summary:hover span { color: #ffb595; }
+  #keyboard-fallback > summary::after { content: none !important; }
+  #keyboard-fallback[open] > summary { display: none; }
+  #keyboard-fallback .composer { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 6px 0 22px; box-sizing: border-box; margin-top: 6px; border-radius: 999px;
+    background: linear-gradient(#0c1030,#0c1030) padding-box, linear-gradient(120deg,rgba(91,106,255,.8),rgba(238,79,38,.7)) border-box; border: 1px solid transparent;
+    box-shadow: 0 10px 40px -12px rgba(58,72,201,.55); animation: composer-in .45s cubic-bezier(.16,1,.3,1); }
+  #keyboard-fallback .composer:focus-within { box-shadow: 0 10px 44px -8px rgba(238,79,38,.45); }
+  #keyboard-fallback .composer input { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; box-shadow: none; outline: none; color: #fff; font: 400 16px/1.4 "Inter",sans-serif; }
+  #keyboard-fallback .composer input { margin: 0; align-self: center; }
+  #knowledge-ask { flex: none; width: 44px; height: 44px; min-height: 0; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 50%; font-size: 0; line-height: 0; display: block;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M5 12l7-7 7 7'/%3E%3C/svg%3E"), linear-gradient(135deg,#3a48c9,#ee4f26) !important;
+    background-size: 20px 20px, cover !important; background-position: center !important; background-repeat: no-repeat !important;
+    color: #fff; transition: transform .2s ease, opacity .2s ease; }
+  #knowledge-ask:disabled { opacity: .4; filter: grayscale(1); }
+  #knowledge-ask:not(:disabled):hover { transform: scale(1.06); }
+  #keyboard-fallback .machine-context { max-width: none; margin: 8px 0 0; text-align: left; }
+  #keyboard-fallback .machine-context input { width: auto; max-width: 220px; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.03); font-size: 13px; }
+  @keyframes composer-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+  /* Transcript as a chat thread. */
+  #transcript-panel { border: 0; background: none; padding: 0; }
+  #transcript-panel > summary { display: flex; align-items: center; gap: 8px; width: fit-content; margin: 0 auto 12px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: #c9c8ce; cursor: pointer; list-style: none; }
+  #transcript-panel > summary::-webkit-details-marker { display: none; }
+  #transcript-panel > summary::after { content: "▾"; font-size: 11px; transition: transform .3s ease; }
+  #transcript-panel[open] > summary::after { transform: rotate(180deg); }
+  #chat { display: flex; flex-direction: column; gap: 10px; max-height: 46svh; overflow-y: auto; padding: 4px 2px 8px; }
+  #chat .message { position: relative; max-width: 82%; padding: 10px 14px 11px; border: 0; border-radius: 18px 18px 18px 6px; background: rgba(255,255,255,.05); font-size: 15px; line-height: 1.55; text-align: left; animation: bubble-in .35s cubic-bezier(.16,1,.3,1); }
+  #chat .message.user { align-self: flex-end; margin: 0; border-radius: 18px 18px 6px 18px; background: linear-gradient(135deg,#2a36b8,#1f2a8f); }
+  #chat .message strong { margin: 0 0 3px; font: 600 11px/1.3 "Inter",sans-serif; letter-spacing: .02em; text-transform: none; color: #ff9a74; }
+  #chat .message.user strong { color: #c5cbff; }
+  #chat:empty::before { content: "Your conversation will appear here."; text-align: center; padding: 8px 0; }
+  @keyframes bubble-in { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { #chat .message, #keyboard-fallback .composer { animation: none; } }
+  /* Signed-in workspace: the tabs are the navigation, so the header keeps only the brand and Logout. */
+  body:has(#board-tabs:not(:empty)) :is(.desktop-links, #nav-conversation, #menu-toggle) { display: none !important; }
+  /* Primary voice action: a friendly mic pill; End is a quiet secondary. */
+  #start { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; padding: 0 26px 0 20px; height: 52px; font-size: 15px; font-weight: 600;
+    background: linear-gradient(135deg,#3a48c9,#2a36b8); box-shadow: 0 12px 34px -12px rgba(58,72,201,.9); }
+  #start::before { content: ""; width: 20px; height: 20px; flex: none; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0M12 18v3'/%3E%3C/svg%3E") center/contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0M12 18v3'/%3E%3C/svg%3E") center/contain no-repeat; }
+  #start:not(:disabled):hover { background: linear-gradient(135deg,#4654d8,#3a48c9); transform: translateY(-1px); }
+  /* End = a round ✕, like modern voice assistants. Text stays for assistive tech via aria-label. */
+  .voice-controls #stop { flex: none; width: 56px; height: 56px; min-width: 0; min-height: 0; padding: 0; border-radius: 50%; font-size: 0; letter-spacing: 0; display: grid; place-items: center; color: #fff;
+    border: 1px solid rgba(255,255,255,.22) !important; background: rgba(255,255,255,.07) !important; box-shadow: 0 10px 30px -14px rgba(0,0,0,.8) !important; transition: transform .25s cubic-bezier(.16,1,.3,1), background .2s ease, border-color .2s ease; }
+  .voice-controls #stop { position: relative; }
+  .voice-controls #stop::before { content: ""; position: absolute; inset: 0; margin: auto; transition: transform .3s cubic-bezier(.16,1,.3,1); width: 22px; height: 22px; background: currentColor; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E") center/contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E") center/contain no-repeat; }
+  .voice-controls #stop:not(:disabled):hover::before { transform: rotate(90deg); }
+  .voice-controls #stop:not(:disabled):hover { border-color: rgba(238,79,38,.75) !important; background: rgba(238,79,38,.16) !important; }
+  /* While typing, the voice action collapses into a mic icon inside the chat box, left of Send. */
+  .voice-stage:has(#keyboard-fallback[open]) .voice-controls { position: relative; z-index: 2; order: 0; width: min(100%,560px); height: 56px; margin: 10px 0 -66px; padding: 0 58px 0 0; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: flex-end; pointer-events: none; }
+  .voice-stage:has(#keyboard-fallback[open]) .voice-controls button { pointer-events: auto; flex: none; width: 44px !important; height: 44px !important; min-width: 0 !important; min-height: 0; padding: 0 !important; margin: 0; border-radius: 50%; font-size: 0; gap: 0; letter-spacing: 0; }
+  .voice-stage:has(#keyboard-fallback[open]) #start { background: rgba(255,255,255,.07) !important; border: 1px solid rgba(255,255,255,.16); box-shadow: none; color: #fff; }
+  .voice-stage:has(#keyboard-fallback[open]) #start::before { width: 20px; height: 20px; }
+  .voice-stage:has(#keyboard-fallback[open]) #start:not(:disabled):hover { background: rgba(91,106,255,.25) !important; border-color: rgba(140,150,255,.6); transform: none; }
+  .voice-stage:has(#keyboard-fallback[open]) #stop::before { width: 18px; height: 18px; }
+  .voice-stage:has(#keyboard-fallback[open]) #knowledge-query { margin-right: 52px; }
+  .voice-orb[data-state="paused"], .voice-orb[data-state="error"] { cursor: pointer; }
+  /* Signed-in top bar: brand + plant, section tabs, account avatar. Role lives in the account menu only. */
+  body:has(#board-tabs:not(:empty)) #site-header { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto auto; grid-template-areas: "brand plant . tabs actions";
+    align-items: center; column-gap: 18px; row-gap: 12px; max-width: none; padding: max(14px,env(safe-area-inset-top)) var(--gutter) 14px;
+    position: sticky; top: 0; background: rgba(8,10,28,.78); backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%); border-bottom: 1px solid rgba(255,255,255,.07); }
+  body:has(#board-tabs:not(:empty)) #site-header .brand { grid-area: brand; font-size: 21px; color: #fff; }
+  body:has(#board-tabs:not(:empty)) .brand-mark { width: 38px; height: 38px; }
+  #workspace-sidebar { display: contents; }
+  #workspace-sidebar[hidden] { display: none; }
+  #workspace-sidebar .workspace-meta { grid-area: plant; display: flex; align-items: center; margin: 0; min-width: 0; }
+  #workspace-plant { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 12px; border: 1px solid rgba(255,255,255,.12);
+    border-radius: 999px; background: rgba(255,255,255,.04); color: #e6e7ee; font-size: 13px; font-weight: 500; }
+  #workspace-plant::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: #ff7a4d; box-shadow: 0 0 10px #ee4f26; vertical-align: 1px; }
+  #workspace-location { display: none !important; }
+  #workspace-sidebar .plant-tabs { grid-area: tabs; justify-self: center; display: flex; flex-wrap: nowrap; gap: 4px; padding: 4px; border: 1px solid rgba(255,255,255,.1); border-radius: 999px;
+    background: rgba(255,255,255,.03); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  #workspace-sidebar .plant-tabs::-webkit-scrollbar { display: none; }
+  #workspace-sidebar .plant-tabs button { flex: none; min-height: 38px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--text-dim); font-size: 14px; white-space: nowrap; box-shadow: none; }
+  #workspace-sidebar .plant-tabs button:hover { color: #fff; background: rgba(255,255,255,.05); }
+  #workspace-sidebar .plant-tabs button[aria-selected="true"] { color: #fff; background: linear-gradient(120deg,#1f2a8f,#3a48c9); box-shadow: inset 0 -2px 0 #ff7a4d, 0 6px 18px -8px rgba(58,72,201,.9); }
+  body:has(#board-tabs:not(:empty)) #header-actions { grid-area: actions; }
+  .workspace-eyebrow { display: none !important; }
+  .account-button { display: none; }
+  body:has(#board-tabs:not(:empty)) .account-button { display: grid; place-items: center; width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 50%; border: 0;
+    background: linear-gradient(140deg,#ee4f26,#ff7a4d 55%,#3a48c9); color: #fff; font: 600 16px/1 Inter,sans-serif; box-shadow: 0 0 0 2px rgba(8,10,28,1), 0 0 0 3px rgba(255,255,255,.18); cursor: pointer; }
+  .account-button:hover { box-shadow: 0 0 0 2px rgba(8,10,28,1), 0 0 0 3px #ff7a4d; }
+  .account-menu { position: fixed; inset: calc(70px + env(safe-area-inset-top)) max(var(--gutter),12px) auto auto; width: min(300px, calc(100vw - 24px)); margin: 0; padding: 18px;
+    border: 1px solid rgba(255,255,255,.14); border-radius: 20px; background: #0e1232; color: #fff; box-shadow: 0 24px 60px -18px rgba(0,0,0,.85); }
+  .account-menu:popover-open { animation: menu-in .35s cubic-bezier(.16,1,.3,1); }
+  @keyframes menu-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+  .account-head { display: flex; align-items: center; gap: 12px; }
+  .account-avatar { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: linear-gradient(140deg,#ee4f26,#ff7a4d 55%,#3a48c9); font-weight: 600; font-size: 18px; }
+  .account-who { display: grid; gap: 4px; min-width: 0; }
+  .account-who strong { font-size: 14px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #workspace-role { width: max-content; padding: 2px 10px; border-radius: 999px; background: rgba(255,122,77,.12); border: 1px solid rgba(255,122,77,.35); color: #ffb595; font-size: 12px; text-transform: capitalize; }
+  .account-plant { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.1); color: var(--text-dim); font-size: 13px; }
+  .account-menu #logout { width: 100%; min-height: 44px; margin-top: 14px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); color: #fff; font-size: 14px; }
+  .account-menu #logout:hover { border-color: rgba(238,79,38,.6); background: rgba(238,79,38,.12); }
+  @media (max-width: 860px) {
+    body:has(#board-tabs:not(:empty)) #site-header { grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "brand plant actions" "tabs tabs tabs"; column-gap: 10px; padding-inline: 16px; }
+    body:has(#board-tabs:not(:empty)) #site-header .brand { font-size: 19px; gap: 9px; }
+    body:has(#board-tabs:not(:empty)) .brand-mark { width: 34px; height: 34px; }
+    #workspace-plant { max-width: 100%; padding: 5px 10px; font-size: 12px; }
+    #workspace-sidebar .plant-tabs { justify-self: stretch; }
+    #workspace-sidebar .plant-tabs button { flex: 1 0 auto; padding: 0 14px; font-size: 13.5px; }
+    .account-menu { inset-block-start: calc(64px + env(safe-area-inset-top)); }
+  }
+  /* One calm CMMS form: Show + target + Look up on one row; writes folded away. */
+  .cm-card .cm-section { padding: clamp(20px,3vw,28px); margin: 0; }
+  .cm-kinds { display: none !important; }
+  .cm-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 14px; align-items: end; }
+  .cm-row label, .cm-write .doc-grid label { display: grid; gap: 8px; margin: 0; color: #b9b8bb; font: 500 13px/1.4 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .cm-card input:not([type="checkbox"]), .cm-card select { width: 100%; min-height: 48px; margin: 0; padding: 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.28); color: #fff; font: 400 15px/1.4 "Inter",sans-serif; box-sizing: border-box; box-shadow: none; }
+  .cm-card select { padding-right: 40px; appearance: none; -webkit-appearance: none; background: rgba(0,0,0,.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; }
+  .cm-card input:focus, .cm-card select:focus { border-color: #ff7a4d; outline: none; box-shadow: 0 0 0 3px rgba(255,122,77,.12); }
+  .cm-row .doc-submit { min-height: 48px; }
+  .cm-write { border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,.02); }
+  .cm-write > summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; min-height: 0; cursor: pointer; list-style: none; }
+  .cm-write > summary::-webkit-details-marker { display: none; }
+  .cm-write > summary > span { display: grid; gap: 4px; }
+  .cm-write > summary strong { color: #fff; font: 600 16px/1.3 "Inter",sans-serif; }
+  .cm-write > summary small { color: #9b9aa3; font: 400 13px/1.45 "Inter",sans-serif; }
+  .cm-write > summary::after { content: ""; flex: none; width: 8px; height: 8px; margin-right: 6px; border-right: 1.5px solid #d3d3d7; border-bottom: 1.5px solid #d3d3d7; transform: rotate(45deg); transition: transform .3s var(--ease-premium, ease); }
+  .cm-write[open] > summary::after { transform: rotate(-135deg); }
+  .cm-write-body { display: grid; gap: 16px; padding: 4px 18px 18px; }
+  .cm-write-body .doc-submit { justify-self: start; }
+  #board-cmms-writes { padding-top: 0; }
+  #board-cmms-writes, .cm-section + .cm-section { border-top: 0; }
+  @media (max-width: 720px) { .cm-row { grid-template-columns: minmax(0,1fr); } .cm-row .doc-submit, .cm-write-body .doc-submit { justify-self: stretch; width: 100%; } }
+  @media (max-width: 860px) {
+    #workspace-sidebar .plant-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); overflow: visible; }
+    #workspace-sidebar .plant-tabs button { padding: 0 6px; font-size: 0; }
+    #workspace-sidebar .plant-tabs button::after { content: attr(data-short); font-size: 13.5px; }
+  }
+  /* People: one person per card, form below. */
+  .pp { display: grid; gap: 16px; }
+  .pp-card { display: grid; gap: 14px; margin: 0; }
+  .pp-card h2 { margin: 0; }
+  .pp-card .rq-note, #board-person-plant { margin: 0; }
+  .pp-notice:empty { display: none; }
+  .pp-notice { margin: 0; padding: 12px 14px; border: 1px solid rgba(255,213,138,.3); border-radius: 12px; background: rgba(255,213,138,.06); color: #ffe0a2; font-size: 13px; }
+  .pp-list { display: grid; gap: 12px; }
+  .pp-person { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 16px 18px; border: 1px solid rgba(255,255,255,.1); border-radius: 16px; background: rgba(255,255,255,.025); }
+  .pp-person > p { flex: 1 1 100%; margin: 0; color: #9b9aa3; font-size: 13px; line-height: 1.5; }
+  .pp-person > button { flex: 0 0 auto; min-height: 38px; padding: 0 16px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); color: #fff; font-size: 13px; }
+  .pp-person > button:hover { background: rgba(255,255,255,.09); }
+  .pp-head { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .pp-avatar { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(140deg,#1f2a8f,#3a48c9); color: #fff; font-weight: 600; }
+  .pp-who { display: grid; gap: 2px; min-width: 0; flex: 1; }
+  .pp-who strong { color: #fff; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .pp-mail { color: #9b9aa3; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pp-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .pp-role, .pp-status { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 550; white-space: nowrap; }
+  .pp-role { border: 1px solid rgba(255,122,77,.35); background: rgba(255,122,77,.1); color: #ffb595; text-transform: capitalize; }
+  .pp-status { border: 1px solid rgba(95,217,154,.35); background: rgba(95,217,154,.1); color: #8ef0bb; }
+  .pp-pending_admission .pp-status { border-color: rgba(255,213,138,.35); background: rgba(255,213,138,.08); color: #ffe0a2; }
+  .pp-suspended .pp-status { border-color: rgba(255,107,116,.4); background: rgba(255,107,116,.1); color: #ff9aa1; }
+  .pp-grid { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap: 14px; }
+  .pp-grid label { display: grid; gap: 8px; margin: 0; color: #b9b8bb; font: 500 13px/1.4 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .pp-form input:not([type="checkbox"]), .pp-form select { width: 100%; min-height: 48px; margin: 0; padding: 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.28); color: #fff; font: 400 15px/1.4 "Inter",sans-serif; box-sizing: border-box; box-shadow: none; }
+  .pp-form select { padding-right: 40px; appearance: none; -webkit-appearance: none; background: rgba(0,0,0,.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; }
+  .pp-form input:focus, .pp-form select:focus { border-color: #ff7a4d; outline: none; box-shadow: 0 0 0 3px rgba(255,122,77,.12); }
+  .pp-form input:disabled { color: #9b9aa3; border-style: dashed; }
+  .pp-form #board-engineer-option[hidden] { display: none !important; }
+  .pp-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .pp-actions .secondary { min-height: 48px; padding: 0 20px; }
+  #board-person-status:empty { display: none; }
+  #board-person-status { margin: 0; font-size: 13px; color: #d3d3d7; }
+  .account-mail { color: #fff; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 640px) { .pp-grid { grid-template-columns: minmax(0,1fr); } .pp-tags { flex: 1 1 100%; justify-content: flex-start; padding-left: 54px; } .pp-actions > button { flex: 1 1 100%; } }
+  .request-card > .rc-head > * { margin: 0; }
+  .request-card > .rc-head .rc-meta { margin-top: 2px; }
+  #board-cmms.cm-card { padding: 0; }
+  .cm-row .doc-submit { align-self: end; justify-self: stretch; }
+  .pp, .pp-card, .pp-list, .pp-person { min-width: 0; }
+  .pp-head { flex-wrap: wrap; }
+  .pp-who { min-width: 12ch; }
+  /* Conversation fills the first screen; the transcript sits just below the fold. */
+  #application { container-type: size; }
+  #application:not([data-board-view="true"]) .panel { position: relative; min-height: 100cqh; display: flex; flex-direction: column; justify-content: center; padding-block: 24px 72px; }
+  #application:not([data-board-view="true"]) #welcome-heading { font-size: clamp(34px,min(5vw,6.5cqh),60px); }
+  #application:not([data-board-view="true"]) .voice-orb { --size: clamp(220px,min(46cqh,80vw),440px); margin-block: clamp(20px,5cqh,56px); }
+  #application:not([data-board-view="true"]) .scroll-cue { position: absolute; left: 50%; bottom: 16px; margin: 0; translate: -50% 0; }
+  #application:not([data-board-view="true"]) #transcript-panel { padding: 8px 0 32px; }
+  #transcript-panel > summary { display: none !important; }
+  #chat:empty::before { content: "Your conversation will appear here."; display: block; padding: 18px; text-align: center; color: #8d8c96; font-size: 14px; }
+  .scroll-cue { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 10px; color: #8d8c96; font-size: 12px; text-decoration: none; animation: cue-bob 2.4s ease-in-out infinite; }
+  .scroll-cue::after { content: "⌄"; font-size: 18px; line-height: 1; }
+  @keyframes cue-bob { 50% { transform: translateY(4px); } }
+  @media (prefers-reduced-motion: reduce) { .scroll-cue { animation: none; } }
+  #application, #logout-panel { grid-row: 2; }
+  #logout-panel { align-self: center; justify-self: center; max-width: 600px; padding: 24px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  #logout { padding: 12px 18px; border: 1px solid var(--line); background: rgba(255,255,255,.03); }
+  #workspace-sidebar { max-width: 1470px; margin: 0 auto; padding: 12px 0 8px; }
+  .workspace-meta { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; color: var(--text-dim); font-size: 12px; }
+  .plant-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .plant-tabs button { min-height: 42px; padding: 10px 16px; border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--text-dim); }
+  .plant-tabs button[aria-selected="true"] { border-color: #ff7a4d; background: rgba(255,122,77,.1); color: #fff; }
+  #application[data-board-view="true"] .panel,
+  #application[data-board-view="true"] .workspace > :not(#plant-board) { display: none; }
+  #application[data-board-view="true"] .workspace { width: 100%; max-width: none; padding: 24px 0 40px; }
+  #plant-board { min-width: 0; line-height: 1.6; }
+  #plant-board .card { padding: 20px; margin: 16px 0; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.03); }
+  #plant-board select { width: 100%; min-height: 48px; }
   #plant-board select[multiple] { min-height: 110px; }
   #plant-board pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 420px; overflow: auto; }
-  .plant-record { border: 1px solid #dbe4ee; border-radius: 12px; padding: 16px; margin: 14px 0; overflow-wrap: anywhere; }
-  .plant-record h3 { margin-top: 0; font-size: 18px; }
-  .state-badge { display: inline-block; border: 1px solid currentColor; border-radius: 20px; padding: 4px 10px; margin: 0 6px 6px 0; font-weight: 650; }
-  .state-neutral { background: #edf2f7; color: #33475b; }
-  .state-pending, .state-unknown { background: #fff2cd; color: #6a4300; }
-  .state-approved, .state-dispatching { background: #e8effb; color: #173e78; }
-  .state-verified { background: #ddf5e6; color: #125834; }
-  .state-rejected, .state-failed { background: #fde5e5; color: #8a2323; }
-  .request-feedback:not(:empty), #board-status:not(:empty) { padding: 12px; border: 1px solid currentColor; border-radius: 8px; }
-  .plant-note { border-left: 4px solid #087c85; padding: 12px 16px; background: #e6f4f3; line-height: 1.6; }
   #plant-board button { margin: 4px 4px 4px 0; }
-  #plant-board [role="status"] { white-space: pre-wrap; overflow-wrap: anywhere; }
-  select:focus-visible, textarea:focus-visible, a:focus-visible { outline: 3px solid #008c95; outline-offset: 3px; }
-  @media(max-width: 600px) { .plant-grid { grid-template-columns: 1fr; } body.plant-demo #assistant-panel { padding: 18px; } .plant-tabs button { flex: 1; } }
-  body.plant-demo { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; background: #f2f5f8; font-size: 14px; }
-  #workspace-sidebar { grid-column: 1; grid-row: 1 / 3; background: #142e4c; color: #e2ebf5; padding: 30px 19px; display: flex; flex-direction: column; gap: 28px; }
-  .workspace-logo { font-size: 25px; font-weight: 800; letter-spacing: -.7px; color: white; }
-  .workspace-logo span { color: #69d7cc; }
-  #workspace-sidebar p { font-size: 12px; line-height: 1.7; color: #a6bad0; }
-  .workspace-plant { padding: 13px; border: 1px solid #ffffff25; background: #ffffff08; border-radius: 10px; overflow-wrap: anywhere; }
-  .workspace-foot { margin-top: auto; border-top: 1px solid #ffffff25; padding-top: 18px; }
-  .workspace-eyebrow { text-transform: uppercase; letter-spacing: 1.5px; font-weight: 750; font-size: 10px; color: #607184; }
-  #workspace-sidebar .workspace-eyebrow { color: #9cb0c4; }
-  body.plant-demo > header { grid-column: 2; background: white; color: #142e4c; border-bottom: 1px solid #dce5ed; padding: 17px 32px; }
-  body.plant-demo > header > .brand { display: none; }
-  body.plant-demo header .secondary, body.plant-demo #logout { background: #edf2f7; color: #142e4c; border: 1px solid #dce5ed; }
-  #workspace-location { color: #607184; font-size: 12px; }
-  #workspace-role { background: #e6f3f1; color: #076b70; border-radius: 30px; padding: 7px 12px; font-size: 12px; margin-left: auto; }
-  body.plant-demo main { grid-column: 2; display: block; width: 100%; max-width: 1450px; padding: 31px 32px; }
-  body.plant-demo #assistant-panel { max-width: 960px; margin: auto; border-radius: 14px; background: white; border: 1px solid #dbe4ee; padding: 24px; }
-  body.plant-demo .voice-orb { width: 100px; height: 100px; margin-bottom: 28px; }
-  body.plant-demo #welcome-heading { font-size: 30px; letter-spacing: -.9px; }
-  body.plant-demo .card { border-radius: 14px; box-shadow: 0 3px 8px #18365003; }
-  body.plant-demo button { min-height: 42px; border-radius: 9px; font-size: 14px; }
-  body.plant-demo button:not(.secondary):not(:disabled) { background: #087f83; }
-  #workspace-sidebar .plant-tabs { display: grid; gap: 7px; }
-  #workspace-sidebar .plant-tabs button { text-align: left; background: transparent; color: #b8c8d9; margin: 0; padding: 12px; }
-  #workspace-sidebar .plant-tabs button[aria-selected="true"] { background: #ffffff17; color: white; border-left: 3px solid #65d1c6; padding-left: 9px; }
-  .workspace-page-header { margin-bottom: 22px; }
-  .workspace-page-header h1 { font-size: 30px; letter-spacing: -.9px; margin: 10px 0; }
-  .workspace-page-header p { color: #607184; line-height: 1.7; max-width: 760px; }
-  .workspace-review-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
+  #plant-board [role="status"], #enterprise-draft { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .plant-grid, .workspace-review-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; }
+  .plant-grid label { display: grid; gap: 6px; }
+  .workspace-review-grid { grid-template-columns: minmax(0,1.65fr) minmax(280px,1fr); align-items: start; }
   .workspace-worker-requests .workspace-review-grid { grid-template-columns: 1fr; }
-  .workspace-agent-header { background: linear-gradient(100deg, #eaf5f3, #f3effc); padding: 20px; margin: -24px -24px 20px; border-bottom: 1px solid #e0e8ed; border-radius: 14px 14px 0 0; }
-  .workspace-agent-header h2 { font-size: 18px; margin: 0 0 8px; }
-  .workspace-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 18px 0; }
-  .workspace-metric { padding: 18px; border: 1px solid #dce5ed; border-radius: 11px; background: white; }
-  .workspace-metric strong { display: block; font-size: 25px; margin-top: 8px; }
-  #board-handover-pending .plant-record { border-left: 3px solid #c78d2b; }
-  #logout-panel { grid-column: 1 / -1; margin: 30px auto; padding: 24px; }
-  @media(max-width: 1050px) { body.plant-demo { grid-template-columns: 185px minmax(0, 1fr); } #workspace-sidebar { padding: 25px 14px; } body.plant-demo main { padding: 25px 22px; } .workspace-review-grid { grid-template-columns: 1fr; } }
-  @media(max-width: 650px) { body.plant-demo { display: block; } #workspace-sidebar { padding: 18px; gap: 14px; } .workspace-plant, .workspace-foot, #workspace-sidebar .workspace-tagline, #workspace-sidebar .workspace-eyebrow { display: none; } #workspace-sidebar .plant-tabs { display: flex; flex-wrap: wrap; margin: 0; } #workspace-sidebar .plant-tabs button { flex: auto; padding: 9px; } body.plant-demo main { padding: 24px 16px; } body.plant-demo > header { padding: 12px 16px; } .workspace-metrics { gap: 7px; } .workspace-metric { padding: 12px; } }
-  @media(max-width: 600px) { body.plant-demo #assistant-panel { padding: 18px; } .workspace-agent-header { margin: -20px -20px 20px; } }
-  #enterprise-draft { overflow-wrap: anywhere; }
+  .workspace-page-header { margin-bottom: 22px; }
+  .workspace-page-header h1 { font: 400 clamp(30px,3vw,44px)/1.15 "DM Sans",sans-serif; margin: 10px 0; }
+  .workspace-page-header p, .workspace-eyebrow { color: var(--text-dim); }
+  .workspace-eyebrow { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; }
+  .workspace-eyebrow span:empty { display: none; }
+  #board-scope::before { content: "·"; margin-right: 14px; color: rgba(255,255,255,.3); }
+  .workspace-agent-header { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+  .workspace-agent-header h2 { margin: 0 0 8px; }
+  .workspace-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin: 18px 0; }
+  .workspace-metric, .plant-record, .plant-note { padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025); overflow-wrap: anywhere; }
+  .workspace-metric strong { display: block; margin-top: 8px; font-size: 22px; }
+  .workspace-metric { color: #b9b8bb; font-size: 13px; border-radius: 14px; }
+  .workspace-metric strong { color: #fff; font-family: "DM Sans",sans-serif; font-weight: 400; font-size: 30px; line-height: 1; }
+  .metric-pending { border-color: rgba(245,190,90,.35); background: linear-gradient(160deg,rgba(245,190,90,.08),rgba(255,255,255,.015)); }
+  .metric-pending strong { color: #f5c46a; }
+  .metric-done { border-color: rgba(255,122,77,.28); background: linear-gradient(160deg,rgba(255,122,77,.07),rgba(255,255,255,.015)); }
+  .metric-done strong { color: #ff7a4d; }
+  .board-alert { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 16px; padding: 12px 12px 12px 16px; border-radius: 14px; border: 1px solid rgba(255,122,77,.28); background: rgba(255,122,77,.06); }
+  .board-alert:has(#board-status:empty) { display: none; }
+  .board-alert:has(#board-status[data-tone="error"]) { border-color: rgba(255,120,120,.45); background: rgba(255,90,90,.09); }
+  .board-alert p { flex: 1; margin: 0; padding-top: 4px; font-size: 14px; line-height: 1.5; color: #fff; }
+  #board-status-dismiss { flex: none; min-height: 32px; width: 32px; padding: 0; border-radius: 50%; background: rgba(255,255,255,.08); font-size: 18px; line-height: 1; }
+  .plant-record { margin: 14px 0; }
+  .plant-record h3 { margin-top: 0; }
+  .state-badge { display: inline-block; border: 1px solid currentColor; border-radius: 20px; padding: 4px 10px; margin: 0 6px 6px 0; font-weight: 600; }
+  .state-neutral { background: #292b35; color: #e0e2e8; }
+  .state-pending, .state-unknown { background: #49371c; color: #ffe0a2; }
+  .state-dispatching { background: #213650; color: #c3ddff; }
+  .state-approved { background: #173d2c; color: #a8f0c6; }
+  .state-verified { background: #1b3d31; color: #b7efd1; }
+  .state-rejected, .state-failed { background: #4a1f24; color: #ffb4b4; }
+  .request-feedback:not(:empty) { padding: 12px; border: 1px solid currentColor; border-radius: 8px; }
+  .request-card { --rc-accent: #ff7a4d; position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 8px; margin: 16px 0; padding: 22px 22px 22px 24px; border: 1px solid rgba(255,255,255,.12); border-radius: 18px; background: linear-gradient(155deg,rgba(255,255,255,.05),rgba(255,255,255,.012) 60%); box-shadow: inset 0 1px rgba(255,255,255,.06); overflow: hidden; animation: rc-in .55s cubic-bezier(.16,1,.3,1) both; }
+  .request-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--rc-accent); box-shadow: 0 0 18px var(--rc-accent); }
+  .request-card.status-pending { --rc-accent: #ffd58a; }
+  .request-card.status-approved { --rc-accent: #5fd99a; }
+  .request-card.status-rejected { --rc-accent: #ff6b74; }
+  .request-card > * { flex: 1 1 100%; min-width: 0; margin: 0; }
+  .request-card h3 { margin: 0; font: 600 17px/1.35 "Inter",sans-serif; letter-spacing: -.01em; }
+  .rc-head { display: flex; flex-direction: column; gap: 2px; max-width: none; padding: 0; margin: 0 0 2px; }
+  .rc-kicker { order: 2; color: #9b9aa3; font: 500 13px/1.5 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .rc-head h3 { order: 1; } .rc-head .rc-meta { order: 3; }
+  .rc-meta, .rc-time, .rc-hint { color: #b9b8bb; font-size: 13px; line-height: 1.5; }
+  .rc-time { font-size: 12px; }
+  .request-card > .state-badge { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 5px 12px 5px 10px; border-color: rgba(255,255,255,.1); font-size: 12px; font-weight: 550; line-height: 1.4; }
+  .request-card > .state-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  .request-card > .state-pending::before, .request-card > .state-dispatching::before { animation: rc-pulse 1.6s ease-in-out infinite; }
+  .rc-quote { position: relative; padding: 16px 18px 16px 44px; border-radius: 14px; background: rgba(255,122,77,.045); border: 1px solid rgba(255,122,77,.14); color: #fff; font: 400 16px/1.55 "Inter",sans-serif; }
+  .rc-quote::before { content: "\201C"; position: absolute; left: 14px; top: 6px; color: #ff7a4d; font: 400 40px/1 "DM Sans",sans-serif; }
+  .rc-facts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .rc-facts div { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.035); }
+  .rc-facts dt { color: #ffb595; font: 500 10px/1.2 "Inter",sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+  .rc-facts dd { margin: 4px 0 0; font-size: 14px; font-weight: 550; }
+  .rc-facts [data-key="urgency"] { border-color: rgba(255,213,138,.35); background: rgba(255,213,138,.07); }
+  .rc-facts [data-key="urgency"] dd { color: #ffe0a2; }
+  .rc-decision { font-size: 14px; color: #d3d3d7; }
+  .rc-note { display: flex; gap: 8px; align-items: baseline; color: #b9b8bb; font-size: 12.5px; line-height: 1.5; }
+  .rc-note::before { content: "!"; flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,213,138,.5); color: #ffd58a; font: 700 10px/1 "Inter",sans-serif; }
+  .request-card[hidden] { display: none; }
+  .request-card > .rc-head { position: relative; z-index: auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; max-width: none; width: auto; margin: 0; padding: 0 48px 0 0; text-align: left; background: none; border: 0; backdrop-filter: none; cursor: pointer; }
+  .rc-toggle { position: absolute; top: -4px; right: -6px; display: grid; place-items: center; width: 40px; height: 40px; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: rgba(255,255,255,.04); color: #d3d3d7; }
+  .rc-toggle::before { content: ""; width: 8px; height: 8px; margin-top: -4px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .3s var(--ease-premium, ease), margin .3s ease; }
+  .request-card[data-open="true"] .rc-toggle::before { margin-top: 4px; transform: rotate(-135deg); }
+  .request-card > .rc-head:hover .rc-toggle { background: rgba(255,255,255,.09); color: #fff; }
+  .request-card[data-open="false"] > :not(.rc-head):not(.state-badge) { display: none; }
+  .request-card[data-open="false"] { align-content: start; }
+  .request-card[data-open="true"] > :not(.rc-head):not(.state-badge) { animation: rc-reveal .35s var(--ease-premium, ease) both; }
+  @keyframes rc-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .request-card[data-open="true"] > * { animation: none; } }
+  #board-requests .requests-card { margin: 0; }
+  .rc-filters { display: flex; flex-wrap: wrap; gap: 10px; }
+  #board-request-list, #board-reviewed-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; align-items: start; margin-top: 16px; }
+  #board-request-list > .request-card, #board-reviewed-list > .request-card { margin: 0; }
+  #board-reviewed-list:empty, #board-reviewed[hidden] { display: none; }
+  .rc-empty { margin: 18px 0 4px; color: #b9b8bb; }
+  .rc-empty[hidden] { display: none; }
+  #board-requests #workspace-review-aside { display: block; margin: 0 0 16px; padding: 0; }
+  #board-requests #workspace-review-aside[hidden] { display: none; }
+  #workspace-review-aside > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 20px 24px; cursor: pointer; list-style: none; }
+  #workspace-review-aside > summary::-webkit-details-marker { display: none; }
+  #workspace-review-aside > summary h2 { margin: 0; font-size: 18px; }
+  #workspace-review-aside > summary .er-sub { flex: 1 1 220px; color: #b9b8bb; font-size: 13px; }
+  #workspace-review-aside > summary::after { content: ""; width: 9px; height: 9px; margin-left: auto; border-right: 1.5px solid #d3d3d7; border-bottom: 1.5px solid #d3d3d7; transform: rotate(45deg); transition: transform .3s var(--ease-premium, ease); }
+  #workspace-review-aside[open] > summary::after { transform: rotate(-135deg); }
+  #workspace-review-aside .er-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 18px 24px; padding: 0 24px 24px; border-top: 1px solid var(--line); padding-top: 20px; }
+  #workspace-review-aside .er-body > * { margin: 0; }
+  #workspace-review-aside .er-body > #enterprise-draft, #workspace-review-aside .er-body > .er-foot { grid-column: 1 / -1; }
+  @media (max-width: 720px) { #workspace-review-aside .er-body { grid-template-columns: 1fr; padding: 18px 18px 20px; } #workspace-review-aside > summary { padding: 18px; } }
+  #board-requests[data-enterprise="off"] .rc-enterprise { display: none; }
+  .er-card { display: flex; flex-direction: column; gap: 18px; }
+  .er-card > * { margin: 0; }
+  .er-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .er-head h2 { margin: 0; }
+  .er-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.04); color: #d3d3d7; font-size: 12px; line-height: 1; white-space: nowrap; }
+  .er-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #b9b8bb; }
+  .er-lede { color: #d3d3d7; line-height: 1.6; }
+  .er-status { color: #b9b8bb; font-size: 13px; }
+  .er-status:empty { display: none; }
+  .er-form { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 16px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.02); }
+  .er-field { display: flex; flex-direction: column; gap: 8px; font-size: 12px; letter-spacing: .04em; color: #b9b8bb; }
+  #workspace-review-aside .er-field select { width: 100%; min-height: 48px; padding: 0 40px 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.25) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; appearance: none; -webkit-appearance: none; color: #fff; font-size: 15px; }
+  #workspace-review-aside .er-field select:focus { border-color: #ff7a4d; outline: none; }
+  #workspace-review-aside .er-field select:disabled { color: #b9b8bb; }
+  #enterprise-prepare { width: 100%; min-height: 48px; padding: 14px 20px; }
+  .er-foot { padding-top: 16px; border-top: 1px solid var(--line); color: #b9b8bb; font-size: 12.5px; line-height: 1.65; }
+  #enterprise-draft:empty { display: none; }
+  .rq-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .rq-head h2 { margin: 0; }
+  .rc-refresh { display: inline-flex; align-items: center; gap: 8px; width: auto; min-height: 38px; margin: 0; padding: 0 16px 0 14px; font-size: 13px; line-height: 1; }
+  .rc-refresh svg { flex: none; transition: transform .5s var(--ease-premium, ease); }
+  .rc-refresh:hover svg { transform: rotate(180deg); }
+  .rq-note { margin: 6px 0 0; font-size: 13px; }
+  .rc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 20px 0 4px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+  .rc-seg { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: rgba(0,0,0,.25); }
+  .rc-seg .rc-chip { justify-content: center; min-width: 120px; min-height: 36px; border-radius: 10px; }
+  .rc-types { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .rc-types[hidden] { display: none; }
+  .rc-types-label { color: #8f8e94; font: 500 11px/1 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; }
+  .rc-filter { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+  .rc-filter .rc-chip { border: 1px solid var(--line); }
+  .rc-filter .rc-chip[aria-pressed="true"] { border-color: transparent; }
+  .rc-filter::-webkit-scrollbar { display: none; }
+  .rc-chip { display: inline-flex; align-items: center; gap: 8px; flex: none; min-height: 38px; margin: 0; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: #b9b8bb; font: 500 13px/1 "Inter",sans-serif; transition: background .25s ease, color .25s ease; }
+  .rc-chip:hover { color: #fff; background: rgba(255,255,255,.05); }
+  .rc-chip[aria-pressed="true"] { background: linear-gradient(110deg,#1f2a8f,#3a48c9); color: #fff; box-shadow: 0 6px 20px rgba(58,72,201,.3); }
+  .rc-count { min-width: 20px; padding: 3px 6px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 11px; text-align: center; }
+  .rc-chip[aria-pressed="true"] .rc-count { background: rgba(255,255,255,.2); }
+  @media (max-width: 520px) { .rc-toolbar { flex-direction: column; align-items: stretch; } .rc-seg { display: grid; } .rc-seg .rc-chip { min-width: 0; } }
+  .request-card > pre { padding: 12px; border-radius: 12px; background: rgba(0,0,0,.3); border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; }
+  .request-card > .request-feedback:empty, .request-card > pre:empty, .request-card > div:empty { display: none; }
+  .rc-reason { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); color: #b9b8bb; font: 500 11px/1.4 "Inter",sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+  .request-card .rc-reason input { padding: 13px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: rgba(0,0,0,.28); letter-spacing: 0; text-transform: none; }
+  .request-card .rc-reason input:focus { border-color: #ff7a4d; outline: none; box-shadow: 0 0 0 3px rgba(255,122,77,.12); }
+  .request-card > button { flex: 1 1 150px; min-height: 48px; }
+  .request-card > .rc-approve { border-color: transparent; background: linear-gradient(110deg,#0f8a58,#2cc27f); color: #fff; box-shadow: 0 8px 24px rgba(44,194,127,.22); }
+  .request-card > .rc-approve:hover:not(:disabled) { background: linear-gradient(110deg,#12a066,#3bd690); }
+  .request-card > .rc-reject { border-color: transparent; background: linear-gradient(110deg,#a8232f,#e04652); color: #fff; box-shadow: 0 8px 24px rgba(224,70,82,.2); }
+  .request-card > .rc-reject:hover:not(:disabled) { background: linear-gradient(110deg,#bf2a37,#ef5763); }
+  @keyframes rc-in { from { opacity: 0; transform: translateY(12px); } }
+  .docs-card { display: flex; flex-direction: column; gap: 22px; }
+  .docs-card > * { margin: 0; }
+  .doc-upload { display: flex; flex-direction: column; gap: 18px; margin: 0; padding: 22px; border: 1px solid rgba(255,122,77,.16); border-radius: 20px; background: linear-gradient(160deg,rgba(58,72,201,.08),rgba(255,122,77,.03)); min-width: 0; }
+  .doc-upload[hidden] { display: none; }
+  .doc-upload > legend { float: left; width: 100%; padding: 0; margin: 0; color: #fff; font: 500 clamp(20px,1.8vw,24px)/1.2 "DM Sans",sans-serif; letter-spacing: -.02em; }
+  .doc-upload > legend + * { clear: both; }
+  .doc-upload > * { margin: 0; }
+  .doc-lede { font-size: 14px; line-height: 1.6; }
+  .doc-drop { position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; gap: 2px 14px; padding: 16px 18px; border: 1px dashed rgba(255,122,77,.35); border-radius: 16px; background: rgba(0,0,0,.22); cursor: pointer; transition: border-color .25s ease, background .25s ease; }
+  .doc-drop:hover, .doc-drop:focus-within { border-color: #ff7a4d; background: rgba(255,122,77,.05); }
+  .doc-drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .doc-drop-icon { grid-row: 1 / span 2; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: rgba(255,122,77,.1); color: #ff7a4d; }
+  .doc-drop-text { color: #fff; font-weight: 550; overflow-wrap: anywhere; }
+  .doc-drop small, .doc-hint { color: #8f8e94; font-size: 12px; line-height: 1.45; letter-spacing: 0; text-transform: none; }
+  .doc-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px 18px; }
+  .doc-grid > label { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; color: #b9b8bb; font-size: 13px; }
+  .doc-wide { grid-column: 1 / -1; }
+  .docs-card .doc-grid input, .docs-card .doc-grid select, .doc-review input[type="text"], .doc-review label > input:not([type]) { width: 100%; min-height: 48px; margin: 0; padding: 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.28); color: #fff; font-size: 15px; box-sizing: border-box; }
+  .docs-card .doc-grid select { padding-right: 40px; appearance: none; -webkit-appearance: none; background: rgba(0,0,0,.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; }
+  .docs-card .doc-grid input:focus, .docs-card .doc-grid select:focus, .doc-review label > input:not([type]):focus { border-color: #ff7a4d; outline: none; box-shadow: 0 0 0 3px rgba(255,122,77,.12); }
+  .docs-card .doc-grid input[readonly] { border-style: dashed; color: #d3d3d7; background: rgba(255,255,255,.03); }
+  .doc-label { color: #b9b8bb; font-size: 13px; }
+  .cm-card { display: grid; gap: 0; padding: 0; overflow: hidden; }
+  .cm-section { display: grid; gap: 16px; padding: clamp(20px,3vw,32px); }
+  .cm-section + .cm-section { border-top: 1px solid var(--line); }
+  .cm-section > h2 { margin: 0; }
+  .cm-section > .muted { margin: -8px 0 0; font-size: 14px; }
+  .cm-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cm-kinds .rc-chip { border: 1px solid var(--line); }
+  .cm-kinds .rc-chip[aria-pressed="true"] { border-color: transparent; }
+  .cm-fields [hidden], .cm-section [hidden] { display: none !important; }
+  .cm-section .doc-submit { justify-self: start; }
+  .cm-result { position: relative; margin: 0; padding: clamp(16px,2vw,24px); border: 1px solid rgba(255,255,255,.1); border-radius: 20px; overflow: hidden; isolation: isolate; overflow-wrap: anywhere;
+    background: radial-gradient(120% 90% at 100% 0%,rgba(58,72,201,.22),transparent 55%),radial-gradient(80% 70% at 0% 100%,rgba(238,79,38,.10),transparent 60%),rgba(10,12,32,.82);
+    color: #d3d3d7; font: 14px/1.55 "Inter",sans-serif; animation: cmx-in .5s cubic-bezier(.16,1,.3,1); }
+  .cm-result::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg,transparent,rgba(255,122,77,.7),rgba(91,106,255,.7),transparent); }
+  .cmx-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  .cmx-titles { display: grid; gap: 4px; min-width: 0; }
+  .cmx-eyebrow { color: #ff9a74; font: 500 11px/1.3 var(--font-mono,monospace); letter-spacing: .14em; text-transform: uppercase; }
+  .cmx-subject { margin: 0; color: #fff; font: 600 clamp(18px,1.6vw,22px)/1.25 "Inter",sans-serif; letter-spacing: -.01em; }
+  .cmx-count { flex: none; display: grid; place-items: center; min-width: 40px; height: 40px; padding: 0 10px; border-radius: 12px; background: rgba(91,106,255,.16); border: 1px solid rgba(91,106,255,.35); color: #c9cdff; font: 600 16px/1 "Inter",sans-serif; }
+  .cmx-headline { margin: 8px 0 0; color: #a9a8b3; font-size: 14px; }
+  .cmx-stats { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 10px; margin-top: 18px; }
+  .cmx-stat { display: grid; gap: 6px; padding: 14px 16px; border-radius: 14px; background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.07); animation: cmx-in .5s cubic-bezier(.16,1,.3,1) backwards; }
+  .cmx-k { color: #8d8c96; font-size: 11.5px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; }
+  .cmx-v { color: #fff; font-size: 17px; font-weight: 600; justify-self: start; }
+  .cmx-pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.06); color: #dcdce2; border: 1px solid rgba(255,255,255,.12); white-space: nowrap; }
+  .cmx-pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
+  .tone-done.cmx-pill, .tone-done .cmx-pill { color: #5fe0a1; background: rgba(46,204,128,.1); border-color: rgba(46,204,128,.3); }
+  .tone-progress.cmx-pill, .tone-progress .cmx-pill { color: #8f9bff; background: rgba(91,106,255,.12); border-color: rgba(91,106,255,.35); }
+  .tone-hold.cmx-pill, .tone-hold .cmx-pill { color: #ffcf6b; background: rgba(255,190,60,.1); border-color: rgba(255,190,60,.3); }
+  .tone-open.cmx-pill, .tone-open .cmx-pill { color: #ff8a60; background: rgba(238,79,38,.12); border-color: rgba(238,79,38,.35); }
+  .tone-open .cmx-pill::before { animation: cmx-pulse 1.8s ease-in-out infinite; }
+  .cmx-rows { position: relative; list-style: none; margin: 18px 0 0; padding: 0 0 0 22px; display: grid; gap: 10px; }
+  .cmx-rows::before { content: ""; position: absolute; left: 6px; top: 14px; bottom: 14px; width: 1px; background: linear-gradient(rgba(255,255,255,.18),rgba(255,255,255,.04)); }
+  .cmx-row { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 13px 16px; border-radius: 14px; background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.07);
+    transition: background .25s ease, border-color .25s ease, transform .25s cubic-bezier(.16,1,.3,1); animation: cmx-in .5s cubic-bezier(.16,1,.3,1) backwards; }
+  .cmx-row:hover { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.14); transform: translateX(2px); }
+  .cmx-row::before { content: ""; position: absolute; left: -21px; top: 50%; width: 11px; height: 11px; margin-top: -5.5px; border-radius: 50%; background: #0a0c20; border: 2px solid #6d6c78; }
+  .cmx-row.tone-done::before { border-color: #5fe0a1; } .cmx-row.tone-progress::before { border-color: #8f9bff; } .cmx-row.tone-hold::before { border-color: #ffcf6b; } .cmx-row.tone-open::before { border-color: #ff8a60; box-shadow: 0 0 0 4px rgba(238,79,38,.15); }
+  .cmx-row-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 220px; }
+  .cmx-id { flex: none; padding: 3px 8px; border-radius: 7px; background: rgba(255,255,255,.06); color: #b8b7c2; font: 500 12px/1.4 var(--font-mono,monospace); }
+  .cmx-label { color: #fff; font-weight: 500; font-size: 15px; min-width: 0; }
+  .cmx-row-side { display: flex; align-items: center; gap: 12px; }
+  .cmx-val { color: #d3d3d7; font-size: 14px; }
+  .cmx-time { color: #8d8c96; font-size: 12.5px; white-space: nowrap; }
+  .cmx-stats > :nth-child(2), .cmx-rows > :nth-child(2) { animation-delay: .06s; } .cmx-stats > :nth-child(3), .cmx-rows > :nth-child(3) { animation-delay: .12s; }
+  .cmx-stats > :nth-child(4), .cmx-rows > :nth-child(4) { animation-delay: .18s; } .cmx-stats > :nth-child(n+5), .cmx-rows > :nth-child(n+5) { animation-delay: .24s; }
+  .cm-result.is-loading { display: grid; gap: 12px; }
+  .cm-skel { display: block; height: 16px; border-radius: 8px; background: linear-gradient(90deg,rgba(255,255,255,.04),rgba(255,255,255,.12),rgba(255,255,255,.04)); background-size: 200% 100%; animation: cmx-shimmer 1.2s linear infinite; }
+  .cm-skel:nth-of-type(1) { width: 38%; } .cm-skel:nth-of-type(2) { width: 72%; height: 48px; } .cm-skel:nth-of-type(3) { width: 60%; height: 48px; }
+  @keyframes cmx-in { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes cmx-pulse { 50% { opacity: .35; } }
+  @keyframes cmx-shimmer { to { background-position: -200% 0; } }
+  @media (max-width: 520px) { .cmx-row { padding: 12px 14px; } .cmx-row-side { width: 100%; justify-content: space-between; } .cmx-rows { padding-left: 18px; } .cmx-row::before { left: -17px; } .cmx-rows::before { left: 4px; } }
+  @media (prefers-reduced-motion: reduce) { .cm-result, .cmx-stat, .cmx-row, .cm-skel, .tone-open .cmx-pill::before { animation: none; } }
+  .cm-result:empty, #board-cmms-state:empty { display: none; }
+  .cm-check { display: flex !important; flex-direction: row !important; align-items: center; gap: 10px; margin: 0; color: #d3d3d7; font-size: 14px; cursor: pointer; }
+  .cm-check input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: #3a48c9; }
+  .cm-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 16px; border: 1px solid rgba(255,122,77,.35); border-radius: 14px; background: rgba(255,122,77,.06); }
+  .cm-history { border-top: 1px solid var(--line); padding-top: 8px; }
+  .cm-history > summary { min-height: 40px; color: #d3d3d7; }
+  .cm-history-body { display: grid; gap: 12px; padding-top: 10px; }
+  .cm-history-body .rc-refresh { justify-self: start; }
+  @media (max-width: 720px) { .cm-section .doc-submit { justify-self: stretch; } .cm-confirm { flex-direction: column; align-items: stretch; } }
+  .doc-auto { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }
+  .doc-submit { align-self: flex-start; min-height: 48px; margin: 0; padding: 0 26px; border-color: transparent; background: linear-gradient(110deg,#1f2a8f,#3a48c9); color: #fff; box-shadow: 0 8px 24px rgba(58,72,201,.3); }
+  .doc-list-head { margin-top: 6px; }
+  .doc-list-head + .rq-note:empty { display: none; }
+  .doc-list { display: grid; gap: 10px; }
+  .doc-card { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 4px 16px; padding: 16px 18px; border: 1px solid rgba(255,255,255,.1); border-radius: 16px; background: rgba(255,255,255,.025); animation: rc-in .5s var(--ease-premium, ease) both; }
+  .doc-card, .doc-card > * { margin: 0; }
+  .doc-card-icon { grid-row: 1 / span 2; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: rgba(58,72,201,.16); color: #aab4ff; font: 600 11px/1 "Inter",sans-serif; letter-spacing: .06em; }
+  .doc-card h3 { font: 500 17px/1.3 "DM Sans",sans-serif; overflow-wrap: anywhere; }
+  .doc-card .doc-card-meta { grid-column: 2; color: #b9b8bb; font-size: 13px; }
+  .doc-card .state-badge { grid-column: 3; grid-row: 1; justify-self: end; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 5px 12px 5px 10px; border-color: rgba(255,255,255,.1); font-size: 12px; font-weight: 550; white-space: nowrap; }
+  .doc-card .state-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .doc-card > button { grid-column: 3; grid-row: 2; justify-self: end; width: auto; min-height: 36px; margin: 0; padding: 0 14px; font-size: 13px; }
+  .doc-review { display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid rgba(255,122,77,.2); border-radius: 18px; background: rgba(0,0,0,.25); }
+  .doc-review[hidden] { display: none; }
+  .doc-review > * { margin: 0; }
+  .doc-review pre { max-height: 320px; overflow: auto; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0,0,0,.35); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; }
+  .doc-review > label:not(.doc-check) { display: flex; flex-direction: column; gap: 8px; color: #b9b8bb; font-size: 13px; }
+  .doc-check { display: flex; align-items: center; gap: 10px; color: #d3d3d7; }
+  .doc-check input { width: 18px; height: 18px; margin: 0; accent-color: #2cc27f; }
+  .doc-decisions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .doc-decisions[hidden] { display: none; }
+  .doc-decisions > button { flex: 1 1 140px; min-height: 46px; margin: 0; }
+  .doc-decisions > .rc-approve { border-color: transparent; background: linear-gradient(110deg,#0f8a58,#2cc27f); color: #fff; }
+  .doc-decisions > .rc-reject { border-color: transparent; background: linear-gradient(110deg,#a8232f,#e04652); color: #fff; }
+  @media (max-width: 620px) {
+    .doc-upload { padding: 18px 16px; border-radius: 18px; }
+    .doc-grid { grid-template-columns: 1fr; }
+    .doc-submit { align-self: stretch; }
+    .doc-card { grid-template-columns: auto minmax(0,1fr); padding: 14px; }
+    .doc-card .state-badge, .doc-card > button { grid-column: 1 / -1; grid-row: auto; justify-self: start; }
+    .doc-card > button { justify-self: stretch; }
+    .doc-card .doc-card-meta { grid-column: 1 / -1; }
+  }
+  @keyframes rc-pulse { 50% { opacity: .3; transform: scale(.7); } }
+  @media (max-width: 520px) {
+    .request-card { padding: 18px 16px 18px 18px; border-radius: 16px; }
+    .rc-quote { padding: 14px 14px 14px 38px; }
+  }
+  @media (max-width: 900px) {
+    .nav-cluster { gap: 8px; }
+    .workspace-review-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 520px) {
+    .brand { font-size: 20px; }
+    .brand-mark { width: 38px; height: 38px; font-size: 24px; }
+    #logout { min-height: 44px; padding: 8px 10px; font-size: 12px; }
+    .plant-grid { grid-template-columns: 1fr; }
+    .workspace-metrics { gap: 7px; }
+    .workspace-metric { padding: 10px; }
+    .workspace-metric strong { font-size: 17px; }
+  }
+  .cmx-word { display: inline-block; text-transform: lowercase; }
+  .cmx-word::first-letter { text-transform: uppercase; }
 </style>
 </head>
 <body>
-<aside id="workspace-sidebar" hidden aria-label="Plant workspace navigation">
-  <div><div class="workspace-logo">chaukas<span>.</span></div><p class="workspace-tagline">Plant intelligence, in your language.</p></div>
-  <div class="workspace-plant"><div class="workspace-eyebrow">Current plant</div><p id="workspace-plant"></p></div>
-  <div><p class="workspace-eyebrow">Your workspace</p><nav class="plant-tabs" id="board-tabs" aria-label="Plant workspace sections" role="tablist" aria-orientation="vertical"></nav></div>
-  <div class="workspace-foot"><p>Knowledge informs. People decide.</p></div>
-</aside>
-<header><span class="brand">Chaukas <small id="plant-brand" hidden> / Plant workspace</small></span><span id="workspace-location" hidden>Workspace / <strong id="workspace-view"></strong></span><span id="workspace-role" hidden></span><a id="upload-link" href="#knowledge-admin" style="color:white">Upload documents</a><button id="logout" hidden>Logout</button></header>
+<!-- THESIS: Grounded voice assistance with the worker in control.
+     OWN-WORLD: Near-black grid, violet glass, teal light, Inter and DM Sans.
+     STORY: Speak naturally, consult approved sources, and confirm before actions.
+     FIRST VIEWPORT: One centred voice orb; signed-in users skip the product pitch.
+     FORM: User-pinned Strata-inspired hero, adapted to Chaukas's real workflow. -->
+<div class="hero">
+<header id="site-header">
+  <a class="brand" href="#application" aria-label="Chaukas home" data-entrance><span class="brand-mark" aria-hidden="true"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAYAAADimHc4AAAQnUlEQVR42u1daZAd1XX+zu2ekcQiaYQAAUKsWhAIsdgG2wXCDokJaAHZo+DEsYJjJzZlnKIcCHFSDEqcIrEdEhZXhSU23qBAwkAZBUjKJStJ2TIpGYwlBASMAnI0CCRGM9revO775Uff6xw1vb3Z1DNSV3W9NzNv7uv7nXvPfs4V1PwiaQAYAFZEbMbfOwAcAWCyew0BxAAaAPYA6AXQKyJ9Gf8rAAIAdONzpOcnNQY+AEANOsljAMwBcA6A+QDmAjgawCQAExz4AsA6IkQA9gLoAdANYDOATQB+DmCjiGzJ+M4RJYTUFPhfg0DyNABXAFgI4FwAU4v+vYX59QL4BYAfAXgSwDoRifOIP+YvksaxG//zxSQfItnL/a+IZL+7m+5nf8fu1u/9z83U/6Wv50n+OcnpejE4NjXmwQ/U+4+Q/LcUOB64NLD6tqn36TvOIEo/yYZ776+3Sd5Jck7W84014MVPjuRJJFdmrPQi0PPAthWJoG+/Q/zVS/LvSE5RO1TGFMtR7z9JcqubuAcirnDbAdxlY0ZuV1j3PK+Q/J2s5x71LIfkJJLfSbGauAXghuozccZnPCH89QDJo4eaJcmBAF9EYpKnAFgF4DynLorT90uHKHlutjC/KmNZ99oG4EUAnxCR9X4eo4oACvw5AFYDOBVAv5tc5WFSdx6onqCDmaMePwLQ7tTX3xWR1SRDEYlGBQFIGhGxJE8GsAbAyQCazniqAoR1z9vq9vdGWZoYVXaRpIgQu8XSALBURP5lsESQkdJ23NuJzvA5p+LK98CHKQPql+7eDGCHA0ScNTwJwPEATnH3MSkArSOGGeBusG4R7AXwURF5aih2wkipml7NbFTQVLSxtIXk3SSvInliC989leQlJG8h+V9qPOsE/kA1KP9su0heXGtbQYF/vQI/LgHeG0abSX7eOdzeNS7JMOcOcj5/CcnvkdzrxvfazkBUWG8zbCV5Ui1VVG+8kJzjVot2GWRNThtCt5OcmgIwaMUg8ruPZJj6/TyS306pvwOxIfzzrvWEr5Wx5lcEyUdSen6cMSk/mddJ/rYaIxyKSSlipN0eLyoDMB4AIbyt8Ke1YkWK9bxfsZU4hwCep65X2zkcrtXkdpF/vqNI/rOSDc0WjTm/q/tIzq4NKypZ/XGGQHvF+fuRZhkj5ARc7tgkB0AEv3ufdjvN1AX8WSR3l/hdvO/nopEEP8WaQvf+UreSs3ZCGTvyRFh4wFmRmtBfpDSfPCF2+4EAP/XMbe71MuWijioQIUsgmwO6C/w2JPmfOcJXq3/dJI+tg7tXLZxlahe0QoSm+/mSA7YLFPs5nuQO5dtPC16vPayok/agiHBdiezKIoCf06oDJoyVdvEB93BRgerZIHlmLQRXtky4v4AIWQTwu3pXVeNsOCfdkeHM0n4VA+AlAC+5ADzrQAD3LLED7noArznfj63oW4sAHI4kkaAU4+EkgC1xsAHA8yISOU9pLQigiCAi8g6AG3JwKoo7EEkWB8oINxwE8A/2P87jaTL+5l//ewQWwkCJ4HfBowCeUQlfZZ5k7/Y+j2SHc8HLiBFAfeFLAJ51DxPnuMG35OTz1IgOYgF8ScUUylz7fr7HAphXhvNwrTzjwnV3FcgBANiNGl9+F4jIDwH8q5MFccGiERV3gCKAjCgB1PZ9EMBTSEJ5zYyPjkf9L3E7+v4BBLHOKNvhgyYAOxGwK1dIWQDLHSsal0GEY+qeo6rSJH+IJL80rMAy/XxOHlYWq4HPIoIyyo4m+aRydO2tiwuiRdvmGxmulaJo3jNeAA+5lb9mwYIQADZ3nv+xTVeed77+XQ4RApJfSWW+fX80JDv5QIsLiebFNbII8DLJCUNOADqgt3783Kv7lp3FNxfO/t/1l517dhkR3Psl7sFIcj1GSQqle51O8p0c90o6qYskf+XDqUNGAA/+tivnfqZ36dx4x6LZ/b2Xn87tl83auuHDc9+nP1MQnO8g+VWXkTx5WLbo8LgohOSanJhBFgG6fVg1b36mBetK2IlA1q6Ntl4+87rxUfOe/j1N2qY1/RbNdsNp04+wT72xaN6FsnZtlCaCiNBpR4GIvCMiNwBYnLI+63wF7hl/liNYB+ROMVXBRyeMrET85sLTbzrc8I7+2EY2+YtIIMG+QJphGHRMHi9PvL7svRdnEUGpqOIIsVlEejC6rk0tfDYetCuCgKALIisRv7Vk9t9PDs2tzRhNiogxEAkIBILQmKBh48jCHjWZ+558ZdGZSwuI4HfDaEr39qt7cwXs/Gebzh0zsMw4ur8LwO2LZt0+0cgXeptxP4FAjEiSX2YAAYQCELACGwABYmu394e/f/rTLzzIBQhlLSKMnrR5ozPhRIQqtfJ8AD9VFr7kOCJDAC8AmO8cjpLFZk0R+AJQAGxfPPO+Iw2+0Nu0/RATGiOSpL4KRJB8igSthUQ0NmIMAEePs997/YqzPiVrEXXV0OGWlSkhIlZEIhGJ3c2M2rJGxR2wvQj83B3g2c6Lz84+vMPGd04OzPLdMRuktIkRiDD5Br8GyP0crwIDGloRI2F7GPRJ+Onj5z73TQCQFbA1VDGNKtA7E8AyAGchKeL7CpI8UFHJxc8DONLxeMnh/W0AVolIZ1EqezYVO2FkBexhjG48tl2W72xyj7UI9xP07mtpCXoCGAFEQFiAMDGtbcaMJxjct2XT++bJClh2dZk6rXolj84m+Q3ner4ZwFIAXQAud6s3UItWKsqLVwfmjFsJyy6Yvjj6enc/n54U8DAAUbLYCUsCBAgKDETEJBLZCCQQIBBYoQUgoUHQtMG103nSBnZ1GVmxwtbFunUrup3kLQB+AuAa5yBsuFVPAPtS/9reQor8qwNOT/cy4OELL5ywYOq2ByeH4ZKdEfsFEgoT8SwGEBFQIAZCGAFBkLACIDRB+HbD/MmpT2y4g0w+WpfAu+PNpwD4FoCLHANtqsr5EElFzHuRVNwbt1MuAPDjCjsgAPAhEflR6yzIaT7sglm2bt3ex47v6Ow1ZtWUcWE7BNH/K48JyxFjCJMIYgisMWJMWxj02PbPnPrEhjvY2RnUEPwPIqlVuMiteKsq7b1285cisju1UI/zrRNy2JEHvwdJUGrg7mhZAUvA/NE966M1wbyrd4Lf6RgftIuRONGAEmVILEFLWMKKRSiQuDc2vzfj0efuW7NgQSgrV8Y1cSUYB/4nkMQpZqhCER1MaQfwXRH5vmdV6u+n5cSEJRV8ehFAt9OA7KAqZJQ9gLc75359osjn+hrNJggD6xxVQBwCbYTt7QvGL5vx+Man66L/O03HazFdAG5xQEUpfu6rX14GcKFTOensAF/fdi+ATxeUV0WOoF8TkRvKivlMxTomOp+/TF35wrU9zejWwwK0WcZMFCHa0No2G8V9PU0sqSH43oj6Bwd+pMDO4t+fdS6SX+vvKso3v0JQHo69DbktLj7wsm3RzC/tWTqLOxbPbOy8ciZ7Fp++4+VL5yzI84bWoDzqVhVMyXIl+9zOu9JBIhXTmOmSrmxOZU3sxthG8qhh8fJ6rygAdC+Z+0XbeQZ7rjqjZ/PS+R+sIfgeuL9RgZQs8L37+FVXPL5fnqrKlPtsSZmVJ+KDw5puqYmwZeGca1+7/MwPVQVfJe7KcPvu3fvbMlZ+VoGIJfmbWRE6RcjVJRExT8glI5LvWhYTzqtKKfrdEAZOQlUHVpTb6Vftl7Pi0wr801LsJz1ONKxhyAFkRWTVCcOlos/x1TBD2YkkxXYeKKhNsCr9nCR/5izidxXZKRnyZznjVSJkHeKpM0h+i+RbbhJvkvwByd/KItQgwb+vpDBEZzPvIjk/i2Wo3XSkkw95NWT+3lO7OjE3gRPdBKjqc/V1lxJ0MkLg+xX7uTx+rZ7pj0uqPNN1AbWrlLzXPeAexT916zGSfFzxTjNAgftPGVpKEfiP5rELpSyMI7khY/Wng/AxyQ/UhgAKlEmu1UBc0P1qnwNkNclxVYmgQDIZPL+ojCh2GQvH5RWHqMXzByoLoqi4/JFa5ThlGC8saT/mt/EjJNvKBHPKyKqSsZYG7OoC1uMJe6TTarIML10jvJfkvLoS4ISMZKYyIjysVraUgH9bRfC1pnJ/kaaixr6p4ur/x9o17FAsKHQJWLYkmSlNhHuyWkemwP9aC+BHqiC8I6+UVCkO010HxThn9fu5vOG6spg6NusIU66AIp08iwhfTY2jtZ2/LdHLswDrL2svo4j7QE4fu7Qg/1ht29UosGaQ3JkjiMvK/7/oxmhT4NxR4l7IYz03VWQ9C0tKVP14D9W+r6iaVFfOpGxBgqu3VD+uxvurFla+tnZ/XNRSRgneI0i+VGB0eYJvc2xKap3drSZ2GMnnKhIh3Ymk37WWuS7Dq1mFkH0u3SRXS1Fs7pYS/5En6DWjpquu2gUXq5UdtUAE62yFKKeHQ1zCej5Vwvc9q5yd0VgqC/wfjLqWxooIf12xBUCcQYRWOuh68L9ZAr6o9mdrC9rV+Gf4lVOtZVR10VUTbSP50xIi5DnOohb5/gZnTOUadYr13Fyxr9EVo7aht9oFF6Taz8dD2Cs6VtbpeyqqnBc4FpcnW/xuunM01LRVJcJtFb2WrTbq9mBdX6JyeuVgEsmNBavfr/znnCIxuruoq4lPJLlJuShsjgxopa+nB2t1GZtQC+HuAvD9bthF8pyx1D3dqJY2jRY7FpY1en2D5LQiIanAX1zR4PrkmDvIQQm/W1vs3VlktDVJfrhM5XTEmabc5M2CEOP9o57vl2hFh5N8NsWKBtq788YKfN8T/rECo9A/x2skp4y50zMyWMF5TmuJKrCiPDaxquzgnYz8njKV8yNj+gyZCi6AquBvcCtVCsD3cucs55rIs6j9mPeOefBTrKid5E9aMNA83+6p4OfxmtcExe6aBWN2u/4WZkxoPS2worNdo9cyA017Sq8qE5Jql91dsY/p58ek4G2xzf2+HCI0qxpbKfD/sALft87gGjdmBW9FIjystKKGSl/RpxrdXAF8P957CrycacH70YOC91fg1XelzhOgOjBheQuW7okkf5mh5maxnnXOK2oO5sM8RR3kOQ9JQ49ZSEqHfg7gIRHp9pXrJQcGTUXS6+1cvLsaJn0uTAjgShF5fKiOqBr1OwEV2s4XrPwpKa2qKE/IugTdtiJV9mAkRKDiuEHRoQ4pK3eKahzeqBiwv+ag03xaSPANlQ9H3ybjWJJz3EkcXpMq8qpql8MRh1b//sC3k5zWwudnuFyh3S1kTTSr+JAOuiPN3SoMkbQNtgAeQ9KpajOAXaqW9zgkh8ItccJ6ihOsWV1uJa+jCZLGHG8diM5dYY3bgzVJbgRwI4BFDtRuB1QTSYfyE5CcnAfVIMlUAF9rPreJyLYDpfnUdQf4ouj3A/h31f7F5BRGs+DgzjzwAwAbkfSCaPiC7EPM/91OumdSyVhNdUctHmuueb+uigwOIZ6vzy+q4CFtJYDTqG1KeY1jx4+1mA+aRwAP/n+QHF+7owdragMIyZNddeVgYscNFbyZNmYyHEZwF1yqmn73t5CqqGMH60iecAj8gcuDy9ROiAqy67Sw9te3SU48BP7giTDTlbSmL7369fULkp1ZjcQPXYM7fPM3SH7XFYDvVQTY63w7D5Ps1GWvdRS4MkplAlXMYCKSkyqOUr3aXnVHUO1n2NVxQv8HK6LWbMX7lMYAAAAASUVORK5CYII=" alt="" width="30" height="30"></span><span class="brand-name">Chaukas<small id="plant-brand" class="sr-only" hidden> / Plant workspace</small></span></a>
+  <aside id="workspace-sidebar" hidden aria-label="Plant workspace navigation">
+    <div class="workspace-meta"><span id="workspace-plant"></span><span id="workspace-location" hidden>Workspace / <strong id="workspace-view"></strong></span></div>
+    <nav class="plant-tabs" id="board-tabs" aria-label="Plant workspace sections" role="tablist" aria-orientation="horizontal"></nav>
+  </aside>
+  <div class="nav-cluster" id="header-actions">
+    <nav class="desktop-links" aria-label="Main navigation">
+      <a id="nav-transcript" href="#transcript-panel" data-plant-tab="conversation" data-entrance>Transcript</a>
+      <a id="upload-link" href="#knowledge-admin" data-plant-tab="documents" data-entrance>Plant documents</a>
+      <a id="nav-advanced" href="#developer-tools" data-entrance>Advanced</a>
+      <a id="nav-preview" href="/preview/workspace" hidden>Sign in</a>
+    </nav>
+    <a class="nav-cta" id="nav-conversation" href="#assistant-panel" data-plant-tab="conversation">Voice assistant</a>
+    <button id="account-button" class="account-button" type="button" popovertarget="account-menu" aria-label="Account and sign out"><span id="account-initial" aria-hidden="true">?</span></button>
+    <div id="account-menu" class="account-menu" popover>
+      <div class="account-head"><span class="account-avatar" id="account-avatar" aria-hidden="true">?</span>
+        <div class="account-who"><strong id="account-email" class="account-mail">Signed in</strong><span id="workspace-role" hidden></span></div></div>
+      <p class="account-plant" id="account-plant"></p>
+      <button id="logout" type="button" hidden>Log out</button>
+    </div>
+    <button class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="mobileMenu" aria-label="Open menu"><span></span><span></span><span></span></button>
+  </div>
+</header>
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site menu" aria-hidden="true" inert>
+  <nav aria-label="Mobile navigation">
+    <a id="mobile-conversation" href="#assistant-panel" data-plant-tab="conversation" style="--i:0">Voice assistant</a>
+    <a id="mobile-transcript" href="#transcript-panel" data-plant-tab="conversation" style="--i:1">Transcript</a>
+    <a id="mobile-documents" href="#knowledge-admin" data-plant-tab="documents" style="--i:2">Plant documents</a>
+    <a id="mobile-advanced" href="#developer-tools" style="--i:3">Advanced</a>
+    <a id="mobile-preview" href="/preview/workspace" style="--i:4" hidden>Sign in</a>
+    <a class="nav-cta" id="mobile-keyboard" href="#keyboard-fallback" data-plant-tab="conversation" style="--i:5">Type instead</a>
+  </nav>
+</div>
 <section id="logout-panel" hidden aria-live="polite"><h1>Chaukas session stopped</h1><p id="logout-status"></p><button id="logout-retry" hidden>Retry logout</button></section>
-<main id="application">
+<main id="application" tabindex="-1" aria-label="Voice workspace">
+ <div class="hero-content">
+ <div class="panel">
   <section id="assistant-panel">
   <h1 id="welcome-heading">How can I help?</h1>
-  <p class="muted" id="assignment-context">Speak naturally. Chaukas follows your language automatically.</p>
+  <p class="muted" id="assignment-context">Speak naturally. Chaukas follows your language.</p>
   <div class="voice-stage">
-    <div class="voice-orb" id="voice-orb" data-state="paused" aria-hidden="true"></div>
+    <div class="voice-orb" id="voice-orb" data-state="paused" aria-hidden="true">
+      <span class="orb-glow"></span><span class="orb-blob orb-blob--a"></span><span class="orb-blob orb-blob--b"></span><span class="orb-blob orb-blob--c"></span><span class="orb-core"></span>
+    </div>
     <span id="status" role="status" aria-live="polite">Loading local application...</span>
     <p id="voice-help" class="muted">Once voice is enabled, just speak. No Send button is needed.</p>
     <div id="voice-caption" aria-live="polite"></div>
     <div class="row voice-controls">
-      <button id="start" disabled>Enable voice</button>
-      <button id="stop" class="secondary" disabled hidden>Pause voice</button>
+      <button id="start" disabled>Talk to Chaukas</button>
+      <button id="stop" class="secondary" disabled hidden aria-label="End voice" title="End voice">End</button>
     </div>
-    <span id="audio-capture-status" class="muted" role="status">Voice paused</span>
-    <details id="capture-diagnostics" hidden><summary>Audio details</summary>
-      <p class="muted" id="capture-settings">Capture details appear after voice is enabled.</p>
+    <details id="keyboard-fallback"><summary>Can't speak? <span>Type instead</span></summary>
+      <div class="composer">
+        <label class="sr-only" for="knowledge-query">Type your question</label><input id="knowledge-query" placeholder="Ask Chaukas…" maxlength="2000" autocomplete="off" enterkeyhint="send">
+        <button id="knowledge-ask" aria-label="Send" disabled>Send</button>
+      </div>
+      <div class="machine-context" hidden><label for="knowledge-machine">Equipment</label><input id="knowledge-machine"></div>
     </details>
+    <a class="scroll-cue" href="#transcript-panel">Transcript</a>
+    <span id="audio-capture-status" class="sr-only" role="status">Voice paused</span>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
     <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
   </div>
@@ -181,82 +866,89 @@
   <div class="card" id="knowledge" hidden aria-live="polite">
     <div class="source-panel"><div id="knowledge-answer" class="muted" role="status">Plant answers use approved sources. Answers do not authorise maintenance.</div><div id="knowledge-sources"></div></div>
   </div>
-  <details class="card" id="transcript-panel"><summary>Conversation transcript</summary><div id="chat" role="log" aria-label="Conversation" aria-live="polite"></div></details>
-  <details class="card" id="keyboard-fallback"><summary>Accessibility: keyboard alternative</summary>
-    <p class="muted">Optional fallback if you cannot use the microphone. You can say the machine name instead of typing it.</p>
-    <div class="machine-context"><label for="knowledge-machine">Machine context (optional)</label><input id="knowledge-machine" placeholder="Name a machine when your question needs one"></div>
-    <div class="composer"><label for="knowledge-query">Type your question<input id="knowledge-query" placeholder="How can I help?" maxlength="2000"></label><button id="knowledge-ask" disabled>Send</button></div>
-  </details>
+  </section>
+ </div>
+ <div class="workspace">
+  <details class="card" id="transcript-panel"><summary>Transcript</summary><div id="chat" role="log" aria-label="Conversation" aria-live="polite"></div></details>
   <details class="card" id="weather-location-controls" hidden>
       <summary>Weather location privacy</summary>
       <p class="muted">Weather questions without a city request browser location automatically. Your browser may ask permission. Approximate coordinates go to Chaukas and Open-Meteo, not Gemini or storage. One reading, no tracking; refreshed when needed after five minutes.</p>
       <button id="clear-weather-location" class="secondary" disabled>Stop sharing location</button>
       <div id="weather-location-status" class="muted" role="status">Location is requested only when weather needs it. You can also name a city.</div>
   </details>
-  </section>
   <section id="plant-board" hidden aria-label="Plant workspace">
-    <div class="workspace-page-header"><div class="workspace-eyebrow" id="board-identity"></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p><span id="board-review-mode" class="state-badge"></span></div>
-    <details id="board-diagnostics"><summary>Access &amp; workflow details</summary><p id="board-scope"></p><h3>Google / plant admission status</h3><p id="board-google-admission" role="status"></p>
-    <p class="muted" id="board-state-legend">Amber: pending / unknown. Blue: internal approval / in progress. Green: verified receipt / recorded done. Red: rejected / failed / cancelled. Grey: not dispatched / open. All states have text labels; none proves physical clearance.</p>
-    <p id="board-demo-self-review" hidden></p>
-    <p id="board-prototype-self-approval" hidden></p></details>
-    <div id="board-status" role="status" aria-live="polite"></div>
-    <section id="board-requests" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Internal review only. No vendor dispatch or physical clearance.</p><button id="board-requests-refresh" class="secondary">Refresh requests</button><h3>Awaiting review</h3><div id="board-request-list"></div><section id="board-reviewed" hidden><h3>Reviewed · CMMS next steps</h3><div id="board-reviewed-list"></div></section></article>
-      <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="muted">Not configured</span></div><p id="enterprise-status" class="muted" role="status"></p><label>Pending request<select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Preview AI draft transfer</button><div id="enterprise-transfer" hidden><pre id="enterprise-preview"></pre><label><input id="enterprise-confirmed" type="checkbox">I approve sending these exact request details and source excerpts to Gemini Enterprise.</label><button id="enterprise-send" disabled>Send evidence for draft</button></div><details><summary>Review limits</summary><p>Only operator-pinned request/source context can be sent. Stock is not fetched. AI output is a draft, not evidence, approval or permission to work. Sources and citations remain available with the draft.</p><p id="enterprise-policy-status"></p></details><div id="enterprise-draft"></div></article>
-      <article class="card"><h2>Evidence</h2><button id="workspace-open-conversation" class="secondary">Open conversation and citations</button></article></aside>
-    </div></section>
-    <section id="board-history" hidden><details><summary>Snapshot limits</summary><p>Loaded requests only (up to 200), not all plant work or a verified shift report.</p></details>
-      <div class="workspace-metrics"><div class="workspace-metric">Loaded requests<strong id="board-handover-total">Not loaded</strong></div><div class="workspace-metric">Loaded pending<strong id="board-handover-open">Not loaded</strong></div><div class="workspace-metric">Loaded reviewed<strong id="board-handover-reviewed">Not loaded</strong></div></div>
-      <button id="board-history-refresh" class="secondary">Refresh snapshot</button><p id="board-handover-loaded" class="muted"></p><div class="workspace-review-grid"><article class="card"><h2>Unresolved requests</h2><div id="board-handover-pending"></div></article><article class="card"><h2>Decision history</h2><div id="board-history-list"></div></article></div>
+    <div class="workspace-page-header"><div class="workspace-eyebrow"><span id="board-identity"></span><span id="board-scope"></span></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p><span id="board-review-mode" class="sr-only"></span></div>
+    <div class="board-alert"><p id="board-status" role="status" aria-live="polite"></p><button id="board-status-dismiss" type="button" aria-label="Dismiss message">×</button></div>
+    <p id="board-demo-self-review" class="plant-note" hidden></p>
+    <p id="board-prototype-self-approval" class="plant-note" hidden></p>
+    <section id="board-requests" data-enterprise="off" hidden><details id="workspace-review-aside" class="card" hidden><summary><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="er-pill">Not configured</span><span class="er-sub">Optional AI draft for a pending request. It can't approve anything.</span></summary><div class="er-body"><p class="er-lede">Sends only operator-pinned request and source details. The result is a draft, not approval.</p><div class="er-form"><label class="er-field"><span>Pending request</span><select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Preview AI draft transfer</button></div><div id="enterprise-transfer" class="er-transfer" hidden><pre id="enterprise-preview" class="cm-result"></pre><label class="cm-check"><input id="enterprise-confirmed" type="checkbox"><span>I approve sending these exact request details and source excerpts to Gemini Enterprise.</span></label><button id="enterprise-send" class="doc-submit" disabled>Send evidence for draft</button></div><p id="enterprise-status" class="er-status" role="status"></p><div id="enterprise-draft"></div><p class="er-foot">Only operator-pinned request/source context can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><p id="enterprise-policy-status" class="er-foot"></p></div></details>
+      <article class="card requests-card"><div class="rq-head"><h2 id="board-requests-heading">Requests</h2><button id="board-requests-refresh" class="secondary rc-refresh" aria-label="Refresh requests"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button></div><p class="muted rq-note">Reported conditions are not independently verified. A request is not a MaintainX ticket or permission to work.</p><div class="rc-toolbar"><div id="board-status-filter" class="rc-seg" role="group" aria-label="Request status"></div><div id="board-type-filter" class="rc-types"><span class="rc-types-label">Type</span><div id="board-request-filter" class="rc-filter" role="group" aria-label="Filter requests by type"></div></div></div><div id="board-request-list"></div><section id="board-reviewed" hidden><div id="board-reviewed-list"></div></section><p id="board-filter-empty" class="rc-empty" hidden></p></article>
     </section>
-    <section id="board-cmms" class="card" hidden><h2>CMMS · live records</h2><p class="muted">Scoped live MaintainX reads. The read controls never change a ticket or stock.</p>
-      <div class="plant-grid"><label>Equipment<select id="board-cmms-asset"></select></label><label>Part<select id="board-cmms-part"></select></label>
-      <label>Read operation<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Exact ticket details / comments</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Exact ticket checklist</option></select></label>
-      <label>Exact ticket ID (ticket reads only)<input id="board-cmms-ticket" inputmode="numeric" placeholder="Explicit ticket ID"></label></div>
-      <button id="board-cmms-read">Read live CMMS</button><p id="board-cmms-state" role="status"></p><pre id="board-cmms-result"></pre>
-      <section id="board-cmms-writes" hidden><h3>Engineer CMMS changes</h3><span id="board-write-mode" class="state-badge"></span>
-        <details><summary>Write policy</summary><p>Reads above never write. An authorised engineer can preview and explicitly confirm an exact vendor edit here
-          or through the same voice conversation. Worker/internal requests normally require a different engineer's review
-          followed by explicit vendor submission in request history. Approval alone never dispatches.
-          Only an operator-pinned single-account synthetic demo can exempt an individually eligible self-request.
-          No completion, cancellation, checklist completion, physical clearance or cross-organisation transfer.</p></details>
-        <div class="plant-grid"><label>Change<select id="board-write-operation"></select></label>
-          <label>Exact ticket or schedule ID<input id="board-write-id" inputmode="numeric"></label>
-          <label>Exact note, status, priority, technician ID or future UTC date/time (YYYY-MM-DD for midnight; YYYY-MM-DDTHH:mm:ss.SSSZ for exact time)<input id="board-write-value" maxlength="1000"></label>
-          <label>Inventory only: ALL attached part IDs and quantities (ID:quantity,ID:quantity)<input id="board-write-parts"></label></div>
-        <label><input id="board-write-all-parts" type="checkbox">For inventory, change the ENTIRE order and every listed quantity, including the previewed stock effects.</label>
-        <button id="board-write-preview" class="secondary">Preview vendor change</button><pre id="board-write-result"></pre>
-        <label><input id="board-write-confirmed" type="checkbox">I read the exact preview and explicitly confirm this vendor change, including all listed stock effects.</label>
-        <button id="board-write-submit" disabled>Confirm vendor change</button>
-        <button id="board-write-refresh" class="secondary">Refresh recorded CMMS outcomes</button><div id="board-write-operations"></div>
+    <section id="board-cmms" class="card cm-card" hidden>
+      <div class="cm-section">
+        <h2>Look up</h2>
+        <div id="board-cmms-kinds" class="cm-kinds" role="group" aria-label="What to look up">
+          <button type="button" class="rc-chip" data-op="asset_details">Equipment</button><button type="button" class="rc-chip" data-op="asset_history">History</button><button type="button" class="rc-chip" data-op="find_tickets">Open work orders</button><button type="button" class="rc-chip" data-op="pm_schedules">PM schedules</button><button type="button" class="rc-chip" data-op="part_storage">Part stock</button><button type="button" class="rc-chip" data-op="ticket_details">Work order</button><button type="button" class="rc-chip" data-op="checklist">Checklist</button>
+        </div>
+        <div class="cm-row"><label>Show<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Work order details</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Work order checklist</option></select></label>
+          <label id="board-cmms-asset-field">Equipment<select id="board-cmms-asset"></select></label>
+          <label id="board-cmms-part-field" hidden>Part<select id="board-cmms-part"></select></label>
+          <label id="board-cmms-ticket-field" hidden>Work order number<input id="board-cmms-ticket" inputmode="numeric" placeholder="e.g. 1042"></label>
+        <button id="board-cmms-read" class="doc-submit">Look up</button></div>
+        <p id="board-cmms-state" role="status"></p><div id="board-cmms-result" class="cm-result" aria-live="polite"></div>
+      </div>
+      <section id="board-cmms-writes" class="cm-section" hidden>
+        <details class="cm-write"><summary><span><strong>Change a work order</strong><small>Add a note, change status or log parts. You confirm a preview first.</small></span><span id="board-write-mode" class="er-pill"></span></summary>
+        <div class="cm-write-body"><div class="doc-grid">
+          <label>What to change<select id="board-write-operation"></select></label>
+          <label><span id="board-write-id-label">Work order number</span><input id="board-write-id" inputmode="numeric" placeholder="e.g. 1042"></label>
+          <label id="board-write-value-field" class="doc-wide"><span id="board-write-value-label">Note</span><select id="board-write-choice" hidden></select><input id="board-write-value" maxlength="1000"><small id="board-write-value-hint" class="doc-hint"></small></label>
+          <label id="board-write-parts-field" class="doc-wide" hidden>Parts and quantities<input id="board-write-parts" placeholder="e.g. 4512:2, 4513:1"><small class="doc-hint">Part ID and quantity for every part on the work order.</small></label>
+        </div>
+        <label id="board-write-all-parts-field" class="cm-check" hidden><input id="board-write-all-parts" type="checkbox"><span>These are all the parts on this work order</span></label>
+        <button id="board-write-preview" class="doc-submit">Preview change</button>
+        <pre id="board-write-result" class="cm-result"></pre>
+        <div id="board-write-confirm" class="cm-confirm" hidden><label class="cm-check"><input id="board-write-confirmed" type="checkbox"><span>I checked the preview. Make this change.</span></label><button id="board-write-submit" class="doc-submit" disabled>Confirm change</button></div>
+        <details class="cm-history"><summary>Recent changes</summary><div class="cm-history-body"><button id="board-write-refresh" class="secondary rc-refresh"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button><div id="board-write-operations"></div></div></details>
+        </div></details>
       </section>
     </section>
-    <section id="board-documents" class="card" hidden><h2>Plant documents · RAG</h2>
-      <p class="muted">Upload a text PDF, review its extracted text and checksum, then explicitly decide. Only backend-ready approved revisions can support plant answers.</p>
-      <p id="board-document-scope" class="muted"></p>
-      <fieldset id="board-document-upload-fields"><legend>Upload for review</legend><div class="plant-grid">
-      <label>Authorised equipment<select id="board-doc-asset"></select></label><label>Manufacturer model<input id="board-doc-model" maxlength="500"></label>
-      <label>Document ID<input id="board-doc-id" maxlength="500"></label><label>Title<input id="board-doc-title" maxlength="500"></label>
-      <label>Revision<input id="board-doc-revision" maxlength="500"></label><label>Language<input id="board-doc-language" placeholder="en" maxlength="100"></label>
-      <label>Effective from<input id="board-doc-effective" type="datetime-local"></label><label>Expires at (optional)<input id="board-doc-expires" type="datetime-local"></label>
-      <label>Authorised group scope<select id="board-doc-groups" multiple></select></label>
-      <label>PDF (maximum 4 MiB)<input id="board-doc-pdf" type="file" accept=".pdf,application/pdf"></label></div>
-      <button id="board-document-upload">Upload PDF for review</button></fieldset>
-      <button id="board-documents-refresh" class="secondary">Refresh document status</button><div id="board-document-list"></div>
-      <section id="board-document-review" hidden><h3>Extracted revision review</h3><p id="board-reviewed-meta"></p><pre id="board-extracted-text"></pre>
-      <label><input id="board-doc-reviewed" type="checkbox"> I reviewed this extracted text and checksum</label>
-      <label>Decision reason<input id="board-doc-reason" maxlength="2000"></label>
-      <div id="board-document-decisions"><button id="board-document-approve">Approve and index</button><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button><button id="board-document-reject" class="secondary">Reject</button></div></section>
+    <section id="board-documents" class="card docs-card" hidden>
+      <fieldset id="board-document-upload-fields" class="doc-upload"><legend>Upload a document</legend>
+        <p class="muted doc-lede">Add a manual or procedure as a text PDF. Chaukas answers from it only after an engineer checks the extracted text and approves it.</p>
+        <label class="doc-drop"><input id="board-doc-pdf" type="file" accept=".pdf,application/pdf"><span class="doc-drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span id="board-doc-file" class="doc-drop-text">Choose a PDF</span><small>Text PDF, up to 4 MiB</small></label>
+        <div class="doc-grid">
+          <label>Equipment<select id="board-doc-asset"></select></label>
+          <label>Manufacturer model<input id="board-doc-model" maxlength="500" placeholder="As on the nameplate"><small id="board-doc-model-hint" class="doc-hint">Entered once per equipment, then filled in for you.</small></label>
+          <label class="doc-wide">Title<input id="board-doc-title" maxlength="500" placeholder="e.g. P-101 operation and maintenance manual"></label>
+        </div>
+        <input id="board-doc-revision" type="hidden" value="1">
+        <p class="doc-auto muted"><span id="board-doc-revision-hint">Saved as revision 1.</span> Everyone authorised for this equipment gets answers from it once approved.</p>
+        <button id="board-document-upload" class="doc-submit">Upload for review</button>
+      </fieldset>
+      <div class="rq-head doc-list-head"><h2>Documents</h2><button id="board-documents-refresh" class="secondary rc-refresh" aria-label="Refresh documents"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button></div>
+      <p id="board-document-scope" class="muted rq-note"></p>
+      <div id="board-document-list" class="doc-list"></div>
+      <section id="board-document-review" class="doc-review" hidden><h3>Check the extracted text</h3><p id="board-reviewed-meta" class="muted"></p><pre id="board-extracted-text"></pre>
+      <label class="doc-check"><input id="board-doc-reviewed" type="checkbox"> I read the extracted text and checksum</label>
+      <label>Decision reason<input id="board-doc-reason" maxlength="2000" placeholder="What you checked"></label>
+      <div id="board-document-decisions" class="doc-decisions"><button id="board-document-approve" class="rc-approve">Approve and index</button><button id="board-document-reject" class="rc-reject">Reject</button><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button></div></section>
     </section>
-    <section id="board-people" class="card" hidden><h2>People / Plant access</h2><details><summary>Admission policy</summary><p id="board-admission-notice"></p>
-      <p class="muted">Pending admission requires separate Google/IAP operator admission. Creating a row does not grant IAP access. An IAM grant alone is not active membership: the person's first verified Google entry with matching email/subject must be recorded. Assignments are always limited to this authenticated plant.</p></details>
-      <button id="board-people-refresh" class="secondary">Refresh people</button><div id="board-people-list"></div>
-      <h3 id="board-person-heading">Add plant assignment</h3><p id="board-person-plant"></p>
-      <p class="muted">Equipment and part access follows plant membership and role, within the operator-approved plant boundary. No individual equipment or part grants are needed.</p>
-      <div class="plant-grid"><label>Email<input id="board-person-email" type="email" maxlength="500"></label>
-      <label>Role<select id="board-person-role"><option value="worker">Worker</option><option value="engineer">Engineer</option><option value="admin">Admin</option></select></label>
-      <label id="board-engineer-option" hidden><span>Additional engineer authority (admin only)</span><input id="board-person-engineer" type="checkbox"></label></div>
-      <button id="board-person-save">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button><p id="board-person-status" role="status" aria-live="polite"></p>
+    <section id="board-people" class="pp" hidden>
+      <article class="card pp-card">
+        <div class="rq-head"><h2>People</h2><button id="board-people-refresh" class="secondary rc-refresh" aria-label="Refresh people"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button></div>
+        <p class="muted rq-note">Access follows each person's role across this plant. Google access is granted separately by the plant operator.</p>
+        <p id="board-admission-notice" class="pp-notice"></p>
+        <div id="board-people-list" class="pp-list"></div>
+      </article>
+      <article class="card pp-card pp-form">
+        <h2 id="board-person-heading">Add plant assignment</h2><p id="board-person-plant" class="muted"></p>
+        <div class="pp-grid"><label>Email<input id="board-person-email" type="email" maxlength="500" placeholder="name@company.com"></label>
+        <label>Role<select id="board-person-role"><option value="worker">Worker</option><option value="engineer">Engineer</option><option value="admin">Admin</option></select></label></div>
+        <label id="board-engineer-option" class="cm-check" hidden><input id="board-person-engineer" type="checkbox"><span>Also give engineer authority</span></label>
+        <div class="pp-actions"><button id="board-person-save" class="doc-submit">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button></div>
+        <p id="board-person-status" role="status" aria-live="polite"></p>
+      </article>
     </section>
   </section>
     <details class="card" id="knowledge-admin"><summary>Plant documents</summary>
@@ -306,6 +998,9 @@
     <label><input type="checkbox" id="ns" checked> noise suppression</label>
     <label><input type="checkbox" id="agc" checked> auto gain</label>
   </div>
+  <details id="capture-diagnostics" hidden><summary>Audio details</summary>
+    <p class="muted" id="capture-settings">Capture details appear after voice is enabled.</p>
+  </details>
   <div class="card">
     <div class="muted">Speech end &rarr; first audio from Chaukas (what the worker feels)</div>
     <div class="big" id="lat">-</div>
@@ -314,7 +1009,12 @@
   <div id="gemini-answer" hidden></div>
   <div class="card"><div class="muted">Trace (per turn, milliseconds)</div><div class="ev" id="trace"></div></div>
   </details>
+ </div>
+ </div>
 </main>
+<footer id="safety-note"><div class="footer-content"><span data-entrance>Voice-first</span><span data-entrance>Grounded answers</span><span data-entrance>Human confirmation</span></div></footer>
+</div>
+<script src="/interface.js"></script>
 <script src="/audio/progress-speech.js"></script>
 <script>
 const TARGET_RATE = 16000, OUT_RATE = 24000;
@@ -366,10 +1066,10 @@ function setVoiceState(state, detail) {
     blocked: "Voice needs your attention", error: "Voice interrupted" };
   $("status").textContent = detail || labels[state];
   $("voice-help").textContent = ["listening", "hearing", "thinking", "speaking"].includes(state)
-    ? stream ? "Microphone active. Just speak; Chaukas responds automatically. Pause voice to stop listening." : "Microphone off. Audio playback only."
+    ? stream ? "Microphone active. Just speak; Chaukas responds automatically. Tap ✕ to stop listening." : "Microphone off. Audio playback only."
     : state === "permission" ? "Your browser controls microphone permission. You can decline or pause voice."
     : state === "connecting" ? "Opening a fresh voice connection. Previous actions are not replayed."
-    : "Enable voice once, then speak naturally. No machine field or Send button is needed.";
+    : "Tap Talk to Chaukas, then just speak.";
   $("start").hidden = voiceWanted;
   $("stop").hidden = !voiceWanted && !stream;
   $("stop").disabled = !voiceWanted && !stream;
@@ -389,9 +1089,9 @@ async function activateHandsFree(retry = false) {
     stop();
     $("audio-capture-status").textContent = "Audio unavailable: " + error.message;
     setVoiceState("blocked", permission
-      ? "Microphone or audio permission blocked. Allow it in your browser, then tap Enable voice."
+      ? "Microphone or audio permission blocked. Allow it in your browser, then tap Talk to Chaukas."
       : error.name === "NotFoundError" ? "No microphone found. Connect one, then enable voice."
-      : `Could not enable voice: ${error.message}. Tap Enable voice to retry.`);
+      : `Could not enable voice: ${error.message}. Tap Talk to Chaukas to retry.`);
     log("ERROR enabling voice: " + error.message);
   }
 }
@@ -405,11 +1105,11 @@ function recoverVoice(message) {
   const wanted = voiceWanted;
   stop();
   if (!wanted) {
-    setVoiceState("error", "Voice connection ended. Tap Enable voice, or use the keyboard alternative.");
+    setVoiceState("error", "Voice connection ended. Tap Talk to Chaukas, or type instead.");
     return;
   }
   if (voiceRetries >= 3) {
-    setVoiceState("error", "Voice connection could not stay connected. Tap Enable voice to retry.");
+    setVoiceState("error", "Voice connection could not stay connected. Tap Talk to Chaukas to retry.");
     return;
   }
   const generation = voiceGeneration;
@@ -535,7 +1235,8 @@ function stopForLogout() {
     $(id).value = "";
   }
   $("application").hidden = $("application").inert = true;
-  $("logout").hidden = true; $("logout-panel").hidden = false;
+  $("logout").hidden = $("header-actions").hidden = $("mobileMenu").hidden = true;
+  $("logout-panel").hidden = false;
 }
 async function logout() {
   if (!cloudMode || logoutRequest) return;
@@ -762,10 +1463,20 @@ async function loadPlantContext() {
   $("plant-context").textContent = `Local plant: ${context.tenant} / ${context.site}. Manifest groups: ${context.groups.join(", ")}.`;
   return context;
 }
+function updateNavigationAccess(panels) {
+  const conversation = !plantDemoEnabled || panels.includes("conversation");
+  const documents = !cloudMode || panels.includes("documents");
+  for (const id of ["nav-transcript", "nav-conversation", "mobile-conversation", "mobile-transcript", "mobile-keyboard"]) {
+    $(id).hidden = !conversation;
+  }
+  for (const id of ["upload-link", "mobile-documents"]) $(id).hidden = !documents;
+  for (const id of ["nav-advanced", "mobile-advanced"]) $(id).hidden = cloudMode;
+}
 async function initLocalApp() {
   const config = await api("/config");
   cloudMode = config.mode === "cloud-run";
   plantDemoEnabled = cloudMode && config.plantDemoEnabled === true;
+  updateNavigationAccess([]);
   $("logout").hidden = !cloudMode;
   if (cloudMode && typeof BroadcastChannel !== "undefined" && !sessionChannel) {
     sessionChannel = new BroadcastChannel("chaukas-session");
@@ -810,30 +1521,28 @@ async function initLocalApp() {
     + "Read-only access; onboarding, uploads, approvals and CMMS writes are disabled.";
   if (plantDemoEnabled) await initPlantBoard(config);
   setVoiceState(voiceEnabled ? "paused" : "blocked", voiceEnabled
-    ? "Ready for your conversation - enable voice once"
+    ? "Ready when you are."
     : "Voice unavailable: Gemini service access is not configured.");
 }
 
-const boardTextIds = ["board-identity", "board-scope", "board-google-admission", "board-tabs", "board-status", "board-person-status", "board-request-list", "board-history-list", "board-reviewed-list", "board-cmms-state",
+const boardTextIds = ["board-identity", "board-scope", "board-tabs", "board-status", "board-person-status", "board-request-list", "board-reviewed-list", "board-cmms-state",
   "board-cmms-result", "board-document-scope", "board-document-list", "board-reviewed-meta", "board-extracted-text",
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
-  "workspace-heading", "workspace-description", "board-handover-total", "board-handover-open", "board-handover-reviewed",
-  "board-handover-loaded", "board-handover-pending", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
+  "workspace-heading", "workspace-description", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
   "board-demo-self-review", "board-prototype-self-approval", "board-review-mode", "board-write-mode", "enterprise-policy-status"];
-const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
-  "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
-const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
+const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-title", "board-doc-pdf", "board-doc-reason", "board-person-email"];
+const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset"];
 function clearPlantBoard() {
-  boardRequestMessages.clear(); enterpriseEligibility.clear();
+  boardRequestMessages.clear(); enterpriseEligibility.clear(); boardOpenRequests.clear();
   boardPersonSaving = boardPersonStale = false;
   boardWritesEnabled = boardDispatchEnabled = false; boardWritePreview = undefined; boardWriteSequence++; boardOperationSequence++;
   $("board-demo-self-review").hidden = true;
   $("board-prototype-self-approval").hidden = true;
-  $("board-reviewed").hidden = true;
+  $("board-reviewed").hidden = true; boardStatusFilter = null; boardRequestFilter = null;
   $("board-cmms-writes").hidden = true; $("board-write-result").textContent = $("board-write-operations").textContent = "";
   for (const id of ["board-write-id", "board-write-value", "board-write-parts"]) $(id).value = "";
   $("board-write-operation").textContent = "";
-  $("board-write-confirmed").checked = $("board-write-all-parts").checked = false;
+  $("board-write-confirmed").checked = $("board-write-all-parts").checked = false; $("board-write-confirm").hidden = true;
   $("board-write-submit").disabled = true;
   clearEnterpriseReview();
   $("enterprise-request").value = "";
@@ -844,13 +1553,18 @@ function clearPlantBoard() {
   for (const id of boardInputIds) $(id).value = "";
   for (const id of boardSelectIds) $(id).textContent = "";
   $("board-person-role").value = "worker";
+  $("board-doc-revision").value = "1";
+  $("board-doc-model").readOnly = false; $("board-doc-file").textContent = "Choose a PDF";
+  boardDocumentManifests = [];
   $("board-person-engineer").checked = $("board-doc-reviewed").checked = false;
-  $("board-cmms-operation").value = "asset_details";
+  cmmsKind("asset_details");
   $("board-person-heading").textContent = "Add plant assignment";
   $("board-person-email").disabled = false;
   $("plant-board").hidden = true; $("board-document-review").hidden = true;
   $("assistant-panel").hidden = false;
   $("developer-tools").hidden = true;
+  $("application").dataset.boardView = "false";
+  updateNavigationAccess([]);
   $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = true;
   $("workspace-review-aside").hidden = true;
 }
@@ -858,6 +1572,10 @@ const boardActive = generation => generation === boardGeneration && !!boardConte
 function boardError(error, generation) {
   if (boardActive(generation)) $("board-status").textContent = `Error: ${error.message}`;
 }
+$("board-status-dismiss").onclick = () => { $("board-status").textContent = ""; };
+if (typeof MutationObserver !== "undefined") new MutationObserver(() => {
+  $("board-status").dataset.tone = $("board-status").textContent.startsWith("Error:") ? "error" : "info";
+}).observe($("board-status"), { childList: true, characterData: true, subtree: true });
 const boardEngineer = () => boardContext?.engineer === true && boardContext?.permissions.requestsReview === true;
 function boardNode(tag, text, className) {
   const node = document.createElement(tag); if (text !== undefined) node.textContent = text;
@@ -880,7 +1598,25 @@ function boardOptions(id, choices, selected = []) {
 }
 const boardSelected = id => Array.from($(id).selectedOptions || []).map(option => option.value);
 let enterpriseReady = false, enterpriseSequence = 0, enterpriseScope, enterpriseTransferPreview;
-const enterpriseEligibility = new Map(), boardRequestMessages = new Map();
+const enterpriseEligibility = new Map(), boardRequestMessages = new Map(), boardOpenRequests = new Set();
+let boardDocumentManifests = [];
+function boardSlug(text) { return String(text).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60); }
+function boardDocumentId() {
+  const asset = boardSlug($("board-doc-asset").value), title = boardSlug($("board-doc-title").value);
+  return asset && title ? `${asset}-${title}` : "";
+}
+function suggestBoardRevision() {
+  const id = boardDocumentId();
+  const revisions = boardDocumentManifests.filter(manifest => manifest.documentId === id).map(manifest => Number.parseInt(manifest.revision, 10)).filter(Number.isFinite);
+  $("board-doc-revision").value = String(revisions.length ? Math.max(...revisions) + 1 : 1);
+  $("board-doc-revision-hint").textContent = revisions.length ? `Saved as revision ${$("board-doc-revision").value}, replacing the earlier one.` : "Saved as revision 1.";
+}
+function fillBoardDocModel() {
+  const model = boardKnowledge?.assetModels?.[$("board-doc-asset").value];
+  $("board-doc-model").readOnly = Boolean(model);
+  if (model) $("board-doc-model").value = model;
+  $("board-doc-model-hint").textContent = model ? "Registered for this equipment." : "Entered once per equipment, then filled in for you.";
+}
 function enterpriseSelectionEligible() {
   return enterpriseReady && enterpriseEligibility.get($("enterprise-request").value)?.eligible === true;
 }
@@ -913,6 +1649,7 @@ async function refreshEnterpriseStatus() {
     enterpriseScope = status.status;
     enterpriseReady = status.draftOnly === true && (status.status === "synthetic_qualification" && status.syntheticOnly === true
       || status.status === "normal_pinned" && status.syntheticOnly === false);
+    $("board-requests").dataset.enterprise = enterpriseReady ? "ready" : "off";
     $("enterprise-integration-status").textContent = enterpriseReady
       ? status.syntheticOnly ? "Synthetic · draft only" : "Plant evidence · draft only" : "Not configured";
     $("enterprise-policy-status").textContent = status.message || "Enterprise integration status could not be verified.";
@@ -1002,6 +1739,7 @@ function boardTab(name) {
   const active = Array.from($("board-tabs").children).find(tab => tab.dataset.panel === name);
   if (!active) return;
   clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined;
+  if (boardTabName !== name) $("board-status").textContent = "";
   boardTabName = name; boardPollRemaining = 20;
   for (const tab of $("board-tabs").children) {
     const selected = tab.dataset.panel === name;
@@ -1011,18 +1749,18 @@ function boardTab(name) {
   $("assistant-panel").hidden = name !== "conversation";
   $("developer-tools").hidden = cloudMode || name !== "conversation";
   $("plant-board").hidden = name === "conversation";
+  $("application").dataset.boardView = String(name !== "conversation");
+  $("application").scrollTop = 0;
   $("workspace-view").textContent = active.textContent;
   $("workspace-heading").textContent = active.textContent;
   $("workspace-description").textContent = ({
-    requests: "",
-    history: "Unresolved work and internal decisions.",
-    cmms: "Live records. Engineer writes are separately gated by exact preview and confirmation.",
-    documents: "Approved sources and revisions.",
-    people: "Plant membership and roles.",
+    requests: "Keep reported conditions, evidence and unknowns separate. A different authorised engineer makes the decision.",
+    cmms: "Live MaintainX records for your equipment. Looking changes nothing. Engineer writes are separately gated.",
+    documents: "Review approved plant knowledge, applicability and exact source revisions.",
+    people: "Plant membership and role, without individual equipment or part grants.",
   })[name] || "";
   if (name === "documents" && boardKnowledge) void refreshBoardDocuments();
 }
-$("workspace-open-conversation").onclick = () => boardTab("conversation");
 async function initPlantBoard(config) {
   const generation = boardGeneration;
   const context = await requestJson("/api/v1/plant/context");
@@ -1031,6 +1769,9 @@ async function initPlantBoard(config) {
   document.body?.classList.add("plant-demo");
   $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = false;
   $("workspace-plant").textContent = `${context.tenant} / ${context.site}`;
+  $("account-plant").textContent = `${context.tenant} / ${context.site}`;
+  $("account-email").textContent = context.email || "Signed in";
+  $("account-initial").textContent = $("account-avatar").textContent = String(context.email || context.role || "?").charAt(0).toUpperCase();
   $("workspace-role").textContent = `${context.role}${context.role === "admin" && context.engineer ? " + engineer" : ""}`;
   $("plant-brand").hidden = false; $("upload-link").hidden = true; $("plant-board").hidden = false;
   $("workspace-review-aside").hidden = !boardEngineer();
@@ -1038,23 +1779,22 @@ async function initPlantBoard(config) {
   $("board-requests").className = boardEngineer() ? "" : "workspace-worker-requests";
   $("board-reviewed").hidden = !boardEngineer();
   $("transcript-panel").open = true;
-  $("welcome-heading").textContent = "Ask naturally. See the evidence.";
-  $("assignment-context").textContent = "Speak in your language. Approved sources and confirmation gates stay in place.";
+  $("welcome-heading").textContent = "How can I help?";
+  $("assignment-context").textContent = "Speak naturally. Chaukas follows your language.";
   $("board-identity").textContent = `${context.role}${context.role === "admin" && context.engineer === true ? " + engineer" : ""} workspace`;
-  $("board-scope").textContent = `${context.tenant} / ${context.site} · ${context.assets.length} authorised equipment`;
+  $("board-scope").textContent = `${context.assets.length} equipment in scope`;
+  $("board-requests-heading").textContent = context.role === "worker" ? "Your request updates" : "Requests";
   $("board-review-mode").textContent = "Internal review";
-  $("board-google-admission").textContent = context.admissionNotice;
-  $("board-requests-heading").textContent = context.role === "worker" ? "Your internal request updates" : "Internal requests";
   const tabs = [];
   if (context.role === "worker" || boardEngineer()) tabs.push(["conversation", "Conversation"],
     ["requests", boardEngineer() ? "Engineer review" : "My requests"]);
   if (context.engineer === true && context.permissions.cmmsRead) tabs.push(["cmms", "CMMS"]);
-  if (boardEngineer()) tabs.push(["history", "Shift handover"]);
   if (context.permissions.documentsUpload || context.permissions.documentsApprove) tabs.push(["documents", "Documents"]);
   if (context.role === "admin" && context.permissions.peopleManage) tabs.push(["people", "People / Plant access"]);
   for (const [panel, label] of tabs) {
     const button = boardButton(label, () => boardTab(panel), $("board-tabs"));
-    button.dataset.panel = panel; button.setAttribute("role", "tab"); button.setAttribute("aria-controls", panel === "conversation" ? "assistant-panel" : "board-" + panel);
+    button.dataset.panel = panel; button.dataset.short = { conversation: "Talk", requests: boardEngineer() ? "Review" : "Requests", documents: "Docs", people: "People" }[panel] || label;
+    button.setAttribute("aria-label", label); button.setAttribute("role", "tab"); button.setAttribute("aria-controls", panel === "conversation" ? "assistant-panel" : "board-" + panel);
     button.onkeydown = event => {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
@@ -1064,6 +1804,7 @@ async function initPlantBoard(config) {
       boardTab(buttons[next].dataset.panel); buttons[next].focus();
     };
   }
+  updateNavigationAccess(tabs.map(([panel]) => panel));
   if (tabs.length) boardTab(boardEngineer() ? "requests" : tabs[0][0]);
   boardOptions("board-cmms-asset", context.assets); boardOptions("board-cmms-part", context.parts);
   $("board-person-plant").textContent = `Fixed plant: ${context.tenant} / ${context.site}`;
@@ -1082,8 +1823,8 @@ async function initPlantBoard(config) {
       boardKnowledge = knowledge;
       const allowed = new Set(knowledge.assets.map(asset => typeof asset === "string" ? asset : asset.id || asset.asset));
       boardOptions("board-doc-asset", context.assets.filter(asset => allowed.has(asset.id)));
-      boardOptions("board-doc-groups", knowledge.groups.map(group => ({ id: group })), knowledge.groups);
-      $("board-document-scope").textContent = `Authenticated plant: ${knowledge.tenant} / ${knowledge.site}. Group choices come from your authenticated access.`;
+      fillBoardDocModel(); suggestBoardRevision();
+      $("board-document-scope").textContent = "";
       $("board-document-upload-fields").hidden = !context.permissions.documentsUpload;
       $("board-document-decisions").hidden = !context.permissions.documentsApprove;
       await refreshBoardDocuments();
@@ -1095,7 +1836,7 @@ async function initPlantBoard(config) {
 }
 function boardStateBadge(label, state) {
   const states = {
-    pending: ["Pending review", "pending"], approved: ["Approved internally", "approved"], rejected: ["Rejected internally", "rejected"],
+    pending: ["Pending review", "pending"], approved: ["Approved", "approved"], rejected: ["Rejected", "rejected"],
     not_dispatched: ["Not dispatched", "neutral"], dispatching: ["Dispatching - no verified receipt yet", "dispatching"],
     verified: ["Verified", "verified"], unknown: ["Unknown - reconcile, do not resubmit", "unknown"], failed: ["Failed - no verified success", "failed"],
     OPEN: ["Open", "neutral"], IN_PROGRESS: ["In progress", "dispatching"], ON_HOLD: ["On hold", "pending"],
@@ -1104,27 +1845,93 @@ function boardStateBadge(label, state) {
   const entry = Object.hasOwn(states, state) ? states[state] : [`Unrecognised state: ${String(state)}`, "unknown"];
   return boardNode("span", `${label}: ${entry[0]}`, `state-badge state-${entry[1]}`);
 }
+const boardLanguages = { hi: "Hindi", en: "English", mr: "Marathi", gu: "Gujarati", ta: "Tamil", te: "Telugu", kn: "Kannada", bn: "Bengali", pa: "Punjabi", ml: "Malayalam" };
+const boardKinds = { report_breakdown: "Maintenance", request_part: "Parts", request_lockout: "Lockout" };
+let boardRequestFilter = null, boardStatusFilter = null, boardFilterRows = [];
+const boardStatusGroups = { active: "Active", closed: "Closed" };
+function boardStatusGroup(status) { return status === "pending" ? "active" : "closed"; }
+function boardKindLabel(kind) { return Object.hasOwn(boardKinds, kind) ? boardKinds[kind] : boardLabel(kind); }
+function renderBoardFilter(requests) {
+  const kinds = [...new Set([...Object.keys(boardKinds), ...requests.map(request => request.kind)])];
+  if (boardStatusFilter === null) boardStatusFilter = requests.some(request => boardStatusGroup(request.status) === "active") || !requests.length ? "active" : "closed";
+  if (boardRequestFilter !== null && !kinds.includes(boardRequestFilter)) boardRequestFilter = null;
+  const chip = (key, label, count, selected, select) => {
+    const button = boardNode("button", undefined, "rc-chip"); button.type = "button";
+    button.append(boardNode("span", label), boardNode("span", String(count), "rc-count"));
+    button.setAttribute("aria-pressed", String(selected));
+    button.onclick = () => { select(key); renderBoardFilter(requests); };
+    return button;
+  };
+  const statusBar = $("board-status-filter"); statusBar.textContent = "";
+  for (const key of Object.keys(boardStatusGroups)) {
+    const count = requests.filter(request => (boardRequestFilter === null || request.kind === boardRequestFilter) && boardStatusGroup(request.status) === key).length;
+    statusBar.append(chip(key, boardStatusGroups[key], count, key === boardStatusFilter, value => { boardStatusFilter = value; }));
+  }
+  const typeBar = $("board-request-filter"); typeBar.textContent = "";
+  for (const kind of kinds) {
+    const count = requests.filter(request => request.kind === kind && boardStatusGroup(request.status) === boardStatusFilter).length;
+    if (!count && kind !== boardRequestFilter) continue;
+    typeBar.append(chip(kind, boardKindLabel(kind), count, kind === boardRequestFilter, value => { boardRequestFilter = boardRequestFilter === value ? null : value; }));
+  }
+  $("board-type-filter").hidden = !typeBar.children.length;
+  let shown = 0;
+  for (const row of boardFilterRows) {
+    row.hidden = !((boardRequestFilter === null || row.dataset.kind === boardRequestFilter) && row.dataset.statusGroup === boardStatusFilter);
+    if (!row.hidden) shown++;
+  }
+  const empty = $("board-filter-empty");
+  empty.textContent = `No ${boardStatusFilter} ${boardRequestFilter === null ? "" : boardKindLabel(boardRequestFilter).toLowerCase() + " "}requests.`;
+  empty.hidden = !requests.length || shown > 0;
+}
+function boardLabel(key) { return String(key).replace(/[_-]+/g, " ").replace(/^./, letter => letter.toUpperCase()); }
+function boardTimeAgo(seconds) {
+  const diff = Date.now() / 1000 - seconds;
+  if (!Number.isFinite(diff) || diff < 0) return "";
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+  return `${Math.floor(diff / 86400)} d ago`;
+}
+function boardRequestReport(payload) {
+  const data = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : { details: payload };
+  const quoteKey = ["reported", "issue", "description", "summary", "note"].find(key => typeof data[key] === "string" && data[key].trim());
+  const nodes = quoteKey ? [boardNode("blockquote", data[quoteKey], "rc-quote")] : [];
+  const facts = boardNode("dl", undefined, "rc-facts");
+  for (const [key, value] of Object.entries(data)) {
+    if (key === quoteKey || value === null || value === undefined || value === "") continue;
+    const item = boardNode("div"); item.dataset.key = key;
+    const shown = key === "language" && Object.hasOwn(boardLanguages, value) ? boardLanguages[value]
+      : typeof value === "object" ? JSON.stringify(value) : String(value);
+    item.append(boardNode("dt", boardLabel(key)), boardNode("dd", shown)); facts.append(item);
+  }
+  if (facts.children.length) nodes.push(facts);
+  return nodes;
+}
 function boardRequestRecord(request) {
-  const row = boardNode("article", undefined, "plant-record"), message = boardRequestMessages.get(request.id);
+  const row = boardNode("article", undefined, `plant-record request-card status-${request.status}`), message = boardRequestMessages.get(request.id);
   const feedback = boardNode("p", message?.text || "", `request-feedback state-${message?.tone || "neutral"}`);
   feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite");
-  row.append(boardNode("h3", `Request ${request.id} · Type: ${request.kind}`),
-    boardStateBadge("Internal request", request.status), boardStateBadge("CMMS dispatch", request.cmms?.state || "not_dispatched"),
-    boardNode("p", `${request.asset} · ${request.payload.issue || request.kind}`),
-    boardDetails("Request & audit details", boardNode("p", `Requested by ${request.requester}`),
-    boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`),
-    boardNode("pre", JSON.stringify(request.payload, null, 2)),
-    boardNode("p", `Reviewer: ${request.decided_by || "No decision yet."}`),
-    boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal approval is not vendor submission or physical clearance.`),
-    boardNode("p", request.cmms ? `${request.cmms.receipt?.say || "No verified receipt yet; reconcile only."}`
-      : "No CMMS dispatch recorded. MaintainX was not changed by this request.")), feedback);
-  if (request.reason) row.append(boardNode("p", request.reason));
-  if (Array.isArray(request.payload.parts) && request.payload.parts.length) {
-    row.append(boardNode("p", "Requested parts: " + request.payload.parts.map(([id, quantity]) => `${id} × ${quantity}`).join(", ")));
-  }
-  if (request.cmms && request.cmms.state !== "verified") {
-    row.append(boardNode("p", request.cmms.receipt?.say || "No verified receipt yet; reconcile only."));
-  }
+  const head = boardNode("header", undefined, "rc-head"), ago = boardTimeAgo(request.created_at);
+  head.append(boardNode("p", `Request ${request.id} · ${boardKindLabel(request.kind)}`, "rc-kicker"),
+    boardNode("h3", request.asset), boardNode("p", `Reported by ${request.requester}${ago ? " · " + ago : ""}`, "rc-meta"));
+  const toggle = boardNode("button", undefined, "rc-toggle"); toggle.type = "button";
+  const setOpen = open => {
+    row.dataset.open = String(open); toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-label", `${open ? "Hide" : "Show"} details for request ${request.id}`);
+    if (open) boardOpenRequests.add(request.id); else boardOpenRequests.delete(request.id);
+  };
+  head.append(toggle); head.onclick = () => setOpen(row.dataset.open !== "true");
+  setOpen(boardOpenRequests.has(request.id));
+  const notice = { sent_to_voice: "Requester told by voice", unannounced: "Requester not told yet" }[request.notice_status];
+  row.append(head,
+    boardStateBadge("Request", request.status), boardStateBadge("CMMS dispatch", request.cmms?.state || "not_dispatched"),
+    ...boardRequestReport(request.payload),
+    boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`, "rc-time"),
+    boardNode("p", request.reason ? `Decision note: ${request.reason}${request.decided_by ? " · Reviewer: " + request.decided_by : ""}` : "No decision yet.", "rc-decision"));
+  if (notice) row.append(boardNode("p", notice, "rc-time"));
+  if (request.cmms) row.append(boardNode("p", request.cmms.receipt?.say || "No verified receipt yet; reconcile only.", "rc-decision"));
+  row.append(boardNode("p", request.status === "pending" ? "Approving doesn't create a MaintainX work order or clear anyone to start work."
+    : "This decision didn't change MaintainX or clear anyone to start work.", "rc-note"), feedback);
   if (request.prototypeSelfApprovalEligible === true || request.reviewMode === "prototype-self-approval") {
     row.append(boardNode("span", "Prototype self-approval: not independent review", "state-badge state-pending"));
   } else if (request.demoSelfReviewEligible === true || request.reviewMode === "single-account-synthetic-demo") {
@@ -1149,16 +1956,19 @@ async function refreshBoardRequests() {
     const pending = boardEngineer() ? result.requests.filter(request => request.status === "pending") : [];
     for (const request of pending) enterpriseEligibility.set(String(request.id), request.enterpriseReview || {
       eligible: false, message: "Enterprise eligibility is unavailable. Refresh before requesting any synthetic transfer." });
-    boardOptions("enterprise-request", pending.map(request => ({ id: String(request.id),
+    const enterpriseChoices = pending.map(request => ({ id: String(request.id),
       name: `Request ${request.id} - ${request.asset}${request.enterpriseReview?.eligible === true ? "" : " - not eligible"}`,
-      disabled: request.enterpriseReview?.eligible !== true })));
+      disabled: request.enterpriseReview?.eligible !== true }));
+    const anyEligible = enterpriseChoices.some(choice => !choice.disabled);
+    boardOptions("enterprise-request", [{ id: "", name: !pending.length ? "No pending requests" : anyEligible ? "Choose a request" : "No eligible requests", disabled: true }, ...enterpriseChoices]);
     $("enterprise-request").value = String(pending.find(request => request.enterpriseReview?.eligible === true)?.id || "");
     $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
-    $("board-request-list").textContent = ""; $("board-history-list").textContent = ""; $("board-reviewed-list").textContent = "";
-    $("board-handover-pending").textContent = "";
+    $("board-request-list").textContent = ""; $("board-reviewed-list").textContent = "";
+    boardFilterRows = [];
     for (const request of result.requests) {
       const { row, feedback } = boardRequestRecord(request);
       row.id = `board-request-${request.id}`;
+      row.dataset.kind = request.kind; row.dataset.statusGroup = boardStatusGroup(request.status); boardFilterRows.push(row);
       row.tabIndex = -1;
       const active = () => boardActive(generation) && sequence === boardRefresh;
       const report = (text, tone) => {
@@ -1168,7 +1978,7 @@ async function refreshBoardRequests() {
         $("board-status").textContent = text;
       };
       if (boardEngineer() && request.status === "pending" && request.enterpriseReview?.eligible !== true) {
-        row.append(boardNode("p", request.enterpriseReview?.message || "Enterprise eligibility unavailable; no synthetic transfer is enabled for this request."));
+        row.append(boardNode("p", request.enterpriseReview?.message || "Enterprise eligibility unavailable; no synthetic transfer is enabled for this request.", "rc-hint rc-enterprise"));
       }
       if (request.status === "approved" && boardEngineer() && !boardDispatchEnabled) {
         row.append(boardNode("p", "CMMS submission/reconciliation is unavailable in the current write configuration. Approval did not submit a record; recorded outcomes are retained, never resubmitted."));
@@ -1211,32 +2021,36 @@ async function refreshBoardRequests() {
       if (boardEngineer() && boardContext.permissions.cmmsRead && Number.isSafeInteger(request.vendor_ticket_id) && request.vendor_ticket_id > 0) {
         boardButton(`Read linked CMMS ticket ${request.vendor_ticket_id}`, () => {
           if (!active()) return;
-          boardTab("cmms"); $("board-cmms-operation").value = "ticket_details";
+          boardTab("cmms"); cmmsKind("ticket_details");
           $("board-cmms-ticket").value = String(request.vendor_ticket_id); return $("board-cmms-read").onclick();
         }, row);
       }
       if (request.status === "pending" && boardEngineer()) {
-        const label = boardNode("label", "Engineer decision reason");
-        const reason = document.createElement("input"); reason.maxLength = 2000; label.append(reason); row.append(label);
-        row.append(boardNode("p", request.decisionEligibility?.message || "Decision eligibility unavailable. Refresh requests before deciding."));
+        const label = boardNode("label", "Engineer decision reason", "rc-reason");
+        const reason = document.createElement("input"); reason.maxLength = 2000; reason.placeholder = "What you checked, and why";
+        label.append(reason); row.append(label);
+        row.append(boardNode("p", request.decisionEligibility?.message || "Decision eligibility unavailable. Refresh requests before deciding.", "rc-hint"));
         for (const decision of ["approved", "rejected"]) {
           const eligible = request.decisionEligibility?.[decision === "approved" ? "approve" : "reject"] === true;
           const button = boardButton(decision === "approved"
           ? request.prototypeSelfApprovalEligible === true ? "Approve own request (prototype)"
-            : request.demoSelfReviewEligible === true ? "Approve single-account synthetic demo" : "Approve internal request" : "Reject request", async () => {
+            : request.demoSelfReviewEligible === true ? "Approve single-account synthetic demo" : "Approve request" : "Reject request", async () => {
           if (!active() || !boardEngineer() || !eligible) return;
           if (!reason.value.trim()) { report(`Request ${request.id}: enter an engineer decision reason. No decision saved.`, "failed"); return; }
           const buttons = Array.from(row.children).filter(child => child.tagName === "BUTTON");
           const disabled = buttons.map(button => button.disabled);
           buttons.forEach(button => { button.disabled = true; });
           let saved = false;
-          report(`Request ${request.id}: saving internal decision. No vendor submission.`, "pending");
+          report(`Request ${request.id}: saving decision. No vendor submission.`, "pending");
           try {
             const result = await requestJson(`/api/v1/plant/requests/${encodeURIComponent(request.id)}/decision`,
               { decision, reason: reason.value.trim(), version: request.version });
             if (active()) {
               saved = true;
-              report(`Request ${request.id} ${result.status} internally · no vendor dispatch.`, result.status === "approved" ? "approved" : "rejected");
+              report(`Request ${request.id} ${result.status}. ${result.message || ""} ${result.status === "approved"
+                ? "CMMS is separate: use the approved request's preview below if authorised; approval never dispatches automatically."
+                : "Rejected requests cannot be dispatched to CMMS."}`, result.status === "approved" ? "approved" : "rejected");
+              boardOpenRequests.add(request.id);
               const refreshed = await refreshBoardRequests();
               if (refreshed && boardActive(generation) && boardTabName === "requests") {
                 const current = $(`board-request-${request.id}`);
@@ -1251,39 +2065,14 @@ async function refreshBoardRequests() {
           finally { if (boardActive(generation) && !saved) buttons.forEach((button, index) => { button.disabled = disabled[index]; }); }
         }, row);
           button.disabled = !eligible;
+          button.className = decision === "approved" ? "rc-approve" : "rc-reject";
         }
       }
       const target = request.status === "pending" || boardContext.role === "worker" ? "board-request-list" : "board-reviewed-list";
       $(target).append(row);
-      if (boardEngineer() && request.status !== "pending") {
-        const history = boardRequestRecord(request).row;
-        boardButton("Open request and CMMS next step in Engineer review", () => {
-          if (!active()) return;
-          boardTab("requests"); row.scrollIntoView?.({ block: "start" }); row.focus();
-        }, history);
-        $("board-history-list").append(history);
-      }
-      if (boardEngineer() && request.status === "pending") {
-        const pending = boardNode("article", undefined, "plant-record");
-        pending.append(boardNode("h3", `Request ${request.id} · ${request.asset}`),
-          boardNode("p", `Reported by ${request.requester} · ${new Date(request.created_at * 1000).toLocaleString()}`),
-          boardNode("pre", JSON.stringify(request.payload, null, 2)),
-          boardNode("p", "Pending internal review. Reported condition and equipment clearance are not verified."));
-        $("board-handover-pending").append(pending);
-      }
     }
-    if (boardEngineer()) {
-      const pending = result.requests.filter(request => request.status === "pending").length;
-      const reviewed = result.requests.filter(request => ["approved", "rejected"].includes(request.status)).length;
-      $("board-handover-total").textContent = String(result.requests.length);
-      $("board-handover-open").textContent = String(pending);
-      $("board-handover-reviewed").textContent = String(reviewed);
-      $("board-handover-loaded").textContent = `Loaded at ${new Date().toLocaleString()}. Internal request snapshot only; no Enterprise synthesis or CMMS condition verification.`;
-      if (!pending) $("board-handover-pending").textContent = "No pending requests in this loaded snapshot.";
-    }
-    if (!$("board-request-list").children.length) $("board-request-list").textContent = "No pending requests in this scope.";
-    if (!$("board-reviewed-list").children.length) $("board-reviewed-list").textContent = "No decided requests in this scope.";
-    if (!$("board-history-list").children.length) $("board-history-list").textContent = "No decided requests in this scope.";
+    renderBoardFilter(result.requests);
+    if (!result.requests.length) $("board-request-list").textContent = "No requests in this scope yet.";
     if (boardEngineer()) await refreshEnterpriseStatus();
     return true;
   } catch (error) {
@@ -1294,7 +2083,7 @@ async function refreshBoardRequests() {
     return false;
   }
 }
-$("board-requests-refresh").onclick = $("board-history-refresh").onclick = refreshBoardRequests;
+$("board-requests-refresh").onclick = refreshBoardRequests;
 async function refreshCmmsWriteStatus() {
   const generation = boardGeneration;
   try {
@@ -1308,18 +2097,54 @@ async function refreshCmmsWriteStatus() {
     $("board-demo-self-review").textContent = $("board-demo-self-review").hidden ? ""
       : "Pinned single-account synthetic CMMS exception for this engineer only; not independent review. Only explicitly labelled, operator-scoped synthetic self-requests qualify for that exception. Internal prototype approval, if enabled separately, does not widen CMMS rights. Self-rejection still requires a different engineer.";
     $("board-cmms-writes").hidden = !boardWritesEnabled;
-    boardOptions("board-write-operation", (status.operations || []).filter(op => op !== "create_work_order").map(op => ({ id: op, name: op.replaceAll("_", " ") })));
+    boardOptions("board-write-operation", (status.operations || []).filter(op => op !== "create_work_order").map(op => ({ id: op, name: CMMS_WRITE_LABELS[op] || op.replaceAll("_", " ") })));
+    cmmsWriteFields();
   } catch (error) {
     if (!boardActive(generation)) return;
     boardWritesEnabled = boardDispatchEnabled = false; $("board-cmms-writes").hidden = true; boardError(error, generation);
     $("board-demo-self-review").hidden = true; $("board-demo-self-review").textContent = "";
   }
 }
+const CMMS_WRITE_LABELS = { add_ticket_note: "Add a note", set_ticket_status: "Change status", set_ticket_priority: "Change priority",
+  assign_technician: "Assign a technician", update_pm_schedule: "Move a PM schedule date", reserve_parts: "Reserve parts", consume_parts: "Use parts" };
+const CMMS_WRITE_CHOICES = { set_ticket_status: [["OPEN", "Open"], ["IN_PROGRESS", "In progress"], ["ON_HOLD", "On hold"]],
+  set_ticket_priority: [["NONE", "None"], ["LOW", "Low"], ["MEDIUM", "Medium"], ["HIGH", "High"]] };
+const CMMS_READ_FIELDS = { asset_details: "asset", asset_history: "asset", find_tickets: "asset", pm_schedules: "asset",
+  part_storage: "part", ticket_details: "ticket", checklist: "ticket" };
+function cmmsKind(operation) {
+  $("board-cmms-operation").value = operation;
+  for (const chip of Array.from($("board-cmms-kinds").children || [])) chip.setAttribute("aria-pressed", String(chip.dataset.op === operation));
+  for (const field of ["asset", "part", "ticket"]) $(`board-cmms-${field}-field`).hidden = CMMS_READ_FIELDS[operation] !== field;
+  $("board-cmms-state").textContent = $("board-cmms-result").textContent = "";
+}
+for (const chip of Array.from($("board-cmms-kinds").children || [])) chip.onclick = () => cmmsKind(chip.dataset.op);
+$("board-cmms-operation").onchange = () => cmmsKind($("board-cmms-operation").value);
+cmmsKind("asset_details");
+function cmmsWriteFields() {
+  const operation = $("board-write-operation").value, parts = ["reserve_parts", "consume_parts"].includes(operation), choices = CMMS_WRITE_CHOICES[operation];
+  $("board-write-id-label").textContent = operation === "update_pm_schedule" ? "PM schedule number" : "Work order number";
+  $("board-write-value-field").hidden = parts; $("board-write-parts-field").hidden = $("board-write-all-parts-field").hidden = !parts;
+  $("board-write-choice").hidden = !choices; $("board-write-value").hidden = Boolean(choices);
+  $("board-write-value").type = operation === "update_pm_schedule" ? "date" : "text";
+  $("board-write-value-label").textContent = { set_ticket_status: "New status", set_ticket_priority: "New priority",
+    assign_technician: "Technician ID", update_pm_schedule: "New first due date" }[operation] || "Note";
+  $("board-write-value-hint").textContent = operation === "update_pm_schedule" ? "Starts at midnight UTC on this date."
+    : operation === "assign_technician" ? "Adds this person; nobody is removed." : operation === "add_ticket_note" ? "Added as a new note on the work order." : "";
+  $("board-write-choice").textContent = ""; $("board-write-value").value = "";
+  if (choices) {
+    for (const [value, label] of choices) { const option = document.createElement("option"); option.value = value; option.textContent = label; $("board-write-choice").append(option); }
+    $("board-write-choice").value = $("board-write-value").value = choices[0][0];
+  }
+}
+$("board-write-choice").onchange = () => { $("board-write-value").value = $("board-write-choice").value; clearCmmsWritePreview(); };
 function clearCmmsWritePreview() {
   boardWriteSequence++; boardWritePreview = undefined;
   $("board-write-confirmed").checked = false; $("board-write-submit").disabled = true; $("board-write-result").textContent = "";
+  $("board-write-confirm").hidden = true;
 }
-for (const id of ["board-write-operation", "board-write-id", "board-write-value", "board-write-parts", "board-write-all-parts"]) {
+$("board-write-operation").onchange = () => { cmmsWriteFields(); clearCmmsWritePreview(); };
+$("board-write-operation").oninput = clearCmmsWritePreview;
+for (const id of ["board-write-id", "board-write-value", "board-write-parts", "board-write-all-parts"]) {
   $(id).oninput = clearCmmsWritePreview;
   $(id).onchange = clearCmmsWritePreview;
 }
@@ -1329,18 +2154,24 @@ $("board-write-preview").onclick = async () => {
   if (!boardEngineer() || !boardWritesEnabled) return;
   try {
     const operation = $("board-write-operation").value, recordId = $("board-write-id").value.trim();
-    if (!/^[1-9]\d*$/.test(recordId)) throw new Error("Enter an exact ticket or schedule ID.");
+    if (!/^[1-9]\d*$/.test(recordId)) throw new Error(operation === "update_pm_schedule" ? "Enter the PM schedule number." : "Enter the work order number.");
     const input = { operation, [operation === "update_pm_schedule" ? "scheduleId" : "ticketId"]: recordId };
     if (["reserve_parts", "consume_parts"].includes(operation)) {
-      const parts = $("board-write-parts").value.trim();
-      if (!$("board-write-all-parts").checked || !/^[1-9]\d*:[1-9]\d*(,[1-9]\d*:[1-9]\d*)*$/.test(parts)) throw new Error("Confirm ALL parts with exact ID:quantity pairs.");
+      const parts = $("board-write-parts").value.replace(/\s+/g, "");
+      if (!/^[1-9]\d*:[1-9]\d*(,[1-9]\d*:[1-9]\d*)*$/.test(parts)) throw new Error("List parts as ID:quantity, separated by commas.");
+      if (!$("board-write-all-parts").checked) throw new Error("Tick the box to confirm these are all the parts on the work order.");
       input.allParts = true; input.parts = parts.split(",").map(line => { const [id, quantity] = line.split(":"); return { id, quantity }; });
-    } else input.value = $("board-write-value").value;
+    } else {
+      input.value = $("board-write-value").value.trim();
+      if (!input.value) throw new Error(`Enter the ${$("board-write-value-label").textContent.toLowerCase()}.`);
+    }
     const preview = await requestJson("/api/v1/plant/cmms/write/preview", input);
     if (!boardActive(generation) || sequence !== boardWriteSequence) return;
     boardWritePreview = preview;
-    $("board-write-result").textContent = JSON.stringify(preview.preview, null, 2) + "\n" + preview.message;
-    $("board-write-submit").disabled = false;
+    const shown = preview.preview && typeof preview.preview === "object" ? preview.preview : {};
+    $("board-write-result").textContent = Object.entries(shown).map(([key, value]) =>
+      `${key}: ${value && typeof value === "object" ? JSON.stringify(value) : value}`).join("\n") + "\n\n" + preview.message;
+    $("board-write-submit").disabled = false; $("board-write-confirm").hidden = false;
   } catch (error) { boardError(error, generation); }
 };
 $("board-write-submit").onclick = async () => {
@@ -1365,9 +2196,9 @@ async function refreshCmmsOperations() {
     $("board-write-operations").textContent = result.message;
     for (const operation of result.operations) {
       const row = boardNode("article", undefined, "plant-record");
-      row.append(boardNode("p", `${operation.operation} · ${operation.asset} · ${operation.state} · receipt ${operation.receiptId ?? "unverified"}`),
-        boardNode("p", operation.id));
-      boardButton("Reconcile recorded outcome (no replay)", async () => {
+      row.append(boardNode("p", `${CMMS_WRITE_LABELS[operation.operation] || operation.operation} · ${operation.asset}`),
+        boardNode("p", `${operation.state === "verified" ? "Done" : operation.state} · ${operation.receiptId ? "receipt " + operation.receiptId : "not confirmed yet"}`, "muted"));
+      boardButton("Check outcome", async () => {
         if (!boardActive(generation) || !boardEngineer() || !boardWritesEnabled) return;
         try {
           const outcome = await requestJson("/api/v1/plant/cmms/write/reconcile", { operationId: operation.id });
@@ -1380,6 +2211,60 @@ async function refreshCmmsOperations() {
   } catch (error) { boardError(error, generation); }
 }
 $("board-write-refresh").onclick = refreshCmmsOperations;
+function cmmsTone(value) {
+  const v = String(value || "").toUpperCase().replace(/[\s-]+/g, "_");
+  if (/^(DONE|COMPLETE|COMPLETED|CLOSED|OPERATIONAL|ACTIVE|OK)$/.test(v)) return "done";
+  if (/^(IN_PROGRESS|STARTED|ASSIGNED)$/.test(v)) return "progress";
+  if (/^(ON_HOLD|HOLD|PAUSED|WAITING|LOW_STOCK)$/.test(v)) return "hold";
+  if (/^(OPEN|NEW|PENDING|REQUESTED|DOWN|OFFLINE|HIGH|CRITICAL)$/.test(v)) return "open";
+  return "";
+}
+function cmmsPretty(value) {
+  const text = String(value ?? "");
+  return boardNode("span", /^[A-Z_]+$/.test(text) ? text.replace(/_/g, " ") : text, /^[A-Z_]+$/.test(text) ? "cmx-word" : "");
+}
+function cmmsValue(tag, value, tone, plain) {
+  if (!tone) return boardNode(tag, String(value ?? ""), plain);
+  const pill = boardNode(tag, undefined, `${plain === "cmx-v" ? "cmx-v " : ""}cmx-pill tone-${tone}`);
+  pill.append(cmmsPretty(value));
+  return pill;
+}
+function cmmsLoading() {
+  const box = $("board-cmms-result"); box.textContent = ""; box.className = "cm-result is-loading";
+  box.append(boardNode("span", "Reading current scoped CMMS data...", "sr-only"), boardNode("i", undefined, "cm-skel"), boardNode("i", undefined, "cm-skel"), boardNode("i", undefined, "cm-skel"));
+}
+function cmmsRender(view) {
+  const box = $("board-cmms-result"); box.textContent = ""; box.className = "cm-result";
+  const fields = Array.isArray(view.fields) ? view.fields : [], rows = Array.isArray(view.rows) ? view.rows : [];
+  const head = boardNode("div", undefined, "cmx-head"), titles = boardNode("div", undefined, "cmx-titles");
+  titles.append(boardNode("span", String(view.title ?? ""), "cmx-eyebrow"), boardNode("h3", String(view.subject ?? ""), "cmx-subject"));
+  head.append(titles);
+  if (rows.length) head.append(boardNode("span", String(rows.length), "cmx-count"));
+  box.append(head);
+  if (view.headline) box.append(boardNode("p", String(view.headline), "cmx-headline"));
+  if (fields.length) {
+    const grid = boardNode("div", undefined, "cmx-stats");
+    for (const field of fields) {
+      const tile = boardNode("div", undefined, "cmx-stat"), tone = cmmsTone(field.value);
+      tile.append(boardNode("span", String(field.label ?? ""), "cmx-k"), boardNode("span", ": ", "sr-only"),
+        cmmsValue("strong", field.value, tone, "cmx-v"));
+      grid.append(tile);
+    }
+    box.append(grid);
+  }
+  if (rows.length) {
+    const list = boardNode("ol", undefined, "cmx-rows");
+    for (const row of rows) {
+      const tone = cmmsTone(row.value), item = boardNode("li", undefined, `cmx-row${tone ? " tone-" + tone : ""}`), main = boardNode("div", undefined, "cmx-row-main");
+      main.append(boardNode("span", String(row.id ?? ""), "cmx-id"), boardNode("span", " · ", "sr-only"), boardNode("strong", String(row.label ?? ""), "cmx-label"));
+      const side = boardNode("div", undefined, "cmx-row-side");
+      side.append(boardNode("span", " · ", "sr-only"), cmmsValue("span", row.value, tone, "cmx-val"));
+      if (row.recordedAt) side.append(boardNode("span", " · ", "sr-only"), boardNode("time", String(row.recordedAt), "cmx-time"));
+      item.append(main, side); list.append(item);
+    }
+    box.append(list);
+  }
+}
 $("board-cmms-read").onclick = async () => {
   const generation = boardGeneration, sequence = ++boardCmmsSequence;
   if (!boardActive(generation) || boardContext.engineer !== true || !boardContext.permissions.cmmsRead) return;
@@ -1397,16 +2282,14 @@ $("board-cmms-read").onclick = async () => {
       params.set("assetId", $("board-cmms-asset").value);
       if (operation === "find_tickets") params.set("openOnly", "true");
     }
-    $("board-cmms-result").textContent = "Reading current scoped CMMS data...";
+    cmmsLoading();
     const result = await requestJson("/api/v1/plant/cmms?" + params);
     if (!boardActive(generation) || sequence !== boardCmmsSequence) return;
     const view = result.result || result;
     $("board-cmms-state").textContent = "";
     const ticketState = operation === "ticket_details" && view.fields.find(field => field.label === "status");
     if (ticketState) $("board-cmms-state").append(boardStateBadge("CMMS ticket", ticketState.value));
-    $("board-cmms-result").textContent = `${view.title} · ${view.subject}\n${view.headline}\n`
-      + view.fields.map(field => `${field.label}: ${field.value}`).join("\n") + "\n"
-      + view.rows.map(row => `${row.id} · ${row.label} · ${row.value}${row.recordedAt ? " · " + row.recordedAt : ""}`).join("\n");
+    cmmsRender(view);
   } catch (error) { boardError(error, generation); if (boardActive(generation) && sequence === boardCmmsSequence) $("board-cmms-state").textContent = $("board-cmms-result").textContent = ""; }
 };
 let boardPersonSaving = false, boardPersonStale = false;
@@ -1441,10 +2324,13 @@ async function refreshBoardPeople() {
     }
     $("board-admission-notice").textContent = result.admissionNotice; $("board-people-list").textContent = "";
     for (const person of result.people) {
-      const row = boardNode("article", undefined, "plant-record");
-      row.append(boardNode("h3", `${person.email} · ${person.role}${person.role === "admin" && person.engineer ? " + engineer" : ""}`),
-        boardNode("p", `${person.status} · ${person.enabled ? "Assignment enabled" : "Assignment suspended"} · Plant-wide access according to role`),
-        boardNode("p", `Google/IAP admission: ${person.admission || "not reported"}`));
+      const row = boardNode("article", undefined, `plant-record pp-person pp-${person.status}`);
+      const head = boardNode("div", undefined, "pp-head"), who = boardNode("div", undefined, "pp-who"), tags = boardNode("div", undefined, "pp-tags");
+      who.append(boardNode("strong", person.email));
+      const statusLabel = { active: "Active", pending_admission: "Waiting for Google access", suspended: "Suspended" }[person.status] || person.status;
+      tags.append(boardNode("span", `${person.role}${person.role === "admin" && person.engineer ? " + engineer" : ""}`, "pp-role"), boardNode("span", statusLabel, "pp-status"));
+      head.append(boardNode("span", String(person.email || "?").charAt(0).toUpperCase(), "pp-avatar"), who, tags);
+      row.append(head, boardNode("p", `${person.enabled ? "Assignment enabled" : "Assignment suspended"} · Plant-wide access according to role · Google access: ${person.admission || "not reported"}`, "pp-meta"));
       if (person.status === "pending_admission") row.append(boardNode("p", person.admission === "granted"
         ? "Backend reports an IAP grant, not active membership. Waiting for the first verified Google entry with matching email/subject; account/Workspace restrictions are not verified here."
         : "Separate Google/IAP operator admission required. This assignment does not grant IAP access. An IAP grant is not active membership; waiting for the actual grant and first verified Google entry with matching email/subject."));
@@ -1533,15 +2419,20 @@ async function refreshBoardDocuments() {
     const result = await requestJson("/api/v1/knowledge/documents");
     if (!boardActive(generation) || sequence !== boardDocumentRefresh) return;
     $("board-document-list").textContent = "";
+    boardDocumentManifests = result.documents.map(entry => entry.manifest);
+    const docStates = { ready: ["Ready for answers", "approved"], indexing: ["Preparing", "dispatching"], awaiting_approval: ["Waiting for review", "pending"],
+      rejected: ["Rejected", "rejected"], revoked: ["Withdrawn", "neutral"], superseded: ["Replaced by newer revision", "neutral"], failed: ["Failed", "failed"] };
     for (const entry of result.documents) {
-      const row = boardNode("article", undefined, "plant-record");
-      row.append(boardNode("h3", `${entry.manifest.title} · revision ${entry.manifest.revision}`),
-        boardNode("p", `Status: ${entry.status}${entry.error ? " · " + entry.error : ""}`),
-        boardNode("p", entry.status === "ready" ? "Backend reports ready. Retrieval still applies scope and source checks." : "Not ready for answers. Refresh to check indexing progress."));
-      boardButton("Review extracted revision", () => reviewBoardDocument(entry.document_id || entry.id), row);
+      const row = boardNode("article", undefined, "plant-record doc-card");
+      const state = Object.hasOwn(docStates, entry.status) ? docStates[entry.status] : [boardLabel(entry.status), "unknown"];
+      row.append(boardNode("span", "PDF", "doc-card-icon"), boardNode("h3", entry.manifest.title),
+        boardNode("span", state[0], `state-badge state-${state[1]}`),
+        boardNode("p", [(entry.manifest.assets || []).join(", "), `Revision ${entry.manifest.revision}`, entry.status === "ready" ? "Backend reports ready" : "Not ready for answers", entry.error].filter(Boolean).join(" · "), "doc-card-meta"));
+      boardButton("Review", () => reviewBoardDocument(entry.document_id || entry.id), row);
       $("board-document-list").append(row);
     }
-    if (!result.documents.length) $("board-document-list").textContent = "No documents in your authorised scope.";
+    if (!result.documents.length) $("board-document-list").textContent = "No documents yet. Upload one above.";
+    suggestBoardRevision();
     const indexing = result.documents.filter(entry => entry.status === "indexing").map(entry => entry.document_id || entry.id);
     if (indexing.length && boardTabName === "documents" && document.visibilityState !== "hidden" && boardPollRemaining > 0) {
       boardDocumentPoll = setTimeout(async () => {
@@ -1578,22 +2469,22 @@ async function reviewBoardDocument(id) {
   } catch (error) { boardError(error, generation); }
 }
 $("board-documents-refresh").onclick = () => { boardPollRemaining = 20; return refreshBoardDocuments(); };
+$("board-doc-asset").onchange = () => { fillBoardDocModel(); suggestBoardRevision(); };
+$("board-doc-title").onchange = () => suggestBoardRevision();
+$("board-doc-pdf").onchange = () => { $("board-doc-file").textContent = $("board-doc-pdf").files[0]?.name || "Choose a PDF"; };
 $("board-document-upload").onclick = async () => {
   const generation = boardGeneration;
   if (!boardActive(generation) || !boardKnowledge || !boardContext.permissions.documentsUpload) return;
   try {
-    const asset = $("board-doc-asset").value, model = $("board-doc-model").value.trim(), groups = boardSelected("board-doc-groups");
+    const asset = $("board-doc-asset").value, model = $("board-doc-model").value.trim();
+    const groups = [...boardKnowledge.groups];
     if (!asset || !boardContext.assets.some(entry => entry.id === asset) || !model || !groups.length
-      || groups.some(group => !boardKnowledge.groups.includes(group))) throw new Error("Choose authorised equipment, model and group scope.");
-    const manifest = { documentId: $("board-doc-id").value.trim(), title: $("board-doc-title").value.trim(),
-      revision: $("board-doc-revision").value.trim(), language: $("board-doc-language").value.trim(),
+      || groups.some(group => !boardKnowledge.groups.includes(group))) throw new Error("Choose equipment and enter its model.");
+    const manifest = { documentId: boardDocumentId(), title: $("board-doc-title").value.trim(),
+      revision: $("board-doc-revision").value.trim() || "1", language: "en",
       tenant: boardKnowledge.tenant, site: boardKnowledge.site, assets: [asset], model, groups,
-      effectiveAt: new Date($("board-doc-effective").value).getTime(), source: "Engineer uploaded plant PDF" };
-    if (!manifest.documentId || !manifest.title || !manifest.revision || !manifest.language || !Number.isFinite(manifest.effectiveAt)) throw new Error("Complete document ID, title, revision, language and effective date.");
-    if ($("board-doc-expires").value) {
-      manifest.expiresAt = new Date($("board-doc-expires").value).getTime();
-      if (!Number.isFinite(manifest.expiresAt) || manifest.expiresAt <= manifest.effectiveAt) throw new Error("Expiry must be after the effective date.");
-    }
+      effectiveAt: Date.now(), source: "Engineer uploaded plant PDF" };
+    if (!manifest.title || !manifest.documentId) throw new Error("Enter a document title.");
     const file = $("board-doc-pdf").files[0];
     if (!file || !/\.pdf$/i.test(file.name) || file.size > 4 * 1024 * 1024 || !file.size) throw new Error("Select a text PDF of at most 4 MiB.");
     $("board-document-upload").disabled = true;
@@ -1601,7 +2492,8 @@ $("board-document-upload").onclick = async () => {
     if (!boardActive(generation)) return;
     const uploaded = await uploadDocument(file, manifest, 4 * 1024 * 1024);
     if (!boardActive(generation)) return;
-    $("board-doc-pdf").value = "";
+    $("board-doc-pdf").value = ""; $("board-doc-file").textContent = "Choose a PDF";
+    boardKnowledge.assetModels = { ...boardKnowledge.assetModels, [asset]: model }; fillBoardDocModel();
     $("board-status").textContent = "Uploaded for review, not approved. Review the extracted revision and checksum before deciding.";
     await refreshBoardDocuments();
     if (boardActive(generation)) await reviewBoardDocument(uploaded.document_id || uploaded.id);
@@ -1841,7 +2733,7 @@ async function start(retry = false) {
       }
       let sum = 0; for (let i = 0; i < raw.length; i++) sum += raw[i] * raw[i];
       const level = Math.sqrt(sum / raw.length), time = performance.now();
-      $("voice-orb").style.transform = `scale(${1 + Math.min(level * 8, 1) * .18})`;
+      $("voice-orb").style.setProperty("--level", Math.min(level * 8, 1));
       if (level > .02) {
         lastVoice = lastSpeechAt = time;
         if (["listening", "thinking"].includes(voiceState)) setVoiceState("hearing");
@@ -1888,7 +2780,7 @@ function stop() {
   stream = micCtx = node = connecting = undefined;
   if (!keepReceipt) playCtx = undefined;
   receiptOnly = keepReceipt;
-  lastSpeechAt = lastVoice = 0; $("voice-orb").style.transform = "";
+  lastSpeechAt = lastVoice = 0; $("voice-orb").style.setProperty("--level", 0);
   if (!keepReceipt) liveReady = false;
   if ($("status").textContent !== "error") $("status").textContent = "stopped";
   $("start").disabled = !voiceEnabled; $("stop").disabled = true;
@@ -2161,7 +3053,7 @@ function showProgressAvailability() {
     : status === "error" ? "Delay voice unavailable. Request status remains visible."
     : "Delay voice warms up in the background.";
 }
-$("start").onclick = () => activateHandsFree();
+$("start").onclick = () => { $("keyboard-fallback").open = false; return activateHandsFree(); };
 $("stop").onclick = stop;
 $("voice-sample").onclick = async () => {
   if (voiceWanted || submissionBusy) return;
@@ -2181,7 +3073,7 @@ document.addEventListener?.("visibilitychange", () => {
   if (plantDemoEnabled && document.visibilityState === "hidden") { clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined; }
   else if (boardContext && boardTabName === "documents") void refreshBoardDocuments();
   if (document.visibilityState === "hidden" && voiceWanted) {
-    stop(); setVoiceState("paused", "Voice paused because this page is hidden. Enable voice to resume.");
+    stop(); setVoiceState("paused", "Voice paused because this page is hidden. Tap Talk to Chaukas to resume.");
   }
 });
 $("knowledge-ask").onclick = async () => {
@@ -2204,6 +3096,8 @@ $("knowledge-ask").onclick = async () => {
   }
   catch (e) { $("knowledge-answer").textContent = `Error: ${e.message}`; }
 };
+$("voice-orb").onclick = () => { if (!$("start").hidden && !$("start").disabled) $("start").click(); };
+$("keyboard-fallback").ontoggle = () => { if ($("keyboard-fallback").open) $("knowledge-query").focus(); };
 $("knowledge-query").onkeydown = e => { if (e.key === "Enter" && !e.isComposing && !$("knowledge-ask").disabled) { e.preventDefault(); $("knowledge-ask").onclick(); } };
 const adminAction = (fn, target = "document-status") => async () => {
   if (loggingOut) return;

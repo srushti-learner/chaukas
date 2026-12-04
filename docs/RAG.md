@@ -660,7 +660,7 @@ the exact localhost-page Origin. There are no account cookies or login routes.
 | Route | Behaviour |
 |-------|-----------|
 | `GET /config` | Local capabilities and plant context; contains no keys |
-| `GET /api/v1/knowledge/context` | Configured local `{tenant,site,groups,assets}` |
+| `GET /api/v1/knowledge/context` | Configured local `{tenant,site,groups,assets}` plus engineer-only `assetModels` |
 | `POST /api/v1/knowledge/assets` | Operator registers `{asset,model}`; new machines also require `{displayName,line}` |
 | `POST /api/v1/knowledge/documents` | `{manifest,pdfBase64}`; HTTP 201 with immutable record ID/checksum/status, no approval implied |
 | `GET /api/v1/knowledge/documents/:id` | Operator reviews extracted chunks and state |

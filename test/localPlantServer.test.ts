@@ -52,6 +52,16 @@ test("normal launch uses an unseeded persistent MVP database without account set
   const page = await (await fetch(base)).text();
   expect(page).toContain('href="#knowledge-admin"');
   expect(page).toContain('id="knowledge-admin"');
+  const interfaceScript = await fetch(base + "/interface.js");
+  expect(interfaceScript.status).toBe(200);
+  expect(interfaceScript.headers.get("content-type")).toContain("text/javascript");
+  expect(await interfaceScript.text()).toContain('getElementById("menu-toggle")');
+  for (const font of ["dm-sans-latin", "inter-latin"]) {
+    const response = await fetch(`${base}/fonts/${font}.woff2`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("font/woff2");
+    expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(1000);
+  }
   expect(page).not.toContain('id="knowledge-admin" open');
   expect(page).not.toMatch(/signin|sign-in|accounts\.google\.com/);
   const config = await fetch(base + "/config");

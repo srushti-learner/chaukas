@@ -57,7 +57,8 @@ export async function handleKnowledge(req: http.IncomingMessage, res: http.Serve
       json(res, body, status);
     };
     if (route === "/context" && req.method === "GET") {
-      await send(await plant.context());
+      const base = await plant.context();
+      await send(base && typeof base === "object" ? { ...base, assetModels: await knowledge.assetModels(identity) } : base);
     } else if (route === "/assets" && req.method === "POST") {
       const body = bodyObject(await readJson(req));
       if (typeof body.asset !== "string" || typeof body.model !== "string") throw new KnowledgeError("invalid_request", "Supply asset and model.");

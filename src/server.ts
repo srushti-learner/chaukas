@@ -348,9 +348,34 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     if (url.pathname === "/") {
-      const html = await readFile(path.join(CLIENT_DIR, "index.html"));
+      let html: Buffer | string = await readFile(path.join(CLIENT_DIR, "index.html"));
       if (cloud) await identities!.authorise(principal!);
+      // The sample workspace preview exists only on the loopback-only local server, never in cloud deployments.
+      else html = html.toString().replace('<script src="/interface.js"></script>', '<script src="/preview.js"></script>\n<script src="/interface.js"></script>');
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
+      return;
+    }
+    if (!cloud && url.pathname === "/preview.js") {
+      const script = await readFile(path.join(CLIENT_DIR, "preview.js"));
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }).end(script);
+      return;
+    }
+    if (!cloud && url.pathname === "/preview/workspace") {
+      const html = (await readFile(path.join(CLIENT_DIR, "signed-out.html"))).toString()
+        .replace("</body>", '<script src="/preview.js"></script>\n</body>');
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
+      return;
+    }
+    if (url.pathname === "/interface.js") {
+      const script = await readFile(path.join(CLIENT_DIR, "interface.js"));
+      if (cloud) await identities!.authorise(principal!);
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }).end(script);
+      return;
+    }
+    if (url.pathname === "/fonts/dm-sans-latin.woff2" || url.pathname === "/fonts/inter-latin.woff2") {
+      const font = await readFile(path.join(CLIENT_DIR, url.pathname.slice(1)));
+      if (cloud) await identities!.authorise(principal!);
+      res.writeHead(200, { "content-type": "font/woff2", "cache-control": "no-store" }).end(font);
       return;
     }
     if (url.pathname === "/audio/progress-speech.js") {

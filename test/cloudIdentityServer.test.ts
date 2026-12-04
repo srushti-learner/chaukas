@@ -236,12 +236,12 @@ async function serve(cfg = config(), bridgeFactory?: BridgeFactory, storage: Sto
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   async function rawGet(route: string, assertion?: string, method = "GET", body?: unknown, extra: Record<string, string> = {}) {
-    return new Promise<{ status: number; body: string; cookie?: string }>((resolve, reject) => {
+    return new Promise<{ status: number; body: string; cookie?: string; cacheControl?: string }>((resolve, reject) => {
       const req = http.request(base + route, { method, headers: { host: "pilot.example",
         ...(assertion ? { "x-goog-iap-jwt-assertion": assertion } : {}),
         ...(body !== undefined ? { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" } : {}), ...extra } },
       res => { let text = ""; res.on("data", chunk => { text += chunk; }); res.on("end", () => resolve({
-        status: res.statusCode!, body: text, cookie: res.headers["set-cookie"]?.[0] })); });
+        status: res.statusCode!, body: text, cookie: res.headers["set-cookie"]?.[0], cacheControl: res.headers["cache-control"] })); });
       req.on("error", reject);
       req.end(body === undefined ? undefined : JSON.stringify(body));
     });
@@ -408,6 +408,24 @@ test("IAP alone cannot access the app/data: explicit sign-in grants a revocable 
   expect(fresh).not.toBe(cookie);
   expect((await rawGet("/config", signed, "GET", undefined, { cookie: fresh })).status).toBe(200);
   expect((await rawGet("/config", signed, "GET", undefined, { cookie })).status).toBe(401);
+});
+
+test("redesign assets require IAP and a revocable application session", async () => {
+  const { get, rawGet, login } = await serve(), signed = await token();
+  const routes = ["/interface.js", "/fonts/dm-sans-latin.woff2", "/fonts/inter-latin.woff2"];
+  for (const route of routes) {
+    expect((await rawGet(route)).status).toBe(401);
+    expect((await rawGet(route, signed)).status).toBe(401);
+  }
+  const cookie = await login(signed);
+  for (const route of routes) {
+    const response = await get(route, signed);
+    expect(response.status).toBe(200);
+    expect(response.cacheControl).toBe("no-store");
+    expect(response.body.length).toBeGreaterThan(100);
+  }
+  expect((await rawGet("/auth/logout", signed, "POST", {}, { cookie })).status).toBe(200);
+  for (const route of routes) expect((await rawGet(route, signed, "GET", undefined, { cookie })).status).toBe(401);
 });
 
 test("cloud MaintainX never falls back to local and binds each connection's executor to its revocable signed-in identity", async () => {

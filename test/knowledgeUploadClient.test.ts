@@ -50,7 +50,7 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
     value = "";
     disabled = false;
     hidden = false;
-    style = { display: "" };
+    style = { display: "", setProperty(name: string, value: string | number) { Object.assign(this, { [name]: String(value) }); } };
     dataset: Record<string, string> = {};
     ariaSelected = "";
     onclick?: () => Promise<void>;
@@ -714,7 +714,7 @@ test("a closed Gemini session stops stale audio and the next typed question reco
   client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "error", connection_closed: true, message: "GoAway deadline exceeded" }) });
   expect(client.sockets[0].readyState).toBe(3);
   expect(client.audio[0].state).toBe("closed");
-  expect(client.element("status").textContent).toContain("Tap Enable voice");
+  expect(client.element("status").textContent).toContain("Tap Talk to Chaukas");
   await client.element("knowledge-ask").onclick?.();
   expect(client.sockets).toHaveLength(2);
   expect(client.sockets[1].sent).toHaveLength(1);
@@ -808,6 +808,7 @@ test("enabling voice streams continuous speech and silence without per-question 
   const sendAudio = mic.nodes[0].port.onmessage!;
   sendAudio({ data: new Float32Array(320).fill(.05) });
   expect(client.element("voice-orb").dataset.state).toBe("hearing");
+  expect(vm.runInContext('$("voice-orb").style["--level"];', client.context)).toBeCloseTo(.4, 5);
   mic.advance(700); sendAudio({ data: new Float32Array(320) });
   expect(client.element("voice-orb").dataset.state).toBe("thinking");
   expect(client.sockets[0].sent).toHaveLength(2);
@@ -824,6 +825,7 @@ test("enabling voice streams continuous speech and silence without per-question 
   expect(client.sockets).toHaveLength(1);
   const count = client.sockets[0].sent.length;
   await client.element("stop").onclick?.();
+  expect(vm.runInContext('$("voice-orb").style["--level"];', client.context)).toBe("0");
   sendAudio({ data: new Float32Array(320).fill(.05) });
   expect(client.sockets[0].sent).toHaveLength(count);
   expect(mic.stopped()).toBe(1);

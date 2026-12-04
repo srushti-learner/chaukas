@@ -22,7 +22,7 @@ class Element {
   files: File[] = [];
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
-  style = {};
+  style = { setProperty: () => {} };
   onclick?: () => unknown;
   onchange?: () => unknown;
   onkeydown?: (event: unknown) => unknown;
@@ -123,11 +123,11 @@ test("single-account synthetic demo is visibly labelled only from server-owned s
   client.requests[0].demoSelfReviewEligible = false;
   await client.element("board-requests-refresh").onclick?.();
   expect(buttons(client.element("board-request-list").children[0]).map(button => button.textContent))
-    .toContain("Approve internal request");
+    .toContain("Approve request");
   expect(client.element("board-request-list").textContent).not.toContain("Approve single-account synthetic demo");
   client.requests[0].status = "approved"; client.requests[0].reviewMode = "single-account-synthetic-demo";
-  await client.element("board-history-refresh").onclick?.();
-  expect(client.element("board-history-list").textContent).toContain("Single-account synthetic demo: not independent review");
+  await client.element("board-requests-refresh").onclick?.();
+  expect(client.element("board-reviewed-list").textContent).toContain("Single-account synthetic demo: not independent review");
   client.run("clearPlantBoard()");
   expect(client.element("board-demo-self-review").hidden).toBe(true);
   expect(client.element("board-demo-self-review").textContent).toBe("");
@@ -156,14 +156,14 @@ test("prototype self-approval is labelled independently of CMMS writes and never
   expect(client.element("board-demo-self-review").textContent).not.toContain("Normal requests and self-rejection still require");
   client.requests[0].prototypeSelfApprovalEligible = false;
   client.requests[0].status = "approved"; client.requests[0].reviewMode = "prototype-self-approval";
-  await client.element("board-history-refresh").onclick?.();
-  expect(client.element("board-history-list").textContent).toContain("Prototype self-approval: not independent review");
-  expect(client.element("board-history-list").textContent).not.toContain("Single-account synthetic demo");
+  await client.element("board-requests-refresh").onclick?.();
+  expect(client.element("board-reviewed-list").textContent).toContain("Prototype self-approval: not independent review");
+  expect(client.element("board-reviewed-list").textContent).not.toContain("Single-account synthetic demo");
   client.requests[0].status = "pending"; client.requests[0].reviewMode = "independent";
   client.requestStatus.prototypeSelfApprovalEnabled = false;
   client.requests[0].decisionEligibility.approve = false;
   await client.element("board-requests-refresh").onclick?.();
-  expect(buttons(client.element("board-request-list").children[0]).find(button => button.textContent === "Approve internal request")?.disabled).toBe(true);
+  expect(buttons(client.element("board-request-list").children[0]).find(button => button.textContent === "Approve request")?.disabled).toBe(true);
   expect(client.element("board-prototype-self-approval").hidden).toBe(true);
   client.run("clearPlantBoard()");
   expect(client.element("board-prototype-self-approval").textContent).toBe("");
@@ -184,7 +184,7 @@ test("engineer CMMS controls require an exact preview and explicit confirmation,
   client.element("board-write-operation").value = "set_ticket_priority";
   client.element("board-write-id").value = "123"; client.element("board-write-value").value = "HIGH";
   await client.element("board-write-preview").onclick?.();
-  expect(client.element("board-write-result").textContent).toContain('"before": "LOW"');
+  expect(client.element("board-write-result").textContent).toContain("before: LOW");
   await client.element("board-write-submit").onclick?.();
   expect(client.calls.filter(call => call.url.endsWith("/write/submit"))).toHaveLength(0);
   client.element("board-write-confirmed").checked = true;
@@ -215,13 +215,37 @@ test("worker board keeps voice, transcript and safe request proposals, without m
   expect(client.element("workspace-view").textContent).toBe("Conversation");
   expect(client.element("transcript-panel").open).toBe(true);
   expect(client.element("board-request-list").textContent).toContain("<img src=x onerror=alert(1)>");
-  expect(client.element("board-request-list").textContent).toContain("Internal approval is not vendor submission or physical clearance");
+  expect(client.element("board-request-list").textContent).toContain("Approving doesn't create a MaintainX work order or clear anyone to start work");
   expect(buttons(client.element("board-request-list").children[0])).toHaveLength(0);
   expect(client.calls.map(call => call.url)).not.toContain("/api/v1/plant/people");
   expect(client.calls.every(call => !call.init.method)).toBe(true);
   expect(html).toContain('id="start"');
   expect(html).toContain('id="knowledge-ask"');
   expect(html).toContain('id="knowledge-sources"');
+});
+
+test("workspace navigation follows the available role tabs and switches the redesigned view", async () => {
+  const worker = fixture();
+  await worker.init();
+  expect(worker.element("nav-conversation").hidden).toBe(false);
+  expect(worker.element("upload-link").hidden).toBe(true);
+  expect(worker.element("mobile-advanced").hidden).toBe(true);
+  expect(worker.element("application").dataset.boardView).toBe("false");
+  worker.run('boardTab("requests")');
+  expect(worker.element("application").dataset.boardView).toBe("true");
+  worker.run('boardTab("conversation")');
+  expect(worker.element("application").dataset.boardView).toBe("false");
+
+  const admin = fixture("admin");
+  await admin.init();
+  expect(admin.element("nav-conversation").hidden).toBe(true);
+  expect(admin.element("mobile-keyboard").hidden).toBe(true);
+  expect(admin.element("application").dataset.boardView).toBe("true");
+
+  const engineer = fixture("engineer");
+  await engineer.init();
+  expect(engineer.element("upload-link").hidden).toBe(false);
+  expect(engineer.element("feature-documents").hidden).toBe(false);
 });
 
 test("plain admin only receives People / Plant access, and engineer authority is explicit for admin", async () => {
@@ -246,7 +270,7 @@ test("plain admin only receives People / Plant access, and engineer authority is
   expect(client.element("board-people-list").textContent).toContain("Plant-wide access according to role");
   const dual = fixture("admin", true);
   await dual.init();
-  expect(dual.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSShift handoverDocumentsPeople / Plant access");
+  expect(dual.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSDocumentsPeople / Plant access");
   dual.run('boardTab("conversation")');
   expect(dual.element("assistant-panel").hidden).toBe(false);
 });
@@ -262,15 +286,15 @@ test("request and history dates convert API epoch seconds to contemporary local 
   client.requests[0].status = "approved";
   client.requests[0].decided_at = decided;
   await client.run("refreshBoardRequests()");
-  expect(client.element("board-history-list").textContent)
+  expect(client.element("board-reviewed-list").textContent)
     .toContain(`${createdText} · Decided ${new Date(decided * 1000).toLocaleString()}`);
-  expect(client.element("board-history-list").textContent).not.toContain("1970");
+  expect(client.element("board-reviewed-list").textContent).not.toContain("1970");
 });
 
 test("engineer decisions send exact version and reason, with conflicts and self-approval errors visible", async () => {
   const client = fixture("engineer");
   await client.init();
-  expect(client.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSShift handoverDocuments");
+  expect(client.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSDocuments");
   const row = client.element("board-request-list").children[0], approve = buttons(row)[0];
   await approve.onclick?.();
   expect(client.calls.some(call => call.init.method === "POST")).toBe(false);
@@ -307,9 +331,9 @@ test("approval stays visible on Engineer review, and CMMS dispatch still needs i
   await buttons(pending)[0].onclick?.();
   expect(client.element("workspace-view").textContent).toBe("Engineer review");
   expect(client.element("board-request-list").textContent).not.toContain("Request 8");
-  expect(client.element("board-reviewed-list").textContent).toContain("Approved internally");
+  expect(client.element("board-reviewed-list").textContent).toContain("Approved");
   expect(client.element("board-reviewed-list").textContent).toContain("CMMS dispatch: Not dispatched");
-  expect(client.element("board-reviewed-list").textContent).toContain("Request 8 approved internally");
+  expect(client.element("board-reviewed-list").textContent).toContain("Request 8 approved.");
   expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(1);
   const row = client.element("board-reviewed-list").children[0];
   await buttons(row).find(button => button.textContent.includes("Preview approved"))!.onclick?.();
@@ -378,19 +402,44 @@ test.each(["not_dispatched", "dispatching", "verified", "unknown", "failed"])("l
   if (state !== "not_dispatched") client.requests[0].cmms = { state, receipt: null };
   await client.init();
   const row = client.element("board-reviewed-list").children[0], badges = row.children.filter(child => child.tagName === "SPAN");
-  expect(badges[0].textContent).toBe("Internal request: Approved internally");
+  expect(badges[0].textContent).toBe("Request: Approved");
   expect(badges[0].className).toContain("state-approved");
   expect(badges[1].textContent).toContain("CMMS dispatch:");
   expect(badges[1].className).toContain(`state-${state === "not_dispatched" ? "neutral" : state}`);
-  expect(html).toContain("All states have text labels; none proves physical clearance.");
+});
+
+test("request type chips count kinds within the status and toggle off to show every type", async () => {
+  const client = fixture("engineer");
+  client.requests[0].kind = "report_breakdown";
+  client.requests.push({ ...client.requests[0], id: 9, kind: "request_part" });
+  await client.init();
+  const chips = () => client.element("board-request-filter").children;
+  expect(chips().map(chip => chip.textContent)).toEqual(["Maintenance1", "Parts1"]);
+  const [maintenance, parts] = client.element("board-request-list").children;
+  expect(maintenance.textContent).toContain("Request 8 · Maintenance");
+  await chips().find(chip => chip.textContent.startsWith("Parts"))!.onclick?.();
+  expect([maintenance.hidden, parts.hidden]).toEqual([true, false]);
+  await chips().find(chip => chip.textContent.startsWith("Parts"))!.onclick?.();
+  expect([maintenance.hidden, parts.hidden]).toEqual([false, false]);
+});
+
+test("request cards start collapsed and stay open across refresh once expanded", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  const row = () => client.element("board-request-list").children[0];
+  expect(row().dataset.open).toBe("false");
+  await row().children[0].onclick?.();
+  expect(row().dataset.open).toBe("true");
+  await client.element("board-requests-refresh").onclick?.();
+  expect(row().dataset.open).toBe("true");
 });
 
 test("ineligible Enterprise choices are labelled/disabled and cannot POST even if selected programmatically", async () => {
   const client = fixture("engineer");
   client.enterpriseStatus.status = "synthetic_qualification";
   await client.init();
-  expect(client.element("enterprise-request").children[0].disabled).toBe(true);
-  expect(client.element("enterprise-request").children[0].textContent).toContain("not eligible");
+  expect(client.element("enterprise-request").children[1].disabled).toBe(true);
+  expect(client.element("enterprise-request").children[1].textContent).toContain("not eligible");
   expect(client.element("enterprise-status").textContent).toContain("No eligible request");
   expect(client.element("board-request-list").textContent).toContain("Not eligible for the current synthetic qualification");
   client.element("enterprise-request").value = "8";
@@ -400,27 +449,21 @@ test("ineligible Enterprise choices are labelled/disabled and cannot POST even i
   expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(0);
 });
 
-test("compact engineer review keeps diagnostics collapsed, reported issue and reasons readable, and prototype wording honest", async () => {
+test("compact engineer review keeps request details collapsed, raw payloads hidden, and prototype wording honest", async () => {
   const client = fixture("engineer");
   client.requestStatus.prototypeSelfApprovalEnabled = true;
   await client.init();
   expect(client.element("workspace-heading").textContent).toBe("Engineer review");
-  expect(client.element("workspace-description").textContent).toBe("");
   expect(client.element("board-review-mode").textContent).toContain("not independent review");
   const row = client.element("board-request-list").children[0];
-  const details = row.children.find(child => child.tagName === "DETAILS")!;
-  expect(details.open).toBe(false);
-  expect(details.textContent).toContain("Requested by");
-  expect(details.textContent).toContain('"issue"');
-  expect(row.children.filter(child => child.tagName !== "DETAILS").map(child => child.textContent).join(""))
-    .not.toContain('"issue"');
-  for (const id of ["board-diagnostics", "knowledge-admin"]) {
-    expect(html.match(new RegExp(`<details[^>]*id="${id}"[^>]*>`))?.[0]).not.toMatch(/\sopen(?:[=>\s])/);
-  }
+  expect(row.dataset.open).toBe("false");
+  expect(row.textContent).toContain("Reported by");
+  expect(row.textContent).not.toContain('"issue"');
+  expect(html.match(/<details[^>]*id="knowledge-admin"[^>]*>/)?.[0]).not.toMatch(/\sopen(?:[=>\s])/);
   client.requests[0].status = "rejected"; client.requests[0].reason = "Need the exact inspection result";
   await client.run("refreshBoardRequests()");
   const reviewed = client.element("board-reviewed-list").children[0];
-  expect(reviewed.children.some(child => child.tagName === "P" && child.textContent === client.requests[0].reason)).toBe(true);
+  expect(reviewed.textContent).toContain(client.requests[0].reason);
 });
 
 test("normal CMMS and Enterprise modes expose real controls without skipping exact transfer consent", async () => {
@@ -616,23 +659,29 @@ test("Enterprise errors and late logout results cannot retain or reveal a stale 
   expect(client.element("enterprise-status").textContent).toBe("");
 });
 
-test("engineer handover uses only loaded real request states and retains pending reports separately from decisions", async () => {
+test("engineer review switches between Active and Closed requests", async () => {
   const client = fixture("engineer");
-  client.requests.push({ ...client.requests[0], id: 9, status: "approved", reason: "Internal review only", decided_by: "engineer-b", decided_at: 1700000020 },
+  client.requests.push({ ...client.requests[0], id: 9, status: "approved", reason: "Checked on site", decided_by: "engineer-b", decided_at: 1700000020 },
     { ...client.requests[0], id: 10, status: "rejected", reason: "More evidence required", decided_by: "engineer-c", decided_at: 1700000030 });
   await client.init();
-  client.run('boardTab("history")');
-  expect(client.element("board-handover-total").textContent).toBe("3");
-  expect(client.element("board-handover-open").textContent).toBe("1");
-  expect(client.element("board-handover-reviewed").textContent).toBe("2");
-  expect(client.element("board-handover-pending").textContent).toContain("Request 8");
-  expect(client.element("board-handover-pending").textContent).not.toContain("Request 9");
-  expect(client.element("board-history-list").textContent).toContain("Internal review only");
-  expect(client.element("board-history-list").textContent).toContain("More evidence required");
-  expect(client.element("board-reviewed-list").textContent).toContain("Rejected internally");
-  expect(client.element("board-handover-loaded").textContent).toContain("no Enterprise synthesis or CMMS condition verification");
+  const status = () => client.element("board-status-filter").children;
+  expect(status().map(chip => chip.textContent)).toEqual(["Active1", "Closed2"]);
+  const [active] = client.element("board-request-list").children;
+  const closed = client.element("board-reviewed-list").children;
+  expect(active.textContent).toContain("Request 8");
+  expect(client.element("board-reviewed-list").textContent).toContain("Checked on site");
+  expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([false, true, true]);
+  await status().find(chip => chip.textContent.startsWith("Closed"))!.onclick?.();
+  expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([true, false, false]);
+  await status().find(chip => chip.textContent.startsWith("Active"))!.onclick?.();
+  expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([false, true, true]);
+  expect(client.element("board-filter-empty").hidden).toBe(true);
+  client.requests.splice(0, 1);
+  await client.element("board-requests-refresh").onclick?.();
+  expect(client.element("board-filter-empty").hidden).toBe(false);
+  expect(client.element("board-filter-empty").textContent).toBe("No active requests.");
   client.run("stopForLogout()");
-  for (const id of ["workspace-plant", "workspace-role", "board-handover-total", "board-handover-pending", "board-history-list"]) {
+  for (const id of ["workspace-plant", "workspace-role", "board-request-list", "board-reviewed-list"]) {
     expect(client.element(id).textContent).toBe("");
   }
   expect(client.element("workspace-sidebar").hidden).toBe(true);
@@ -658,9 +707,8 @@ test("admission notice is prominent without inventing OAuth testing or publicati
   client.plant.admissionNotice = "IAM + membership readiness required; account/Workspace restrictions and second-account qualification are unverified.";
   client.person.admission = "granted";
   await client.init();
-  expect(client.element("board-google-admission").textContent).toBe(client.plant.admissionNotice);
   expect(client.element("board-admission-notice").textContent).toBe(client.plant.admissionNotice);
-  expect(client.element("board-people-list").textContent).toContain("pending_admission");
+  expect(client.element("board-people-list").textContent).toContain("Waiting for Google access");
   expect(client.element("board-people-list").textContent).toContain("first verified Google entry with matching email/subject");
   expect(client.element("board-people-list").textContent).not.toContain("active ·");
   expect(html).not.toMatch(/PLANT_GOOGLE_ADMISSION_READY|test-user|External\/Testing|publish the OAuth/i);
@@ -681,7 +729,7 @@ test("admission retry sends only the exact person endpoint and empty JSON, surfa
   expect(call.init.method).toBe("POST");
   expect(client.element("board-status").textContent).toContain("admission_job_unavailable");
   expect(client.element("board-status").textContent).toContain("not confirmed");
-  expect(client.element("board-people-list").textContent).toContain("pending_admission");
+  expect(client.element("board-people-list").textContent).toContain("Waiting for Google access");
   expect(retry.disabled).toBe(false);
 });
 
@@ -700,6 +748,20 @@ test("suspended assignments expose grant-removal retry until backend confirms re
   await client.element("board-people-refresh").onclick?.();
   expect(client.element("board-people-list").textContent).toContain("Backend reports the Google/IAP grant removed");
   expect(buttons(client.element("board-people-list").children[0]).some(button => button.textContent.startsWith("Retry"))).toBe(false);
+});
+
+test("workspace error clears when switching tabs or dismissing it", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  client.element("board-cmms-operation").value = "ticket_details";
+  await client.element("board-cmms-read").onclick?.();
+  expect(client.element("board-status").textContent).toContain("Error:");
+  const tabs = client.element("board-tabs").children;
+  tabs.find((tab: { dataset: Record<string, string> }) => tab.dataset.panel === "documents")?.onclick?.();
+  expect(client.element("board-status").textContent).toBe("");
+  await client.element("board-cmms-read").onclick?.();
+  client.element("board-status-dismiss").onclick?.();
+  expect(client.element("board-status").textContent).toBe("");
 });
 
 test("CMMS reads require explicit scoped IDs and safely display ticket details/comments", async () => {
@@ -745,7 +807,7 @@ test("documents require explicit extracted text/checksum review and reason; inde
 test("cloud uploads derive tenant/site/groups from authenticated context and never auto-approve", async () => {
   const client = fixture("engineer");
   await client.init();
-  const fields: Record<string, string> = { asset: "MCH-1", model: "PRESS-1", id: "manual", title: "Safe <manual>",
+  const fields: Record<string, string> = { asset: "MCH-1", model: "PRESS-1", title: "Safe <manual>",
     revision: "2", language: "en", effective: "2026-01-01T10:00" };
   for (const [field, value] of Object.entries(fields)) client.element("board-doc-" + field).value = value;
   client.element("board-doc-pdf").files = [new File(["%PDF-1.4 synthetic text"], "manual.pdf")];
@@ -756,7 +818,8 @@ test("cloud uploads derive tenant/site/groups from authenticated context and nev
   const writes = client.calls.filter(call => call.init.method === "POST");
   expect(writes.map(call => call.url)).toEqual(["/api/v1/knowledge/assets", "/api/v1/knowledge/documents"]);
   expect(writes[0].body).toEqual({ asset: "MCH-1", model: "PRESS-1" });
-  expect(writes[1].body?.manifest).toMatchObject({ tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] });
+  expect(writes[1].body?.manifest).toMatchObject({ tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"],
+    documentId: "mch-1-safe-manual", revision: "2", language: "en" });
   expect(client.element("board-status").textContent).toContain("not approved");
   expect(client.element("board-doc-reviewed").checked).toBe(false);
   client.element("board-doc-pdf").files = [new File([new Uint8Array(4 * 1024 * 1024 + 1)], "large.pdf")];

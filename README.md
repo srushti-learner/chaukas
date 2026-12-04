@@ -35,8 +35,12 @@ PostgreSQL authority; it never exposes the account-free local mode.
 Source excerpts stay out of Gemini Live unless document transfer is explicitly approved.
 The voice interface is hands-free: enable the microphone once, then
 continuous audio and Gemini activity detection handle successive spoken questions
-without Send or machine-entry forms. A voice orb shows hearing/thinking/playback
-states. Browser microphone/audio consent remains required; Pause and
+without Send or machine-entry forms. A teal waveform shows listening,
+hearing, thinking and playback states, with microphone-level response while hearing.
+The mobile-first workspace keeps voice controls in the foreground;
+transcripts, keyboard input, plant documents and advanced settings expand in place.
+The animated artwork can be paused and becomes a still image with reduced motion.
+Browser microphone/audio consent remains required; Pause and
 hiding the page stop capture. Keyboard input and transcripts are collapsed
 alternatives, not the primary workflow.
 Connected requests now show real backend stages, elapsed time and a Chaukas trace/request ID.
