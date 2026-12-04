@@ -10,6 +10,27 @@ only the pinned Secret Manager path described below.
 
 ## Boundary and inputs
 
+### Public starting page
+
+To show the home page before Google sign-in, use a **separate public entry point**,
+not an IAP exemption on the existing workspace. `npm run start:landing` and the
+Docker `public-landing` target serve the shared "Your plant, connected by voice"
+home design without importing the application, loading dotenv, connecting to
+PostgreSQL, fetching credentials or calling providers. Set
+`LANDING_WORKSPACE_ORIGIN` to the exact protected workspace HTTPS origin.
+All three entry actions are ordinary links to that origin. The public server
+has no authentication, configuration, API, WebSocket, proxy or sample-preview
+routes; its browser policy also disables scripts and microphone access.
+
+Publishing a new public service is a separate approved deployment, not performed
+by adding this source. Give that service no application secrets, model mounts or
+Cloud SQL bindings, and use an unprivileged identity without the pilot runtime's
+permissions. Keep Google/IAP, canonical origin, roles and all data/write controls
+on the existing pilot unchanged. Visitors use the new public URL as their entry
+point; the existing `chaukas-pilot` URL still requires Google sign-in first.
+
+### Protected workspace
+
 The pilot service is `chaukas-pilot`, project `project-9b338242-e38a-43db-820`
 (number `453264103690`), region `us-central1`. Runtime binds `0.0.0.0:$PORT`
 only after cloud configuration validation. All HTTP routes, assets and `/ws`
@@ -293,13 +314,15 @@ Disabling the flag preserves this historical label and restores the previous
 independent-review rule (with only the separately pinned synthetic exception,
 if still enabled). No request is automatically approved or sent to a vendor.
 
-This flag **does not qualify CMMS dispatch or Enterprise transfer**. Keep the
-existing `PLANT_CMMS_WRITE_POLICY`, `MAINTAINX_WRITES_ENABLED`, inventory scope,
-root SHA, plant version and Enterprise qualification pins unchanged. Dispatch
-still separately requires its existing independent approval or exact synthetic
-self-review exception, synthetic issue text, scoped vendor preview and explicit
-confirmation. A prototype-approved ordinary `test noise` request is still
-ineligible for that dispatch. Existing Enterprise request/payload/document pins
+This flag **alone does not qualify CMMS dispatch or Enterprise transfer**.
+With the default/version-1 CMMS policy, dispatch still separately requires its
+existing independent approval or exact synthetic self-review exception,
+synthetic issue text, scoped vendor preview and explicit confirmation. A
+prototype-approved ordinary `test noise` request remains ineligible under that
+synthetic policy. Normal-use CMMS dispatch can separately opt in to recorded
+engineer self-approval using version-2 `allowSelfApproval:true`, as documented
+below; changing this flag alone never broadens the write scope.
+Existing Enterprise request/payload/document pins
 and pending-request requirements are unchanged. Approval does not fetch stock,
 reserve/issue parts or call either provider.
 
@@ -1546,7 +1569,7 @@ or consent with a browser checkbox.
 
 | Capability | Operator input and effective behavior |
 |---|---|
-| Normal MaintainX writes | Keep `MAINTAINX_READ_ONLY=true` for the default reader; set `MAINTAINX_WRITES_ENABLED=true` **and** supply `PLANT_CMMS_WRITE_POLICY` version 2, `syntheticOnly:false`. All other required fields and bounded exact resource/operation pins are the same as version 1. `demoSelfReviewSubject` is forbidden in version 2. |
+| Normal MaintainX writes | Keep `MAINTAINX_READ_ONLY=true` for the default reader; set `MAINTAINX_WRITES_ENABLED=true` **and** supply `PLANT_CMMS_WRITE_POLICY` version 2, `syntheticOnly:false`. All other required fields and bounded exact resource/operation pins are the same as version 1. `demoSelfReviewSubject` is forbidden in version 2. Optional `allowSelfApproval:true` additionally permits explicitly recorded prototype engineer self-approvals only while `PLANT_PROTOTYPE_SELF_APPROVAL_ENABLED=true`; it is unavailable in version 1 and defaults off. |
 | Normal Gemini Enterprise evidence transfer | Set `ENTERPRISE_REVIEW_ENABLED=true`, `RAG_TRANSFER_APPROVED=true`, and supply the version-2 transfer manifest described below. `ENTERPRISE_REVIEW_ASSISTANT` must exactly match its `assistant`. The assistant, runtime identity, instruction hash, request payload and immutable approved sources remain operator-pinned. |
 | Google-assisted retrieval questions | `RAG_QUERY_ASSISTANCE=google` with `RAG_ENABLED=true` and the existing explicit Google credentials/project/model. This sends the bounded question for retrieval assistance, not document excerpts; see [question-only assistance](RAG.md#optional-question-only-retrieval-assistance). It does not bypass local evidence/citation checks or approve Enterprise transfers. |
 | Plant weather/location | `PLANT_WEATHER_ENABLED=true` enables the existing public outdoor-weather tool and browser privacy controls in plant mode. Location is acquired only for a weather question without a city, with browser permission; fixes expire and are cleared on stop/logout. Approximate coordinates go to Chaukas/Open-Meteo, not Gemini or storage. No plant/equipment sensor reading is inferred. Default remains off. |
@@ -1564,8 +1587,14 @@ Created orders are labelled ordinary maintenance requests, not synthetic demos.
 Operation/resource allowlists, tenant/site/asset/part scope, current admitted
 engineer authority, exact previews, human confirmation, audit, optimistic
 concurrency, durable dispatch receipts and no-replay reconciliation still apply.
-Internal requests need a **different current engineer's approval**, even if
-prototype self-approval is separately available for internal-only review.
+Internal requests need a **different current engineer's approval** by default.
+An operator can separately enable normal engineer self-approval using both
+version-2 `allowSelfApproval:true` and `PLANT_PROTOTYPE_SELF_APPROVAL_ENABLED=true`.
+Only decisions explicitly recorded as `prototype-self-approval` qualify; the
+approving engineer must still be currently admitted and authorized. This remains
+labelled **not independent review**, requires a fresh exact vendor preview and
+explicit submission confirmation, and does not change Enterprise permissions.
+Removing either opt-in blocks subsequent self-approved submission.
 Approval never dispatches automatically. Own-request rejection remains forbidden.
 Direct legacy writes remain off in cloud mode: `/config.cmmsWritesEnabled` is
 not the guarded path; `/config.plantCmmsWritesEnabled` identifies its configured

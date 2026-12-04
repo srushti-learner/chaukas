@@ -23,6 +23,7 @@ export interface CmmsWritePolicy {
   technicians: number[];
   createdTickets: boolean;
   demoSelfReviewSubject?: string;
+  allowSelfApproval?: boolean;
 }
 export const writeDenied = (message = "CMMS writes are disabled or outside the operator-approved scope.") =>
   new KnowledgeError("cmms_write_forbidden", message, 403);
@@ -33,11 +34,13 @@ export function parseCmmsWritePolicy(raw: string): CmmsWritePolicy {
     const keys = ["version", "syntheticOnly", "tenant", "site", "rootPolicySha256", "plantVersion",
       "organizationId", "locationId", "operations", "assets", "parts", "tickets", "schedules", "technicians", "createdTickets"];
     if (!value || Array.isArray(value) || keys.some(key => !Object.hasOwn(value, key))
-      || Object.keys(value).some(key => !keys.includes(key) && key !== "demoSelfReviewSubject")
+      || Object.keys(value).some(key => !keys.includes(key) && key !== "demoSelfReviewSubject" && key !== "allowSelfApproval")
       || Object.hasOwn(value, "demoSelfReviewSubject") && (typeof value.demoSelfReviewSubject !== "string"
         || !/^accounts\.google\.com:[^\s:]{1,400}$/.test(value.demoSelfReviewSubject))
       || !(value.version === 1 && value.syntheticOnly === true || value.version === 2 && value.syntheticOnly === false)
       || value.version === 2 && Object.hasOwn(value, "demoSelfReviewSubject")
+      || Object.hasOwn(value, "allowSelfApproval")
+        && (value.version !== 2 || typeof value.allowSelfApproval !== "boolean")
       || ![value.tenant, value.site].every(text => typeof text === "string" && !!text && text === text.trim() && text.length <= 500)
       || !/^[a-f0-9]{64}$/.test(value.rootPolicySha256) || typeof value.createdTickets !== "boolean"
       || ![value.plantVersion, value.organizationId, value.locationId].every(id => Number.isSafeInteger(id) && id > 0 && id <= 2147483647)
