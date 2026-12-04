@@ -1,4 +1,5 @@
 import http from "node:http";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
@@ -12,13 +13,14 @@ function workspaceOrigin(value: string): string {
   return url.origin;
 }
 
-export async function createPublicLanding(protectedWorkspace: string): Promise<http.Server> {
+export async function createPublicLanding(protectedWorkspace: string, options: { demoEnabled?: boolean } = {}): Promise<http.Server> {
   const origin = workspaceOrigin(protectedWorkspace);
   const escape = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
   let html = await readFile(new URL("../client/signed-out.html", import.meta.url), "utf8");
   let entries = 0, authScripts = 0;
   html = html.replace(/<button([^>]*\bdata-workspace-entry\b[^>]*)>([\s\S]*?)<\/button>/g, (_, attributes: string, label: string) => {
     entries++;
+    if (options.demoEnabled) return `<button${attributes}>${label}</button>`;
     return `<a${attributes.replace(/\s+type="button"/g, "")} href="${escape(origin + "/")}">${label}</a>`;
   }).replace(/<script data-workspace-auth>[\s\S]*?<\/script>/g, () => { authScripts++; return ""; })
     .replace('href="/?gcp-iap-mode=CLEAR_LOGIN_COOKIE"', `href="${escape(origin + "/?gcp-iap-mode=CLEAR_LOGIN_COOKIE")}"`)
@@ -26,19 +28,48 @@ export async function createPublicLanding(protectedWorkspace: string): Promise<h
   if (entries !== 3 || authScripts !== 1 || /<script\b/i.test(html)) {
     throw new Error("The shared home template must contain three workspace entries and one removable authentication script.");
   }
-  const fonts = new Map([
-    ["/fonts/inter-latin.woff2", new URL("../client/fonts/inter-latin.woff2", import.meta.url)],
-    ["/fonts/dm-sans-latin.woff2", new URL("../client/fonts/dm-sans-latin.woff2", import.meta.url)],
+  const policy = "default-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+  const asset = (body: string | Buffer, type: string, scripts = false) => {
+    const hashes = scripts ? [...String(body).matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
+      .map(match => `'sha256-${createHash("sha256").update(match[1]!).digest("base64")}'`) : [];
+    return { body: Buffer.from(body), type, policy: policy + (scripts ? `; script-src 'self' ${hashes.join(" ")}` : "") };
+  };
+  const routes = new Map([
+    ["/fonts/inter-latin.woff2", asset(await readFile(new URL("../client/fonts/inter-latin.woff2", import.meta.url)), "font/woff2")],
+    ["/fonts/dm-sans-latin.woff2", asset(await readFile(new URL("../client/fonts/dm-sans-latin.woff2", import.meta.url)), "font/woff2")],
   ]);
+  let workspace: ReturnType<typeof asset> | undefined;
+  if (options.demoEnabled) {
+    html = html.replace(/<html\b/, '<html data-public-demo="true" data-sample-home="true"')
+      .replace("Use your work account. Chaukas opens the workspace your plant and role allow.",
+        "Choose a demo role. No Google account is needed; all data and actions are samples.")
+      .replace("Sign in with your work account to open your plant workspace.",
+        "Choose Worker, Engineer or Admin to explore the sample workspace.")
+      .replace(/<details><summary>About sign-in<\/summary>[\s\S]*?<\/details>/,
+        "<details><summary>About this demo</summary><p>Worker, Engineer and Admin are sample aliases, not real accounts. Nothing is saved or sent; the microphone stays off.</p></details>")
+      .replace("</body>", '<script src="/preview.js"></script>\n</body>');
+    let app = await readFile(new URL("../client/index.html", import.meta.url), "utf8");
+    const interfaceScript = '<script src="/interface.js"></script>';
+    const audioScript = '<script src="/audio/progress-speech.js"></script>';
+    if (!app.includes(interfaceScript) || !app.includes(audioScript)) throw new Error("The sample workspace script layout changed.");
+    app = app.replace(/<html\b/, '<html data-public-demo="true"')
+      .replace(interfaceScript, '<script src="/preview.js"></script>\n' + interfaceScript).replace(audioScript, "");
+    workspace = asset(app, "text/html; charset=utf-8", true);
+    for (const name of ["preview.js", "interface.js"]) {
+      routes.set("/" + name, asset(await readFile(new URL("../client/" + name, import.meta.url)), "text/javascript; charset=utf-8"));
+    }
+    routes.set("/preview/workspace", asset(html, "text/html; charset=utf-8", true));
+  }
+  routes.set("/", asset(html, "text/html; charset=utf-8", options.demoEnabled));
   return http.createServer((req, res) => {
     res.setHeader("cache-control", "no-store");
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
     res.setHeader("permissions-policy", "microphone=(), camera=(), geolocation=()");
-    res.setHeader("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     const serve = async () => {
-      const path = new URL(req.url ?? "/", "http://localhost").pathname;
-      if (path !== "/" && !fonts.has(path)) {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      let resource = routes.get(url.pathname);
+      if (!resource) {
         res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found");
         return;
       }
@@ -46,11 +77,18 @@ export async function createPublicLanding(protectedWorkspace: string): Promise<h
         res.writeHead(405, { allow: "GET, HEAD" }).end();
         return;
       }
-      const body = path === "/" ? html : await readFile(fonts.get(path)!);
+      if (workspace && url.pathname === "/" && url.searchParams.has("preview")) {
+        if (url.searchParams.getAll("preview").length !== 1 || !["worker", "engineer", "admin"].includes(url.searchParams.get("preview")!)) {
+          res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("Choose a Worker, Engineer or Admin demo.");
+          return;
+        }
+        resource = workspace;
+      }
+      res.setHeader("content-security-policy", resource.policy);
       res.writeHead(200, {
-        "content-type": path === "/" ? "text/html; charset=utf-8" : "font/woff2",
-        "content-length": Buffer.byteLength(body),
-      }).end(req.method === "HEAD" ? undefined : body);
+        "content-type": resource.type,
+        "content-length": resource.body.length,
+      }).end(req.method === "HEAD" ? undefined : resource.body);
     };
     void serve().catch(error => {
       console.error("Public landing request failed:", error);
@@ -63,10 +101,13 @@ export async function createPublicLanding(protectedWorkspace: string): Promise<h
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const origin = process.env.LANDING_WORKSPACE_ORIGIN;
   if (!origin) throw new Error("Set LANDING_WORKSPACE_ORIGIN to the existing protected workspace origin.");
+  if (process.env.LANDING_DEMO_ENABLED && !["true", "false"].includes(process.env.LANDING_DEMO_ENABLED)) {
+    throw new Error("LANDING_DEMO_ENABLED must be true or false.");
+  }
   const port = Number(process.env.PORT ?? 8080);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error("PORT must be between 1 and 65535.");
   const host = process.env.HOST ?? "127.0.0.1";
-  const server = await createPublicLanding(origin);
+  const server = await createPublicLanding(origin, { demoEnabled: process.env.LANDING_DEMO_ENABLED === "true" });
   server.on("error", error => { console.error("Public landing startup failed:", error); process.exitCode = 1; });
   server.listen(port, host, () => console.log(`Chaukas public landing is running at http://${host}:${port}`));
   const shutdown = () => {

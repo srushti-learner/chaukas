@@ -1,0 +1,78 @@
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { expect, test, vi } from "vitest";
+
+const source = readFileSync(new URL("../client/preview.js", import.meta.url), "utf8");
+
+function preview(role?: string) {
+  class Control {
+    textContent = "";
+    href = "";
+    hidden = false;
+    className = "";
+    children: Control[] = [];
+    dataset: Record<string, string> = {};
+    attributes = new Map<string, string>();
+    classList = { add: vi.fn() };
+    style = { setProperty: vi.fn() };
+    onclick?: () => void;
+    append(...children: Control[]) { this.children.push(...children); }
+    setAttribute(name: string, value: string) { this.attributes.set(name, value); }
+    querySelector() { return this.children[0]; }
+    focus() { document.activeElement = this; }
+  }
+  const elements = new Map(["sign-in", "sign-in-hero", "sign-in-again"].map(id => [id, new Control()]));
+  const document = Object.assign(new EventTarget(), {
+    head: new Control(), body: new Control(), title: "", activeElement: undefined as Control | undefined,
+    documentElement: { dataset: { publicDemo: "true", sampleHome: role ? "" : "true", samplePreview: "" } },
+    createElement: () => new Control(), getElementById: (id: string) => elements.get(id),
+  });
+  const network = vi.fn(() => { throw new Error("No network access permitted"); });
+  const context = vm.createContext({ document, location: new URL("https://demo.example/" + (role ? "?preview=" + role : "")),
+    URL, URLSearchParams, Response, Element: Control, fetch: network, setTimeout, clearTimeout, setInterval, clearInterval });
+  vm.runInContext(source, context);
+  return { document, elements, network, fetch: context.fetch as typeof fetch };
+}
+
+test("the public intro prepopulates three aliases and opens the role chooser without authentication", () => {
+  const ui = preview();
+  const sheet = ui.document.body.children[0]!;
+  expect(sheet.hidden).toBe(true);
+  ui.elements.get("sign-in")!.onclick!();
+  expect(sheet.hidden).toBe(false);
+  const roles = sheet.children[0]!.children.find(child => child.attributes.get("aria-label") === "Preview role")!;
+  expect(roles.children.map(link => link.href)).toEqual(["/?preview=worker", "/?preview=engineer", "/?preview=admin"]);
+  expect(roles.children.map(link => link.children[0]!.textContent)).toEqual(["Sign in as Worker", "Sign in as Engineer", "Sign in as Admin"]);
+  expect(roles.children.map(link => link.children[2]!.textContent)).toEqual([
+    expect.stringContaining("worker@sample-plant.example"), expect.stringContaining("engineer@sample-plant.example"),
+    expect.stringContaining("admin@sample-plant.example"),
+  ]);
+  expect(ui.network).not.toHaveBeenCalled();
+});
+
+test.each(["worker", "engineer", "admin"])("%s sample config and role context never fetch a real server configuration", async role => {
+  const ui = preview(role);
+  const config = await (await ui.fetch("/config")).json();
+  expect(config).toMatchObject({ role, geminiAnswers: false, conversationContinuityEnabled: false,
+    denoisingCandidateEnabled: false, automaticProgressInterruption: false });
+  const context = await (await ui.fetch("/api/v1/plant/context")).json();
+  expect(context).toMatchObject({ email: `${role}@sample-plant.example`, role,
+    permissions: { requestsReview: role === "engineer", peopleManage: role === "admin" } });
+  expect(ui.document.documentElement.dataset.samplePreview).toBe("true");
+  await expect(ui.fetch("https://workspace.example/api/v1/plant/context")).rejects.toThrow("Network requests are disabled");
+  await expect(ui.fetch("/ws")).rejects.toThrow("Network requests are disabled");
+  expect(ui.network).not.toHaveBeenCalled();
+});
+
+test("simulated decisions are confined to that visitor's page and never reach a provider", async () => {
+  const first = preview("engineer"), second = preview("engineer");
+  await first.fetch("/api/v1/plant/requests/1042/decision", { method: "POST", body: JSON.stringify({ decision: "approved", reason: "Sample only" }) });
+  const requests = async (ui: ReturnType<typeof preview>) => {
+    const body = await (await ui.fetch("/api/v1/plant/requests")).json() as { requests: { id: number; status: string }[] };
+    return body.requests;
+  };
+  expect((await requests(first)).find(r => r.id === 1042)?.status).toBe("approved");
+  expect((await requests(second)).find(r => r.id === 1042)?.status).toBe("pending");
+  expect(first.network).not.toHaveBeenCalled();
+  expect(second.network).not.toHaveBeenCalled();
+});

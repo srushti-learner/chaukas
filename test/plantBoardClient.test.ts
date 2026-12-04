@@ -868,7 +868,7 @@ test("upload-only UI cannot publish and multiple equipment choices require an ex
 test("the existing synthetic role preview accepts the same manifest-free Upload / Index client contract", async () => {
   const client = fixture("engineer");
   client.context.Response = Response;
-  client.run(`document.head = { append() {} }; document.addEventListener = () => {};
+  client.run(`document.head = { append() {} }; document.documentElement = { dataset: {} }; document.addEventListener = () => {};
     location.pathname = "/"; location.search = "?preview=engineer";
     location.origin = "https://plant.test"; location.href = "https://plant.test/?preview=engineer";`);
   vm.runInContext(readFileSync(new URL("../client/preview.js", import.meta.url), "utf8"), client.context);

@@ -51,7 +51,9 @@ FROM base AS public-landing
 ENV NODE_ENV=production HOST=0.0.0.0
 COPY --chown=node:node src/publicLanding.ts src/publicLanding.ts
 COPY --chown=node:node client/signed-out.html client/signed-out.html
+COPY --chown=node:node client/index.html client/preview.js client/interface.js client/
 COPY --chown=node:node client/fonts/ client/fonts/
+COPY --chown=node:node scripts/public-landing-smoke.mjs scripts/public-landing-smoke.mjs
 USER node
 CMD ["node", "--disable-warning=ExperimentalWarning", "src/publicLanding.ts"]
 

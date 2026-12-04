@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { createHash } from "node:crypto";
 import type http from "node:http";
 import type { AddressInfo } from "node:net";
 import { createPublicLanding } from "../src/publicLanding.js";
@@ -9,8 +10,8 @@ afterEach(async () => {
     server.close(error => error ? reject(error) : resolve()))));
 });
 
-async function landing() {
-  const server = await createPublicLanding("https://workspace.example");
+async function landing(demoEnabled = false) {
+  const server = await createPublicLanding("https://workspace.example", { demoEnabled });
   servers.push(server);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -53,3 +54,57 @@ test.each(["", "javascript:alert(1)", "http://workspace.example", "https://user:
   "public landing rejects an unsafe or ambiguous workspace target: %s", async target => {
     await expect(createPublicLanding(target)).rejects.toBeInstanceOf(Error);
   });
+
+test("the public sample intro opens demo aliases without Google login or authentication routes", async () => {
+  const base = await landing(true);
+  const response = await fetch(base);
+  const html = await response.text();
+  expect(response.status).toBe(200);
+  expect(response.headers.has("set-cookie")).toBe(false);
+  expect(response.headers.get("location")).toBeNull();
+  expect(html).toContain('data-public-demo="true" data-sample-home="true"');
+  expect(html).toContain("No Google account is needed");
+  expect(html).not.toContain("Sign in with your work account");
+  expect(html).toContain('<script src="/preview.js"></script>');
+  expect(html).not.toMatch(/data-workspace-auth|\/auth\/login|https:\/\/workspace\.example/);
+  expect(response.headers.get("content-security-policy")).toContain("connect-src 'none'");
+  expect(response.headers.get("permissions-policy")).toContain("microphone=()");
+  const preview = await (await fetch(base + "/preview.js")).text();
+  expect(preview).toContain("worker@sample-plant.example");
+  expect(preview).toContain("engineer@sample-plant.example");
+  expect(preview).toContain("admin@sample-plant.example");
+});
+
+test.each(["worker", "engineer", "admin"])("public %s entry serves only the sample workspace with constrained script execution", async role => {
+  const base = await landing(true);
+  const response = await fetch(base + "/?preview=" + role);
+  const html = await response.text(), policy = response.headers.get("content-security-policy")!;
+  expect(response.status).toBe(200);
+  expect(html).toContain('data-public-demo="true"');
+  expect(html).not.toContain('data-sample-home="true"');
+  expect(html.indexOf('src="/preview.js"')).toBeLessThan(html.indexOf('src="/interface.js"'));
+  expect(html).not.toContain('src="/audio/');
+  expect(policy).toContain("connect-src 'none'");
+  expect(policy).toContain("script-src 'self'");
+  expect(policy).not.toContain("script-src 'unsafe-inline'");
+  for (const match of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    expect(policy).toContain("'sha256-" + createHash("sha256").update(match[1]!).digest("base64") + "'");
+  }
+  const head = await fetch(base + "/?preview=" + role, { method: "HEAD" });
+  expect(head.headers.get("content-length")).toBe(String(Buffer.byteLength(html)));
+  expect(await head.text()).toBe("");
+});
+
+test("public demo never exposes application APIs, sockets, files or a raw developer console", async () => {
+  const base = await landing(true);
+  for (const path of ["/config", "/auth/login", "/auth/logout", "/ws", "/api/v1/plant/context",
+    "/api/v1/knowledge/documents", "/index.html", "/src/server.ts", "/audio/rnnoise-worklet.js"]) {
+    expect((await fetch(base + path)).status).toBe(404);
+    expect((await fetch(base + path, { method: "POST", body: "{}" })).status).toBe(404);
+  }
+  for (const query of ["?preview=owner", "?preview=worker&preview=admin", "?preview="]) {
+    expect((await fetch(base + "/" + query)).status).toBe(400);
+  }
+  expect(await (await fetch(base + "/?console")).text()).toContain('data-sample-home="true"');
+  expect((await fetch(base, { method: "POST", body: "{}" })).status).toBe(405);
+});

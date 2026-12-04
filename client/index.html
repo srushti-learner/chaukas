@@ -1027,6 +1027,7 @@
 <script src="/audio/progress-speech.js"></script>
 <script>
 const TARGET_RATE = 16000, OUT_RATE = 24000;
+const samplePreview = document.documentElement?.dataset?.samplePreview === "true";
 let ws, micCtx, playCtx, stream, node, nextTime = 0, lastVoice = 0, turnDone = false;
 let voiceEnabled = false;
 let denoisingAvailable = false, automaticProgressAvailable = false, progressDetection = false, progressDetector;
@@ -1063,7 +1064,7 @@ function updateVoiceControls() {
   $("voice-sample").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
   $("start").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
   $("start").disabled ||= !!conversationPause || conversationEnding;
-  $("start").textContent = conversationId ? "Resume voice" : "Talk to Chaukas";
+  $("start").textContent = samplePreview ? "Play sample conversation" : conversationId ? "Resume voice" : "Talk to Chaukas";
   $("stop").ariaLabel = $("stop").title = conversationContinuity ? "Pause voice" : "End voice";
   $("conversation-end").hidden = !conversationId;
   $("conversation-end").disabled = submissionBusy || !!conversationPause || conversationEnding;
@@ -1157,7 +1158,8 @@ function setVoiceState(state, detail) {
     listening: "Listening", hearing: "I hear you", thinking: "Thinking", speaking: "Speaking",
     blocked: "Voice needs your attention", error: "Voice interrupted" };
   $("status").textContent = detail || labels[state];
-  $("voice-help").textContent = ["listening", "hearing", "thinking", "speaking"].includes(state)
+  $("voice-help").textContent = samplePreview ? "Play a scripted conversation. Your microphone stays off."
+    : ["listening", "hearing", "thinking", "speaking"].includes(state)
     ? stream ? "Microphone active. Just speak; Chaukas responds automatically. Tap ✕ to stop listening." : "Microphone off. Audio playback only."
     : state === "permission" ? "Your browser controls microphone permission. You can decline or pause voice."
     : state === "connecting" ? "Opening a fresh voice connection. Previous actions are not replayed."
@@ -1587,6 +1589,11 @@ async function initLocalApp() {
   if (!weatherLocationEnabled) clearWeatherLocation("Weather and browser location are disabled in this workspace.", false);
   $("developer-tools").hidden = cloudMode;
   voiceEnabled = config.voiceEnabled === true;
+  $("voice-sample").hidden = samplePreview;
+  if (samplePreview) {
+    $("audio-capture-status").textContent = "Microphone off";
+    $("delay-audio-status").hidden = true;
+  }
   conversationContinuity = config.conversationContinuityEnabled === true;
   if (conversationContinuity) {
     conversationIdleMs = config.conversationIdleMs || 120000;
@@ -1632,7 +1639,7 @@ async function initLocalApp() {
     + "Read-only access; onboarding, uploads, approvals and CMMS writes are disabled.";
   if (plantDemoEnabled) await initPlantBoard(config);
   setVoiceState(voiceEnabled ? "paused" : "blocked", voiceEnabled
-    ? conversationId ? "Conversation paused - resume voice when ready" : "Ready when you are."
+    ? samplePreview ? "Sample demo. Your microphone stays off." : conversationId ? "Conversation paused - resume voice when ready" : "Ready when you are."
     : "Voice unavailable: Gemini service access is not configured.");
 }
 

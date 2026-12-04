@@ -22,6 +22,24 @@ All three entry actions are ordinary links to that origin. The public server
 has no authentication, configuration, API, WebSocket, proxy or sample-preview
 routes; its browser policy also disables scripts and microphone access.
 
+For an explicitly approved **sample-only judge demo**, set
+`LANDING_DEMO_ENABLED=true` on that separate public service. Its intro offers
+Worker, Engineer and Admin sample aliases, using the same browser fixtures as
+localhost. These are not shared Google/app accounts. Role changes, sample
+decisions and uploads remain in that visitor's page memory, reset on reload and
+never reach the plant or any provider. "Play sample conversation" runs scripted
+text/animation without audio capture or generation. No real documents should
+be supplied to the demo.
+
+This mode serves only the intro, sample workspace and exact self-hosted
+scripts/fonts. `/config`, `/auth/*`, `/api/*`, `/ws` and developer-console access
+remain unavailable over HTTP. The preview supplies its configuration and sample
+API responses in memory; unexpected fetches fail explicitly. CSP permits only
+self-hosted scripts and exact hashes for authored inline code, with
+`connect-src 'none'` and microphone/camera/geolocation disabled. Do not copy the
+pilot's runtime identity, secrets, database/model mounts, admission or policies
+into the demo. Default static landing mode is unchanged when the flag is off.
+
 Publishing a new public service is a separate approved deployment, not performed
 by adding this source. Give that service no application secrets, model mounts or
 Cloud SQL bindings, and use an unprivileged identity without the pilot runtime's

@@ -17,6 +17,7 @@
 !client/index.html
 !client/signed-out.html
 !client/interface.js
+!client/preview.js
 !client/rnnoise-worklet.js
 !client/fonts/
 !client/fonts/*.woff2
@@ -25,6 +26,7 @@
 !scripts/
 !scripts/**/*.ts
 !scripts/container-smoke.mjs
+!scripts/public-landing-smoke.mjs
 !test/
 !test/**/*.ts
 !integration/

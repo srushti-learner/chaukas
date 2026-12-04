@@ -138,9 +138,20 @@ LANDING_WORKSPACE_ORIGIN=https://chaukas-pilot-453264103690.us-central1.run.app 
 Open `http://127.0.0.1:8088`. This uses the same home design; **Sign in** and
 **Start talking** navigate to the protected workspace without starting a microphone
 or simulated conversation. It does not expose workspace APIs. The Docker
-`public-landing` target packages only this page, fonts and the static server;
+`public-landing` target packages the static server, pages, demo scripts and fonts,
+without the application backend or its dependencies;
 deploying it as a separate public service requires separate operator approval.
 The existing pilot URL and its Google/IAP protection are unchanged.
+
+For a public **sample-only judge demo**, add `LANDING_DEMO_ENABLED=true` to the
+same command. The intro's Sign in button offers prepopulated Worker, Engineer
+and Admin sample aliases without Google login. Each visitor's sample changes
+exist only in that page's memory and reset on reload. Conversation playback is
+scripted text/animation, not live voice: no microphone, Gemini, CMMS, document
+transfer or real account access. The public server still exposes no application
+APIs, authentication or WebSocket endpoint; its browser policy blocks network
+connections. This is separate from the protected plant workspace, not a way to
+sign into it as another role.
 
 Configure `secrets.env` (git-ignored) using `.env.example`: set `PLANT_TENANT` and
 `PLANT_SITE` for your authorised plant. Configure Gemini through Vertex AI or an API key,

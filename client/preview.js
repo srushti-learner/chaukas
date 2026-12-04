@@ -1,7 +1,8 @@
-// Local-only sample preview of the signed-in plant workspace. Served only by the local (loopback) server.
+// Browser-only sample workspace for localhost or the isolated public demo server.
 // Every Plant/knowledge API call is answered from in-memory sample data: nothing is saved, and nothing reaches MaintainX, Google or Gemini.
 (() => {
   "use strict";
+  const publicDemo = document.documentElement.dataset.publicDemo === "true";
   const ROLES = {
     worker: { label: "Worker", email: "worker@sample-plant.example", blurb: "Talk to Chaukas and follow your own requests." },
     engineer: { label: "Engineer", email: "engineer@sample-plant.example", blurb: "Review requests, read CMMS records, hand over shifts, approve documents." },
@@ -49,18 +50,18 @@
     @media (prefers-reduced-motion: reduce) { .preview-roles a { transition: none; } .preview-sheet, .preview-panel { animation: none; } }`;
   document.head.append(style);
 
-  if (location.pathname === "/preview/workspace") {
+  if (location.pathname === "/preview/workspace" || document.documentElement.dataset.sampleHome === "true") {
     const sheet = document.createElement("div"); sheet.className = "preview-sheet"; sheet.hidden = true;
     sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); sheet.setAttribute("aria-labelledby", "preview-sheet-title");
     const panel = document.createElement("div"); panel.className = "preview-panel";
     const eyebrow = document.createElement("p"); eyebrow.className = "eyebrow"; eyebrow.textContent = "Sample preview";
     const title = document.createElement("h2"); title.id = "preview-sheet-title"; title.textContent = "Choose a role";
-    const intro = document.createElement("p"); intro.textContent = "In the cloud, your work account decides this. Here you can preview each role with sample data.";
+    const intro = document.createElement("p"); intro.textContent = "Choose a sample alias. No password or Google account is needed.";
     const roles = document.createElement("nav"); roles.className = "preview-roles"; roles.setAttribute("aria-label", "Preview role");
     for (const [id, role] of Object.entries(ROLES)) {
       const link = document.createElement("a"); link.href = `/?preview=${id}`;
-      const name = document.createElement("b"); name.textContent = `Continue as ${role.label}`;
-      const blurb = document.createElement("small"); blurb.textContent = role.blurb;
+      const name = document.createElement("b"); name.textContent = `Sign in as ${role.label}`;
+      const blurb = document.createElement("small"); blurb.textContent = `${role.email} · ${role.blurb}`;
       const arrow = document.createElement("i"); arrow.setAttribute("aria-hidden", "true"); arrow.textContent = "→";
       link.append(name, arrow, blurb); roles.append(link);
     }
@@ -85,6 +86,7 @@
     return;
   }
   const role = ROLES[roleId];
+  document.documentElement.dataset.samplePreview = "true";
 
   const addBar = () => {
     const bar = document.createElement("div"); bar.className = "preview-bar"; bar.setAttribute("role", "region"); bar.setAttribute("aria-label", "Sample preview");
@@ -131,7 +133,7 @@
   const runTurn = () => {
     if (!sim.on) return;
     const { you, reply } = exchanges[sim.turn++ % exchanges.length];
-    setState("listening", "Listening", "Microphone active. Just speak; Chaukas responds automatically. Tap ✕ to stop listening.");
+    setState("listening", "Sample conversation", "Scripted demonstration. Your microphone stays off; nothing is sent.");
     el("voice-caption").textContent = "";
     later(1600, () => {
       setState("hearing", "I hear you");
@@ -150,7 +152,7 @@
   const stopSim = () => {
     sim.on = false; sim.timers.forEach(clearTimeout); sim.timers = []; clearInterval(sim.ticker);
     el("voice-orb").style.setProperty("--level", 0);
-    setState("paused", "Voice paused", "Tap Talk to Chaukas, then just speak.");
+    setState("paused", "Sample paused", "Play a scripted conversation. Your microphone stays off.");
     el("start").hidden = false; el("start").disabled = false; el("stop").hidden = true; el("stop").disabled = true;
   };
   document.addEventListener("click", event => {
@@ -162,7 +164,7 @@
     sim.on = true;
     el("keyboard-fallback").open = false;
     el("start").hidden = true; el("stop").hidden = false; el("stop").disabled = false;
-    setState("connecting", "Connecting", "Opening a fresh voice connection. Previous actions are not replayed.");
+    setState("connecting", "Starting sample", "No microphone or provider connection is opened.");
     later(900, runTurn);
   }, true);
   document.addEventListener("visibilitychange", () => { if (document.hidden && sim.on) stopSim(); });
@@ -338,11 +340,13 @@
   globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     if (url.origin === location.origin && url.pathname === "/config") {
-      const config = await (await realFetch(input, init)).json();
+      const config = publicDemo ? {} : await (await realFetch(input, init)).json();
       return respond({ ...config, mode: "cloud-run", role: roleId, plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true,
-        plant: plant, weatherLocationEnabled: false });
+        plant: plant, weatherLocationEnabled: false, geminiAnswers: false, conversationContinuityEnabled: false,
+        denoisingCandidateEnabled: false, automaticProgressInterruption: false });
     }
     if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/"))) return handle(url, init);
+    if (publicDemo) throw new Error("Network requests are disabled in the sample demo.");
     return realFetch(input, init);
   };
 })();
