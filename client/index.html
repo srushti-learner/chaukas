@@ -385,7 +385,7 @@
   @media (prefers-reduced-motion: reduce) { .request-card[data-open="true"] > * { animation: none; } }
   #board-requests .requests-card { margin: 0; }
   .rc-filters { display: flex; flex-wrap: wrap; gap: 10px; }
-  #board-request-list, #board-reviewed-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,440px),1fr)); gap: 16px; align-items: start; margin-top: 16px; }
+  #board-request-list, #board-reviewed-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; align-items: start; margin-top: 16px; }
   #board-request-list > .request-card, #board-reviewed-list > .request-card { margin: 0; }
   #board-reviewed-list:empty, #board-reviewed[hidden] { display: none; }
   .rc-empty { margin: 18px 0 4px; color: #b9b8bb; }
