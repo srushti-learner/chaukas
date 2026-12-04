@@ -332,12 +332,6 @@
   .metric-pending strong { color: #f5c46a; }
   .metric-done { border-color: rgba(159,240,236,.28); background: linear-gradient(160deg,rgba(159,240,236,.07),rgba(255,255,255,.015)); }
   .metric-done strong { color: #9ff0ec; }
-  .rc-views { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 18px 0 0; padding: 4px; border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,.03); }
-  .rc-views[hidden] { display: none; }
-  .rc-views button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; margin: 0; padding: 8px 14px; border: 0; border-radius: 12px; background: transparent; color: var(--text-dim, rgba(255,255,255,.62)); font-weight: 600; box-shadow: none; }
-  .rc-views button[aria-selected="true"] { background: rgba(255,255,255,.09); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14); }
-  .rc-views .rc-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 12px; }
-  .rc-view-note { margin: 4px 0 8px; font-size: 13px; }
   .board-alert { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 16px; padding: 12px 12px 12px 16px; border-radius: 14px; border: 1px solid rgba(159,240,236,.28); background: rgba(159,240,236,.06); }
   .board-alert:has(#board-status:empty) { display: none; }
   .board-alert:has(#board-status[data-tone="error"]) { border-color: rgba(255,120,120,.45); background: rgba(255,90,90,.09); }
@@ -378,6 +372,25 @@
   .rc-note { display: flex; gap: 8px; align-items: baseline; color: #b9b8bb; font-size: 12.5px; line-height: 1.5; }
   .rc-note::before { content: "!"; flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,213,138,.5); color: #ffd58a; font: 700 10px/1 "Inter",sans-serif; }
   .request-card[hidden] { display: none; }
+  #board-requests .requests-card { margin: 0; }
+  .rc-filters { display: flex; flex-wrap: wrap; gap: 10px; }
+  #board-request-list, #board-reviewed-list { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,440px),1fr)); gap: 16px; align-items: start; margin-top: 16px; }
+  #board-request-list > .request-card, #board-reviewed-list > .request-card { margin: 0; }
+  #board-reviewed-list:empty, #board-reviewed[hidden] { display: none; }
+  .rc-empty { margin: 18px 0 4px; color: #b9b8bb; }
+  .rc-empty[hidden] { display: none; }
+  #board-requests #workspace-review-aside { display: block; margin-top: 16px; padding: 0; }
+  #board-requests #workspace-review-aside[hidden] { display: none; }
+  #workspace-review-aside > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 20px 24px; cursor: pointer; list-style: none; }
+  #workspace-review-aside > summary::-webkit-details-marker { display: none; }
+  #workspace-review-aside > summary h2 { margin: 0; font-size: 18px; }
+  #workspace-review-aside > summary .er-sub { flex: 1 1 220px; color: #b9b8bb; font-size: 13px; }
+  #workspace-review-aside > summary::after { content: ""; width: 9px; height: 9px; margin-left: auto; border-right: 1.5px solid #d3d3d7; border-bottom: 1.5px solid #d3d3d7; transform: rotate(45deg); transition: transform .3s var(--ease-premium, ease); }
+  #workspace-review-aside[open] > summary::after { transform: rotate(-135deg); }
+  #workspace-review-aside .er-body { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 18px 24px; padding: 0 24px 24px; border-top: 1px solid var(--line); padding-top: 20px; }
+  #workspace-review-aside .er-body > * { margin: 0; }
+  #workspace-review-aside .er-body > #enterprise-draft, #workspace-review-aside .er-body > .er-foot { grid-column: 1 / -1; }
+  @media (max-width: 720px) { #workspace-review-aside .er-body { grid-template-columns: 1fr; padding: 18px 18px 20px; } #workspace-review-aside > summary { padding: 18px; } }
   #board-requests[data-enterprise="off"] .rc-enterprise { display: none; }
   .er-card { display: flex; flex-direction: column; gap: 18px; }
   .er-card > * { margin: 0; }
@@ -547,9 +560,9 @@
     <div class="board-alert"><p id="board-status" role="status" aria-live="polite"></p><button id="board-status-dismiss" type="button" aria-label="Dismiss message">×</button></div>
     <p id="board-demo-self-review" class="plant-note" hidden></p>
     <p id="board-prototype-self-approval" class="plant-note" hidden></p>
-    <section id="board-requests" data-enterprise="off" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. A request is not a MaintainX ticket or permission to work.</p><div id="board-request-views" class="rc-views" role="tablist" aria-label="Request status" hidden><button id="board-view-pending" type="button" role="tab" aria-selected="true">Pending <span id="board-pending-count" class="rc-count">0</span></button><button id="board-view-history" type="button" role="tab" aria-selected="false">History <span id="board-history-count" class="rc-count">0</span></button></div><div class="rc-toolbar"><div id="board-request-filter" class="rc-filter" role="group" aria-label="Filter requests by type"></div><button id="board-requests-refresh" class="secondary">Refresh requests</button></div><section id="board-pending"><div id="board-request-list"></div></section><section id="board-reviewed" hidden><p class="muted rc-view-note">Approving or rejecting doesn't close the job or change MaintainX. If CMMS changes are enabled, preview and confirm them on the approved request.</p><div id="board-reviewed-list"></div></section></article>
-      <aside id="workspace-review-aside" hidden><article class="card er-card"><div class="er-head"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="er-pill">Not configured</span></div><p class="er-lede">Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><p id="enterprise-status" class="er-status" role="status"></p><div class="er-form"><label class="er-field"><span>Pending request for synthetic qualification</span><select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button></div><p class="er-foot">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><div id="enterprise-draft"></div></article></aside>
-    </div></section>
+    <section id="board-requests" data-enterprise="off" hidden><article class="card requests-card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. A request is not a MaintainX ticket or permission to work.</p><div class="rc-toolbar"><div class="rc-filters"><div id="board-status-filter" class="rc-filter" role="group" aria-label="Filter requests by status"></div><div id="board-request-filter" class="rc-filter" role="group" aria-label="Filter requests by type"></div></div><button id="board-requests-refresh" class="secondary">Refresh requests</button></div><div id="board-request-list"></div><section id="board-reviewed" hidden><div id="board-reviewed-list"></div></section><p id="board-filter-empty" class="rc-empty" hidden>No requests match these filters.</p></article>
+      <details id="workspace-review-aside" class="card" hidden><summary><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="er-pill">Not configured</span><span class="er-sub">Optional AI draft for a pending request. It can't approve anything.</span></summary><div class="er-body"><p class="er-lede">Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><div class="er-form"><label class="er-field"><span>Pending request for synthetic qualification</span><select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button></div><p id="enterprise-status" class="er-status" role="status"></p><div id="enterprise-draft"></div><p class="er-foot">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p></div></details>
+    </section>
     <section id="board-cmms" class="card" hidden><h2>CMMS · live records</h2><p class="muted">Scoped live MaintainX reads. The read controls never change a ticket or stock.</p>
       <div class="plant-grid"><label>Equipment<select id="board-cmms-asset"></select></label><label>Part<select id="board-cmms-part"></select></label>
       <label>Read operation<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Exact ticket details / comments</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Exact ticket checklist</option></select></label>
@@ -599,7 +612,6 @@
       <label id="board-engineer-option" hidden><span>Additional engineer authority (admin only)</span><input id="board-person-engineer" type="checkbox"></label></div>
       <button id="board-person-save">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button><p id="board-person-status" role="status" aria-live="polite"></p>
     </section>
-    <p class="muted">Gemini Enterprise review, when explicitly configured, is limited to synthetic qualification context. It is not native indexed enterprise search or delegated per-person Google document access and does not replace existing plant gates.</p>
   </section>
     <details class="card" id="knowledge-admin"><summary>Plant documents</summary>
       <p class="muted" id="plant-context">Loading local plant settings...</p>
@@ -1180,8 +1192,7 @@ function clearPlantBoard() {
   boardWritesEnabled = boardDispatchEnabled = false; boardWritePreview = undefined; boardWriteSequence++; boardOperationSequence++;
   $("board-demo-self-review").hidden = true;
   $("board-prototype-self-approval").hidden = true;
-  $("board-request-views").hidden = true; boardRequestView = "pending";
-  $("board-pending").hidden = false; $("board-reviewed").hidden = true;
+  $("board-reviewed").hidden = true; boardStatusFilter = "all";
   $("board-cmms-writes").hidden = true; $("board-write-result").textContent = $("board-write-operations").textContent = "";
   for (const id of ["board-write-id", "board-write-value", "board-write-parts"]) $(id).value = "";
   $("board-write-operation").textContent = "";
@@ -1354,7 +1365,7 @@ async function initPlantBoard(config) {
   $("workspace-review-aside").hidden = !boardEngineer();
   $("enterprise-prepare").disabled = true;
   $("board-requests").className = boardEngineer() ? "" : "workspace-worker-requests";
-  $("board-request-views").hidden = !boardEngineer(); setBoardRequestView("pending");
+  $("board-reviewed").hidden = !boardEngineer();
   $("transcript-panel").open = true;
   $("welcome-heading").textContent = "Ask naturally. See the evidence.";
   $("assignment-context").textContent = "Speak in your language. Approved sources and confirmation gates stay in place.";
@@ -1422,34 +1433,38 @@ function boardStateBadge(label, state) {
 }
 const boardLanguages = { hi: "Hindi", en: "English", mr: "Marathi", gu: "Gujarati", ta: "Tamil", te: "Telugu", kn: "Kannada", bn: "Bengali", pa: "Punjabi", ml: "Malayalam" };
 const boardKinds = { report_breakdown: "Maintenance", request_part: "Parts", request_lockout: "Lockout" };
-let boardRequestFilter = "all", boardFilterRows = [], boardFilterRequests = [], boardRequestView = "pending";
-function setBoardRequestView(view) {
-  boardRequestView = view === "history" ? "history" : "pending";
-  const split = boardEngineer();
-  $("board-pending").hidden = split && boardRequestView !== "pending";
-  $("board-reviewed").hidden = !split || boardRequestView !== "history";
-  $("board-view-pending").setAttribute("aria-selected", String(boardRequestView === "pending"));
-  $("board-view-history").setAttribute("aria-selected", String(boardRequestView === "history"));
-  renderBoardFilter(boardFilterRequests);
-}
-$("board-view-pending").onclick = () => setBoardRequestView("pending");
-$("board-view-history").onclick = () => setBoardRequestView("history");
+let boardRequestFilter = "all", boardStatusFilter = "all", boardFilterRows = [];
+const boardStatusGroups = { all: "All", active: "Active", closed: "Closed" };
+function boardStatusGroup(status) { return status === "pending" ? "active" : "closed"; }
 function boardKindLabel(kind) { return Object.hasOwn(boardKinds, kind) ? boardKinds[kind] : boardLabel(kind); }
-function renderBoardFilter(all) {
-  boardFilterRequests = all;
-  const requests = boardEngineer() ? all.filter(request => (request.status === "pending") === (boardRequestView === "pending")) : all;
-  const bar = $("board-request-filter"); bar.textContent = "";
+function renderBoardFilter(requests) {
   const kinds = ["all", ...new Set([...Object.keys(boardKinds), ...requests.map(request => request.kind)])];
   if (!kinds.includes(boardRequestFilter)) boardRequestFilter = "all";
-  for (const kind of kinds) {
-    const chip = boardNode("button", undefined, "rc-chip"); chip.type = "button";
-    chip.append(boardNode("span", kind === "all" ? "All" : boardKindLabel(kind)),
-      boardNode("span", String(kind === "all" ? requests.length : requests.filter(request => request.kind === kind).length), "rc-count"));
-    chip.setAttribute("aria-pressed", String(kind === boardRequestFilter));
-    chip.onclick = () => { boardRequestFilter = kind; renderBoardFilter(all); };
-    bar.append(chip);
+  const kindMatch = request => boardRequestFilter === "all" || request.kind === boardRequestFilter;
+  const statusMatch = request => boardStatusFilter === "all" || boardStatusGroup(request.status) === boardStatusFilter;
+  const chips = (barId, keys, label, count, selected, select) => {
+    const bar = $(barId); bar.textContent = "";
+    for (const key of keys) {
+      const chip = boardNode("button", undefined, "rc-chip"); chip.type = "button";
+      chip.append(boardNode("span", label(key)), boardNode("span", String(count(key)), "rc-count"));
+      chip.setAttribute("aria-pressed", String(key === selected));
+      chip.onclick = () => { select(key); renderBoardFilter(requests); };
+      bar.append(chip);
+    }
+  };
+  chips("board-status-filter", Object.keys(boardStatusGroups), key => boardStatusGroups[key],
+    key => requests.filter(request => kindMatch(request) && (key === "all" || boardStatusGroup(request.status) === key)).length,
+    boardStatusFilter, key => { boardStatusFilter = key; });
+  chips("board-request-filter", kinds, kind => kind === "all" ? "All" : boardKindLabel(kind),
+    kind => requests.filter(request => statusMatch(request) && (kind === "all" || request.kind === kind)).length,
+    boardRequestFilter, kind => { boardRequestFilter = kind; });
+  let shown = 0;
+  for (const row of boardFilterRows) {
+    row.hidden = !((boardRequestFilter === "all" || row.dataset.kind === boardRequestFilter)
+      && (boardStatusFilter === "all" || row.dataset.statusGroup === boardStatusFilter));
+    if (!row.hidden) shown++;
   }
-  for (const row of boardFilterRows) row.hidden = boardRequestFilter !== "all" && row.dataset.kind !== boardRequestFilter;
+  $("board-filter-empty").hidden = !requests.length || shown > 0;
 }
 function boardLabel(key) { return String(key).replace(/[_-]+/g, " ").replace(/^./, letter => letter.toUpperCase()); }
 function boardTimeAgo(seconds) {
@@ -1525,7 +1540,7 @@ async function refreshBoardRequests() {
     for (const request of result.requests) {
       const { row, feedback } = boardRequestRecord(request);
       row.id = `board-request-${request.id}`;
-      row.dataset.kind = request.kind; boardFilterRows.push(row);
+      row.dataset.kind = request.kind; row.dataset.statusGroup = boardStatusGroup(request.status); boardFilterRows.push(row);
       row.tabIndex = -1;
       const active = () => boardActive(generation) && sequence === boardRefresh;
       const report = (text, tone) => {
@@ -1609,7 +1624,6 @@ async function refreshBoardRequests() {
                 : "Rejected requests cannot be dispatched to CMMS."}`, result.status === "approved" ? "approved" : "rejected");
               const refreshed = await refreshBoardRequests();
               if (refreshed && boardActive(generation) && boardTabName === "requests") {
-                if (result.status !== "pending") setBoardRequestView("history");
                 const current = $(`board-request-${request.id}`);
                 current?.scrollIntoView?.({ block: "start" }); current?.focus();
               } else if (!refreshed && boardActive(generation)) {
@@ -1628,11 +1642,8 @@ async function refreshBoardRequests() {
       const target = request.status === "pending" || boardContext.role === "worker" ? "board-request-list" : "board-reviewed-list";
       $(target).append(row);
     }
-    $("board-pending-count").textContent = String(result.requests.filter(request => request.status === "pending").length);
-    $("board-history-count").textContent = String(result.requests.filter(request => request.status !== "pending").length);
     renderBoardFilter(result.requests);
-    if (!$("board-request-list").children.length) $("board-request-list").textContent = "No pending requests in this scope.";
-    if (!$("board-reviewed-list").children.length) $("board-reviewed-list").textContent = "No decided requests in this scope.";
+    if (!result.requests.length) $("board-request-list").textContent = "No requests in this scope yet.";
     if (boardEngineer()) await refreshEnterpriseStatus();
     return true;
   } catch (error) {

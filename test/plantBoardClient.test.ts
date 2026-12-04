@@ -595,28 +595,29 @@ test("Enterprise errors and late logout results cannot retain or reveal a stale 
   expect(client.element("enterprise-status").textContent).toBe("");
 });
 
-test("engineer review splits pending requests from decided history", async () => {
+test("engineer review shows all requests with Active and Closed status filters", async () => {
   const client = fixture("engineer");
   client.requests.push({ ...client.requests[0], id: 9, status: "approved", reason: "Checked on site", decided_by: "engineer-b", decided_at: 1700000020 },
     { ...client.requests[0], id: 10, status: "rejected", reason: "More evidence required", decided_by: "engineer-c", decided_at: 1700000030 });
   await client.init();
-  expect(client.element("board-request-views").hidden).toBe(false);
-  expect(client.element("board-pending-count").textContent).toBe("1");
-  expect(client.element("board-history-count").textContent).toBe("2");
-  expect(client.element("board-request-list").textContent).toContain("Request 8");
-  expect(client.element("board-request-list").textContent).not.toContain("Request 9");
-  expect(client.element("board-pending").hidden).toBe(false);
-  expect(client.element("board-reviewed").hidden).toBe(true);
-  client.element("board-view-history").onclick?.();
-  expect(client.element("board-pending").hidden).toBe(true);
-  expect(client.element("board-reviewed").hidden).toBe(false);
+  const status = () => client.element("board-status-filter").children;
+  expect(status().map(chip => chip.textContent)).toEqual(["All3", "Active1", "Closed2"]);
+  const [active] = client.element("board-request-list").children;
+  const closed = client.element("board-reviewed-list").children;
+  expect(active.textContent).toContain("Request 8");
   expect(client.element("board-reviewed-list").textContent).toContain("Checked on site");
-  expect(client.element("board-reviewed-list").textContent).toContain("More evidence required");
+  expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([false, false, false]);
+  await status().find(chip => chip.textContent.startsWith("Closed"))!.onclick?.();
+  expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([true, false, false]);
+  await status().find(chip => chip.textContent.startsWith("Active"))!.onclick?.();
+  expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([false, true, true]);
+  expect(client.element("board-filter-empty").hidden).toBe(true);
+  await client.element("board-request-filter").children.find(chip => chip.textContent.startsWith("Parts"))!.onclick?.();
+  expect(client.element("board-filter-empty").hidden).toBe(false);
   client.run("stopForLogout()");
   for (const id of ["workspace-plant", "workspace-role", "board-request-list", "board-reviewed-list"]) {
     expect(client.element(id).textContent).toBe("");
   }
-  expect(client.element("board-request-views").hidden).toBe(true);
   expect(client.element("workspace-sidebar").hidden).toBe(true);
 });
 
