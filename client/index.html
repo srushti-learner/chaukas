@@ -426,7 +426,7 @@
   .pp-head { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; min-width: 0; }
   .pp-avatar { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(140deg,#1f2a8f,#3a48c9); color: #fff; font-weight: 600; }
   .pp-who { display: grid; gap: 2px; min-width: 0; flex: 1; }
-  .pp-who strong { color: #fff; font-size: 15px; font-weight: 600; }
+  .pp-who strong { color: #fff; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
   .pp-mail { color: #9b9aa3; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .pp-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
   .pp-role, .pp-status { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 550; white-space: nowrap; }
@@ -445,7 +445,7 @@
   .pp-actions .secondary { min-height: 48px; padding: 0 20px; }
   #board-person-status:empty { display: none; }
   #board-person-status { margin: 0; font-size: 13px; color: #d3d3d7; }
-  .account-mail { color: #9b9aa3; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .account-mail { color: #fff; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   @media (max-width: 640px) { .pp-grid { grid-template-columns: minmax(0,1fr); } .pp-tags { flex: 1 1 100%; justify-content: flex-start; padding-left: 54px; } .pp-actions > button { flex: 1 1 100%; } }
   .request-card > .rc-head > * { margin: 0; }
   .request-card > .rc-head .rc-meta { margin-top: 2px; }
@@ -736,7 +736,7 @@
     <button id="account-button" class="account-button" type="button" popovertarget="account-menu" aria-label="Account and sign out"><span id="account-initial" aria-hidden="true">?</span></button>
     <div id="account-menu" class="account-menu" popover>
       <div class="account-head"><span class="account-avatar" id="account-avatar" aria-hidden="true">?</span>
-        <div class="account-who"><strong id="account-name">Signed in</strong><span id="account-email" class="account-mail"></span><span id="workspace-role" hidden></span></div></div>
+        <div class="account-who"><strong id="account-email" class="account-mail">Signed in</strong><span id="workspace-role" hidden></span></div></div>
       <p class="account-plant" id="account-plant"></p>
       <button id="logout" type="button" hidden>Log out</button>
     </div>
@@ -1646,8 +1646,7 @@ async function initPlantBoard(config) {
   $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = false;
   $("workspace-plant").textContent = `${context.tenant} / ${context.site}`;
   $("account-plant").textContent = `${context.tenant} / ${context.site}`;
-  $("account-name").textContent = context.email ? personName(context.email) : "Signed in";
-  $("account-email").textContent = context.email || "";
+  $("account-email").textContent = context.email || "Signed in";
   $("account-initial").textContent = $("account-avatar").textContent = String(context.email || context.role || "?").charAt(0).toUpperCase();
   $("workspace-role").textContent = `${context.role}${context.role === "admin" && context.engineer ? " + engineer" : ""}`;
   $("plant-brand").hidden = false; $("upload-link").hidden = true; $("plant-board").hidden = false;
@@ -1782,11 +1781,6 @@ function boardRequestReport(payload) {
   }
   if (facts.children.length) nodes.push(facts);
   return nodes;
-}
-function personName(email) {
-  const local = String(email || "").split("@")[0].replace(/[0-9]+$/, "");
-  const words = local.split(/[._+-]+/).filter(Boolean);
-  return words.length ? words.map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") : String(email || "");
 }
 function boardRequestRecord(request) {
   const row = boardNode("article", undefined, `plant-record request-card status-${request.status}`), message = boardRequestMessages.get(request.id);
@@ -2150,10 +2144,10 @@ async function refreshBoardPeople() {
     for (const person of result.people) {
       const row = boardNode("article", undefined, `plant-record pp-person pp-${person.status}`);
       const head = boardNode("div", undefined, "pp-head"), who = boardNode("div", undefined, "pp-who"), tags = boardNode("div", undefined, "pp-tags");
-      who.append(boardNode("strong", personName(person.email)), boardNode("span", person.email, "pp-mail"));
+      who.append(boardNode("strong", person.email));
       const statusLabel = { active: "Active", pending_admission: "Waiting for Google access", suspended: "Suspended" }[person.status] || person.status;
       tags.append(boardNode("span", `${person.role}${person.role === "admin" && person.engineer ? " + engineer" : ""}`, "pp-role"), boardNode("span", statusLabel, "pp-status"));
-      head.append(boardNode("span", personName(person.email).charAt(0).toUpperCase(), "pp-avatar"), who, tags);
+      head.append(boardNode("span", String(person.email || "?").charAt(0).toUpperCase(), "pp-avatar"), who, tags);
       row.append(head, boardNode("p", `${person.enabled ? "Assignment enabled" : "Assignment suspended"} · Plant-wide access according to role · Google access: ${person.admission || "not reported"}`, "pp-meta"));
       if (person.status === "pending_admission") row.append(boardNode("p", person.admission === "granted"
         ? "Backend reports an IAP grant, not active membership. Waiting for the first verified Google entry with matching email/subject; account/Workspace restrictions are not verified here."
