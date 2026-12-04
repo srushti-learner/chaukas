@@ -123,7 +123,7 @@ test("single-account synthetic demo is visibly labelled only from server-owned s
   client.requests[0].demoSelfReviewEligible = false;
   await client.element("board-requests-refresh").onclick?.();
   expect(buttons(client.element("board-request-list").children[0]).map(button => button.textContent))
-    .toContain("Approve internal request");
+    .toContain("Approve request");
   expect(client.element("board-request-list").textContent).not.toContain("Approve single-account synthetic demo");
   client.requests[0].status = "approved"; client.requests[0].reviewMode = "single-account-synthetic-demo";
   await client.element("board-history-refresh").onclick?.();
@@ -163,7 +163,7 @@ test("prototype self-approval is labelled independently of CMMS writes and never
   client.requestStatus.prototypeSelfApprovalEnabled = false;
   client.requests[0].decisionEligibility.approve = false;
   await client.element("board-requests-refresh").onclick?.();
-  expect(buttons(client.element("board-request-list").children[0]).find(button => button.textContent === "Approve internal request")?.disabled).toBe(true);
+  expect(buttons(client.element("board-request-list").children[0]).find(button => button.textContent === "Approve request")?.disabled).toBe(true);
   expect(client.element("board-prototype-self-approval").hidden).toBe(true);
   client.run("clearPlantBoard()");
   expect(client.element("board-prototype-self-approval").textContent).toBe("");
@@ -215,7 +215,7 @@ test("worker board keeps voice, transcript and safe request proposals, without m
   expect(client.element("workspace-view").textContent).toBe("Conversation");
   expect(client.element("transcript-panel").open).toBe(true);
   expect(client.element("board-request-list").textContent).toContain("<img src=x onerror=alert(1)>");
-  expect(client.element("board-request-list").textContent).toContain("Internal approval is not vendor submission or physical clearance");
+  expect(client.element("board-request-list").textContent).toContain("Approving doesn't create a MaintainX work order or clear anyone to start work");
   expect(buttons(client.element("board-request-list").children[0])).toHaveLength(0);
   expect(client.calls.map(call => call.url)).not.toContain("/api/v1/plant/people");
   expect(client.calls.every(call => !call.init.method)).toBe(true);
@@ -331,9 +331,9 @@ test("approval stays visible on Engineer review, and CMMS dispatch still needs i
   await buttons(pending)[0].onclick?.();
   expect(client.element("workspace-view").textContent).toBe("Engineer review");
   expect(client.element("board-request-list").textContent).not.toContain("Request 8");
-  expect(client.element("board-reviewed-list").textContent).toContain("Approved internally");
+  expect(client.element("board-reviewed-list").textContent).toContain("Approved");
   expect(client.element("board-reviewed-list").textContent).toContain("CMMS dispatch: Not dispatched");
-  expect(client.element("board-reviewed-list").textContent).toContain("Request 8 approved internally");
+  expect(client.element("board-reviewed-list").textContent).toContain("Request 8 approved.");
   expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(1);
   const row = client.element("board-reviewed-list").children[0];
   await buttons(row).find(button => button.textContent.includes("Preview approved"))!.onclick?.();
@@ -402,12 +402,27 @@ test.each(["not_dispatched", "dispatching", "verified", "unknown", "failed"])("l
   if (state !== "not_dispatched") client.requests[0].cmms = { state, receipt: null };
   await client.init();
   const row = client.element("board-reviewed-list").children[0], badges = row.children.filter(child => child.tagName === "SPAN");
-  expect(badges[0].textContent).toBe("Internal request: Approved internally");
+  expect(badges[0].textContent).toBe("Request: Approved");
   expect(badges[0].className).toContain("state-approved");
   expect(badges[1].textContent).toContain("CMMS dispatch:");
   expect(badges[1].className).toContain(`state-${state === "not_dispatched" ? "neutral" : state}`);
   expect(html).toContain("Workflow colour key:");
   expect(html).toContain("Colours do not represent priority, ticket type or physical-work clearance");
+});
+
+test("request type filter counts kinds and hides other types until All is chosen", async () => {
+  const client = fixture("engineer");
+  client.requests[0].kind = "report_breakdown";
+  client.requests.push({ ...client.requests[0], id: 9, kind: "request_part" });
+  await client.init();
+  const chips = client.element("board-request-filter").children;
+  expect(chips.map(chip => chip.textContent)).toEqual(["All2", "Maintenance1", "Parts1", "Lockout0"]);
+  const [maintenance, parts] = client.element("board-request-list").children;
+  expect(maintenance.textContent).toContain("Request 8 · Maintenance");
+  await chips.find(chip => chip.textContent.startsWith("Parts"))!.onclick?.();
+  expect([maintenance.hidden, parts.hidden]).toEqual([true, false]);
+  await client.element("board-request-filter").children[0].onclick?.();
+  expect([maintenance.hidden, parts.hidden]).toEqual([false, false]);
 });
 
 test("ineligible Enterprise choices are labelled/disabled and cannot POST even if selected programmatically", async () => {
@@ -595,7 +610,7 @@ test("engineer handover uses only loaded real request states and retains pending
   expect(client.element("board-handover-pending").textContent).not.toContain("Request 9");
   expect(client.element("board-history-list").textContent).toContain("Internal review only");
   expect(client.element("board-history-list").textContent).toContain("More evidence required");
-  expect(client.element("board-reviewed-list").textContent).toContain("Rejected internally");
+  expect(client.element("board-reviewed-list").textContent).toContain("Rejected");
   expect(client.element("board-handover-loaded").textContent).toContain("no Enterprise synthesis or CMMS condition verification");
   client.run("stopForLogout()");
   for (const id of ["workspace-plant", "workspace-role", "board-handover-total", "board-handover-pending", "board-history-list"]) {

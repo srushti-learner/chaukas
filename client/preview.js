@@ -105,16 +105,16 @@
   }[roleId];
   const eligibility = { approve: true, reject: true, message: "Sample preview: a different engineer reported this request, so you can decide it." };
   const requests = [
-    { id: 1042, kind: "maintenance_request", status: "pending", asset: "Boiler feed pump P-101", requester: ROLES.worker.email,
+    { id: 1042, kind: "report_breakdown", status: "pending", asset: "Boiler feed pump P-101", requester: ROLES.worker.email,
       created_at: hours(1.5), payload: { reported: "Seal leaking near the drive end; small puddle under the pump.", language: "hi", urgency: "this shift" } },
-    { id: 1041, kind: "parts_request", status: "pending", asset: "Conveyor CV-3", requester: "operator2@sample-plant.example",
+    { id: 1041, kind: "request_part", status: "pending", asset: "Conveyor CV-3", requester: "operator2@sample-plant.example",
       created_at: hours(4), payload: { part: "V-belt B-52", quantity: 2, reported: "Belt slipping under load." } },
-    { id: 1038, kind: "maintenance_request", status: "approved", asset: "Air compressor C-204", requester: ROLES.worker.email,
+    { id: 1038, kind: "report_breakdown", status: "approved", asset: "Air compressor C-204", requester: ROLES.worker.email,
       created_at: hours(20), decided_at: hours(18), decided_by: ROLES.engineer.email, reason: "Discharge temperature trend confirmed on the panel; schedule inspection.",
-      payload: { reported: "Compressor running hotter than usual." }, notice_status: "spoken to requester" },
-    { id: 1035, kind: "parts_request", status: "rejected", asset: "Boiler feed pump P-101", requester: "operator2@sample-plant.example",
+      payload: { reported: "Compressor running hotter than usual." }, notice_status: "sent_to_voice" },
+    { id: 1035, kind: "request_part", status: "rejected", asset: "Boiler feed pump P-101", requester: "operator2@sample-plant.example",
       created_at: hours(30), decided_at: hours(27), decided_by: ROLES.engineer.email, reason: "Seal kit already reserved on an open work order.",
-      payload: { part: "Mechanical seal kit M12", quantity: 1 }, notice_status: "spoken to requester" },
+      payload: { part: "Mechanical seal kit M12", quantity: 1 }, notice_status: "sent_to_voice" },
   ].map(request => ({ version: 1, ...request }));
   let workOrder = 5301;
   const people = [
@@ -175,7 +175,7 @@
       const request = requests.find(r => r.id === Number(match[1]));
       if (!request || request.status !== "pending") return fail("This request is no longer pending.", 409);
       Object.assign(request, { status: body.decision, reason: body.reason, decided_by: role.email, decided_at: Math.floor(Date.now() / 1000),
-        version: request.version + 1, notice_status: "queued for requester" });
+        version: request.version + 1, notice_status: "unannounced" });
       return respond({ status: request.status, message: "Saved in this preview only." });
     }
     if ((match = path.match(/^\/api\/v1\/plant\/requests\/(\d+)\/cmms(\/preview|\/submit|\/reconcile)$/))) {
