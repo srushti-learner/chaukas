@@ -11,15 +11,15 @@
   style.textContent = `
     .preview-bar { position: fixed; z-index: 70; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%);
       display: flex; align-items: center; gap: 6px; max-width: calc(100vw - 24px); padding: 6px 6px 6px 16px; border: 1px solid rgba(255,255,255,.16);
-      border-radius: 999px; background: rgba(13,12,17,.82); backdrop-filter: blur(14px) saturate(.9); color: #d3d3d7;
+      border-radius: 999px; background: rgba(8,10,28,.82); backdrop-filter: blur(14px) saturate(.9); color: #d3d3d7;
       font: 500 12px/1.3 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
-    .preview-bar strong { color: #bdf7ee; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; font-size: 10.5px; white-space: nowrap; }
+    .preview-bar strong { color: #ffb595; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; font-size: 10.5px; white-space: nowrap; }
     .preview-bar span { white-space: nowrap; }
     .preview-bar nav { display: flex; gap: 2px; margin-left: 6px; }
     .preview-bar a { padding: 7px 11px; border-radius: 999px; color: #b9b8bb; text-decoration: none; white-space: nowrap; }
     .preview-bar a:hover { color: #fff; background: rgba(255,255,255,.06); }
-    .preview-bar a[aria-current="true"] { color: #fff; background: linear-gradient(110deg,#4d19b1,#6f5adc); }
-    .preview-bar a:focus-visible, .preview-roles a:focus-visible { outline: 2px solid #9ff0ec; outline-offset: 3px; }
+    .preview-bar a[aria-current="true"] { color: #fff; background: linear-gradient(110deg,#1f2a8f,#3a48c9); }
+    .preview-bar a:focus-visible, .preview-roles a:focus-visible { outline: 2px solid #ff7a4d; outline-offset: 3px; }
     body.preview-active { padding-bottom: 76px; }
     @media (max-width: 640px) {
       .preview-bar { left: 12px; right: 12px; transform: none; flex-wrap: wrap; justify-content: space-between; border-radius: 18px; padding: 10px 10px 8px 14px; }
@@ -31,10 +31,10 @@
     .preview-roles { display: grid; gap: 10px; margin: 22px 0 6px; }
     .preview-roles a { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 14px; padding: 16px 18px; border: 1px solid rgba(255,255,255,.16);
       border-radius: 16px; background: rgba(255,255,255,.02); color: #fff; text-decoration: none; transition: border-color .25s ease, background .25s ease, transform .35s cubic-bezier(.16,1,.3,1); }
-    .preview-roles a:hover { border-color: rgba(159,240,236,.55); background: rgba(111,90,220,.10); transform: translateY(-1px); }
+    .preview-roles a:hover { border-color: rgba(255,122,77,.55); background: rgba(58,72,201,.10); transform: translateY(-1px); }
     .preview-roles b { font-weight: 550; font-size: 16px; }
     .preview-roles small { grid-column: 1; color: #d3d3d7; font-size: 13px; line-height: 1.5; }
-    .preview-roles i { grid-row: 1 / span 2; grid-column: 2; font-style: normal; color: #9ff0ec; font-size: 20px; }
+    .preview-roles i { grid-row: 1 / span 2; grid-column: 2; font-style: normal; color: #ff7a4d; font-size: 20px; }
     @media (prefers-reduced-motion: reduce) { .preview-roles a { transition: none; } }`;
   document.head.append(style);
 
