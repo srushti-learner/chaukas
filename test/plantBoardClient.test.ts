@@ -126,8 +126,8 @@ test("single-account synthetic demo is visibly labelled only from server-owned s
     .toContain("Approve request");
   expect(client.element("board-request-list").textContent).not.toContain("Approve single-account synthetic demo");
   client.requests[0].status = "approved"; client.requests[0].reviewMode = "single-account-synthetic-demo";
-  await client.element("board-history-refresh").onclick?.();
-  expect(client.element("board-history-list").textContent).toContain("Single-account synthetic demo: not independent review");
+  await client.element("board-requests-refresh").onclick?.();
+  expect(client.element("board-reviewed-list").textContent).toContain("Single-account synthetic demo: not independent review");
   client.run("clearPlantBoard()");
   expect(client.element("board-demo-self-review").hidden).toBe(true);
   expect(client.element("board-demo-self-review").textContent).toBe("");
@@ -156,9 +156,9 @@ test("prototype self-approval is labelled independently of CMMS writes and never
   expect(client.element("board-demo-self-review").textContent).not.toContain("Normal requests and self-rejection still require");
   client.requests[0].prototypeSelfApprovalEligible = false;
   client.requests[0].status = "approved"; client.requests[0].reviewMode = "prototype-self-approval";
-  await client.element("board-history-refresh").onclick?.();
-  expect(client.element("board-history-list").textContent).toContain("Prototype self-approval: not independent review");
-  expect(client.element("board-history-list").textContent).not.toContain("Single-account synthetic demo");
+  await client.element("board-requests-refresh").onclick?.();
+  expect(client.element("board-reviewed-list").textContent).toContain("Prototype self-approval: not independent review");
+  expect(client.element("board-reviewed-list").textContent).not.toContain("Single-account synthetic demo");
   client.requests[0].status = "pending"; client.requests[0].reviewMode = "independent";
   client.requestStatus.prototypeSelfApprovalEnabled = false;
   client.requests[0].decisionEligibility.approve = false;
@@ -270,7 +270,7 @@ test("plain admin only receives People / Plant access, and engineer authority is
   expect(client.element("board-people-list").textContent).toContain("Plant-wide access according to role");
   const dual = fixture("admin", true);
   await dual.init();
-  expect(dual.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSShift handoverDocumentsPeople / Plant access");
+  expect(dual.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSDocumentsPeople / Plant access");
   dual.run('boardTab("conversation")');
   expect(dual.element("assistant-panel").hidden).toBe(false);
 });
@@ -286,15 +286,15 @@ test("request and history dates convert API epoch seconds to contemporary local 
   client.requests[0].status = "approved";
   client.requests[0].decided_at = decided;
   await client.run("refreshBoardRequests()");
-  expect(client.element("board-history-list").textContent)
+  expect(client.element("board-reviewed-list").textContent)
     .toContain(`${createdText} · Decided ${new Date(decided * 1000).toLocaleString()}`);
-  expect(client.element("board-history-list").textContent).not.toContain("1970");
+  expect(client.element("board-reviewed-list").textContent).not.toContain("1970");
 });
 
 test("engineer decisions send exact version and reason, with conflicts and self-approval errors visible", async () => {
   const client = fixture("engineer");
   await client.init();
-  expect(client.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSShift handoverDocuments");
+  expect(client.element("board-tabs").textContent).toBe("ConversationEngineer reviewCMMSDocuments");
   const row = client.element("board-request-list").children[0], approve = buttons(row)[0];
   await approve.onclick?.();
   expect(client.calls.some(call => call.init.method === "POST")).toBe(false);
@@ -595,25 +595,28 @@ test("Enterprise errors and late logout results cannot retain or reveal a stale 
   expect(client.element("enterprise-status").textContent).toBe("");
 });
 
-test("engineer handover uses only loaded real request states and retains pending reports separately from decisions", async () => {
+test("engineer review splits pending requests from decided history", async () => {
   const client = fixture("engineer");
-  client.requests.push({ ...client.requests[0], id: 9, status: "approved", reason: "Internal review only", decided_by: "engineer-b", decided_at: 1700000020 },
+  client.requests.push({ ...client.requests[0], id: 9, status: "approved", reason: "Checked on site", decided_by: "engineer-b", decided_at: 1700000020 },
     { ...client.requests[0], id: 10, status: "rejected", reason: "More evidence required", decided_by: "engineer-c", decided_at: 1700000030 });
   await client.init();
-  client.run('boardTab("history")');
-  expect(client.element("board-handover-total").textContent).toBe("3");
-  expect(client.element("board-handover-open").textContent).toBe("1");
-  expect(client.element("board-handover-reviewed").textContent).toBe("2");
-  expect(client.element("board-handover-pending").textContent).toContain("Request 8");
-  expect(client.element("board-handover-pending").textContent).not.toContain("Request 9");
-  expect(client.element("board-history-list").textContent).toContain("Internal review only");
-  expect(client.element("board-history-list").textContent).toContain("More evidence required");
-  expect(client.element("board-reviewed-list").textContent).toContain("Rejected");
-  expect(client.element("board-handover-loaded").textContent).toContain("latest 200 requests");
+  expect(client.element("board-request-views").hidden).toBe(false);
+  expect(client.element("board-pending-count").textContent).toBe("1");
+  expect(client.element("board-history-count").textContent).toBe("2");
+  expect(client.element("board-request-list").textContent).toContain("Request 8");
+  expect(client.element("board-request-list").textContent).not.toContain("Request 9");
+  expect(client.element("board-pending").hidden).toBe(false);
+  expect(client.element("board-reviewed").hidden).toBe(true);
+  client.element("board-view-history").onclick?.();
+  expect(client.element("board-pending").hidden).toBe(true);
+  expect(client.element("board-reviewed").hidden).toBe(false);
+  expect(client.element("board-reviewed-list").textContent).toContain("Checked on site");
+  expect(client.element("board-reviewed-list").textContent).toContain("More evidence required");
   client.run("stopForLogout()");
-  for (const id of ["workspace-plant", "workspace-role", "board-handover-total", "board-handover-pending", "board-history-list"]) {
+  for (const id of ["workspace-plant", "workspace-role", "board-request-list", "board-reviewed-list"]) {
     expect(client.element(id).textContent).toBe("");
   }
+  expect(client.element("board-request-views").hidden).toBe(true);
   expect(client.element("workspace-sidebar").hidden).toBe(true);
 });
 
@@ -687,7 +690,7 @@ test("workspace error clears when switching tabs or dismissing it", async () => 
   await client.element("board-cmms-read").onclick?.();
   expect(client.element("board-status").textContent).toContain("Error:");
   const tabs = client.element("board-tabs").children;
-  tabs.find((tab: { dataset: Record<string, string> }) => tab.dataset.panel === "history")?.onclick?.();
+  tabs.find((tab: { dataset: Record<string, string> }) => tab.dataset.panel === "documents")?.onclick?.();
   expect(client.element("board-status").textContent).toBe("");
   await client.element("board-cmms-read").onclick?.();
   client.element("board-status-dismiss").onclick?.();
