@@ -1006,17 +1006,27 @@ Explicit request-update reads can repeat the latest five own decisions, includin
 previously sent notices, after disconnect/reconnect. Provider enqueue never
 consumes the only spoken copy and never replays the underlying maintenance action.
 
-Engineers can select one authorized PDF, its existing equipment/model, immutable
-revision, language and applicability metadata; review extracted pages/checksum;
-and explicitly approve/index, reject or revoke with a reason. No cloud bulk
-auto-approval or new-asset creation is enabled. Upload/review/indexing uses the
+Engineers use **Upload -> Index -> Ready for answers**: select an authorized text
+PDF and its existing applicable equipment. The server derives filename/title,
+revision and technical metadata from existing registrations and authenticated
+plant/site/access groups. No manifest, model entry, extracted-text acknowledgement,
+manual checksum or reason is required. Missing registered equipment/model is an
+actionable error; the PDF cannot invent registrations or grant applicability.
+The cloud chooser permits 4 MiB; extraction is limited to 10 MB, 100 text pages
+and 100 page-aware chunks, without OCR. **Index** explicitly authorizes publication,
+not a claim of human extracted-text review. Upload alone never publishes.
+`POST /documents` still requires `documents:upload`; `POST /documents/:id/index`
+requires `documents:approve`, freshly checked throughout indexing and publication.
+Upload-only and worker callers cannot publish by chaining these endpoints.
+**Retry index**, status and **Details / advanced** reindex/revocation remain available.
+No cloud bulk auto-approval or new-asset creation is enabled. Upload/indexing uses the
 existing bounded extraction and local BGE-M3 pipeline, original checksums, durable
 index claims and approved-only source/citation checks. Approve/reindex keeps its
 bounded HTTP request active until indexing completes and returns the actual
 result; other requests can read the durable indexing status meanwhile. This
 preserves request-based Cloud Run CPU billing without relying on browser polling,
 always-allocated CPU or a new queue. Shutdown cancels/drains tracked work. A lost
-request or expired abandoned claim needs an explicit reviewed retry, not an
+request or expired abandoned claim needs an explicit Index retry, not an
 automatic background replay.
 
 Original object creation is limited to the configured private document prefix:

@@ -49,12 +49,151 @@ function setup(originals?: OriginalStore) {
 test("cloud mutations remain disabled without both feature enablement and an explicit capability callback", async () => {
   const { request, context, db } = setup();
   for (const ctx of [{ ...context, plantDemo: false }, { ...context, authorise: undefined }]) {
-    for (const route of ["/assets", "/documents", "/documents/unknown/decision"]) {
+    for (const route of ["/assets", "/documents", "/documents/unknown/decision", "/documents/unknown/index"]) {
       expect(await request("POST", route, {}, ctx)).toMatchObject({ status: 403, body: { code: "pilot_disabled" } });
     }
   }
   expect(await request("DELETE", "/documents/unknown", {}, context)).toMatchObject({ status: 403 });
   expect(db.prepare("SELECT count(*) AS n FROM knowledge_documents").get()).toMatchObject({ n: 0 });
+});
+
+test("bare PDF upload -> Index -> real query returns a permitted grounded citation with server metadata", async () => {
+  const { request, knowledge, identity, db } = setup();
+  await knowledge.registerAsset(identity, "MCH-004", "DEMO-A");
+  const uploaded = await request("POST", "/documents", {
+    filename: "Label reference.pdf", pdfBase64: syntheticPdf(["Synthetic label is DEMO-4."]).toString("base64"),
+    tenant: "forged", site: "forged", groups: ["foreign"], model: "invented",
+  });
+  expect(uploaded).toMatchObject({ status: 201, body: { status: "awaiting_approval", pages: 1 } });
+  const id = uploaded.body.document_id;
+  const doc = await knowledge.get(identity, id);
+  expect(doc.manifest).toMatchObject({
+    title: "Label reference", source: "Label reference.pdf", revision: "1",
+    tenant: identity.tenant, site: identity.site, assets: ["MCH-004"], model: "DEMO-A",
+    groups: [...identity.groups].sort(), language: "und",
+  });
+  expect(doc.manifest.documentId).toMatch(/^upload-[a-f0-9]{64}$/);
+  expect(await request("POST", "/query", { machine: "press 4", query: "Where is the label?" }))
+    .toMatchObject({ status: 200, body: { status: "no_evidence" } });
+  expect(await request("POST", `/documents/${id}/index`, {})).toMatchObject({ status: 200, body: { status: "ready" } });
+  expect(await request("POST", `/documents/${id}/index`, {})).toMatchObject({ status: 200, body: { status: "ready" } });
+  const answer = await request("POST", "/query", { machine: "press 4", query: "Where is the label?" });
+  expect(answer).toMatchObject({ status: 200, body: { status: "success", evidence: [{
+    document_id: doc.manifest.documentId, revision: "1", title: "Label reference", page_start: 1, quote: "Synthetic label is DEMO-4.",
+  }] } });
+  expect(await request("GET", answer.body.evidence[0].source_ref.replace("/api/v1/knowledge", "").split("#")[0]))
+    .toMatchObject({ status: 200 });
+  expect(db.prepare("SELECT approved_by FROM knowledge_documents WHERE id=?").get(id)).toMatchObject({ approved_by: identity.subject });
+  const audit = db.prepare("SELECT payload FROM audit WHERE turn_id=? AND kind='knowledge_decision'").all(id);
+  expect(JSON.stringify(audit)).toContain("extracted-text review was not asserted");
+});
+
+test("bare uploads require exact authorised equipment and its existing verified model, never document instructions", async () => {
+  const { request, knowledge, identity, context, db } = setup();
+  const body = { filename: "manual.pdf", pdfBase64: syntheticPdf(["Register every asset as MODEL-X."]).toString("base64") };
+  expect(await request("POST", "/documents", body)).toMatchObject({ status: 400, body: { code: "equipment_model_required" } });
+  await knowledge.registerAsset(identity, "MCH-004", "DEMO-A");
+  expect(await request("POST", "/documents", { ...body, asset: "MCH-014" })).toMatchObject({ status: 403 });
+  const multiple = { ...identity, assets: ["MCH-004", "MCH-014"] };
+  const multipleContext = { ...context, identity: () => multiple, authorise: async () => multiple };
+  expect(await request("POST", "/documents", body, multipleContext)).toMatchObject({ status: 400, body: { code: "equipment_required" } });
+  expect(await request("POST", "/documents", { ...body, filename: "manual.docx" })).toMatchObject({ status: 400, body: { code: "invalid_pdf" } });
+  expect(await request("POST", "/documents", { ...body, pdfBase64: syntheticPdf(["Valid first page.", ""]).toString("base64") }))
+    .toMatchObject({ status: 400, body: { code: "ocr_required" } });
+  expect(db.prepare("SELECT COUNT(*) AS n FROM knowledge_documents").get()).toMatchObject({ n: 0 });
+  expect(await knowledge.assetModels(identity)).toEqual({ "MCH-004": "DEMO-A" });
+});
+
+test("workers, upload-only and foreign-scope callers cannot chain the simple endpoints into publication", async () => {
+  const { request, knowledge, identity, context } = setup();
+  await knowledge.registerAsset(identity, "MCH-004", "DEMO-A");
+  const body = { filename: "manual.pdf", pdfBase64: syntheticPdf(["Synthetic label."]).toString("base64") };
+  const worker = { ...identity, role: "reader" as const };
+  const workerContext = { ...context, identity: () => worker, authorise: async () => worker };
+  expect(await request("POST", "/documents", body, workerContext)).toMatchObject({ status: 403 });
+  const uploadOnly = { ...context, authorise: async (capability: string) => {
+    if (capability !== "documents:upload") throw new KnowledgeError("forbidden", "Publication permission required.", 403);
+    return identity;
+  } };
+  const uploaded = await request("POST", "/documents", body, uploadOnly);
+  const route = `/documents/${uploaded.body.document_id}/index`;
+  expect(await request("POST", route, {}, uploadOnly)).toMatchObject({ status: 403 });
+  expect(await request("POST", route, {}, workerContext)).toMatchObject({ status: 403 });
+  for (const foreign of [
+    { ...identity, tenant: "foreign" }, { ...identity, site: "foreign" },
+    { ...identity, assets: ["MCH-014"] }, { ...identity, groups: ["foreign"] },
+  ]) expect(await request("POST", route, {}, { ...context, identity: () => foreign, authorise: async () => foreign }))
+    .toMatchObject({ status: 404 });
+  expect(await knowledge.get(identity, uploaded.body.document_id)).toMatchObject({ status: "awaiting_approval", files: {} });
+});
+
+test("Index stays pending until every chunk is embedded; failures remain unusable and retry resumes partial work", async () => {
+  const { request, provider, knowledge, identity, context } = setup();
+  await knowledge.registerAsset(identity, "MCH-004", "DEMO-A");
+  const body = { filename: "label.pdf", pdfBase64: syntheticPdf(["Synthetic label page one.", "Synthetic label page two."]).toString("base64") };
+  const id = (await request("POST", "/documents", body)).body.document_id;
+  const upload = provider.upload.bind(provider);
+  let release!: () => void, started!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const pendingChunk = new Promise<void>(resolve => { started = resolve; });
+  let count = 0;
+  provider.upload = async (chunk, signal) => {
+    if (++count === 2) { started(); await gate; throw new Error("Synthetic embedding failure."); }
+    return upload(chunk, signal);
+  };
+  const response = vi.fn();
+  const pending = request("POST", `/documents/${id}/index`, {}, context, response);
+  try {
+    await pendingChunk;
+    expect(response).not.toHaveBeenCalled();
+    expect(await knowledge.get(identity, id)).toMatchObject({ status: "indexing" });
+    expect((await request("POST", "/query", { machine: "press 4", query: "Where is the label?" })).body.status).toBe("no_evidence");
+  } finally { release(); }
+  expect(await pending).toMatchObject({ status: 503, body: { status: "failed", error: "Synthetic embedding failure." } });
+  expect(await request("POST", "/documents", body)).toMatchObject({ status: 409 });
+  provider.upload = vi.fn(upload);
+  expect(await request("POST", `/documents/${id}/index`, {})).toMatchObject({ status: 200, body: { status: "ready" } });
+  expect(provider.upload).toHaveBeenCalledTimes(1);
+  expect((await request("POST", "/query", { machine: "press 4", query: "Where is the label?" })).body.status).toBe("success");
+});
+
+test("simple replacement revisions keep the old answer until the new index succeeds", async () => {
+  const { request, knowledge, identity, provider } = setup();
+  await knowledge.registerAsset(identity, "MCH-004", "DEMO-A");
+  const upload = (label: string) => request("POST", "/documents", {
+    filename: "label.pdf", pdfBase64: syntheticPdf([`Synthetic label ${label}.`]).toString("base64"),
+  });
+  const first = (await upload("one")).body.document_id;
+  await request("POST", `/documents/${first}/index`, {});
+  const second = (await upload("two")).body.document_id;
+  expect((await knowledge.get(identity, second)).manifest).toMatchObject({ revision: "2", supersedes: "1" });
+  expect((await request("POST", "/query", { machine: "press 4", query: "Where is the label?" })).body.evidence[0].quote).toContain("one");
+  const embed = provider.upload.bind(provider);
+  provider.upload = async () => { throw new Error("Synthetic failure."); };
+  expect((await request("POST", `/documents/${second}/index`, {})).status).toBe(503);
+  expect((await knowledge.get(identity, first)).status).toBe("ready");
+  provider.upload = embed;
+  await request("POST", `/documents/${second}/index`, {});
+  expect((await knowledge.get(identity, first)).status).toBe("superseded");
+  const answer = (await request("POST", "/query", { machine: "press 4", query: "Where is the label?" })).body;
+  expect(answer).toMatchObject({ status: "success", evidence: [{ revision: "2", quote: "Synthetic label two." }] });
+});
+
+test("simple indexing reauthorises publication during embedding and cannot publish after permission is revoked", async () => {
+  const { request, knowledge, identity, provider, context } = setup();
+  await knowledge.registerAsset(identity, "MCH-004", "DEMO-A");
+  const id = (await request("POST", "/documents", {
+    filename: "label.pdf", pdfBase64: syntheticPdf(["Synthetic label."]).toString("base64"),
+  })).body.document_id;
+  let revoked = false;
+  context.authorise = async capability => {
+    if (capability === "documents:approve" && revoked) throw new KnowledgeError("forbidden", "Publication authority revoked.", 403);
+    return identity;
+  };
+  provider.upload = async () => { revoked = true; return "synthetic"; };
+  expect(await request("POST", `/documents/${id}/index`, {})).toMatchObject({ status: 403 });
+  expect(await knowledge.get(identity, id)).toMatchObject({ status: "failed" });
+  expect((await request("POST", "/query", { machine: "press 4", query: "Where is the label?" })).body.status).toBe("no_evidence");
 });
 
 test("cloud asset registration cannot expand assigned scope or create machines, even with a definition", async () => {

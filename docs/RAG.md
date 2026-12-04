@@ -16,13 +16,14 @@ does not require a Google Cloud corpus, ADC or Google embedding API.
 
 ## Plant document onboarding
 
-Run `npm start` and open **http://localhost:8080**. Select **Upload documents**
+Run `npm start` and open **http://localhost:8080/?console** for actual local ingestion
+(the role-switching sample workspace simulates its API). Select **Upload documents**
 in the header or use the visible **Plant documents** section below voice.
-Set `PLANT_TENANT` and `PLANT_SITE` to match the authorised manifests/assets CSV
+Set `PLANT_TENANT` and `PLANT_SITE` for the authorised plant
 before first startup; their values are displayed in that section.
 The [synthetic dataset guide](../demo-data/plant-knowledge/README.md) provides
 fixture PDFs and manifests for isolated developer validation, not plant onboarding.
-The trusted local operator can upload/review/approve documents. There are no
+The trusted local operator can upload and index documents. There are no
 employee accounts or separate role workspaces in this local MVP.
 The [richer training dataset](../demo-data/plant-knowledge-rich/README.md) adds
 original fictional motor/pump profiles, air-demand context and historical energy
@@ -34,9 +35,33 @@ It does not load private environment files or change normal plant storage.
 Voice is disabled, uploads disappear when the demo stops, and it must not be
 exposed through a tunnel or proxy. Normal `npm start` never imports fixture data.
 
-The document panel supports single PDF/manifest pairs or a browser folder picker.
-The main flow is **choose folder -> Upload and index**. The button is the operator's
-explicit approval to publish the valid selected documents, not a grant of access
+The ordinary flow is **choose PDF -> Upload -> Index -> Ready for answers**.
+Choose the applicable equipment when more than one asset is assigned; a sole
+assigned asset can be resolved on the server. No manifest, model entry, manual
+checksum, reason or extracted-text acknowledgement is required. Equipment must
+already exist with its verified model registration; missing scope produces an
+actionable error, never a guessed model or all-equipment assignment.
+
+The server derives title/source from the filename, an exact equipment/audience-bound
+document ID, revision, effective timestamp, registered model and authenticated
+plant/site/groups. Language is `und` (not inferred). A repeated filename in the
+same equipment/audience creates a new revision. Unfinished uploads must be indexed,
+retried or revoked before a replacement upload. A currently ready revision stays
+available until the replacing index succeeds. Index is the engineer's explicit
+publication approval, not a claim that someone read extracted text. Upload alone
+never publishes. Failed/partial extraction or embeddings never become ready.
+Use **Retry index** after failure; successful partial index handles are retained.
+**Details / advanced** retains extracted text, checksum, reindex and revocation.
+Revoked/superseded documents cannot be reactivated with Index.
+
+Local PDFs may be up to 10 MB; the cloud browser deliberately limits files to
+4 MiB. Both use the same text-only extraction limits of 100 pages and 100
+page-aware chunks. Scanned/empty pages, malformed PDFs and unsupported formats
+are rejected; there is no OCR. Queries retain the existing small-corpus limit
+of 100 authorised chunk IDs.
+
+The local **Advanced folder import** still supports PDF/manifest pairs.
+Its **Upload and index** button explicitly approves publication, not access
 to arbitrary machines. Folder selection pairs same-directory `NAME.pdf` /
 `NAME.manifest.json` files, excludes expired/future revisions and reports invalid
 pairs or model mismatches. An optional `assets.csv`
@@ -51,14 +76,27 @@ record's checksum and submits the operator's approval through the existing
 decision endpoint, then reports Indexed only when the backend reaches `ready`.
 Registration, extraction, approval and embedding run sequentially without manual
 checksum/reason prompts. **Advanced document controls** retains individual
-review, approval, reindex and revocation. Batch ingestion is not atomic, does
-not infer permissions, and cannot invent manifest metadata for bare PDFs.
+legacy manifest/review controls, reindex and revocation. Batch ingestion is not
+atomic and does not infer permissions. It is not required for ordinary PDF uploads.
+
+For a fully offline UI preview without cached model weights:
+`DEMO_PORT=8082 npm run rag-browser-demo -- --synthetic-index`.
+This opt-in uses a **synthetic test-double index, not BGE-M3**, and answers only
+synthetic label questions. The two fictional equipment/model registrations are
+preloaded; upload a synthetic label-reference PDF for the selected equipment,
+click Upload, then Index. Storage is disposable and outbound fetches are blocked.
+Open `http://127.0.0.1:8082/?console#knowledge-admin` for this backend-connected
+preview, not `/?preview=engineer` (the separate UI-only simulation). For an offline
+answer, expand the keyboard alternative, enter `press 4` as Equipment and ask
+`Where is the inventory label?` after indexing the matching synthetic PDF.
+It cannot be combined with `--live`. Without the flag the demo uses real cached
+BGE-M3. Neither mode imports actual plant data.
 
 ## Ask Gemini using local plant knowledge
 
 Run `npm start` with Gemini configured and excerpt sharing approved.
 Open **Plant documents**, then
-use the **choose folder -> Upload and index** flow. If the two current references are
+use **Upload -> Index** (the folder importer remains advanced). If the references are
 already indexed, ask immediately; do not upload the same immutable revisions again.
 
 **Enable voice** requests microphone access and opens the real
@@ -397,13 +435,15 @@ citation link.
 
 **Onboarding happens before the technician asks questions:**
 
-1. The local operator registers the real asset ID and model, then supplies an
-   authorised PDF and its manifest: plant/site, applicable assets/model, document
-   ID/revision, effective dates, language, permission groups and source.
+1. The local operator registers the real asset ID and model once, then uploads an
+   authorised PDF for the selected equipment. The server derives ordinary metadata
+   from the authenticated scope, existing registration and filename; advanced
+   manifest ingestion remains available for explicit validity/language metadata.
 2. Chaukas extracts text locally while preserving physical page numbers, stores
    the original PDF and checksum, and creates page-aware chunks. Scanned/no-text
    pages fail explicitly; this prototype does not perform OCR.
-3. The engineer reviews the extracted text and checksum and approves with a reason.
+3. The engineer selects **Index**, explicitly authorising publication without
+   asserting extracted-text review.
    BGE-M3 converts bounded excerpts into 1024-dimensional vectors on the backend CPU.
    SQLite stores those vectors with excerpt/chunk references and the encoder
    fingerprint. The document becomes `ready` only after indexing succeeds.
@@ -641,15 +681,17 @@ Validity dates are epoch milliseconds. `expiresAt` and an explicitly superseded
 `revision` via `supersedes` are optional. Review the extracted pages and checksum,
 then approve with a reason. Local approval indexes on the backend without transfer
 permission.
-The API accepts JSON bodies up to 1 MB; the browser limits PDFs to 600 KB to
-allow Base64 overhead. Text extraction supports up to 100 pages/100 chunks,
+The document-upload API accepts JSON bodies up to 14 MB for a PDF of at most
+10 MB plus Base64 overhead. The ordinary local chooser permits 10 MB; the cloud
+chooser permits 4 MiB. Legacy manifest/folder controls retain their 600 KB browser
+limit. Text extraction supports up to 100 pages/100 chunks,
 but keep the complete prototype corpus small enough for at most 100 authorised
 chunk IDs per query.
 
 State: `awaiting_approval -> indexing -> ready`; failure is `failed` with an error,
 and rejection/revocation/supersession are excluded states. Original bytes and
 revision metadata are immutable. Retry retains successful local index handles. A restart
-marks interrupted indexing failed for explicit review/retry. Replacing a revision
+marks interrupted indexing failed for explicit retry. Replacing a revision
 atomically supersedes the prior one only after successful indexing.
 
 ## Implemented API and Live contract
@@ -662,7 +704,9 @@ the exact localhost-page Origin. There are no account cookies or login routes.
 | `GET /config` | Local capabilities and plant context; contains no keys |
 | `GET /api/v1/knowledge/context` | Configured local `{tenant,site,groups,assets}` plus engineer-only `assetModels` |
 | `POST /api/v1/knowledge/assets` | Operator registers `{asset,model}`; new machines also require `{displayName,line}` |
-| `POST /api/v1/knowledge/documents` | `{manifest,pdfBase64}`; HTTP 201 with immutable record ID/checksum/status, no approval implied |
+| `POST /api/v1/knowledge/documents` | `{filename,pdfBase64,asset?}` (or advanced `{manifest,pdfBase64}`); HTTP 201 with immutable record ID/checksum/status, no publication implied |
+| `GET /api/v1/knowledge/documents` | Scoped engineer document list with actual status/error |
+| `POST /api/v1/knowledge/documents/:id/index` | Explicit engineer publication approval; server resolves stored checksum/reason, waits for indexing, returns actual ready/failed result; failed/interrupted indexing is retryable |
 | `GET /api/v1/knowledge/documents/:id` | Operator reviews extracted chunks and state |
 | `POST /api/v1/knowledge/documents/:id/decision` | `{checksum,decision,reason}`; approved/rejected/revoked/reindex |
 | `POST /api/v1/knowledge/query` | `{machine,query}`; full discriminated knowledge result |

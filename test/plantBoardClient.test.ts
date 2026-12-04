@@ -785,48 +785,102 @@ test("CMMS reads require explicit scoped IDs and safely display ticket details/c
   expect(client.calls.at(-1)?.url).toBe("/api/v1/plant/cmms?operation=pm_schedules&assetId=MCH-1");
 });
 
-test("documents require explicit extracted text/checksum review and reason; indexing is not claimed ready", async () => {
+test("Index needs no review form and never claims an incomplete backend index is ready", async () => {
   const client = fixture("engineer");
   await client.init();
-  await client.element("board-document-approve").onclick?.();
-  expect(client.calls.some(call => call.init.method === "POST")).toBe(false);
-  await buttons(client.element("board-document-list").children[0])[0].onclick?.();
+  await buttons(client.element("board-document-list").children[0]).find(button => button.textContent === "Details / advanced")!.onclick?.();
   expect(client.element("board-extracted-text").textContent).toContain("<script>unsafe()</script>");
   expect(client.element("board-reviewed-meta").textContent).toContain("sha256-reviewed");
-  client.element("board-doc-reviewed").checked = true;
-  client.element("board-doc-reason").value = "Checked revision, scope and extracted text";
-  await client.element("board-document-approve").onclick?.();
-  const decision = client.calls.find(call => call.url.endsWith("/decision"))!;
-  expect(decision.body).toEqual({ checksum: "sha256-reviewed", decision: "approved", reason: "Checked revision, scope and extracted text" });
+  await buttons(client.element("board-document-list").children[0]).find(button => button.textContent === "Index")!.onclick?.();
+  const decision = client.calls.find(call => call.url.endsWith("/index"))!;
+  expect(decision.body).toEqual({});
+  expect(client.calls.some(call => call.url.endsWith("/decision"))).toBe(false);
   expect(client.element("board-status").textContent).toContain("indexing");
-  expect(client.element("board-status").textContent).not.toContain("ready");
-  expect(client.element("board-doc-reviewed").checked).toBe(false);
-  expect(client.run("boardReview")).toBeUndefined();
+  expect(client.element("board-status").textContent).toContain("not ready");
+  expect(html).not.toContain('id="board-doc-reviewed"');
+  expect(html).not.toContain('id="board-doc-reason"');
 });
 
-test("cloud uploads derive tenant/site/groups from authenticated context and never auto-approve", async () => {
+test("cloud uploads send only the PDF filename and selected equipment, then Index makes it ready", async () => {
   const client = fixture("engineer");
   await client.init();
-  const fields: Record<string, string> = { asset: "MCH-1", model: "PRESS-1", title: "Safe <manual>",
-    revision: "2", language: "en", effective: "2026-01-01T10:00" };
-  for (const [field, value] of Object.entries(fields)) client.element("board-doc-" + field).value = value;
+  client.element("board-doc-asset").value = "MCH-1";
   client.element("board-doc-pdf").files = [new File(["%PDF-1.4 synthetic text"], "manual.pdf")];
-  client.route((url, init) => ({ body: url === "/api/v1/knowledge/assets" ? { ok: true }
-    : url === "/api/v1/knowledge/documents" && init.method === "POST" ? { document_id: "doc-1", checksum: "sha256-reviewed", status: "awaiting_approval" }
-    : url === "/api/v1/knowledge/documents" ? { documents: [] } : client.reviewed }));
+  client.route((url, init) => {
+    if (url.endsWith("/index")) { client.reviewed.status = "ready"; return { body: { status: "ready" } }; }
+    return { body: url === "/api/v1/knowledge/documents" && init.method === "POST"
+      ? { document_id: "doc-1", checksum: "sha256-reviewed", status: "awaiting_approval" }
+      : url === "/api/v1/knowledge/documents" ? { documents: [{ ...client.reviewed, document_id: "doc-1" }] } : client.reviewed };
+  });
   await client.element("board-document-upload").onclick?.();
   const writes = client.calls.filter(call => call.init.method === "POST");
-  expect(writes.map(call => call.url)).toEqual(["/api/v1/knowledge/assets", "/api/v1/knowledge/documents"]);
-  expect(writes[0].body).toEqual({ asset: "MCH-1", model: "PRESS-1" });
-  expect(writes[1].body?.manifest).toMatchObject({ tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"],
-    documentId: "mch-1-safe-manual", revision: "2", language: "en" });
-  expect(client.element("board-status").textContent).toContain("not approved");
-  expect(client.element("board-doc-reviewed").checked).toBe(false);
+  expect(writes.map(call => call.url)).toEqual(["/api/v1/knowledge/documents"]);
+  expect(writes[0].body).toEqual({ asset: "MCH-1", filename: "manual.pdf", pdfBase64: btoa("%PDF-1.4 synthetic text") });
+  expect(client.element("board-status").textContent).toContain("Select Index");
+  expect(client.calls.filter(call => call.url === "/api/v1/knowledge/documents/doc-1")).toHaveLength(0);
+  await buttons(client.element("board-document-list").children[0]).find(button => button.textContent === "Index")!.onclick?.();
+  expect(client.element("board-status").textContent).toBe("Ready for answers.");
+  expect(client.element("board-document-list").textContent).toContain("Ready for answers");
+  expect(buttons(client.element("board-document-list").children[0]).map(button => button.textContent)).not.toContain("Index");
   client.element("board-doc-pdf").files = [new File([new Uint8Array(4 * 1024 * 1024 + 1)], "large.pdf")];
   const count = client.calls.length;
   await client.element("board-document-upload").onclick?.();
   expect(client.calls).toHaveLength(count);
   expect(client.element("board-status").textContent).toContain("4 MiB");
+});
+
+test("failed Index exposes Retry index and does not show Ready until the retry succeeds", async () => {
+  const client = fixture("engineer"); await client.init();
+  let fail = true;
+  client.route(url => {
+    if (url.endsWith("/index")) {
+      client.reviewed.status = fail ? "failed" : "ready";
+      return fail ? { status: 503, body: { status: "failed", message: "Synthetic embedding failure" } } : { body: { status: "ready" } };
+    }
+    return undefined;
+  });
+  await buttons(client.element("board-document-list").children[0]).find(button => button.textContent === "Index")!.onclick?.();
+  expect(client.element("board-status").textContent).toContain("Error: Synthetic embedding failure");
+  expect(client.element("board-document-list").textContent).toContain("Not ready for answers");
+  expect(client.element("board-document-list").textContent).not.toContain("Ready for answers");
+  fail = false;
+  await buttons(client.element("board-document-list").children[0]).find(button => button.textContent === "Retry index")!.onclick?.();
+  expect(client.element("board-document-list").textContent).toContain("Ready for answers");
+});
+
+test("upload-only UI cannot publish and multiple equipment choices require an explicit selection", async () => {
+  const client = fixture("engineer");
+  client.plant.permissions.documentsApprove = false;
+  client.plant.assets.push({ id: "MCH-2", name: "Press two" });
+  client.route(url => url === "/api/v1/knowledge/context" ? { body: {
+    tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1", "MCH-2"],
+  } } : undefined);
+  await client.init();
+  expect(buttons(client.element("board-document-list").children[0]).some(button => button.textContent === "Index")).toBe(false);
+  expect(client.element("board-document-decisions").hidden).toBe(true);
+  expect(client.element("board-doc-asset").children[0].textContent).toBe("Choose equipment");
+  client.element("board-doc-pdf").files = [new File(["%PDF-synthetic"], "manual.pdf")];
+  await client.element("board-document-upload").onclick?.();
+  expect(client.element("board-status").textContent).toContain("Choose the equipment");
+  expect(client.calls.some(call => call.init.method === "POST")).toBe(false);
+});
+
+test("the existing synthetic role preview accepts the same manifest-free Upload / Index client contract", async () => {
+  const client = fixture("engineer");
+  client.context.Response = Response;
+  client.run(`document.head = { append() {} }; document.addEventListener = () => {};
+    location.pathname = "/"; location.search = "?preview=engineer";
+    location.origin = "https://plant.test"; location.href = "https://plant.test/?preview=engineer";`);
+  vm.runInContext(readFileSync(new URL("../client/preview.js", import.meta.url), "utf8"), client.context);
+  await client.init();
+  client.element("board-doc-asset").value = "pump-p101";
+  client.element("board-doc-pdf").files = [new File(["%PDF-synthetic"], "Synthetic label.pdf")];
+  await client.element("board-document-upload").onclick?.();
+  const row = client.element("board-document-list").children.find(row => row.textContent.includes("Synthetic label"))!;
+  expect(row.textContent).toContain("Not ready for answers");
+  await buttons(row).find(button => button.textContent === "Index")!.onclick?.();
+  expect(client.element("board-status").textContent).toBe("Ready for answers.");
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(0);
 });
 
 test("document indexing polls backend status only while Documents is visible and stops on terminal status or teardown", async () => {
@@ -863,7 +917,6 @@ test.each(["stopForLogout()", 'authenticationBlocked = true; clearPlantBoard(); 
     client.route(() => new Promise<ResponseValue>(done => { resolve = done; }));
     const pending = client.run("refreshBoardPeople()");
     client.element("board-person-email").value = "secret@example.test";
-    client.element("board-doc-reason").value = "private review reason";
     const signal = client.calls.at(-1)!.init.signal!;
     client.run(teardown);
     expect(signal.aborted).toBe(true);
@@ -871,7 +924,6 @@ test.each(["stopForLogout()", 'authenticationBlocked = true; clearPlantBoard(); 
     await pending;
     expect(client.element("board-people-list").textContent).toBe("");
     expect(client.element("board-person-email").value).toBe("");
-    expect(client.element("board-doc-reason").value).toBe("");
     expect(client.element("plant-board").hidden).toBe(true);
     expect(client.run("boardContext || boardPerson || boardKnowledge || boardReview")).toBeUndefined();
   });

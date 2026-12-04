@@ -287,7 +287,7 @@ export function createApp(opts: AppOptions = {}): App {
       },
     } : plant!;
     if (url.pathname === "/config" && req.method === "GET") {
-      json(res, { mode: cloud ? "cloud-run" : "local", role: principal?.identity.role ?? "engineer",
+      json(res, { mode: cloud ? "cloud-run" : "local", role: principal?.identity.role ?? "engineer", syntheticDemo: !!opts.localDemo,
         plantDemoEnabled: !!memberships,
         capabilities: principal?.capabilities, onboardingEnabled: !cloud,
         onboardingRestriction: cloud ? "operator_bootstrap_and_admission_required" : null,
