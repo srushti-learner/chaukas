@@ -3,6 +3,7 @@
 (() => {
   "use strict";
   const publicDemo = document.documentElement.dataset.publicDemo === "true";
+  const liveVoice = document.documentElement.dataset.prototypeVoice === "true";
   const ROLES = {
     worker: { label: "Worker", email: "worker@plant.example", blurb: "Talk to Chaukas and follow your own requests." },
     engineer: { label: "Engineer", email: "engineer@plant.example", blurb: "Review requests, read CMMS records, hand over shifts, approve documents." },
@@ -65,7 +66,9 @@
       const arrow = document.createElement("i"); arrow.setAttribute("aria-hidden", "true"); arrow.textContent = "→";
       link.append(name, arrow, blurb); roles.append(link);
     }
-    const note = document.createElement("p"); note.className = "preview-sheet-note"; note.textContent = "Nothing in this preview is saved or sent.";
+    const note = document.createElement("p"); note.className = "preview-sheet-note";
+    note.textContent = liveVoice ? "Voice sends your audio and questions to Gemini. No real plant systems are connected."
+      : "Nothing in this preview is saved or sent.";
     const close = document.createElement("button"); close.type = "button"; close.className = "preview-close"; close.setAttribute("aria-label", "Close"); close.textContent = "×";
     panel.append(close, eyebrow, title, intro, roles, note); sheet.append(panel); document.body.append(sheet);
     const open = () => { sheet.hidden = false; roles.querySelector("a").focus(); };
@@ -86,12 +89,13 @@
     return;
   }
   const role = ROLES[roleId];
-  document.documentElement.dataset.samplePreview = "true";
+  document.documentElement.dataset.samplePreview = liveVoice ? "false" : "true";
 
   const addBar = () => {
     const bar = document.createElement("div"); bar.className = "preview-bar"; bar.setAttribute("role", "region"); bar.setAttribute("aria-label", "Preview");
     const title = document.createElement("strong"); title.textContent = "Preview";
-    const note = document.createElement("span"); note.className = "preview-note"; note.textContent = "Nothing is saved or sent";
+    const note = document.createElement("span"); note.className = "preview-note";
+    note.textContent = liveVoice ? "Voice uses Gemini · No plant connection" : "Nothing is saved or sent";
     const nav = document.createElement("nav"); nav.setAttribute("aria-label", "Switch preview role");
     for (const [id, entry] of Object.entries(ROLES)) {
       const link = document.createElement("a"); link.href = `/?preview=${id}`; link.textContent = entry.label;
@@ -104,6 +108,7 @@
   };
   if (document.body) addBar(); else document.addEventListener("DOMContentLoaded", addBar);
 
+  if (!liveVoice) {
   // Simulated hands-free session: no microphone, network or Gemini call is made.
   const exchanges = [
     { you: "What should I check before replacing the seal on pump P-101?",
@@ -168,6 +173,7 @@
     later(900, runTurn);
   }, true);
   document.addEventListener("visibilitychange", () => { if (document.hidden && sim.on) stopSim(); });
+  }
 
   const now = Math.floor(Date.now() / 1000), hours = h => now - h * 3600;
   const plant = { tenant: "Plant", site: "Unit 1" };
@@ -340,9 +346,12 @@
   globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     if (url.origin === location.origin && url.pathname === "/config") {
-      const config = publicDemo ? {} : await (await realFetch(input, init)).json();
-      return respond({ ...config, mode: "cloud-run", role: roleId, plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true,
-        plant: plant, weatherLocationEnabled: false, geminiAnswers: false, conversationContinuityEnabled: false,
+      const response = liveVoice || !publicDemo ? await realFetch(input, init) : undefined;
+      if (response && !response.ok) return response;
+      const config = response ? await response.json() : {};
+      return respond({ ...config, mode: "cloud-run", role: roleId, plantDemoEnabled: true, documentsEnabled: true,
+        voiceEnabled: liveVoice ? config.voiceEnabled === true : true,
+        plant: plant, weatherLocationEnabled: false, geminiAnswers: liveVoice && config.geminiAnswers === true, conversationContinuityEnabled: false,
         denoisingCandidateEnabled: false, automaticProgressInterruption: false });
     }
     if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/"))) return handle(url, init);

@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 
 const source = readFileSync(new URL("../client/preview.js", import.meta.url), "utf8");
 
-function preview(role?: string) {
+function preview(role?: string, liveVoice = false) {
   class Control {
     id = "";
     textContent = "";
@@ -30,10 +30,10 @@ function preview(role?: string) {
   }));
   const document = Object.assign(new EventTarget(), {
     head: new Control(), body: new Control(), title: "", activeElement: undefined as Control | undefined,
-    documentElement: { dataset: { publicDemo: "true", sampleHome: role ? "" : "true", samplePreview: "" } },
+    documentElement: { dataset: { publicDemo: "true", sampleHome: role ? "" : "true", samplePreview: "", prototypeVoice: liveVoice ? "true" : "" } },
     createElement: () => new Control(), getElementById: (id: string) => elements.get(id),
   });
-  const network = vi.fn(() => { throw new Error("No network access permitted"); });
+  const network = vi.fn<typeof fetch>(async () => { throw new Error("No network access permitted"); });
   const microphone = vi.fn(() => { throw new Error("No microphone access permitted"); });
   const socket = vi.fn(() => { throw new Error("No socket access permitted"); });
   const context = vm.createContext({ document, location: new URL("https://demo.example/" + (role ? "?preview=" + role : "")),
@@ -82,6 +82,29 @@ test("conversation playback uses natural wording without implying a microphone o
     expect(ui.microphone).not.toHaveBeenCalled();
     expect(ui.socket).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
+});
+
+test.each(["worker", "engineer"])("%s live test voice uses the real config and does not intercept microphone controls", async role => {
+  const ui = preview(role, true);
+  ui.network.mockResolvedValue(new Response(JSON.stringify({ voiceEnabled: true, geminiAnswers: true, voice: "Sulafat" })));
+  expect(await (await ui.fetch("/config")).json()).toMatchObject({ voiceEnabled: true, geminiAnswers: true, voice: "Sulafat" });
+  expect(ui.network).toHaveBeenCalledOnce();
+  expect(ui.document.documentElement.dataset.samplePreview).toBe("false");
+  const event = new Event("click", { cancelable: true });
+  Object.defineProperty(event, "target", { value: ui.elements.get("start") });
+  ui.document.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  expect(ui.elements.get("status")!.textContent).toBe("");
+  expect(ui.elements.get("voice-caption")!.textContent).toBe("");
+  expect(ui.document.body.children[0]!.children[1]!.textContent).toContain("Voice uses Gemini");
+});
+
+test("live test config failures are surfaced rather than faking voice availability", async () => {
+  const ui = preview("engineer", true);
+  ui.network.mockResolvedValue(new Response(JSON.stringify({ message: "Renew voice access" }), { status: 401 }));
+  const response = await ui.fetch("/config");
+  expect(response.status).toBe(401);
+  expect(await response.json()).toEqual({ message: "Renew voice access" });
 });
 
 test.each(["worker", "engineer", "admin"])("%s sample config and role context never fetch a real server configuration", async role => {

@@ -13,7 +13,7 @@ function workspaceOrigin(value: string): string {
   return url.origin;
 }
 
-interface LandingOptions { demoEnabled?: boolean; plantSignIn?: boolean }
+interface LandingOptions { demoEnabled?: boolean; plantSignIn?: boolean; voiceEnabled?: boolean }
 
 export async function createPublicLanding(protectedWorkspace: string, options: LandingOptions = {}): Promise<http.Server> {
   return http.createServer(await createPublicLandingHandler(protectedWorkspace, options));
@@ -34,11 +34,13 @@ export async function createPublicLandingHandler(protectedWorkspace: string, opt
   if (entries !== 3 || authScripts !== 1 || /<script\b/i.test(html)) {
     throw new Error("The shared home template must contain three workspace entries and one removable authentication script.");
   }
-  const policy = "default-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+  if (options.voiceEnabled && (!options.demoEnabled || options.plantSignIn)) throw new Error("Live test voice requires an isolated alias workspace.");
+  const policy = `default-src 'none'; connect-src ${options.voiceEnabled ? "'self'" : "'none'"}; style-src 'unsafe-inline'; img-src data:; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
+    + (options.voiceEnabled ? "; worker-src blob:" : "");
   const asset = (body: string | Buffer, type: string, scripts = false) => {
     const hashes = scripts ? [...String(body).matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)]
       .map(match => `'sha256-${createHash("sha256").update(match[1]!).digest("base64")}'`) : [];
-    return { body: Buffer.from(body), type, policy: policy + (scripts ? `; script-src 'self' ${hashes.join(" ")}` : "") };
+    return { body: Buffer.from(body), type, policy: policy + (scripts ? `; script-src 'self' ${options.voiceEnabled ? "blob: " : ""}${hashes.join(" ")}` : "") };
   };
   const routes = new Map([
     ["/fonts/inter-latin.woff2", asset(await readFile(new URL("../client/fonts/inter-latin.woff2", import.meta.url)), "font/woff2")],
@@ -46,13 +48,15 @@ export async function createPublicLandingHandler(protectedWorkspace: string, opt
   ]);
   let workspace: ReturnType<typeof asset> | undefined;
   if (options.demoEnabled) {
-    html = html.replace(/<html\b/, '<html data-public-demo="true" data-sample-home="true"')
+    html = html.replace(/<html\b/, `<html data-public-demo="true" data-sample-home="true"${options.voiceEnabled ? ' data-prototype-voice="true"' : ""}`)
       .replace("Use your work account. Chaukas opens the workspace your plant and role allow.",
         "Choose your role to open the workspace.")
       .replace("Sign in with your work account to open your plant workspace.",
         "Choose Worker, Engineer or Admin to get started.")
       .replace(/<details><summary>About sign-in<\/summary>[\s\S]*?<\/details>/,
-        "<details><summary>About this workspace</summary><p>Preview access uses shared role aliases. Changes stay in your browser and reset on reload. Nothing is sent to plant systems; the microphone stays off.</p></details>")
+        options.voiceEnabled
+          ? "<details><summary>About this workspace</summary><p>Shared role aliases use isolated test records. Voice sends your microphone audio and questions to Gemini. No real plant systems are connected. Voice access is time-limited.</p></details>"
+          : "<details><summary>About this workspace</summary><p>Preview access uses shared role aliases. Changes stay in your browser and reset on reload. Nothing is sent to plant systems; the microphone stays off.</p></details>")
       .replace("</body>", '<script src="/preview.js"></script>\n</body>');
     if (options.plantSignIn) html = html.replace("</main>",
       '<p style="text-align:center"><a class="btn" href="/auth/plant">Real plant sign-in</a></p></main>');
@@ -60,12 +64,15 @@ export async function createPublicLandingHandler(protectedWorkspace: string, opt
     const interfaceScript = '<script src="/interface.js"></script>';
     const audioScript = '<script src="/audio/progress-speech.js"></script>';
     if (!app.includes(interfaceScript) || !app.includes(audioScript)) throw new Error("The sample workspace script layout changed.");
-    app = app.replace(/<html\b/, '<html data-public-demo="true"')
-      .replace(interfaceScript, '<script src="/preview.js"></script>\n' + interfaceScript).replace(audioScript, "");
+    app = app.replace(/<html\b/, `<html data-public-demo="true"${options.voiceEnabled ? ' data-prototype-voice="true"' : ""}`)
+      .replace(interfaceScript, '<script src="/preview.js"></script>\n' + interfaceScript);
+    if (!options.voiceEnabled) app = app.replace(audioScript, "");
     workspace = asset(app, "text/html; charset=utf-8", true);
     for (const name of ["preview.js", "interface.js"]) {
       routes.set("/" + name, asset(await readFile(new URL("../client/" + name, import.meta.url)), "text/javascript; charset=utf-8"));
     }
+    if (options.voiceEnabled) routes.set("/audio/progress-speech.js",
+      asset(await readFile(new URL("../client/progress-speech.js", import.meta.url)), "text/javascript; charset=utf-8"));
     routes.set("/preview/workspace", asset(html, "text/html; charset=utf-8", true));
   }
   routes.set("/", asset(html, "text/html; charset=utf-8", options.demoEnabled));
@@ -73,7 +80,7 @@ export async function createPublicLandingHandler(protectedWorkspace: string, opt
     res.setHeader("cache-control", "no-store");
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
-    res.setHeader("permissions-policy", "microphone=(), camera=(), geolocation=()");
+    res.setHeader("permissions-policy", `microphone=${options.voiceEnabled ? "(self)" : "()"}, camera=(), geolocation=()`);
     const serve = async () => {
       const url = new URL(req.url ?? "/", "http://localhost");
       let resource = routes.get(url.pathname);
