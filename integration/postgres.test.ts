@@ -209,6 +209,18 @@ describe("PostgreSQL storage contract", () => {
       const request = { headers: { cookie: cookie.split(";")[0] } } as http.IncomingMessage;
       expect(await sessions.require(sessions.hash(request), "synthetic-runtime")).toBeGreaterThan(Date.now());
       await expect(runtime.run({ sqlite: "", postgres: "UPDATE cloud_sessions SET subject='forbidden'" })).rejects.toThrow(/permission denied/);
+      const web = new CloudSessions(runtime, Date.now, "__Host-chaukas-web-session");
+      const peer = new CloudSessions(runtime, Date.now, "__Host-chaukas-web-session");
+      await expect(web.lookup({ headers: { cookie: cookie.split(";")[0]!.replace("__Host-chaukas-session", "__Host-chaukas-web-session") } } as http.IncomingMessage)).rejects.toThrow();
+      const challenge = await web.createLoginChallenge();
+      const results = await Promise.allSettled([web.consumeLoginChallenge(challenge), peer.consumeLoginChallenge(challenge)]);
+      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
+      const webCookie = await web.create({ headers: {} } as http.IncomingMessage, "synthetic-runtime", Date.now() + 60_000);
+      const webRequest = { headers: { cookie: webCookie.split(";")[0] } } as http.IncomingMessage;
+      expect(await peer.lookup(webRequest)).toMatchObject({ subject: "synthetic-runtime" });
+      await peer.revoke(webRequest, "synthetic-runtime");
+      await expect(web.lookup(webRequest)).rejects.toThrow();
       await sessions.revoke(request, "synthetic-runtime");
       await expect(sessions.require(sessions.hash(request), "synthetic-runtime")).rejects.toThrow();
       const conversations = new Conversations(runtime);

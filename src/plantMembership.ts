@@ -63,6 +63,14 @@ async function queueAdmission(tx: Storage, email: string): Promise<void> {
 }
 export class PlantMemberships {
   constructor(readonly db: Storage, readonly tenant: string, readonly site: string) {}
+  async authenticateSession(subject: string): Promise<ManagedIdentity> {
+    const row = await this.db.get<{ email: string }>(statement(
+      "SELECT email FROM plant_members WHERE tenant=? AND site=? AND issuer=? AND subject=? AND enabled=1",
+      "SELECT email FROM plant_members WHERE tenant=$1 AND site=$2 AND issuer=$3 AND subject=$4 AND enabled=1"),
+    [this.tenant, this.site, "https://cloud.google.com/iap", subject]);
+    if (!row) throw denied();
+    return this.authenticate("https://cloud.google.com/iap", subject, row.email);
+  }
   private ceiling(db = this.db): Promise<Ceiling | undefined> {
     return db.get(statement("SELECT a.* FROM plant_access a JOIN cloud_policy p ON p.singleton=1 AND p.version=a.policy_version WHERE a.tenant=? AND a.site=?",
       "SELECT a.* FROM plant_access a JOIN cloud_policy p ON p.singleton=1 AND p.version=a.policy_version WHERE a.tenant=$1 AND a.site=$2"), [this.tenant, this.site]);

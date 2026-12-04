@@ -110,6 +110,7 @@ test("cloud config fails closed and never silently falls back to local credentia
     { ragLocalModelDirectory: ".cache/embeddings" }, { ragArtifactManifestSha256: "" },
     { originalBucket: "" }, { originalPrefix: "../foreign" }, { maintainxWritesEnabled: true },
     { plantPrototypeSelfApprovalEnabled: true },
+    { cloudAuthMode: "google" }, { cloudAuthMode: "google", googleWebClientId: "unregistered-or-foreign-url" },
   ] as Partial<Config>[]) expect(() => validateDeploymentConfig(config(override))).toThrow();
   vi.stubEnv("GOOGLE_APPLICATION_CREDENTIALS", "/not-read.json");
   expect(() => validateDeploymentConfig(config())).toThrow("Credential");

@@ -311,7 +311,7 @@ export class MaintainXExecutor implements OperationalExecutor {
       return "MaintainX part-request submission is not integrated. No request has been submitted; report the breakdown without parts or use the authorised CMMS workflow.";
     }
 
-    return this.writesEnabled ? null : "MaintainX submissions are disabled. Enable writes only after validating read-only access and the demo scope.";
+    return this.writesEnabled ? null : "MaintainX submissions are disabled. Enable writes only after validating read-only access and the operator-approved scope.";
   }
 
   async cmmsRead(query: CmmsQuery) { await this.ready(); return this.operations.read(query); }

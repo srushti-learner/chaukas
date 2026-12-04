@@ -20,6 +20,7 @@ import type { OperationalExecutor } from "../src/executor.js";
 import { Tier } from "../src/risk.js";
 import type { Session } from "../src/pipeline.js";
 import { Audit } from "../src/audit.js";
+import { createPublicLandingHandler } from "../src/publicLanding.js";
 
 const issuer = "https://cloud.google.com/iap", origin = "https://plant.example";
 const audience = "/projects/453264103690/locations/us-central1/services/chaukas-pilot";
@@ -57,6 +58,86 @@ async function fixture() {
   }
   return { db, members, grant, admin, add, workflow: new PlantWorkflow(db, members) };
 }
+test("same-origin sample entry never grants plant authority; verified real Google login preserves admission and role fences", async () => {
+  const { db, members, grant, admin } = await fixture();
+  await members.save(admin, { email: "live-worker@example.com", role: "worker", engineer: false });
+  await grant("live-worker@example.com");
+  const googlePair = await generateKeyPair("RS256"), googleKey = await exportJWK(googlePair.publicKey);
+  googleKey.kid = "google-test"; googleKey.alg = "RS256";
+  const clientId = "123456789-testwebclient123.apps.googleusercontent.com";
+  const cfg = defaultConfig({ deploymentMode: "cloud-run", plantDemoEnabled: true, environment: "production",
+    cloudAuthMode: "google", googleWebClientId: clientId,
+    useVertex: true, vertexProject: "project", cloudSqlInstance: "project:us-central1:pilot", postgresDatabase: "db", postgresUser: "runtime",
+    canonicalOrigin: origin, iapService: "chaukas-pilot", plantTenant: "plant", plantSite: "site",
+    cmmsProvider: "maintainx", maintainxReadOnly: true, maintainxWritesEnabled: false, maintainxOrganizationId: 1, maintainxLocationId: 2,
+    maintainxSecretVersion: "projects/project/secrets/cmms/versions/1", maintainxSecretProjectNumber: "123",
+    ragEnabled: true, ragLocalModelDirectory: "/models", ragArtifactManifestSha256: "a".repeat(64), originalBucket: "private", originalPrefix: "approved/" });
+  const identities = new CloudIdentityService(cfg, db, { googleKey: createLocalJWKSet({ keys: [googleKey] }) });
+  const index = await AliasIndex.fromStorage(db), knowledge = new Knowledge(db, index, new DemoKnowledgeProvider());
+  const external = vi.fn(async () => { throw new Error("No business provider is allowed"); });
+  const executor: OperationalExecutor = { stock: () => 0, openWorkOrders: () => [], openDuplicatePartRequest: () => null,
+    execute: external, cmmsRead: external };
+  const app = createApp({ cfg, secondListener: null, bridgeFactory: () => { throw new Error("Sample aliases must never create a live bridge"); },
+    cloudRuntime: { storage: db, index, knowledge, identities, maintainx: { executor: () => executor },
+      publicEntry: await createPublicLandingHandler(origin, { demoEnabled: true, plantSignIn: true }) } });
+  apps.push(app);
+  await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
+  const port = (app.server.address() as AddressInfo).port;
+  const call = (path: string, method = "GET", body?: unknown, cookie?: string, extra: http.OutgoingHttpHeaders = {}) =>
+    new Promise<{ status: number; text: string; cookies: string[] }>((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, path, method, headers: {
+        host: "plant.example", origin, "sec-fetch-site": "same-origin", "content-type": "application/json",
+        ...(cookie ? { cookie } : {}), ...extra,
+      } }, res => { let text = ""; res.on("data", chunk => { text += chunk; }); res.on("end", () =>
+        resolve({ status: res.statusCode!, text, cookies: res.headers["set-cookie"] ?? [] })); });
+      req.on("upgrade", (_res, socket) => { socket.destroy(); reject(new Error("Unexpected authorized WebSocket")); });
+      req.on("error", reject); req.end(body === undefined ? undefined : JSON.stringify(body));
+    });
+  const intro = await call("/");
+  expect(intro.status).toBe(200);
+  expect(intro.text).toContain('data-sample-home="true"');
+  expect(intro.text).toContain('href="/auth/plant"');
+  expect(intro.cookies).toEqual([]);
+  for (const role of ["worker", "engineer", "admin"]) {
+    expect((await call("/?preview=" + role)).text).toContain('data-public-demo="true"');
+    const sampleCookie = "__Host-chaukas-web-session=" + role + "@sample-plant.example";
+    expect((await call("/config", "GET", undefined, sampleCookie)).status).toBe(401);
+    expect((await call("/api/v1/plant/people", "POST", { role }, sampleCookie)).status).toBe(401);
+  }
+  expect((await call("/config", "GET", undefined, undefined, { "x-goog-authenticated-user-id": admin.subject })).status).toBe(401);
+  expect((await call("/ws", "GET", undefined, "__Host-chaukas-web-session=" + "x".repeat(43), {
+    connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13",
+    "sec-websocket-key": Buffer.alloc(16).toString("base64"),
+  })).status).toBe(401);
+  const page = await call("/auth/plant"), challengeCookie = page.cookies[0]!.split(";")[0]!, nonce = challengeCookie.split("=")[1]!;
+  const now = Math.floor(Date.now() / 1000);
+  const credential = await new SignJWT({ sub: "123", email: "live-worker@example.com", email_verified: true,
+    nonce, iss: "https://accounts.google.com", aud: clientId, iat: now, exp: now + 3600 })
+    .setProtectedHeader({ alg: "RS256", kid: "google-test" }).sign(googlePair.privateKey);
+  expect((await call("/auth/google", "POST", { credential, role: "admin" }, challengeCookie)).status).toBe(400);
+  expect((await call("/auth/google", "POST", { credential }, challengeCookie, { origin: "https://attacker.example" })).status).toBe(403);
+  const signedIn = await call("/auth/google", "POST", { credential }, challengeCookie);
+  expect(signedIn.status).toBe(200);
+  expect((await call("/auth/google", "POST", { credential }, challengeCookie)).status).toBe(401);
+  const sessionCookie = signedIn.cookies[0]!.split(";")[0]!;
+  expect(JSON.parse((await call("/config", "GET", undefined, sessionCookie)).text)).toMatchObject({ role: "reader" });
+  expect(JSON.parse((await call("/api/v1/plant/context", "GET", undefined, sessionCookie)).text))
+    .toMatchObject({ role: "worker", email: "live-worker@example.com", permissions: { peopleManage: false, requestsReview: false } });
+  expect((await call("/api/v1/plant/people", "GET", undefined, sessionCookie)).status).toBe(403);
+  expect((await call("/auth/login", "POST", {}, sessionCookie)).status).toBe(401);
+  await db.run(statement("UPDATE plant_admissions SET state='error' WHERE email=?", ""), ["live-worker@example.com"]);
+  expect((await call("/config", "GET", undefined, sessionCookie)).status).toBe(403);
+  await grant("live-worker@example.com");
+  expect((await call("/auth/logout", "POST", {}, sessionCookie)).status).toBe(200);
+  expect((await call("/config", "GET", undefined, sessionCookie)).status).toBe(401);
+  await db.run(statement("UPDATE plant_admissions SET state='error' WHERE email=?", ""), ["live-worker@example.com"]);
+  const next = await call("/auth/plant"), nextCookie = next.cookies[0]!.split(";")[0]!;
+  const revoked = await new SignJWT({ sub: "123", email: "live-worker@example.com", email_verified: true,
+    nonce: nextCookie.split("=")[1], iss: "https://accounts.google.com", aud: clientId, iat: now, exp: now + 3600 })
+    .setProtectedHeader({ alg: "RS256", kid: "google-test" }).sign(googlePair.privateKey);
+  expect((await call("/auth/google", "POST", { credential: revoked }, nextCookie)).status).toBe(403);
+  expect(external).not.toHaveBeenCalled();
+});
 test("operator bootstrap is explicit and bounded; signed Google email binds once, never an unsigned or reassigned subject", async () => {
   const { db, members, admin } = await fixture();
   expect(admin).toMatchObject({ plantRole: "admin", role: "reader", maintenanceEngineer: false });

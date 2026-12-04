@@ -75,8 +75,8 @@ export class PlantWorkflow {
         decisionEligibility: { approve: reviewer && (!own || demoSelfReview || prototypeSelfApproval), reject: reviewer && !own,
           message: !reviewer ? "No pending decision is available for your current role."
             : own ? prototypeSelfApproval ? "Prototype self-approval only; not independent review. A different engineer must reject this request. CMMS and Enterprise permissions are unchanged."
-              : demoSelfReview ? "Single-account synthetic demo approval only; not independent review. A different engineer must reject this request."
-              : "A different authorised engineer must decide your own request. This request is not eligible for the pinned synthetic self-review exception."
+              : demoSelfReview ? "Operator-pinned self-approval only; not independent review. A different engineer must reject this request."
+              : "A different authorised engineer must decide your own request. This request is not eligible for the pinned self-review exception."
               : "A decision reason is required. Internal approval does not submit a CMMS work order." },
         reviewMode: reviewMode(row),
         cmms: dispatch ? { state: dispatch.state, receipt: dispatch.result ? JSON.parse(dispatch.result) as unknown : null } : null });
@@ -143,7 +143,7 @@ export class PlantWorkflow {
         && await permitsSyntheticSelfReview(this.cfg, tx, actor, row);
       const prototypeSelfApproval = row.requester === actor.subject && body.decision === "approved" && prototypePolicy;
       checkPolicy();
-      if (row.requester === actor.subject && !demoSelfReview && !prototypeSelfApproval) throw new KnowledgeError("self_approval", "A different authorized engineer must decide your request. Only an enabled prototype approval or explicitly pinned synthetic demo approval can be exempt.", 403);
+      if (row.requester === actor.subject && !demoSelfReview && !prototypeSelfApproval) throw new KnowledgeError("self_approval", "A different authorized engineer must decide your request. Only an explicitly enabled self-approval policy can be exempt.", 403);
       if (row.status !== "pending" || row.version !== body.version) throw new KnowledgeError("conflict", "Request already decided or changed. Refresh its history.", 409);
       const mode = prototypeSelfApproval ? "prototype-self-approval" : demoSelfReview ? "single-account-synthetic-demo" : "independent";
       const decided = await tx.run(statement(
@@ -157,7 +157,7 @@ export class PlantWorkflow {
       checkPolicy();
       return { id, status: body.decision, internalOnly: true, reviewMode: mode,
         message: `${prototypeSelfApproval ? "Prototype self-approval; not independent review. CMMS and Enterprise permissions are unchanged."
-          : demoSelfReview ? "Single-account synthetic demo approval; not independent review." : "Internal review only."} No CMMS change, physical clearance or completion.` };
+          : demoSelfReview ? "Operator-pinned self-approval; not independent review." : "Internal review only."} No CMMS change, physical clearance or completion.` };
     });
   }
   async pendingNotices(identity: PlantIdentity, includeSent = false): Promise<PlantRequestNotice[]> {

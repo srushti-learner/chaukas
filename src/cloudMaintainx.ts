@@ -193,7 +193,7 @@ function scopedExecutor(cfg: Config, db: Storage, key: string,
           const part = record(value.part); assertOrg(part); allowed(caller, "part", part.id);
         } else if (url.pathname === "/workorders" || /^\/workorders\/(?:\d+|external\/chaukas-[a-f0-9]{64})$/.test(url.pathname)) {
           for (const ticket of url.pathname === "/workorders" ? records(value.workOrders) : [record(value.workOrder)]) {
-            if (policy?.syntheticOnly && !/\b(?:synthetic|demo|fictional|software-only)\b/i.test(String(ticket.title))) throw writeDenied("Only explicitly synthetic tickets are enabled.");
+            if (policy?.syntheticOnly && !/\b(?:synthetic|demo|fictional|software-only)\b/i.test(String(ticket.title))) throw writeDenied("This ticket is outside the operator-approved write scope.");
             if (ticket.organizationId !== cfg.maintainxOrganizationId || ticket.locationId !== cfg.maintainxLocationId) throw new CmmsError("ticket_scope_mismatch");
             const asset = ticket.assetId ?? record(ticket.asset).id;
             allowed(caller, "machine", asset);

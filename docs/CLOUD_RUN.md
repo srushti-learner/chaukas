@@ -12,8 +12,9 @@ only the pinned Secret Manager path described below.
 
 ### Public starting page
 
-To show the home page before Google sign-in, use a **separate public entry point**,
-not an IAP exemption on the existing workspace. `npm run start:landing` and the
+To show the home page before Google sign-in while retaining the existing
+IAP-protected real workspace, use a **separate public entry point**,
+not an IAP exemption on that workspace. `npm run start:landing` and the
 Docker `public-landing` target serve the shared "Your plant, connected by voice"
 home design without importing the application, loading dotenv, connecting to
 PostgreSQL, fetching credentials or calling providers. Set
@@ -21,6 +22,126 @@ PostgreSQL, fetching credentials or calling providers. Set
 All three entry actions are ordinary links to that origin. The public server
 has no authentication, configuration, API, WebSocket, proxy or sample-preview
 routes; its browser policy also disables scripts and microphone access.
+
+For an explicitly approved **sample-only judge demo**, set
+`LANDING_DEMO_ENABLED=true` on that separate public service. Its intro offers
+Worker, Engineer and Admin sample aliases, using the same browser fixtures as
+localhost. These are not shared Google/app accounts. Role changes, sample
+decisions and uploads remain in that visitor's page memory, reset on reload and
+never reach the plant or any provider. "Play conversation" runs scripted
+text/animation without audio capture or generation. No real documents should
+be supplied to the demo.
+
+This mode serves only the intro, sample workspace and exact self-hosted
+scripts/fonts. `/config`, `/auth/*`, `/api/*`, `/ws` and developer-console access
+remain unavailable over HTTP. The preview supplies its configuration and sample
+API responses in memory; unexpected fetches fail explicitly. CSP permits only
+self-hosted scripts and exact hashes for authored inline code, with
+`connect-src 'none'` and microphone/camera/geolocation disabled. Do not copy the
+pilot's runtime identity, secrets, database/model mounts, admission or policies
+into the demo. Default static landing mode is unchanged when the flag is off.
+
+### Same-URL sample-only prototype
+
+An operator can explicitly approve replacing the existing URL's real workspace
+with the standalone sample server. This is a different mode from the real
+Google sign-in integration below: **real plant access is unavailable at this URL**,
+not anonymously enabled. The intro appears before any login; its Sign in button
+opens the prepopulated Worker, Engineer and Admin sample aliases immediately.
+There is no Google step, shared live account, backend session or live voice.
+
+Use the `public-landing` image target, or reuse a previously qualified image
+containing the same files with this explicit entrypoint:
+
+```text
+command: node
+args: ["--disable-warning=ExperimentalWarning", "src/publicLanding.ts"]
+```
+
+Set only `NODE_ENV=production`, `HOST=0.0.0.0`, `LANDING_DEMO_ENABLED=true` and
+`LANDING_WORKSPACE_ORIGIN=<exact-canonical-HTTPS-origin>` as the service's explicit
+environment. Cloud Run supplies `PORT`. Do not launch `src/main.ts` in this mode.
+Use a dedicated runtime identity without plant/provider/project-role grants.
+Remove real application environment and secret references, Cloud SQL bindings,
+database/model volumes and mounts; do not give the sample runtime the plant
+identity's permissions. Existing databases and business records are not deleted.
+
+Before removing the outer access gate, obtain the applicable organization-access
+review and explicit approval to change IAP/public invocation. First stage and
+activate only the isolated sample runtime behind the existing IAP gate, verify its
+actual startup, and check that all traffic targets it with no tagged real-backend
+routes. Only then change public access through normal service IAM, subject to
+organization policy. Do not disable the invoker IAM check to bypass a denied
+public grant. Preserve unrelated service settings and private rollback snapshots.
+
+Verify cookie-free HTTP 200 without redirects or cookies for the intro, all three
+role pages, scripts and fonts. Verify `/config`, `/auth/*`, `/api/*`, audio and
+WebSocket handshakes remain unavailable, and click each sample role in the browser.
+Keep CSP `connect-src 'none'` and microphone/camera/geolocation disabled. A normal
+browser check is not an incognito check; record cookie-free HTTP separately.
+
+**Restoring the real backend must fail closed:** remove anonymous invocation and
+restore/verify IAP protection first. Only then restore the protected runtime
+identity, environment, mounts, application entrypoint and traffic. Never deploy
+the real application directly into the now-public sample service.
+
+Reusing a qualified image for this configuration-only switch does not require
+another Cloud Build. Build, hosting and retained database/storage usage still
+have separate pricing; this mode is not a promise of free hosting. The existing
+`chaukas-pr-ci` trigger runs `cloudbuild.ci.yaml` on PRs to main (20-minute timeout),
+so publishing a PR can itself start a billed build.
+
+### Same-URL public entry
+
+The application also supports the explicitly opt-in `CLOUD_AUTH_MODE=google`
+with `GOOGLE_WEB_CLIENT_ID=<registered-web-client-id>`. This serves the same
+public intro and one-click sample aliases at the application's own origin.
+These are browser-only sample identities, not plant accounts or real Google
+addresses. They cannot authenticate `/config`, plant/knowledge APIs or `/ws`.
+Sample conversation playback remains scripted and never opens a microphone.
+An authenticated real user can return to the intro with `/?home`.
+
+**Real plant sign-in** opens `/auth/plant` and loads Google Identity Services
+only on that page, not for sample visitors. A real user signs in with their own
+Google account. The server verifies Google's RS256 signature, exact registered
+client audience, verified email, bounded token times and a five-minute
+single-use browser challenge. Challenge/session secrets are stored only as
+hashes in the existing `cloud_sessions` table; no schema migration is required.
+Session expiry cannot exceed the verified Google credential's expiry, and
+`/auth/login` cannot extend a Google session without a fresh sign-in.
+Google mode uses a separate `__Host-chaukas-web-session` cookie and
+domain-separated session hashes: legacy IAP cookies cannot be renamed or
+replayed to skip the fresh Google login. Existing IAP session rows are not
+deleted or modified by changing authentication modes.
+
+The verified numeric Google subject maps to the existing
+`accounts.google.com:<subject>` member namespace used by IAP. Existing
+subject/email bindings, current granted admission, membership, root policy,
+plant scope and role permissions are still required and rechecked. A chosen
+sample role or client-supplied role never supplies server authority. Logout,
+membership revocation and expiry invalidate real access. IAP-mode token
+verification remains unchanged when `CLOUD_AUTH_MODE` is omitted or `iap`.
+
+**Operator prerequisites before changing production access:**
+Register a Google OAuth **Web application** client with the exact canonical
+HTTPS origin as an authorized JavaScript origin. Supply only its public client
+ID, never a client secret, service-account key or an invented sample value.
+An IAP-managed OAuth client must not be assumed usable for this flow.
+Google consent-screen/organization restrictions still need operator
+qualification for the intended real users. The application's granted-admission
+checks do not themselves enforce IAP IAM conditions or Context-Aware Access;
+if those are required, do not replace IAP with this mode until equivalent
+controls have been designed and qualified.
+
+Keep the current IAP gate in place while qualifying the new image, registered
+web client and real sign-in flow. Changing Cloud Run's IAP/invoker boundary
+requires a separate bounded deployment approval and a fresh service/IAM
+snapshot; do not make an authenticated plant service public merely to show
+the landing page. Verify anonymous sample entry **and denial of real APIs and
+WebSockets**, authorized real Google login, scoped access and revocation before
+declaring the same-URL rollout complete. Preserve runtime identity, secret
+bindings, policies, records and business-provider settings. Never use a sample
+alias to exercise real vendor writes or document transfer.
 
 Publishing a new public service is a separate approved deployment, not performed
 by adding this source. Give that service no application secrets, model mounts or

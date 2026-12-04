@@ -31,3 +31,41 @@ test("opaque sessions persist only hashes, bind subjects, rotate and share revoc
     expect(() => first.hash({ headers: { cookie: replacement.split(";")[0] + "; " + replacement.split(";")[0] } } as http.IncomingMessage)).toThrow();
   } finally { await storage.close(); }
 });
+
+test("Google challenges are single-use across instances and real sessions cannot outlive the verified credential", async () => {
+  const raw = connect(), storage = asStorage(raw);
+  raw.exec(migrations.find(migration => migration.version === 2)!.sql);
+  let now = 1000;
+  const first = new CloudSessions(storage, () => now), second = new CloudSessions(storage, () => now);
+  try {
+    const challenge = await first.createLoginChallenge();
+    expect(JSON.stringify(await storage.all({ sqlite: "SELECT * FROM cloud_sessions", postgres: "" }))).not.toContain(challenge);
+    await second.consumeLoginChallenge(challenge);
+    await expect(first.consumeLoginChallenge(challenge)).rejects.toThrow();
+    const expired = await first.createLoginChallenge();
+    now += 300_000;
+    await expect(second.consumeLoginChallenge(expired)).rejects.toThrow();
+    const cookie = await first.create({ headers: {} } as http.IncomingMessage, "accounts.google.com:123", now + 60_000);
+    const req = { headers: { cookie: cookie.split(";")[0] } } as http.IncomingMessage;
+    expect(await second.lookup(req)).toEqual({ subject: "accounts.google.com:123", expiresAt: now + 60_000 });
+    expect(cookie).toContain("Max-Age=60");
+    now += 60_000;
+    await expect(second.lookup(req)).rejects.toThrow();
+  } finally { await storage.close(); }
+});
+
+test("legacy IAP sessions cannot be replayed as Google web sessions by renaming the cookie", async () => {
+  const raw = connect(), storage = asStorage(raw);
+  raw.exec(migrations.find(migration => migration.version === 2)!.sql);
+  const iap = new CloudSessions(storage), web = new CloudSessions(storage, Date.now, "__Host-chaukas-web-session");
+  const req = (cookie: string) => ({ headers: { cookie: cookie.split(";")[0] } }) as http.IncomingMessage;
+  try {
+    const legacy = await iap.create(req(""), "accounts.google.com:123");
+    await expect(web.lookup(req(legacy))).rejects.toThrow();
+    await expect(web.lookup(req(legacy.replace("__Host-chaukas-session", "__Host-chaukas-web-session")))).rejects.toThrow();
+    expect(await iap.lookup(req(legacy))).toMatchObject({ subject: "accounts.google.com:123" });
+    const current = await web.create(req(""), "accounts.google.com:123", Date.now() + 60_000);
+    expect(await web.lookup(req(current))).toMatchObject({ subject: "accounts.google.com:123" });
+    await expect(iap.lookup(req(current.replace("__Host-chaukas-web-session", "__Host-chaukas-session")))).rejects.toThrow();
+  } finally { await storage.close(); }
+});

@@ -1,11 +1,12 @@
-// Local-only sample preview of the signed-in plant workspace. Served only by the local (loopback) server.
+// Browser-only sample workspace for localhost or the isolated public demo server.
 // Every Plant/knowledge API call is answered from in-memory sample data: nothing is saved, and nothing reaches MaintainX, Google or Gemini.
 (() => {
   "use strict";
+  const publicDemo = document.documentElement.dataset.publicDemo === "true";
   const ROLES = {
-    worker: { label: "Worker", email: "worker@sample-plant.example", blurb: "Talk to Chaukas and follow your own requests." },
-    engineer: { label: "Engineer", email: "engineer@sample-plant.example", blurb: "Review requests, read CMMS records, hand over shifts, approve documents." },
-    admin: { label: "Admin", email: "admin@sample-plant.example", blurb: "Manage plant documents and who can access the plant." },
+    worker: { label: "Worker", email: "worker@plant.example", blurb: "Talk to Chaukas and follow your own requests." },
+    engineer: { label: "Engineer", email: "engineer@plant.example", blurb: "Review requests, read CMMS records, hand over shifts, approve documents." },
+    admin: { label: "Admin", email: "admin@plant.example", blurb: "Manage plant documents and who can access the plant." },
   };
   const style = document.createElement("style");
   style.textContent = `
@@ -49,18 +50,18 @@
     @media (prefers-reduced-motion: reduce) { .preview-roles a { transition: none; } .preview-sheet, .preview-panel { animation: none; } }`;
   document.head.append(style);
 
-  if (location.pathname === "/preview/workspace") {
+  if (location.pathname === "/preview/workspace" || document.documentElement.dataset.sampleHome === "true") {
     const sheet = document.createElement("div"); sheet.className = "preview-sheet"; sheet.hidden = true;
     sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); sheet.setAttribute("aria-labelledby", "preview-sheet-title");
     const panel = document.createElement("div"); panel.className = "preview-panel";
-    const eyebrow = document.createElement("p"); eyebrow.className = "eyebrow"; eyebrow.textContent = "Sample preview";
+    const eyebrow = document.createElement("p"); eyebrow.className = "eyebrow"; eyebrow.textContent = "Chaukas";
     const title = document.createElement("h2"); title.id = "preview-sheet-title"; title.textContent = "Choose a role";
-    const intro = document.createElement("p"); intro.textContent = "In the cloud, your work account decides this. Here you can preview each role with sample data.";
+    const intro = document.createElement("p"); intro.textContent = "Choose your role to continue.";
     const roles = document.createElement("nav"); roles.className = "preview-roles"; roles.setAttribute("aria-label", "Preview role");
     for (const [id, role] of Object.entries(ROLES)) {
       const link = document.createElement("a"); link.href = `/?preview=${id}`;
-      const name = document.createElement("b"); name.textContent = `Continue as ${role.label}`;
-      const blurb = document.createElement("small"); blurb.textContent = role.blurb;
+      const name = document.createElement("b"); name.textContent = `Sign in as ${role.label}`;
+      const blurb = document.createElement("small"); blurb.textContent = `${role.email} · ${role.blurb}`;
       const arrow = document.createElement("i"); arrow.setAttribute("aria-hidden", "true"); arrow.textContent = "→";
       link.append(name, arrow, blurb); roles.append(link);
     }
@@ -73,7 +74,7 @@
     sheet.onclick = (event) => { if (event.target === sheet) shut(); };
     document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) shut(); });
     for (const id of ["sign-in", "sign-in-hero", "sign-in-again"]) { const button = document.getElementById(id); if (button) button.onclick = open; }
-    document.title = "Chaukas — Home (sample preview)";
+    document.title = "Chaukas — Home";
     return;
   }
 
@@ -85,10 +86,11 @@
     return;
   }
   const role = ROLES[roleId];
+  document.documentElement.dataset.samplePreview = "true";
 
   const addBar = () => {
-    const bar = document.createElement("div"); bar.className = "preview-bar"; bar.setAttribute("role", "region"); bar.setAttribute("aria-label", "Sample preview");
-    const title = document.createElement("strong"); title.textContent = "Sample preview";
+    const bar = document.createElement("div"); bar.className = "preview-bar"; bar.setAttribute("role", "region"); bar.setAttribute("aria-label", "Preview");
+    const title = document.createElement("strong"); title.textContent = "Preview";
     const note = document.createElement("span"); note.className = "preview-note"; note.textContent = "Nothing is saved or sent";
     const nav = document.createElement("nav"); nav.setAttribute("aria-label", "Switch preview role");
     for (const [id, entry] of Object.entries(ROLES)) {
@@ -96,7 +98,7 @@
       if (id === roleId) link.setAttribute("aria-current", "true");
       nav.append(link);
     }
-    const exit = document.createElement("a"); exit.href = "/"; exit.textContent = "Exit"; nav.append(exit);
+    const exit = document.createElement("a"); exit.href = publicDemo ? "/?home" : "/"; exit.textContent = "Exit"; nav.append(exit);
     bar.append(title, note, nav);
     document.body.append(bar); document.body.classList.add("preview-active");
   };
@@ -131,7 +133,7 @@
   const runTurn = () => {
     if (!sim.on) return;
     const { you, reply } = exchanges[sim.turn++ % exchanges.length];
-    setState("listening", "Listening", "Microphone active. Just speak; Chaukas responds automatically. Tap ✕ to stop listening.");
+    setState("listening", "Conversation playback", "Microphone off.");
     el("voice-caption").textContent = "";
     later(1600, () => {
       setState("hearing", "I hear you");
@@ -150,7 +152,7 @@
   const stopSim = () => {
     sim.on = false; sim.timers.forEach(clearTimeout); sim.timers = []; clearInterval(sim.ticker);
     el("voice-orb").style.setProperty("--level", 0);
-    setState("paused", "Voice paused", "Tap Talk to Chaukas, then just speak.");
+    setState("paused", "Playback paused", "Microphone off.");
     el("start").hidden = false; el("start").disabled = false; el("stop").hidden = true; el("stop").disabled = true;
   };
   document.addEventListener("click", event => {
@@ -162,13 +164,13 @@
     sim.on = true;
     el("keyboard-fallback").open = false;
     el("start").hidden = true; el("stop").hidden = false; el("stop").disabled = false;
-    setState("connecting", "Connecting", "Opening a fresh voice connection. Previous actions are not replayed.");
+    setState("connecting", "Starting playback", "Microphone off.");
     later(900, runTurn);
   }, true);
   document.addEventListener("visibilitychange", () => { if (document.hidden && sim.on) stopSim(); });
 
   const now = Math.floor(Date.now() / 1000), hours = h => now - h * 3600;
-  const plant = { tenant: "Sample Plant", site: "Unit 1" };
+  const plant = { tenant: "Plant", site: "Unit 1" };
   const assets = [
     { id: "pump-p101", name: "Boiler feed pump P-101" },
     { id: "compressor-c204", name: "Air compressor C-204" },
@@ -179,22 +181,22 @@
     { id: "belt-b52", name: "V-belt B-52" },
     { id: "bearing-6205", name: "Bearing 6205-2RS" },
   ];
-  const admissionNotice = "Sample preview: Google/IAP admission is controlled separately by the plant operator.";
+  const admissionNotice = "Google/IAP admission is controlled separately by the plant operator.";
   const permissions = {
     worker: { requestsReview: false, cmmsRead: false, documentsUpload: false, documentsApprove: false, peopleManage: false },
     engineer: { requestsReview: true, cmmsRead: true, documentsUpload: true, documentsApprove: true, peopleManage: false },
     admin: { requestsReview: false, cmmsRead: false, documentsUpload: true, documentsApprove: true, peopleManage: true },
   }[roleId];
-  const eligibility = { approve: true, reject: true, message: "Sample preview: a different engineer reported this request, so you can decide it." };
+  const eligibility = { approve: true, reject: true, message: "A different engineer reported this request, so you can decide it." };
   const requests = [
     { id: 1042, kind: "report_breakdown", status: "pending", asset: "Boiler feed pump P-101", requester: ROLES.worker.email,
       created_at: hours(1.5), payload: { reported: "Seal leaking near the drive end; small puddle under the pump.", language: "hi", urgency: "this shift" } },
-    { id: 1041, kind: "request_part", status: "pending", asset: "Conveyor CV-3", requester: "operator2@sample-plant.example",
+    { id: 1041, kind: "request_part", status: "pending", asset: "Conveyor CV-3", requester: "operator2@plant.example",
       created_at: hours(4), payload: { part: "V-belt B-52", quantity: 2, reported: "Belt slipping under load." } },
     { id: 1038, kind: "report_breakdown", status: "approved", asset: "Air compressor C-204", requester: ROLES.worker.email,
       created_at: hours(20), decided_at: hours(18), decided_by: ROLES.engineer.email, reason: "Discharge temperature trend confirmed on the panel; schedule inspection.",
       payload: { reported: "Compressor running hotter than usual." }, notice_status: "sent_to_voice" },
-    { id: 1035, kind: "request_part", status: "rejected", asset: "Boiler feed pump P-101", requester: "operator2@sample-plant.example",
+    { id: 1035, kind: "request_part", status: "rejected", asset: "Boiler feed pump P-101", requester: "operator2@plant.example",
       created_at: hours(30), decided_at: hours(27), decided_by: ROLES.engineer.email, reason: "Seal kit already reserved on an open work order.",
       payload: { part: "Mechanical seal kit M12", quantity: 1 }, notice_status: "sent_to_voice" },
   ].map(request => ({ version: 1, ...request }));
@@ -203,7 +205,7 @@
     { id: "p1", email: ROLES.admin.email, role: "admin", engineer: false, status: "active", enabled: true, admission: "granted", version: 1 },
     { id: "p2", email: ROLES.engineer.email, role: "engineer", engineer: true, status: "active", enabled: true, admission: "granted", version: 1 },
     { id: "p3", email: ROLES.worker.email, role: "worker", engineer: false, status: "active", enabled: true, admission: "granted", version: 1 },
-    { id: "p4", email: "operator2@sample-plant.example", role: "worker", engineer: false, status: "pending_admission", enabled: true, admission: "requested", version: 1 },
+    { id: "p4", email: "operator2@plant.example", role: "worker", engineer: false, status: "pending_admission", enabled: true, admission: "requested", version: 1 },
   ];
   const documents = [
     { document_id: "pump-p101-om", status: "ready", checksum: "sample-3f9a1c", manifest: { title: "P-101 operation and maintenance manual", revision: "C" },
@@ -224,7 +226,7 @@
     const asset = assets.find(a => a.id === params.get("assetId")), part = parts.find(p => p.id === params.get("partId"));
     const ticket = params.get("ticketId");
     const views = {
-      asset_details: { title: "Equipment details", subject: asset?.name, headline: "Sample record from the plant CMMS.",
+      asset_details: { title: "Equipment details", subject: asset?.name, headline: "Equipment record.",
         fields: [{ label: "status", value: "OPERATIONAL" }, { label: "location", value: "Unit 1 · Bay 3" }, { label: "criticality", value: "High" }], rows: [] },
       asset_history: { title: "Equipment history", subject: asset?.name, headline: "Last 3 recorded events.", fields: [],
         rows: [{ id: "WO-5288", label: "Seal inspection", value: "DONE", recordedAt: "3 weeks ago" },
@@ -267,17 +269,17 @@
         preview: { operation: "create_work_order", asset: request.asset, title: `Request ${request.id}: ${request.payload.reported || request.payload.part}`, priority: "MEDIUM" } });
       if (match[2] === "/submit") {
         request.vendor_ticket_id = workOrder++;
-        request.cmms = { state: "verified", receipt: { say: `Sample work order ${request.vendor_ticket_id} recorded in this preview. Nothing was sent to MaintainX.` } };
+        request.cmms = { state: "verified", receipt: { say: `Work order ${request.vendor_ticket_id} recorded in this session. Not submitted to MaintainX.` } };
         return respond({ ok: true, say: request.cmms.receipt.say });
       }
-      return respond({ ok: true, say: "Recorded outcome unchanged (sample preview)." });
+      return respond({ ok: true, say: "Recorded outcome unchanged. Not submitted to MaintainX." });
     }
     if (path === "/api/v1/plant/enterprise/status") return respond({ status: "not_configured", message: "Enterprise review is not configured in this preview." });
     if (path === "/api/v1/plant/cmms/write/status") return respond({ enabled: roleId === "engineer", syntheticOnly: true,
       operations: ["create_work_order", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "reserve_parts", "update_pm_schedule"] });
     if (path === "/api/v1/plant/cmms/write/preview") {
       return respond({ input: body, digest: "sample-write", message: "Preview only. Confirming will not contact MaintainX.",
-        preview: { ...body, target: "Sample CMMS", change: body.value ?? body.parts } });
+        preview: { ...body, target: "CMMS", change: body.value ?? body.parts } });
     }
     if (path === "/api/v1/plant/cmms/write/submit") {
       const id = `op-${writeOperations.length + 1}`;
@@ -285,7 +287,7 @@
       return respond({ ok: true, say: "Recorded in this preview only. Nothing was sent to MaintainX.", externalId: `sample-${id}` });
     }
     if (path === "/api/v1/plant/cmms/write/operations") return respond({ message: writeOperations.length ? "Preview operations this session:" : "No write operations yet in this preview.", operations: writeOperations });
-    if (path === "/api/v1/plant/cmms/write/reconcile") return respond({ say: "Recorded outcome unchanged (sample preview)." });
+    if (path === "/api/v1/plant/cmms/write/reconcile") return respond({ say: "Recorded outcome unchanged. Not submitted to MaintainX." });
     if (path === "/api/v1/plant/cmms") {
       const view = cmmsView(url.searchParams.get("operation"), url.searchParams);
       return view ? respond({ result: view }) : fail("Unknown read operation.");
@@ -315,9 +317,9 @@
       if (!body.manifest && (!asset || !body.filename)) return fail("Choose equipment and a PDF.");
       const manifest = body.manifest || { documentId: `sample-${Date.now().toString(16)}`,
         title: body.filename.replace(/\.pdf$/i, ""), revision: "1", assets: [asset.id],
-        ...plant, groups: ["maintenance", "operations"], source: "Sample preview only" };
+        ...plant, groups: ["maintenance", "operations"], source: "Browser session" };
       const entry = { document_id: manifest.documentId, status: "awaiting_approval", checksum: `sample-${Date.now().toString(16)}`,
-        manifest, chunks: [{ page: 1, text: "Sample preview only: this PDF was not parsed, stored or embedded. Use the local console for actual Upload / Index." }] };
+        manifest, chunks: [{ page: 1, text: "This PDF was not parsed, stored or embedded. Use the local console for Upload / Index." }] };
       documents.unshift(entry);
       return respond(entry);
     }
@@ -328,21 +330,23 @@
       else if (match[2]) entry.status = { approved: "ready", reindex: "ready" }[body.decision] || body.decision;
       return respond(entry);
     }
-    if (path === "/api/v1/knowledge/query") return respond({ status: "answered", message: "sample preview",
-      answer: "Sample answer: before replacing the P-101 mechanical seal, isolate and lock out the pump and drain the casing. Do not run the pump dry afterwards.",
-      evidence: [{ title: documents[0].manifest.title, revision: "C", page_start: 14, source: "Sample preview document" }] });
-    return fail("This action is not available in the sample preview.", 404);
+    if (path === "/api/v1/knowledge/query") return respond({ status: "answered", message: "Answer ready",
+      answer: "Before replacing the P-101 mechanical seal, isolate and lock out the pump and drain the casing. Do not run the pump dry afterwards.",
+      evidence: [{ title: documents[0].manifest.title, revision: "C", page_start: 14, source: "P-101 operation and maintenance manual" }] });
+    return fail("This action is not available in this workspace.", 404);
   };
 
   const realFetch = globalThis.fetch.bind(globalThis);
   globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     if (url.origin === location.origin && url.pathname === "/config") {
-      const config = await (await realFetch(input, init)).json();
+      const config = publicDemo ? {} : await (await realFetch(input, init)).json();
       return respond({ ...config, mode: "cloud-run", role: roleId, plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true,
-        plant: plant, weatherLocationEnabled: false });
+        plant: plant, weatherLocationEnabled: false, geminiAnswers: false, conversationContinuityEnabled: false,
+        denoisingCandidateEnabled: false, automaticProgressInterruption: false });
     }
     if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/"))) return handle(url, init);
+    if (publicDemo) throw new Error("Network requests are disabled in this workspace.");
     return realFetch(input, init);
   };
 })();
