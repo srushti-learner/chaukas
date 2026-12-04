@@ -40,7 +40,7 @@ function locationFixture() {
     deny: (code: number) => failure({ code }) };
 }
 function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: "ack" | "close" = "ack",
-  audioCapabilities: { denoisingCandidateEnabled?: boolean; automaticProgressInterruption?: boolean } = {}) {
+  audioCapabilities: { denoisingCandidateEnabled?: boolean; automaticProgressInterruption?: boolean; conversationContinuityEnabled?: boolean } = {}) {
   class Element {
     private text = "";
     children: Element[] = [];
@@ -51,6 +51,9 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
     files: File[] = [];
     disabled = false;
     hidden = false;
+    open = false;
+    ariaLabel = "";
+    title = "";
     style = { display: "", setProperty(name: string, value: string | number) { Object.assign(this, { [name]: String(value) }); } };
     dataset: Record<string, string> = {};
     ariaSelected = "";
@@ -75,11 +78,16 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
     onclose?: () => void;
     constructor(readonly url: string) {
       sockets.push(this);
+      if (audioCapabilities.conversationContinuityEnabled && new URL(url).searchParams.has("conversation")) queueMicrotask(() =>
+        this.onmessage?.({ data: JSON.stringify({ type: "conversation", id: "a".repeat(48), expires_at: Date.now() + 100000,
+          resumed: new URL(url).searchParams.get("conversation") !== "new", turns: [] }) }));
       queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(fail
         ? { type: "error", message: "Gemini is unavailable." } : { type: "ready", model: "fake" }) }));
     }
     send(text: string) {
       this.sent.push(text);
+      if (typeof text === "string" && JSON.parse(text).type === "pause_conversation")
+        queueMicrotask(() => this.onmessage?.({ data: JSON.stringify({ type: "conversation_paused", id: "a".repeat(48) }) }));
       if (typeof text === "string" && JSON.parse(text).type === "prepare_voice_change") {
         queueMicrotask(() => voiceChangeResponse === "close" ? this.close()
           : this.onmessage?.({ data: JSON.stringify({ type: "voice_change_ready" }) }));
@@ -108,16 +116,19 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
     }
   }
   let microphoneRequests = 0;
+  const stored = new Map<string, string>(), events = new Map<string, () => void>();
   const routes: string[] = [];
   const context = vm.createContext({
     document: { getElementById: (id: string) => {
       if (["rnnoise", "automatic-progress", "rnnoise-control", "automatic-progress-control", "audio-options"].includes(id))
         throw new Error(`Removed audio option accessed: ${id}`);
       return element(id);
-    }, createElement: () => new Element(),
+    }, addEventListener: (event: string, handler: () => void) => events.set(event, handler), createElement: () => new Element(),
       createTextNode: (text: string) => { const node = new Element(); node.textContent = text; return node; }, head: { append() {} } },
     location: { protocol: "http:", host: "127.0.0.1:8083" },
     WebSocket: FakeSocket, AudioContext: FakeAudio, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout, queueMicrotask, atob, btoa, performance: { now: () => 1000 },
+    sessionStorage: { getItem: (key: string) => stored.get(key), setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key) },
     navigator: { geolocation, mediaDevices: { getUserMedia: async () => { microphoneRequests++; throw new Error("Unexpected microphone request."); } } },
     fetch: async (route: string) => {
       routes.push(route);
@@ -130,7 +141,7 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
   vm.runInContext(controller + "\nvoiceEnabled = useGeminiAnswers = weatherLocationEnabled = true;", context);
   element("knowledge-machine").value = "press 14";
   element("knowledge-query").value = "Where is the inventory label?";
-  return { context, element, sockets, audio, playback, routes, microphoneRequests: () => microphoneRequests,
+  return { context, element, sockets, audio, playback, routes, stored, events, microphoneRequests: () => microphoneRequests,
     failConnections: () => { fail = true; } };
 }
 
@@ -191,6 +202,69 @@ function syntheticMicrophone(client: ReturnType<typeof geminiClient>, options: {
 }
 
 const flushLocation = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test("Pause stops microphone immediately, Resume reuses its opaque ID, and End starts no new connection", async () => {
+  const client = geminiClient(false, undefined, "ack", { conversationContinuityEnabled: true });
+  const microphone = syntheticMicrophone(client);
+  try {
+    await vm.runInContext("initLocalApp();", client.context);
+    client.element("keyboard-fallback").open = true;
+    await client.element("start").onclick!();
+    expect(client.element("keyboard-fallback").open).toBe(false);
+    expect(client.element("stop").ariaLabel).toBe("Pause voice");
+    const paused = client.element("stop").onclick!();
+    expect(microphone.stopped()).toBe(1);
+    await paused;
+    expect(client.element("start").textContent).toBe("Resume voice");
+    expect([...client.stored.values()]).toEqual(["a".repeat(48)]);
+    await client.element("start").onclick!();
+    expect(client.sockets).toHaveLength(2);
+    expect(new URL(client.sockets[1].url).searchParams.get("conversation")).toBe("a".repeat(48));
+    await client.element("conversation-end").onclick!();
+    expect(client.routes).toContain(`/api/v1/conversations/${"a".repeat(48)}/end`);
+    expect(client.stored.size).toBe(0);
+    expect(client.element("start").textContent).toBe("Talk to Chaukas");
+    expect(client.sockets).toHaveLength(2);
+  } finally { vm.runInContext("stop();", client.context); }
+});
+
+test("hidden-page pause retains context and returning to the page never restarts the mic", async () => {
+  const client = geminiClient(false, undefined, "ack", { conversationContinuityEnabled: true }), mic = syntheticMicrophone(client);
+  try {
+    await vm.runInContext("initLocalApp();", client.context);
+    await vm.runInContext("start();", client.context);
+    vm.runInContext("document.visibilityState = 'hidden';", client.context);
+    client.events.get("visibilitychange")!();
+    await flushLocation();
+    expect(mic.stopped()).toBe(1);
+    expect(client.stored.size).toBe(1);
+    vm.runInContext("document.visibilityState = 'visible';", client.context);
+    client.events.get("visibilitychange")!();
+    expect(mic.requests()).toBe(1);
+    expect(client.element("start").textContent).toBe("Resume voice");
+  } finally { vm.runInContext("stop();", client.context); }
+});
+
+test("two-minute idle pause excludes processing and playback, without treating ambient frames as activity", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const client = geminiClient(false, undefined, "ack", { conversationContinuityEnabled: true }), mic = syntheticMicrophone(client);
+  try {
+    await vm.runInContext("initLocalApp();", client.context); await vm.runInContext("start();", client.context);
+    vm.runInContext("currentWork = {stage:'processing'};", client.context);
+    mic.advance(130000); await vi.advanceTimersByTimeAsync(1000);
+    expect(mic.stopped()).toBe(0);
+    vm.runInContext("currentWork = undefined; sources.add({stop(){}});", client.context);
+    mic.advance(130000); await vi.advanceTimersByTimeAsync(1000);
+    expect(mic.stopped()).toBe(0);
+    vm.runInContext("sources.clear();", client.context);
+    mic.advance(119999); await vi.advanceTimersByTimeAsync(1000);
+    expect(mic.stopped()).toBe(0);
+    mic.advance(1); await vi.advanceTimersByTimeAsync(1000);
+    expect(mic.stopped()).toBe(1);
+    expect(client.element("conversation-status").textContent).toContain("two minutes");
+    expect(client.stored.size).toBe(1);
+  } finally { vm.runInContext("stop();", client.context); vi.useRealTimers(); }
+});
 
 test("CMMS read panels retain all verified order IDs and zero-stock identity without parsing issue HTML", () => {
   const client = geminiClient();

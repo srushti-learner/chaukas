@@ -29,6 +29,11 @@ test("startup refuses old schemas until additive dispatch and review-mode migrat
     const before = raw.prepare("SELECT * FROM plant_requests").get();
     raw.exec(reviewMigration.sql);
     raw.prepare("INSERT INTO schema_migrations VALUES(?,?)").run(reviewMigration.version, reviewMigration.checksum);
+    await expect(checkPostgresSchema(db)).rejects.toThrow("migration required");
+    for (const migration of migrations.filter(value => value.version > 5)) {
+      raw.exec(migration.sql);
+      raw.prepare("INSERT INTO schema_migrations VALUES(?,?)").run(migration.version, migration.checksum);
+    }
     await expect(checkPostgresSchema(db)).resolves.toBeUndefined();
     expect(raw.prepare("SELECT * FROM plant_requests").get()).toEqual({ ...before, review_mode: null });
     expect(raw.prepare("SELECT status,version,vendor_ticket_id FROM plant_requests").get())

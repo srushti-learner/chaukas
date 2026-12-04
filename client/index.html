@@ -841,7 +841,7 @@
     <div id="voice-caption" aria-live="polite"></div>
     <div class="row voice-controls">
       <button id="start" disabled>Talk to Chaukas</button>
-      <button id="stop" class="secondary" disabled hidden aria-label="End voice" title="End voice">End</button>
+      <button id="stop" class="secondary" disabled hidden aria-label="Pause voice" title="Pause voice">Pause voice</button>
     </div>
     <details id="keyboard-fallback"><summary>Can't speak? <span>Type instead</span></summary>
       <div class="composer">
@@ -850,6 +850,8 @@
       </div>
       <div id="knowledge-machine-context" class="machine-context" hidden><label for="knowledge-machine">Equipment</label><input id="knowledge-machine" placeholder="Equipment ID or name"></div>
     </details>
+    <span id="conversation-status" class="muted" role="status"></span>
+    <button id="conversation-end" class="secondary" hidden>End conversation</button>
     <a class="scroll-cue" href="#transcript-panel">Transcript</a>
     <span id="audio-capture-status" class="sr-only" role="status">Voice paused</span>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
@@ -1044,6 +1046,9 @@ let lastMessage, lastSpeaker;
 let voiceState = "paused", voiceWanted = false, voiceGeneration = 0, startingVoice, voiceRetries = 0, voiceRetryTimer, voiceStableTimer;
 let cloudMode = false, authenticationBlocked = false;
 let loggingOut = false, logoutRequest = false, pageAbort, sessionChannel;
+let conversationContinuity = false, conversationId, conversationPause, conversationEnding = false;
+let conversationIdleMs = 120000, conversationIdleTimer, conversationIdleSince = 0;
+const conversationStorageKey = "chaukas-conversation";
 let plantDemoEnabled = false, boardContext, boardKnowledge, boardPerson, boardReview;
 let boardGeneration = 0, boardRefresh = 0, boardDocumentRefresh = 0, boardReviewSequence = 0, boardPeopleRefresh = 0, boardCmmsSequence = 0;
 let boardWritesEnabled = false, boardDispatchEnabled = false, boardWritePreview, boardWriteSequence = 0, boardOperationSequence = 0;
@@ -1057,6 +1062,86 @@ function updateVoiceControls() {
   $("live-voice").disabled = $("voice-style").disabled = voiceWanted || submissionBusy;
   $("voice-sample").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
   $("start").disabled = authenticationBlocked || !voiceEnabled || voiceWanted || submissionBusy;
+  $("start").disabled ||= !!conversationPause || conversationEnding;
+  $("start").textContent = conversationId ? "Resume voice" : "Talk to Chaukas";
+  $("stop").ariaLabel = $("stop").title = conversationContinuity ? "Pause voice" : "End voice";
+  $("conversation-end").hidden = !conversationId;
+  $("conversation-end").disabled = submissionBusy || !!conversationPause || conversationEnding;
+}
+function storeConversationId(id) {
+  conversationId = id;
+  try {
+    if (id) globalThis.sessionStorage?.setItem(conversationStorageKey, id);
+    else globalThis.sessionStorage?.removeItem(conversationStorageKey);
+  } catch {
+    $("conversation-status").textContent = "Browser storage is unavailable. Keep this page open to resume this conversation.";
+    log("Conversation ID could not be retained in browser session storage.");
+  }
+  updateVoiceControls();
+}
+function armConversationIdle(reset = true) {
+  clearTimeout(conversationIdleTimer);
+  if (!conversationContinuity || !voiceWanted || !stream) return;
+  if (reset) conversationIdleSince = performance.now();
+  const check = () => {
+    if (!voiceWanted || !stream) return;
+    const busy = submissionBusy || sources.size || progressSources.size || ["processing", "resolving", "verifying_speech",
+      "fetching_live_data", "retrieving_documents", "generating_answer", "submitting", "reconciling"].includes(currentWork?.stage);
+    if (busy) conversationIdleSince = performance.now();
+    else if (performance.now() - conversationIdleSince >= conversationIdleMs) {
+      void pauseVoice("Voice paused after two minutes of inactivity."); return;
+    }
+    conversationIdleTimer = setTimeout(check, Math.min(1000, conversationIdleMs));
+  };
+  conversationIdleTimer = setTimeout(check, Math.min(1000, conversationIdleMs));
+}
+async function pauseVoice(reason = "Voice paused.") {
+  if (conversationPause) return conversationPause.promise;
+  if (!conversationContinuity || !conversationId || ws?.readyState !== WebSocket.OPEN) {
+    stop(); return;
+  }
+  const socket = ws;
+  stop(true);
+  $("conversation-status").textContent = reason + " Saving conversation...";
+  if (submissionBusy) {
+    socket.send(JSON.stringify({ type: "pause_conversation" }));
+    $("conversation-status").textContent = "Microphone off. Waiting for the existing submission receipt; nothing will be resent.";
+    return;
+  }
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  const pending = { socket, promise, resolve, reason };
+  conversationPause = pending;
+  pending.timer = setTimeout(() => {
+    if (conversationPause !== pending) return;
+    conversationPause = undefined; stop();
+    $("conversation-status").textContent = "Microphone off, but pause could not be confirmed. Only previously saved turns may resume.";
+    pending.resolve(); updateVoiceControls();
+  }, 10000);
+  socket.send(JSON.stringify({ type: "pause_conversation" }));
+  updateVoiceControls();
+  return promise;
+}
+async function endConversation() {
+  if (!conversationId || submissionBusy || conversationEnding) return;
+  conversationEnding = true; updateVoiceControls();
+  const id = conversationId;
+  try {
+    await pauseVoice();
+    await api(`/api/v1/conversations/${encodeURIComponent(id)}/end`, {});
+    storeConversationId(undefined);
+    $("chat").textContent = ""; lastMessage = lastSpeaker = undefined;
+    spokenCaption = replyCaption = ""; $("voice-caption").textContent = "";
+    $("conversation-status").textContent = "Conversation ended. Tap Talk to Chaukas to start a new one.";
+  } catch (error) {
+    if (error.code === "conversation_unavailable") {
+      storeConversationId(undefined);
+      $("conversation-status").textContent = "Previous conversation is unavailable. Tap Talk to Chaukas to start a new one.";
+    } else {
+      $("conversation-status").textContent = "Conversation end was not confirmed. Retry; no new conversation was started.";
+      log("ERROR ending conversation: " + error.message);
+    }
+  } finally { conversationEnding = false; updateVoiceControls(); }
 }
 const say = (who, t) => {
   if (lastMessage && lastSpeaker === who && who === "chaukas") { lastMessage.textContent += t; return; }
@@ -1216,6 +1301,7 @@ async function requestJson(url, body, method = "POST") {
   if (!response.ok) {
     const error = new Error(value.message || value.error || value.code || "Request failed");
     error.status = response.status;
+    error.code = value.code;
     throw error;
   }
   return value;
@@ -1227,6 +1313,7 @@ function stopForLogout() {
   voiceEnabled = false;
   pageAbort?.abort();
   stop();
+  storeConversationId(undefined);
   voiceChange?.reject(new Error("Signed out.")); voiceChange = undefined;
   folderPlan = lastMessage = lastSpeaker = currentWork = progressRequest = undefined;
   spokenCaption = replyCaption = "";
@@ -1264,10 +1351,11 @@ async function logout() {
 }
 $("logout").onclick = $("logout-retry").onclick = logout;
 globalThis.addEventListener?.("pageshow", event => {
-  if (cloudMode && event.persisted) { stopForLogout(); location.replace("/"); }
+  if (cloudMode && event.persisted) { if (conversationContinuity) stop(); else stopForLogout(); location.replace("/"); }
 });
 globalThis.addEventListener?.("pagehide", () => {
-  if (plantDemoEnabled) stopForLogout();
+  if (conversationContinuity) stop();
+  else if (plantDemoEnabled) stopForLogout();
 });
 function appendKnowledgeEvidence(evidence) {
   for (const c of evidence || []) {
@@ -1499,6 +1587,15 @@ async function initLocalApp() {
   if (!weatherLocationEnabled) clearWeatherLocation("Weather and browser location are disabled in this workspace.", false);
   $("developer-tools").hidden = cloudMode;
   voiceEnabled = config.voiceEnabled === true;
+  conversationContinuity = config.conversationContinuityEnabled === true;
+  if (conversationContinuity) {
+    conversationIdleMs = config.conversationIdleMs || 120000;
+    try {
+      const saved = globalThis.sessionStorage?.getItem(conversationStorageKey);
+      if (typeof saved === "string" && /^[a-f0-9]{48}$/.test(saved)) conversationId = saved;
+    } catch { $("conversation-status").textContent = "Browser storage is unavailable. Keep this page open to resume."; }
+    $("conversation-status").textContent ||= "Pause keeps this conversation. Context expires with your signed-in session (at most eight hours).";
+  }
   denoisingAvailable = config.denoisingCandidateEnabled === true;
   automaticProgressAvailable = config.automaticProgressInterruption === true;
   $("capture-diagnostics").hidden = !denoisingAvailable && !automaticProgressAvailable;
@@ -1535,7 +1632,7 @@ async function initLocalApp() {
     + "Read-only access; onboarding, uploads, approvals and CMMS writes are disabled.";
   if (plantDemoEnabled) await initPlantBoard(config);
   setVoiceState(voiceEnabled ? "paused" : "blocked", voiceEnabled
-    ? "Ready when you are."
+    ? conversationId ? "Conversation paused - resume voice when ready" : "Ready when you are."
     : "Voice unavailable: Gemini service access is not configured.");
 }
 
@@ -2613,6 +2710,7 @@ async function connectLive(audition = false) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const params = new URLSearchParams({ time_zone: timeZone, voice: $("live-voice").value, voice_style: $("voice-style").value });
   if (audition) params.set("audition", "1");
+  else if (conversationContinuity) params.set("conversation", conversationId || "new");
   const socket = new WebSocket(`${proto}://${location.host}/ws?${params}`);
   ws = socket;
   connectionVoiceKey = key;
@@ -2628,7 +2726,7 @@ async function connectLive(audition = false) {
       if (e.data instanceof ArrayBuffer) return;
       const message = JSON.parse(e.data);
       if (message.type === "ready") { socketReady = true; clearTimeout(timer); resolve(); }
-      else if ((message.type === "error" || message.type === "access_denied") && !socketReady) { clearTimeout(timer); reject(new Error(message.message)); socket.close(); }
+      else if (["error", "access_denied", "conversation_error", "conversation_replaced"].includes(message.type) && !socketReady) { clearTimeout(timer); reject(new Error(message.message)); socket.close(); }
     };
     socket.onerror = () => {
       clearTimeout(timer); reject(new Error("Could not connect to the Chaukas voice server."));
@@ -2636,6 +2734,10 @@ async function connectLive(audition = false) {
     };
     socket.onclose = event => {
       clearTimeout(timer);
+      if (event?.code === 4409 || event?.code === 4410) {
+        if (ws === socket) { stop(); setVoiceState("paused", "Conversation needs attention. Check the message below."); }
+        return;
+      }
       if (voiceChange?.socket === socket) voiceChange.reject(new Error("Voice connection closed before the voice change was acknowledged. No new voice was started."));
       if (event?.code === 4401 || event?.code === 4403) {
         authenticationBlocked = true; clearPlantBoard(); pageAbort?.abort();
@@ -2794,6 +2896,7 @@ async function start(retry = false) {
     captureReady = true; progressDetection = automatic;
     $("audio-capture-status").textContent = `Noise reduction ${denoising ? "on" : "off"} · Update interruption ${automatic ? "ready" : "manual"}`;
     setVoiceState("listening");
+    armConversationIdle();
     voiceStableTimer = setTimeout(() => { if (generation === voiceGeneration) voiceRetries = 0; }, 30000);
   })();
   startingVoice = pending;
@@ -2801,8 +2904,8 @@ async function start(retry = false) {
   finally { if (startingVoice === pending) startingVoice = undefined; }
 }
 
-function stop() {
-  const keepReceipt = !authenticationBlocked && submissionBusy && ws?.readyState === WebSocket.OPEN;
+function stop(keepConnection = false) {
+  const keepReceipt = !authenticationBlocked && (submissionBusy || keepConnection === true) && ws?.readyState === WebSocket.OPEN;
   if (!keepReceipt && currentWork && !["success", "error", "unknown", "cancelled", "needs_input", "recorded_for_review"].includes(currentWork.stage)) {
     $("work-stage").textContent = "Voice disconnected; no new result confirmed";
   }
@@ -2811,6 +2914,7 @@ function stop() {
   clearProgressInterruption(); progressDetection = false; interruptedProgressId = undefined;
   suppressedPrimary = suppressedPrimaryEnded = false;
   clearTimeout(voiceRetryTimer); clearTimeout(voiceStableTimer);
+  clearTimeout(conversationIdleTimer);
   clearWeatherLocation(undefined, false);
   turnDone = false;
   stopPlayback();
@@ -2945,7 +3049,34 @@ function onServer(e) {
     stopProgress(); playPcm(e.data); return;
   }
   const m = JSON.parse(e.data);
-  if (m.type === "progress_availability") {
+  if (m.type === "conversation") {
+    storeConversationId(m.id);
+    if (Array.isArray(m.turns)) {
+      $("chat").textContent = ""; lastMessage = lastSpeaker = undefined;
+      for (const turn of m.turns) say(turn.role === "user" ? "worker" : "chaukas", turn.text);
+    }
+    $("conversation-status").textContent = (m.resumed ? "Conversation restored. " : "Conversation started. ")
+      + (m.submission && m.submission.state !== "resolved"
+        ? `Submission ${m.submission.key} needs reconciliation. It was not resent. `
+        : m.submission?.result ? `Previous submission: ${m.submission.result.say} `
+        : m.draft ? "Unsubmitted draft retained; state the full request again before independent hearing and fresh confirmation. " : "")
+      + `Context expires ${new Date(m.expires_at).toLocaleTimeString()}.`;
+  }
+  else if (m.type === "conversation_paused") {
+    const pending = conversationPause; conversationPause = undefined;
+    clearTimeout(pending?.timer);
+    const socket = ws; ws = undefined; stop(); socket?.close();
+    $("conversation-status").textContent = (pending?.reason || "Voice paused.") + " Conversation saved. Resume when ready.";
+    pending?.resolve(); updateVoiceControls();
+  }
+  else if (m.type === "conversation_pause_pending") $("conversation-status").textContent = m.message;
+  else if (m.type === "conversation_error" || m.type === "conversation_replaced") {
+    const pending = conversationPause; conversationPause = undefined;
+    clearTimeout(pending?.timer); stop(); pending?.resolve();
+    $("conversation-status").textContent = m.message;
+    setVoiceState("paused", "Voice paused; conversation needs attention.");
+  }
+  else if (m.type === "progress_availability") {
     progressAvailability.set(m.language, m.status);
     if (m.language === conversationLanguage) showProgressAvailability();
   }
@@ -3019,6 +3150,7 @@ function onServer(e) {
       + ` ${m.timestamp} · Trace ${m.turn_id}`;
     el.append(entry);
     while (el.children.length > 6) el.firstChild.remove();
+    if (receiptOnly && conversationContinuity && !submissionBusy) queueMicrotask(() => { void pauseVoice(); });
   }
   else if (m.type === "cmms_read") {
     const panel = $("cmms-reads"); panel.hidden = false;
@@ -3068,6 +3200,7 @@ function onServer(e) {
     turnDone = true; checkDrain();
   }
   else if (m.type === "user_text") {
+    armConversationIdle();
     stopProgress();
     if (lastSpeaker !== "worker") { spokenCaption = ""; replyCaption = ""; $("knowledge-sources").textContent = ""; }
     spokenCaption += m.text;
@@ -3075,6 +3208,7 @@ function onServer(e) {
     say("worker", m.text); setVoiceState("thinking");
   }
   else if (m.type === "assistant_text") {
+    armConversationIdle();
     if (lastSpeaker !== "chaukas") replyCaption = "";
     replyCaption += m.text;
     $("voice-caption").textContent = replyCaption;
@@ -3099,7 +3233,8 @@ function showProgressAvailability() {
     : "Delay voice warms up in the background.";
 }
 $("start").onclick = () => { $("keyboard-fallback").open = false; return activateHandsFree(); };
-$("stop").onclick = stop;
+$("stop").onclick = () => pauseVoice();
+$("conversation-end").onclick = endConversation;
 $("voice-sample").onclick = async () => {
   if (voiceWanted || submissionBusy) return;
   $("voice-sample").disabled = true;
@@ -3118,7 +3253,7 @@ document.addEventListener?.("visibilitychange", () => {
   if (plantDemoEnabled && document.visibilityState === "hidden") { clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined; }
   else if (boardContext && boardTabName === "documents") void refreshBoardDocuments();
   if (document.visibilityState === "hidden" && voiceWanted) {
-    stop(); setVoiceState("paused", "Voice paused because this page is hidden. Tap Talk to Chaukas to resume.");
+    void pauseVoice("Voice paused because this page is hidden.");
   }
 });
 $("knowledge-ask").onclick = async () => {

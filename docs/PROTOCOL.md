@@ -31,7 +31,8 @@ For a language mismatch, preserve the browser transcript before reloading. Compa
 `user_text`, the `language` event, `localized_reply` (approved wording), and
 `assistant_text` (generated output transcription). An English operational `say` in
 the database audit is not proof that English was spoken: localization happens later.
-Full conversation transcripts are not retained by the backend. An incomplete
+Full, unbounded conversation transcripts are not retained. Opt-in continuity connections
+retain the bounded text context described below; legacy connections do not. An incomplete
 breakdown intent must still call `report_breakdown`, using empty strings for
 missing machine/fault fields. The gateway retains that action and asks one missing
 field at a time in the worker's language; `converse` and free model clarification
@@ -238,6 +239,68 @@ Optional `voice` selects a supported Gemini Live prebuilt voice (empty means mod
 `audition=1` opens a sample-only connection: ordinary text, microphone binary frames and plant tools
 are refused. Samples have their own language setting; normal conversation language remains automatic.
 
+### Conversation continuity
+
+The normal UI connects with `conversation=new`, receives an opaque 48-hex ID, and
+uses `conversation=<id>` on Resume/reconnect. Audition sockets never attach a conversation.
+The ID alone grants no access. Each attach requires the same application-session hash,
+worker subject, tenant/site, current identity and master-data/provider fingerprint.
+A replacement connection atomically takes ownership; old owners cannot save or execute,
+and cloud input/output still requires current authorisation. No provider session-resumption
+handle or executable tool history is restored.
+
+`pause_conversation` stops browser capture/playback immediately. The gateway snapshots context
+before resetting its live session, then sends `conversation_paused` only after durable save
+and closes the provider/socket. While a confirmed operation is executing it instead sends
+`conversation_pause_pending`: the mic stays off and the existing receipt connection remains
+open. Pause is not cancellation. The UI auto-pauses after two minutes without conversational
+activity, excluding request processing and playback, and whenever hidden. It cannot identify
+who is speaking; nearby speech while capture is active can still count as activity. Returning
+to the page requires an explicit Resume tap.
+
+`conversation` carries `id`, `resumed`, `expires_at` (epoch milliseconds), `turns`,
+optional non-executable `draft`, and optional `submission` (`key`, `state`, saved `result`).
+Turns contain `role`, `text`, and original epoch-ms `at`. Assistant text is the generated,
+gateway-authorised reply, **not** playback/receipt acknowledgement. Restored context is
+untrusted model background, never current speech, evidence, approval or permission to write.
+The gateway refuses historical-context tool requests before new worker input. Pending
+actions, confirmation challenges, independent-hearing clips, playback acknowledgements,
+navigation delivery tokens and source caches are not restored. Symptom evidence is invalidated;
+operational/document reads must refresh. Relative symptom onset keeps its original observation
+timestamp, not the reconnection time. Retained drafts require the worker's complete request
+again and the normal independent-hearing/readback/fresh-confirmation gates.
+
+Before execution, a durable submission marker records the existing exact idempotency key.
+Resume checks internal-request, local-record or verified CMMS ledgers by that exact reference,
+without calling a create/update API. A saved receipt is historical, not current vendor status.
+If no verified saved result exists, the outcome remains unknown and new writes are blocked;
+inspect/reconcile it through the existing authorised workflow rather than retrying the write.
+A late in-flight completion may settle only its own marker, never overwrite a new owner's context.
+
+`POST /api/v1/conversations/<id>/end` deletes the caller's retained context and fences an active
+local connection. Ending cannot undo an existing business operation. Logout revokes all context
+for that application session. Access expires at the earlier of the application-session expiry
+or eight hours from creation; resume does not extend it. Expired rows are deleted on attach and
+by a one-minute cleanup task while the service is running. When scaled to zero, expired rows
+remain inaccessible and are removed after the next startup/cleanup; this is not a storage-backup
+erasure guarantee. Browser session storage holds only the ID. A lost ID cannot be discovered
+or resumed through the UI.
+
+Storage keeps at most 24 turns of 3,000 characters each, a bounded symptom/draft object and
+language/number preferences, with a 120,000-character total context limit. There is no raw-audio
+archive. Malformed, expired, changed-scope or failed-save context produces `conversation_error`,
+never a silent fresh conversation. Another owner produces `conversation_replaced` and stops
+the old page. Explicit End can clear one's own changed-scope conversation. A failed save means
+only earlier completed saved turns may survive.
+
+PostgreSQL requires additive migration **6** and the updated runtime grant for
+`voice_conversations` before rollout (`npm run migrate:postgres` with the existing migration
+identity/runtime-role settings). Runtime still cannot perform DDL or mutate schema/identity
+policy. Apply and verify this deliberately; unlike the previous release, this is not
+an image-only change.
+
+### Connection frames
+
 | Frame | Meaning |
 |-------|---------|
 | binary | PCM16, mono, 16 kHz, little-endian. Send as it is captured, roughly 20 ms per frame |
@@ -252,6 +315,7 @@ are refused. Samples have their own language setting; normal conversation langua
 | `{"type":"client_latency","ms":812}` | Measured end of speech to first audio back. Optional, feeds `/stats` |
 | `{"type":"voice_sample","language":"hi"}` | Request reviewed sample text in an audition-only connection. No microphone or plant action |
 | `{"type":"prepare_voice_change"}` | Request permission to replace the connection. Rejected during dispatch; otherwise clears pending action/clarification and closes the old connection. Never replay its confirmation |
+| `{"type":"pause_conversation"}` | Durable pause of a continuity socket; wait for `conversation_paused` or the explicit pending/error event |
 
 `playback_done` is not optional politeness. Chaukas ignores a "haan" that arrives before the read-back
 finished, because a worker cannot have agreed to something they have not heard.

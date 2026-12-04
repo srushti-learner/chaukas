@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE INDEX IF NOT EXISTS ix_aliases_kind ON aliases(kind, status);
 CREATE INDEX IF NOT EXISTS ix_wo_machine ON work_orders(machine_id, status);
 CREATE INDEX IF NOT EXISTS ix_pr_part ON part_requests(part_id, machine_id, status);
+CREATE TABLE IF NOT EXISTS voice_conversations(
+  id TEXT PRIMARY KEY,app_session TEXT NOT NULL,subject TEXT NOT NULL,tenant TEXT NOT NULL,site TEXT NOT NULL,
+  scope TEXT NOT NULL,owner TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('active','paused','ended')),
+  memory TEXT NOT NULL,submission TEXT,created_at REAL NOT NULL,updated_at REAL NOT NULL,expires_at REAL NOT NULL);
+CREATE INDEX IF NOT EXISTS voice_conversations_expiry ON voice_conversations(expires_at);
 `;
 
 export function connect(path = ":memory:"): Db {
