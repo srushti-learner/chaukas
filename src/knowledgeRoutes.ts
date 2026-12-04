@@ -37,7 +37,7 @@ export async function handleKnowledge(req: http.IncomingMessage, res: http.Serve
     const context = plant as KnowledgeRequestContext;
     const mutation = cloud && req.method !== "GET" && route !== "/query";
     const capability = req.method === "POST" && (route === "/assets" || route === "/documents") ? "documents:upload"
-      : req.method === "POST" && /^\/documents\/[^/]+\/decision$/.test(route) ? "documents:approve" : undefined;
+      : req.method === "POST" && /^\/documents\/[^/]+\/(?:decision|index)$/.test(route) ? "documents:approve" : undefined;
     if (mutation && (!context.plantDemo || !context.authorise || !capability)) {
       throw new KnowledgeError("pilot_disabled", "Onboarding, uploads and decisions are disabled in this cloud pilot.", 403);
     }
@@ -76,15 +76,33 @@ export async function handleKnowledge(req: http.IncomingMessage, res: http.Serve
     } else if (route === "/documents" && req.method === "GET") {
       await send({ documents: await knowledge.list(identity) });
     } else if (route === "/documents" && req.method === "POST") {
-      const body = bodyObject(await (cloud ? readUpload(req) : readJson(req)));
+      const body = bodyObject(await readUpload(req));
       if (typeof body.pdfBase64 !== "string" || !body.pdfBase64 || !/^[a-zA-Z0-9+/]*={0,2}$/.test(body.pdfBase64)) {
-        throw new KnowledgeError("invalid_request", "Supply pdfBase64 and manifest.");
+        throw new KnowledgeError("invalid_request", "Supply pdfBase64 and filename (or an advanced manifest).");
       }
-      const doc = await knowledge.ingest(identity, body.manifest, Buffer.from(body.pdfBase64, "base64"), refreshIdentity);
+      const bytes = Buffer.from(body.pdfBase64, "base64");
+      const doc = body.manifest === undefined
+        ? await knowledge.ingestFile(identity, body.filename, body.asset, bytes, refreshIdentity)
+        : await knowledge.ingest(identity, body.manifest, bytes, refreshIdentity);
       await send({ document_id: doc.id, checksum: doc.checksum, status: doc.status, pages: [...new Set(doc.chunks.map((c) => c.page))].length }, 201);
     } else if (/^\/documents\/[^/]+$/.test(route) && req.method === "GET") {
       if (identity.role !== "engineer") throw new KnowledgeError("forbidden", "Only an engineer can review pending documents.", 403);
       await send(await knowledge.get(identity, route.split("/")[2]));
+    } else if (/^\/documents\/[^/]+\/index$/.test(route) && req.method === "POST") {
+      const id = route.split("/")[2];
+      try {
+        const doc = await knowledge.indexDocument(identity, id, refreshIdentity);
+        await send({ document_id: doc.id, status: doc.status, error: doc.error });
+      } catch (error) {
+        if (error instanceof KnowledgeError && error.httpStatus === 503) {
+          const doc = await knowledge.get(await refreshIdentity(), id);
+          if (doc.status === "failed") {
+            await send({ document_id: doc.id, status: doc.status, error: doc.error, code: error.code, message: error.message }, 503);
+            return;
+          }
+        }
+        throw error;
+      }
     } else if (/^\/documents\/[^/]+\/decision$/.test(route) && req.method === "POST") {
       const body = bodyObject(await readJson(req));
       if (typeof body.checksum !== "string" || typeof body.decision !== "string" || typeof body.reason !== "string") {

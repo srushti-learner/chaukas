@@ -127,17 +127,22 @@ deploying it as a separate public service requires separate operator approval.
 The existing pilot URL and its Google/IAP protection are unchanged.
 
 Configure `secrets.env` (git-ignored) using `.env.example`: set `PLANT_TENANT` and
-`PLANT_SITE` to match your document manifests. Configure Gemini through Vertex AI or an API key,
+`PLANT_SITE` for your authorised plant. Configure Gemini through Vertex AI or an API key,
 and explicitly approve excerpt transfer before enabling grounded Gemini replies.
 Only backend Gemini service credentials are needed; employee OAuth setup is removed.
 
 `CHAUKAS_ENV=preproduction` is the default. It uses `chaukas-mvp.db`, distinct from
 the old sample databases. Use **Upload documents** in the header or the visible
-**Plant documents** section below the voice interface. Import authorised PDF/manifest
-pairs and an asset CSV, review them, then approve/index. The local operator can manage
+**Plant documents** section below the voice interface. Choose the applicable equipment
+and a text PDF, click **Upload**, then **Index**. **Ready for answers** appears only
+after indexing succeeds. No manifest, checksum or review form is required.
+Equipment must already have an authorised asset/model registration; missing scope
+is reported rather than inferred from the PDF. The local operator can manage
 documents without an account. New machine records require their real display names and line.
 Existing machine records are not renamed by
 this flow. No sample accounts, stock, specifications or manuals are inserted.
+Use `http://localhost:8080/?console` for actual local
+uploads; the role-switching sample workspace is a simulation, not persisted ingestion.
 Use a fresh database for each environment; do not point the MVP at a fixture store.
 The database binds to one plant/site and rejects conflicting metadata. All requests
 must use a loopback address; browser writes and WebSockets must originate from the

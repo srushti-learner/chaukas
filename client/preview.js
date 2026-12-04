@@ -311,15 +311,21 @@
     if (path === "/api/v1/knowledge/assets") return respond({ ok: true });
     if (path === "/api/v1/knowledge/documents" && method === "GET") return respond({ documents });
     if (path === "/api/v1/knowledge/documents" && method === "POST") {
-      const entry = { document_id: body.manifest.documentId, status: "awaiting_approval", checksum: `sample-${Date.now().toString(16)}`,
-        manifest: body.manifest, chunks: [{ page: 1, text: "Sample preview: the PDF was not parsed or stored. In the workspace, extracted text appears here for review." }] };
+      const asset = assets.find(asset => asset.id === body.asset);
+      if (!body.manifest && (!asset || !body.filename)) return fail("Choose equipment and a PDF.");
+      const manifest = body.manifest || { documentId: `sample-${Date.now().toString(16)}`,
+        title: body.filename.replace(/\.pdf$/i, ""), revision: "1", assets: [asset.id],
+        ...plant, groups: ["maintenance", "operations"], source: "Sample preview only" };
+      const entry = { document_id: manifest.documentId, status: "awaiting_approval", checksum: `sample-${Date.now().toString(16)}`,
+        manifest, chunks: [{ page: 1, text: "Sample preview only: this PDF was not parsed, stored or embedded. Use the local console for actual Upload / Index." }] };
       documents.unshift(entry);
       return respond(entry);
     }
-    if ((match = path.match(/^\/api\/v1\/knowledge\/documents\/([^/]+)(\/decision)?$/))) {
+    if ((match = path.match(/^\/api\/v1\/knowledge\/documents\/([^/]+)(\/decision|\/index)?$/))) {
       const entry = documents.find(d => d.document_id === decodeURIComponent(match[1]));
       if (!entry) return fail("Document not found.", 404);
-      if (match[2]) entry.status = { approved: "ready", reindex: "ready" }[body.decision] || body.decision;
+      if (match[2] === "/index") entry.status = "ready";
+      else if (match[2]) entry.status = { approved: "ready", reindex: "ready" }[body.decision] || body.decision;
       return respond(entry);
     }
     if (path === "/api/v1/knowledge/query") return respond({ status: "answered", message: "sample preview",

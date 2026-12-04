@@ -25,6 +25,26 @@ function embedder(fingerprint = "fixture-v1"): Embedder {
 }
 const options = { model: "bge-m3" as const };
 
+test("manifest-free upload and Index feed the real local vector retrieval path with exact page citations", async () => {
+  const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Network forbidden"));
+  const conn = freshDb(); databases.push(conn);
+  const knowledge = new Knowledge(conn, AliasIndex.fromDb(conn), new LocalKnowledgeProvider(conn, options, embedder()));
+  try {
+    await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+    const doc = await knowledge.ingestFile(demoEngineer, "Inventory label.pdf", "MCH-004",
+      syntheticPdf(["Synthetic reference.", "The inventory label is on the blue folder."]));
+    expect(await knowledge.ask(demoReader, "press 4", "Where is the label?")).toMatchObject({ status: "no_evidence" });
+    await knowledge.indexDocument(demoEngineer, doc.id);
+    const result = await knowledge.ask(demoReader, "press 4", "Where is the label?");
+    expect(result).toMatchObject({ status: "success", evidence: [{
+      document_id: doc.manifest.documentId, title: "Inventory label", revision: "1", page_start: 2,
+      quote: "The inventory label is on the blue folder.",
+    }] });
+    expect(Number(conn.prepare("SELECT count(*) AS n FROM knowledge_local_vectors").get()?.n)).toBeGreaterThan(0);
+    expect(network).not.toHaveBeenCalled();
+  } finally { await knowledge.close(); }
+});
+
 test("obsolete cloud RAG selection fails explicitly rather than silently falling back", () => {
   vi.stubEnv("RAG_ENABLED", "true");
   vi.stubEnv("RAG_PROVIDER", "google");

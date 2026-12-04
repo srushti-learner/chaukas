@@ -5,7 +5,7 @@ import { connect } from "../src/db.js";
 import { defaultConfig, configFromEnv, type Config } from "../src/config.js";
 import { createApp, type App } from "../src/server.js";
 import type { KnowledgeProvider } from "../src/knowledge.js";
-import { demoEngineer } from "./ragFixtures.js";
+import { DemoKnowledgeProvider, demoEngineer, demoManifest } from "./ragFixtures.js";
 
 export function createRagBrowserDemo(origin: string, knowledgeProvider?: KnowledgeProvider, liveConfig?: Config): App {
   const url = new URL(origin);
@@ -26,6 +26,8 @@ export function createRagBrowserDemo(origin: string, knowledgeProvider?: Knowled
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const live = process.argv.includes("--live");
+  const syntheticIndex = process.argv.includes("--synthetic-index");
+  if (live && syntheticIndex) throw new Error("--synthetic-index is offline only; it cannot be combined with --live.");
   let liveConfig: Config | undefined;
   if (live) {
     for (const file of ["secrets.env", ".env"]) if (existsSync(file)) process.loadEnvFile(file);
@@ -35,7 +37,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const port = Number(process.env.DEMO_PORT || (live ? 8083 : 8081));
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("DEMO_PORT must be between 1 and 65535.");
   const origin = `http://127.0.0.1:${port}`;
-  const app = createRagBrowserDemo(origin, undefined, liveConfig);
+  const app = createRagBrowserDemo(origin, syntheticIndex ? new DemoKnowledgeProvider() : undefined, liveConfig);
+  for (const asset of demoEngineer.assets) {
+    await app.chaukas.knowledge!.registerAsset(demoEngineer, asset, demoManifest(asset).model);
+  }
   app.server.on("error", (error: NodeJS.ErrnoException) => {
     console.error(error.code === "EADDRINUSE"
       ? `Demo port ${port} is occupied. Use DEMO_PORT=8082 npm run rag-browser-demo.` : error);
@@ -43,9 +48,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   });
   app.server.listen(port, "127.0.0.1", () => {
     console.log(`Synthetic ${live ? "Gemini Live" : "offline"} local RAG fixture: ${origin}`);
-    console.log("Select demo-data/plant-knowledge/ under Plant documents and click Upload and index.");
+    console.log("Under Plant documents, choose equipment and a synthetic text PDF, click Upload, then Index.");
     console.log(live ? "Ask sends typed questions to Gemini Live; Start enables your microphone. Selected excerpts are shared with Gemini."
-      : "Real BGE-M3; no voice or cloud calls.");
+      : syntheticIndex ? "SYNTHETIC test-double index (label questions only), not BGE-M3; no voice or cloud calls."
+        : "Real BGE-M3; no voice or cloud calls.");
     console.log(live ? "Demo documents/indexes persist in .cache/rag-live-demo.db. Gemini usage is billed to your configured account/project."
       : "Database is disposable. Ctrl+C stops the server and discards uploads.");
   });

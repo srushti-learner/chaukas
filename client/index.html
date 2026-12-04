@@ -740,6 +740,7 @@
   .doc-card .state-badge { grid-column: 3; grid-row: 1; justify-self: end; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 5px 12px 5px 10px; border-color: rgba(255,255,255,.1); font-size: 12px; font-weight: 550; white-space: nowrap; }
   .doc-card .state-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   .doc-card > button { grid-column: 3; grid-row: 2; justify-self: end; width: auto; min-height: 36px; margin: 0; padding: 0 14px; font-size: 13px; }
+  .doc-card > button + button { grid-row: 3; }
   .doc-review { display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid rgba(255,122,77,.2); border-radius: 18px; background: rgba(0,0,0,.25); }
   .doc-review[hidden] { display: none; }
   .doc-review > * { margin: 0; }
@@ -757,7 +758,7 @@
     .doc-grid { grid-template-columns: 1fr; }
     .doc-submit { align-self: stretch; }
     .doc-card { grid-template-columns: auto minmax(0,1fr); padding: 14px; }
-    .doc-card .state-badge, .doc-card > button { grid-column: 1 / -1; grid-row: auto; justify-self: start; }
+    .doc-card .state-badge, .doc-card > button, .doc-card > button + button { grid-column: 1 / -1; grid-row: auto; justify-self: start; }
     .doc-card > button { justify-self: stretch; }
     .doc-card .doc-card-meta { grid-column: 1 / -1; }
   }
@@ -847,7 +848,7 @@
         <label class="sr-only" for="knowledge-query">Type your question</label><input id="knowledge-query" placeholder="Ask Chaukas…" maxlength="2000" autocomplete="off" enterkeyhint="send">
         <button id="knowledge-ask" aria-label="Send" disabled>Send</button>
       </div>
-      <div class="machine-context" hidden><label for="knowledge-machine">Equipment</label><input id="knowledge-machine"></div>
+      <div id="knowledge-machine-context" class="machine-context" hidden><label for="knowledge-machine">Equipment</label><input id="knowledge-machine" placeholder="Equipment ID or name"></div>
     </details>
     <a class="scroll-cue" href="#transcript-panel">Transcript</a>
     <span id="audio-capture-status" class="sr-only" role="status">Voice paused</span>
@@ -915,24 +916,19 @@
     </section>
     <section id="board-documents" class="card docs-card" hidden>
       <fieldset id="board-document-upload-fields" class="doc-upload"><legend>Upload a document</legend>
-        <p class="muted doc-lede">Add a manual or procedure as a text PDF. Chaukas answers from it only after an engineer checks the extracted text and approves it.</p>
-        <label class="doc-drop"><input id="board-doc-pdf" type="file" accept=".pdf,application/pdf"><span class="doc-drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span id="board-doc-file" class="doc-drop-text">Choose a PDF</span><small>Text PDF, up to 4 MiB</small></label>
+        <p class="muted doc-lede">Upload a PDF, then select Index to make it available for grounded answers. Index authorises publication for this equipment and your assigned access groups.</p>
+        <label class="doc-drop"><input id="board-doc-pdf" type="file" accept=".pdf,application/pdf"><span class="doc-drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span id="board-doc-file" class="doc-drop-text">Choose a PDF</span><small>Text PDF, up to 4 MiB; 100 pages / 100 chunks; no OCR</small></label>
         <div class="doc-grid">
-          <label>Equipment<select id="board-doc-asset"></select></label>
-          <label>Manufacturer model<input id="board-doc-model" maxlength="500" placeholder="As on the nameplate"><small id="board-doc-model-hint" class="doc-hint">Entered once per equipment, then filled in for you.</small></label>
-          <label class="doc-wide">Title<input id="board-doc-title" maxlength="500" placeholder="e.g. P-101 operation and maintenance manual"></label>
+          <label>Equipment<select id="board-doc-asset"></select><small>Uses the plant's registered model. Ask an administrator if it is missing.</small></label>
         </div>
-        <input id="board-doc-revision" type="hidden" value="1">
-        <p class="doc-auto muted"><span id="board-doc-revision-hint">Saved as revision 1.</span> Everyone authorised for this equipment gets answers from it once approved.</p>
-        <button id="board-document-upload" class="doc-submit">Upload for review</button>
+        <p class="doc-auto muted">The filename supplies the title. Re-uploading the same filename for the same equipment creates a new revision; the previous revision stays available until indexing succeeds.</p>
+        <button id="board-document-upload" class="doc-submit">Upload</button>
       </fieldset>
       <div class="rq-head doc-list-head"><h2>Documents</h2><button id="board-documents-refresh" class="secondary rc-refresh" aria-label="Refresh documents"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button></div>
       <p id="board-document-scope" class="muted rq-note"></p>
       <div id="board-document-list" class="doc-list"></div>
-      <section id="board-document-review" class="doc-review" hidden><h3>Check the extracted text</h3><p id="board-reviewed-meta" class="muted"></p><pre id="board-extracted-text"></pre>
-      <label class="doc-check"><input id="board-doc-reviewed" type="checkbox"> I read the extracted text and checksum</label>
-      <label>Decision reason<input id="board-doc-reason" maxlength="2000" placeholder="What you checked"></label>
-      <div id="board-document-decisions" class="doc-decisions"><button id="board-document-approve" class="rc-approve">Approve and index</button><button id="board-document-reject" class="rc-reject">Reject</button><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button></div></section>
+      <section id="board-document-review" class="doc-review" hidden><h3>Document details</h3><p id="board-reviewed-meta" class="muted"></p><pre id="board-extracted-text"></pre>
+      <div id="board-document-decisions" class="doc-decisions"><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button></div></section>
     </section>
     <section id="board-people" class="pp" hidden>
       <article class="card pp-card">
@@ -952,8 +948,18 @@
     </section>
   </section>
     <details class="card" id="knowledge-admin"><summary>Plant documents</summary>
+      <p id="document-demo-notice" class="muted" hidden>Synthetic local preview only. Equipment and sample documents are fictional, not actual plant data. No voice or cloud calls in offline mode.</p>
       <p class="muted" id="plant-context">Loading local plant settings...</p>
-      <p class="muted">Upload an authorised document folder with matching PDF/manifest pairs and an assets.csv, or use the single-PDF controls below. Review and approve documents before they are used in answers.</p>
+      <p class="muted">Upload a text PDF, then select Index. Index authorises publication for the selected equipment and your assigned access groups. No manifest or extracted-text acknowledgement is needed.</p>
+      <fieldset id="local-document-upload-fields"><legend>Upload a document</legend>
+        <label>Equipment<select id="local-doc-asset"></select></label>
+        <label>Text PDF (up to 10 MB, 100 pages / 100 chunks; no OCR)<input id="local-doc-pdf" type="file" accept=".pdf,application/pdf"></label>
+        <button id="local-document-upload">Upload</button>
+      </fieldset>
+      <p id="local-document-status" role="status"></p>
+      <button id="local-documents-refresh" class="secondary">Refresh documents</button>
+      <div id="local-document-list" class="doc-list"></div>
+      <details><summary>Advanced folder import (PDF + manifest)</summary>
       <fieldset>
         <legend>Add plant knowledge</legend>
         <label>Choose document folder <input type="file" id="document-folder" webkitdirectory multiple></label>
@@ -963,6 +969,7 @@
         <div id="folder-status" role="status"></div><ul id="folder-preview"></ul>
         <details><summary>Import details</summary><div id="folder-details"></div></details>
       </fieldset>
+      </details>
       <details id="knowledge-advanced"><summary>Advanced document controls</summary>
       <p>Register the asset ID and its model before uploading. Use the local plant identifiers and permission groups shown above in your manifests.</p>
       <label>Asset ID <input id="asset-id" placeholder="Plant asset ID"></label>
@@ -1461,6 +1468,10 @@ async function loadPlantContext() {
   if (ws) stop(); else clearWeatherLocation();
   const context = await api("/api/v1/knowledge/context");
   $("plant-context").textContent = `Local plant: ${context.tenant} / ${context.site}. Manifest groups: ${context.groups.join(", ")}.`;
+  if (!cloudMode) {
+    documentEquipmentOptions("local-doc-asset", context.assets.map(id => ({ id })));
+    await refreshLocalDocuments();
+  }
   return context;
 }
 function updateNavigationAccess(panels) {
@@ -1501,12 +1512,15 @@ async function initLocalApp() {
   $("voice-style").value = config.voiceStyle || "conversational";
   updateVoiceControls();
   useGeminiAnswers = config.geminiAnswers === true;
+  $("knowledge-machine-context").hidden = useGeminiAnswers || !config.documentsEnabled;
   updateWeatherLocationControls();
   $("knowledge-ask").textContent = "Send";
   $("start").disabled = !voiceEnabled;
   $("knowledge-ask").disabled = !config.documentsEnabled && !useGeminiAnswers;
   $("document-folder").disabled = $("document-pdf").disabled = $("document-manifest-file").disabled = !config.documentsEnabled;
   $("knowledge-admin").hidden = cloudMode;
+  $("document-demo-notice").hidden = config.syntheticDemo !== true;
+  $("local-document-upload-fields").disabled = !config.documentsEnabled || cloudMode;
   if (cloudMode) {
     for (const id of ["asset-register", "document-upload", "folder-upload", "document-approve", "document-reindex", "document-revoke"]) {
       $(id).disabled = true;
@@ -1530,7 +1544,7 @@ const boardTextIds = ["board-identity", "board-scope", "board-tabs", "board-stat
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
   "workspace-heading", "workspace-description", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
   "board-demo-self-review", "board-prototype-self-approval", "board-review-mode", "board-write-mode", "enterprise-policy-status"];
-const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-title", "board-doc-pdf", "board-doc-reason", "board-person-email"];
+const boardInputIds = ["board-cmms-ticket", "board-doc-pdf", "board-person-email"];
 const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset"];
 function clearPlantBoard() {
   boardRequestMessages.clear(); enterpriseEligibility.clear(); boardOpenRequests.clear();
@@ -1553,10 +1567,8 @@ function clearPlantBoard() {
   for (const id of boardInputIds) $(id).value = "";
   for (const id of boardSelectIds) $(id).textContent = "";
   $("board-person-role").value = "worker";
-  $("board-doc-revision").value = "1";
-  $("board-doc-model").readOnly = false; $("board-doc-file").textContent = "Choose a PDF";
-  boardDocumentManifests = [];
-  $("board-person-engineer").checked = $("board-doc-reviewed").checked = false;
+  $("board-doc-file").textContent = "Choose a PDF";
+  $("board-person-engineer").checked = false;
   cmmsKind("asset_details");
   $("board-person-heading").textContent = "Add plant assignment";
   $("board-person-email").disabled = false;
@@ -1596,27 +1608,12 @@ function boardOptions(id, choices, selected = []) {
     option.value = choice.id; option.selected = selected.includes(choice.id); option.disabled = choice.disabled === true; select.append(option);
   }
 }
+function documentEquipmentOptions(id, choices) {
+  boardOptions(id, choices.length === 1 ? choices : [{ id: "", name: "Choose equipment" }, ...choices]);
+}
 const boardSelected = id => Array.from($(id).selectedOptions || []).map(option => option.value);
 let enterpriseReady = false, enterpriseSequence = 0, enterpriseScope, enterpriseTransferPreview;
 const enterpriseEligibility = new Map(), boardRequestMessages = new Map(), boardOpenRequests = new Set();
-let boardDocumentManifests = [];
-function boardSlug(text) { return String(text).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60); }
-function boardDocumentId() {
-  const asset = boardSlug($("board-doc-asset").value), title = boardSlug($("board-doc-title").value);
-  return asset && title ? `${asset}-${title}` : "";
-}
-function suggestBoardRevision() {
-  const id = boardDocumentId();
-  const revisions = boardDocumentManifests.filter(manifest => manifest.documentId === id).map(manifest => Number.parseInt(manifest.revision, 10)).filter(Number.isFinite);
-  $("board-doc-revision").value = String(revisions.length ? Math.max(...revisions) + 1 : 1);
-  $("board-doc-revision-hint").textContent = revisions.length ? `Saved as revision ${$("board-doc-revision").value}, replacing the earlier one.` : "Saved as revision 1.";
-}
-function fillBoardDocModel() {
-  const model = boardKnowledge?.assetModels?.[$("board-doc-asset").value];
-  $("board-doc-model").readOnly = Boolean(model);
-  if (model) $("board-doc-model").value = model;
-  $("board-doc-model-hint").textContent = model ? "Registered for this equipment." : "Entered once per equipment, then filled in for you.";
-}
 function enterpriseSelectionEligible() {
   return enterpriseReady && enterpriseEligibility.get($("enterprise-request").value)?.eligible === true;
 }
@@ -1822,8 +1819,7 @@ async function initPlantBoard(config) {
       if (knowledge.tenant !== context.tenant || knowledge.site !== context.site) throw new Error("Document context changed. Reload before uploading.");
       boardKnowledge = knowledge;
       const allowed = new Set(knowledge.assets.map(asset => typeof asset === "string" ? asset : asset.id || asset.asset));
-      boardOptions("board-doc-asset", context.assets.filter(asset => allowed.has(asset.id)));
-      fillBoardDocModel(); suggestBoardRevision();
+      documentEquipmentOptions("board-doc-asset", context.assets.filter(asset => allowed.has(asset.id)));
       $("board-document-scope").textContent = "";
       $("board-document-upload-fields").hidden = !context.permissions.documentsUpload;
       $("board-document-decisions").hidden = !context.permissions.documentsApprove;
@@ -2411,6 +2407,79 @@ $("board-person-save").onclick = async () => {
   }
   finally { if (boardActive(generation)) { boardPersonSaving = false; $("board-person-save").disabled = boardPersonStale; } }
 };
+function documentCard(entry, canIndex, indexAction, detailsAction) {
+  const states = { ready: ["Ready for answers", "approved"], indexing: ["Indexing", "dispatching"], awaiting_approval: ["Uploaded — select Index", "pending"],
+    rejected: ["Rejected", "rejected"], revoked: ["Withdrawn", "neutral"], superseded: ["Replaced by newer revision", "neutral"], failed: ["Indexing failed — retry", "failed"] };
+  const outsideValidity = entry.manifest.expiresAt !== undefined && entry.manifest.expiresAt <= Date.now() ? "Expired"
+    : entry.manifest.effectiveAt > Date.now() ? "Not yet effective" : undefined;
+  const ready = entry.status === "ready" && !outsideValidity;
+  const state = outsideValidity && entry.status === "ready" ? [outsideValidity, "neutral"]
+    : Object.hasOwn(states, entry.status) ? states[entry.status] : [boardLabel(entry.status), "unknown"];
+  const row = boardNode("article", undefined, "plant-record doc-card");
+  row.append(boardNode("span", "PDF", "doc-card-icon"), boardNode("h3", entry.manifest.title),
+    boardNode("span", state[0], `state-badge state-${state[1]}`),
+    boardNode("p", [(entry.manifest.assets || []).join(", "), `Revision ${entry.manifest.revision}`,
+      ready ? "Backend reports ready" : "Not ready for answers", entry.error].filter(Boolean).join(" · "), "doc-card-meta"));
+  if (canIndex && ["awaiting_approval", "failed", "indexing"].includes(entry.status)) {
+    const button = boardButton(entry.status === "failed" ? "Retry index" : entry.status === "indexing" ? "Retry interrupted index" : "Index", async () => {
+      button.disabled = true;
+      try { await indexAction(entry.document_id || entry.id); }
+      finally { button.disabled = false; }
+    }, row);
+  }
+  boardButton("Details / advanced", () => detailsAction(entry.document_id || entry.id), row);
+  return row;
+}
+async function indexUploadedDocument(id) {
+  const result = await requestJson(`/api/v1/knowledge/documents/${encodeURIComponent(id)}/index`, {});
+  if (result.status !== "ready") throw new Error(result.error || `Document is ${result.status}; not ready for answers.`);
+  return result;
+}
+async function refreshLocalDocuments() {
+  if (cloudMode || loggingOut || authenticationBlocked) return;
+  const result = await api("/api/v1/knowledge/documents");
+  if (cloudMode || loggingOut || authenticationBlocked) return;
+  $("local-document-list").textContent = "";
+  for (const entry of result.documents) $("local-document-list").append(documentCard(entry, true, async id => {
+    $("local-document-status").textContent = "Indexing… Not ready for answers yet.";
+    try { await indexUploadedDocument(id); $("local-document-status").textContent = "Ready for answers."; }
+    catch (error) { $("local-document-status").textContent = `Error: ${error.message}`; }
+    finally {
+      try { await refreshLocalDocuments(); }
+      catch (error) { if (!loggingOut && !authenticationBlocked) $("local-document-status").textContent = `Error refreshing document status: ${error.message}`; }
+    }
+  }, id => {
+    $("document-id").value = id; $("knowledge-advanced").open = true;
+    return $("document-review").onclick();
+  }));
+  if (!result.documents.length) $("local-document-list").textContent = "No documents yet. Upload a PDF above.";
+}
+$("local-documents-refresh").onclick = async () => {
+  try { await refreshLocalDocuments(); }
+  catch (error) { if (!loggingOut && !authenticationBlocked) $("local-document-status").textContent = `Error: ${error.message}`; }
+};
+$("local-document-upload").onclick = async () => {
+  if (cloudMode || loggingOut || authenticationBlocked) return;
+  $("local-document-upload").disabled = true;
+  try {
+    await uploadPlantDocument($("local-doc-pdf").files[0], $("local-doc-asset").value, 10_000_000);
+    if (loggingOut || authenticationBlocked) return;
+    $("local-doc-pdf").value = "";
+    $("local-document-status").textContent = "Uploaded. Select Index to make it ready for answers.";
+    await refreshLocalDocuments();
+  } catch (error) { if (!loggingOut && !authenticationBlocked) $("local-document-status").textContent = `Error: ${error.message}`; }
+  finally { $("local-document-upload").disabled = false; }
+};
+async function indexBoardDocument(id) {
+  const generation = boardGeneration;
+  if (!boardActive(generation) || !boardContext.permissions.documentsApprove) return;
+  $("board-status").textContent = "Indexing… Not ready for answers yet.";
+  try {
+    await indexUploadedDocument(id);
+    if (boardActive(generation)) $("board-status").textContent = "Ready for answers.";
+  } catch (error) { boardError(error, generation); }
+  finally { if (boardActive(generation)) await refreshBoardDocuments(); }
+}
 async function refreshBoardDocuments() {
   const generation = boardGeneration, sequence = ++boardDocumentRefresh;
   if (!boardActive(generation) || !boardKnowledge) return;
@@ -2419,20 +2488,10 @@ async function refreshBoardDocuments() {
     const result = await requestJson("/api/v1/knowledge/documents");
     if (!boardActive(generation) || sequence !== boardDocumentRefresh) return;
     $("board-document-list").textContent = "";
-    boardDocumentManifests = result.documents.map(entry => entry.manifest);
-    const docStates = { ready: ["Ready for answers", "approved"], indexing: ["Preparing", "dispatching"], awaiting_approval: ["Waiting for review", "pending"],
-      rejected: ["Rejected", "rejected"], revoked: ["Withdrawn", "neutral"], superseded: ["Replaced by newer revision", "neutral"], failed: ["Failed", "failed"] };
     for (const entry of result.documents) {
-      const row = boardNode("article", undefined, "plant-record doc-card");
-      const state = Object.hasOwn(docStates, entry.status) ? docStates[entry.status] : [boardLabel(entry.status), "unknown"];
-      row.append(boardNode("span", "PDF", "doc-card-icon"), boardNode("h3", entry.manifest.title),
-        boardNode("span", state[0], `state-badge state-${state[1]}`),
-        boardNode("p", [(entry.manifest.assets || []).join(", "), `Revision ${entry.manifest.revision}`, entry.status === "ready" ? "Backend reports ready" : "Not ready for answers", entry.error].filter(Boolean).join(" · "), "doc-card-meta"));
-      boardButton("Review", () => reviewBoardDocument(entry.document_id || entry.id), row);
-      $("board-document-list").append(row);
+      $("board-document-list").append(documentCard(entry, boardContext.permissions.documentsApprove, indexBoardDocument, reviewBoardDocument));
     }
     if (!result.documents.length) $("board-document-list").textContent = "No documents yet. Upload one above.";
-    suggestBoardRevision();
     const indexing = result.documents.filter(entry => entry.status === "indexing").map(entry => entry.document_id || entry.id);
     if (indexing.length && boardTabName === "documents" && document.visibilityState !== "hidden" && boardPollRemaining > 0) {
       boardDocumentPoll = setTimeout(async () => {
@@ -2458,7 +2517,6 @@ async function reviewBoardDocument(id) {
   if (!boardActive(generation)) return;
   boardReview = undefined; $("board-document-review").hidden = true;
   $("board-extracted-text").textContent = $("board-reviewed-meta").textContent = "";
-  $("board-doc-reviewed").checked = false; $("board-doc-reason").value = "";
   try {
     const result = await requestJson(`/api/v1/knowledge/documents/${encodeURIComponent(id)}`);
     if (!boardActive(generation) || sequence !== boardReviewSequence) return;
@@ -2469,51 +2527,38 @@ async function reviewBoardDocument(id) {
   } catch (error) { boardError(error, generation); }
 }
 $("board-documents-refresh").onclick = () => { boardPollRemaining = 20; return refreshBoardDocuments(); };
-$("board-doc-asset").onchange = () => { fillBoardDocModel(); suggestBoardRevision(); };
-$("board-doc-title").onchange = () => suggestBoardRevision();
 $("board-doc-pdf").onchange = () => { $("board-doc-file").textContent = $("board-doc-pdf").files[0]?.name || "Choose a PDF"; };
 $("board-document-upload").onclick = async () => {
   const generation = boardGeneration;
   if (!boardActive(generation) || !boardKnowledge || !boardContext.permissions.documentsUpload) return;
   try {
-    const asset = $("board-doc-asset").value, model = $("board-doc-model").value.trim();
-    const groups = [...boardKnowledge.groups];
-    if (!asset || !boardContext.assets.some(entry => entry.id === asset) || !model || !groups.length
-      || groups.some(group => !boardKnowledge.groups.includes(group))) throw new Error("Choose equipment and enter its model.");
-    const manifest = { documentId: boardDocumentId(), title: $("board-doc-title").value.trim(),
-      revision: $("board-doc-revision").value.trim() || "1", language: "en",
-      tenant: boardKnowledge.tenant, site: boardKnowledge.site, assets: [asset], model, groups,
-      effectiveAt: Date.now(), source: "Engineer uploaded plant PDF" };
-    if (!manifest.title || !manifest.documentId) throw new Error("Enter a document title.");
+    const asset = $("board-doc-asset").value;
+    if (!asset || !boardContext.assets.some(entry => entry.id === asset)) throw new Error("Choose the equipment this document applies to.");
     const file = $("board-doc-pdf").files[0];
     if (!file || !/\.pdf$/i.test(file.name) || file.size > 4 * 1024 * 1024 || !file.size) throw new Error("Select a text PDF of at most 4 MiB.");
     $("board-document-upload").disabled = true;
-    await requestJson("/api/v1/knowledge/assets", { asset, model });
-    if (!boardActive(generation)) return;
-    const uploaded = await uploadDocument(file, manifest, 4 * 1024 * 1024);
+    await uploadPlantDocument(file, asset, 4 * 1024 * 1024);
     if (!boardActive(generation)) return;
     $("board-doc-pdf").value = ""; $("board-doc-file").textContent = "Choose a PDF";
-    boardKnowledge.assetModels = { ...boardKnowledge.assetModels, [asset]: model }; fillBoardDocModel();
-    $("board-status").textContent = "Uploaded for review, not approved. Review the extracted revision and checksum before deciding.";
+    $("board-status").textContent = "Uploaded. Select Index to make it ready for answers.";
     await refreshBoardDocuments();
-    if (boardActive(generation)) await reviewBoardDocument(uploaded.document_id || uploaded.id);
   } catch (error) { boardError(error, generation); }
   finally { if (boardActive(generation)) $("board-document-upload").disabled = false; }
 };
-for (const [button, decision] of [["approve", "approved"], ["reindex", "reindex"], ["revoke", "revoked"], ["reject", "rejected"]]) {
+for (const [button, decision] of [["reindex", "reindex"], ["revoke", "revoked"]]) {
   $("board-document-" + button).onclick = async () => {
     const generation = boardGeneration, reviewed = boardReview;
     if (!boardActive(generation) || !boardContext.permissions.documentsApprove) return;
     try {
-      if (!reviewed || !$("board-doc-reviewed").checked || !$("board-doc-reason").value.trim()) throw new Error("Review the extracted text and checksum, confirm review, and enter a decision reason.");
-      boardReview = undefined; $("board-doc-reviewed").checked = false;
+      if (!reviewed) throw new Error("Open document details first.");
+      boardReview = undefined;
       const result = await requestJson(`/api/v1/knowledge/documents/${encodeURIComponent(reviewed.id)}/decision`,
-        { checksum: reviewed.checksum, decision, reason: $("board-doc-reason").value.trim() });
+        { checksum: reviewed.checksum, decision, reason: `Engineer explicitly requested ${decision} using advanced document controls; no extracted-text review asserted.` });
       if (!boardActive(generation)) return;
       $("board-status").textContent = `Document status: ${result.status}${result.error ? " · " + result.error : ""}. Refresh to verify backend readiness.`;
-      $("board-document-review").hidden = true; $("board-extracted-text").textContent = $("board-reviewed-meta").textContent = ""; $("board-doc-reason").value = "";
+      $("board-document-review").hidden = true; $("board-extracted-text").textContent = $("board-reviewed-meta").textContent = "";
       await refreshBoardDocuments();
-    } catch (error) { boardError(error, generation); }
+    } catch (error) { boardError(error, generation); if (boardActive(generation)) await refreshBoardDocuments(); }
   };
 }
 function downsample(f32, inRate) {
@@ -3130,6 +3175,15 @@ async function uploadDocument(file, manifest, limit = 600000) {
   let binary = ""; for (const b of bytes) binary += String.fromCharCode(b);
   return api("/api/v1/knowledge/documents", { manifest, pdfBase64: btoa(binary) });
 }
+async function uploadPlantDocument(file, asset, limit) {
+  if (!file || !/\.pdf$/i.test(file.name) || !file.size || file.size > limit) {
+    throw new Error(`Select a text PDF of at most ${limit === 10_000_000 ? "10 MB" : "4 MiB"}.`);
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (loggingOut || authenticationBlocked) throw new Error("This application session has ended.");
+  let binary = ""; for (const byte of bytes) binary += String.fromCharCode(byte);
+  return requestJson("/api/v1/knowledge/documents", { filename: file.name, ...(asset ? { asset } : {}), pdfBase64: btoa(binary) });
+}
 $("document-upload").onclick = adminAction(async () => {
   const result = await uploadDocument($("document-pdf").files[0], JSON.parse($("document-manifest").value));
   return result;
@@ -3198,16 +3252,20 @@ $("folder-upload").onclick = adminAction(async () => {
 $("document-review").onclick = adminAction(async () => {
   const result = await api(`/api/v1/knowledge/documents/${encodeURIComponent($("document-id").value)}`);
   $("document-content").textContent = result.chunks.map(c => `PAGE ${c.page}\n${c.text}`).join("\n\n");
+  $("document-checksum").value = result.checksum;
   return { status: result.status, checksum: result.checksum };
 });
 for (const [button, decision] of [["document-approve", "approved"], ["document-reindex", "reindex"], ["document-revoke", "revoked"]]) {
   $(button).onclick = adminAction(async () => {
-    const result = await api(`/api/v1/knowledge/documents/${encodeURIComponent($("document-id").value)}/decision`, {
-      checksum: $("document-checksum").value, decision, reason: $("document-reason").value
-    });
-    const entry = folderPlan?.entries.find(e => e.document?.document_id === result.document_id);
-    if (entry) { entry.status = result.status; entry.error = result.error; renderFolderPlan(); }
-    return result;
+    $("local-document-status").textContent = "";
+    try {
+      const result = await api(`/api/v1/knowledge/documents/${encodeURIComponent($("document-id").value)}/decision`, {
+        checksum: $("document-checksum").value, decision, reason: $("document-reason").value
+      });
+      const entry = folderPlan?.entries.find(e => e.document?.document_id === result.document_id);
+      if (entry) { entry.status = result.status; entry.error = result.error; renderFolderPlan(); }
+      return result;
+    } finally { if (!cloudMode) await refreshLocalDocuments(); }
   });
 }
 initLocalApp().catch(e => {

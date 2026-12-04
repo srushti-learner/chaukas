@@ -48,6 +48,7 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
     get textContent(): string { return this.text + this.children.map(child => child.textContent).join(""); }
     set textContent(value: string) { this.text = value; this.children = []; }
     value = "";
+    files: File[] = [];
     disabled = false;
     hidden = false;
     style = { display: "", setProperty(name: string, value: string | number) { Object.assign(this, { [name]: String(value) }); } };
@@ -121,6 +122,7 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
     fetch: async (route: string) => {
       routes.push(route);
       return { ok: true, json: async () => route === "/config" ? { voiceEnabled: true, documentsEnabled: true, weatherLocationEnabled: true, ...audioCapabilities }
+        : route === "/api/v1/knowledge/documents" ? { documents: [] }
         : { tenant: "demo-plant", site: "demo-site", groups: ["technicians", "engineers"], assets: ["MCH-004"] } };
     },
   });
@@ -755,11 +757,50 @@ test("local startup exposes uploads without account or role-specific workspaces"
   expect(client.element("knowledge-admin").hidden).toBe(false);
   expect(client.element("plant-context").textContent).toContain("demo-plant");
   expect(client.element("start").disabled).toBe(false);
-  expect(client.routes).not.toContain("/api/v1/knowledge/documents");
+  expect(client.routes).toContain("/api/v1/knowledge/documents");
   for (const id of ["workspace-tabs", "documents-tab", "account-summary", "signout", "signin", "google-signin"]) {
     expect(html).not.toContain(`id="${id}"`);
   }
   expect(client.microphoneRequests()).toBe(0);
+});
+
+test("local ordinary workflow uploads one PDF without a manifest, then Index reports backend readiness", async () => {
+  const client = geminiClient();
+  await vm.runInContext("initLocalApp();", client.context);
+  let status = "awaiting_approval";
+  const calls: { route: string; body: Record<string, unknown> }[] = [];
+  client.context.fetch = async (route: string, init?: RequestInit) => {
+    if (init?.body) calls.push({ route, body: JSON.parse(String(init.body)) });
+    if (route.endsWith("/index")) status = "ready";
+    return { ok: true, json: async () => route.endsWith("/query") ? {
+      status: "success", answer: "The synthetic label is blue.", evidence: [{
+        title: "Local label", revision: "1", page_start: 2, source: "Local label.pdf",
+        source_ref: "/api/v1/knowledge/pdfs/synthetic#page=2", quote: "The synthetic label is blue.",
+      }],
+    } : route.endsWith("/index") ? { status }
+      : init?.method === "POST" ? { document_id: "local-1", status }
+      : { documents: [{ document_id: "local-1", status, manifest: { title: "Local label", revision: "1", assets: ["MCH-004"] } }] } };
+  };
+  client.element("local-doc-asset").value = "MCH-004";
+  client.element("local-doc-pdf").files = [new File(["%PDF-synthetic"], "Local label.pdf")];
+  await client.element("local-document-upload").onclick?.();
+  expect(calls).toEqual([{ route: "/api/v1/knowledge/documents", body: {
+    filename: "Local label.pdf", asset: "MCH-004", pdfBase64: btoa("%PDF-synthetic"),
+  } }]);
+  expect(client.element("local-document-status").textContent).toContain("Select Index");
+  expect(client.element("local-document-list").textContent).toContain("Not ready for answers");
+  const card = client.element("local-document-list").children[0];
+  const index = card.children.find(child => child.textContent === "Index")!;
+  await index.onclick?.();
+  expect(calls.at(-1)).toEqual({ route: "/api/v1/knowledge/documents/local-1/index", body: {} });
+  expect(client.element("local-document-status").textContent).toBe("Ready for answers.");
+  expect(client.element("local-document-list").textContent).toContain("Ready for answers");
+  client.element("knowledge-machine").value = "MCH-004";
+  client.element("knowledge-query").value = "Where is the label?";
+  await client.element("knowledge-ask").onclick?.();
+  expect(calls.at(-1)).toEqual({ route: "/api/v1/knowledge/query", body: { machine: "MCH-004", query: "Where is the label?" } });
+  expect(client.element("knowledge-sources").textContent).toContain("Local label - revision 1, page 2");
+  expect(client.element("knowledge-sources").textContent).toContain("The synthetic label is blue.");
 });
 
 test("manual asset onboarding sends explicit display name and line for a new machine", async () => {
@@ -863,7 +904,8 @@ test("loading local plant context never automatically captures audio", async () 
   client.context.navigator.permissions = { query: async () => ({ state: "granted" }) };
   await vm.runInContext("loadPlantContext();", client.context);
   expect(mic.requests()).toBe(0);
-  client.context.fetch = async () => ({ ok: true, json: async () => ({ tenant: "plant", site: "site", groups: ["engineers"], assets: [] }) });
+  client.context.fetch = async (route: string) => ({ ok: true, json: async () => route === "/api/v1/knowledge/documents"
+    ? { documents: [] } : { tenant: "plant", site: "site", groups: ["engineers"], assets: [] } });
   await vm.runInContext("loadPlantContext();", client.context);
   expect(mic.requests()).toBe(0);
 });
@@ -874,6 +916,7 @@ test("missing Gemini credentials disables only voice and leaves document uploads
   client.context.fetch = async (route: string) => {
     requests.push(route);
     return { ok: true, json: async () => route === "/config" ? { voiceEnabled: false, documentsEnabled: true }
+      : route === "/api/v1/knowledge/documents" ? { documents: [] }
       : { tenant: "plant", site: "site", groups: ["technicians", "engineers"], assets: [] } };
   };
   await vm.runInContext("initLocalApp();", client.context);
@@ -882,7 +925,8 @@ test("missing Gemini credentials disables only voice and leaves document uploads
   expect(client.element("knowledge-admin").hidden).toBe(false);
   expect(client.element("document-folder").disabled).toBe(false);
   expect(client.element("plant-context").textContent).toContain("plant / site");
-  expect(requests).toEqual(["/config", "/api/v1/knowledge/context"]);
+  expect(client.element("knowledge-machine-context").hidden).toBe(false);
+  expect(requests).toEqual(["/config", "/api/v1/knowledge/context", "/api/v1/knowledge/documents"]);
   await client.element("start").onclick?.();
   expect(client.microphoneRequests()).toBe(0);
   expect(client.sockets).toHaveLength(0);

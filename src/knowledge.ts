@@ -260,6 +260,50 @@ export class Knowledge {
     await this.refresh(identity, options?.refreshIdentity);
   }
 
+  async ingestFile(identity: PlantIdentity, filename: unknown, selectedAsset: unknown, bytes: Buffer,
+    refreshIdentity?: RefreshPlantIdentity): Promise<StoredDocument> {
+    this.engineer(identity);
+    await this.refresh(identity, refreshIdentity);
+    const name = text(filename, "filename");
+    if (!/\.pdf$/i.test(name) || /[/\\\u0000-\u001f]/.test(name)) {
+      throw new KnowledgeError("invalid_pdf", "Choose a text PDF filename ending in .pdf.");
+    }
+    const asset = selectedAsset === undefined && identity.assets.length === 1 ? identity.assets[0]
+      : selectedAsset === undefined ? undefined : text(selectedAsset, "asset");
+    if (!asset) throw new KnowledgeError("equipment_required", "Choose the equipment this document applies to.");
+    if (!identity.assets.includes(asset)) throw new KnowledgeError("forbidden", "Equipment is outside your assigned scope.", 403);
+    const model = await this.repository.model(identity, asset);
+    if (!model || !await this.repository.asset(asset)) {
+      throw new KnowledgeError("equipment_model_required", "Ask a plant administrator to register the verified model for this equipment before uploading.");
+    }
+    if (!identity.groups.length) throw new KnowledgeError("forbidden", "No document access groups are assigned.", 403);
+    const groups = [...new Set(identity.groups)].sort();
+    // Filename, exact equipment and audience define a revision series; no document text grants scope.
+    const documentId = "upload-" + createHash("sha256").update(JSON.stringify([asset, name.normalize("NFC"), groups])).digest("hex");
+    const revisions = (await this.documents(identity)).filter(doc => doc.manifest.documentId === documentId)
+      .sort((a, b) => Number(b.manifest.revision) - Number(a.manifest.revision));
+    if (revisions.some(doc => ["awaiting_approval", "failed", "indexing"].includes(doc.status))) {
+      throw new KnowledgeError("conflict", "This filename already has an unfinished upload for this equipment. Select Index / Retry index, or revoke it in Details before uploading a replacement.", 409);
+    }
+    const previous = revisions[0];
+    const governing = revisions.find(doc => doc.status === "ready");
+    return this.ingest(identity, {
+      documentId, revision: String(previous ? Number(previous.manifest.revision) + 1 : 1),
+      title: name.replace(/\.pdf$/i, ""), tenant: identity.tenant, site: identity.site,
+      assets: [asset], model: model.model, groups, effectiveAt: Date.now(),
+      ...(governing ? { supersedes: governing.manifest.revision } : {}),
+      language: "und", source: name,
+    }, bytes, refreshIdentity);
+  }
+
+  async indexDocument(identity: PlantIdentity, id: string, refreshIdentity?: RefreshPlantIdentity): Promise<StoredDocument> {
+    this.engineer(identity);
+    const doc = await this.get(await this.refresh(identity, refreshIdentity), id);
+    if (doc.status === "ready") return doc;
+    return this.decide(identity, id, doc.checksum, "approved",
+      "Engineer explicitly authorized publication with Index; extracted-text review was not asserted.", { refreshIdentity });
+  }
+
   async ingest(identity: PlantIdentity, input: unknown, bytes: Buffer, refreshIdentity?: RefreshPlantIdentity): Promise<StoredDocument> {
     this.engineer(identity);
     await this.refresh(identity, refreshIdentity);
