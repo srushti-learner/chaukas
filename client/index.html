@@ -337,6 +337,52 @@
   #stop { min-width: 0; height: 48px; padding: 0 30px; font-size: 14px; color: #fff; border: 1px solid rgba(255,255,255,.22) !important; background: rgba(255,255,255,.05) !important; box-shadow: none !important; }
   #stop:not(:disabled):hover { border-color: rgba(238,79,38,.7) !important; background: rgba(238,79,38,.12) !important; }
   .voice-orb[data-state="paused"], .voice-orb[data-state="error"] { cursor: pointer; }
+  /* Signed-in top bar: brand + plant, section tabs, account avatar. Role lives in the account menu only. */
+  body:has(#board-tabs:not(:empty)) header { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; grid-template-areas: "brand plant tabs actions";
+    align-items: center; column-gap: 18px; row-gap: 12px; max-width: none; padding: max(14px,env(safe-area-inset-top)) var(--gutter) 14px;
+    position: sticky; top: 0; background: rgba(8,10,28,.78); backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%); border-bottom: 1px solid rgba(255,255,255,.07); }
+  body:has(#board-tabs:not(:empty)) header .brand { grid-area: brand; font-size: 21px; color: #fff; }
+  body:has(#board-tabs:not(:empty)) .brand-mark { width: 38px; height: 38px; }
+  #workspace-sidebar { display: contents; }
+  #workspace-sidebar[hidden] { display: none; }
+  #workspace-sidebar .workspace-meta { grid-area: plant; display: flex; align-items: center; margin: 0; min-width: 0; }
+  #workspace-plant { display: inline-block; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 12px; border: 1px solid rgba(255,255,255,.12);
+    border-radius: 999px; background: rgba(255,255,255,.04); color: #e6e7ee; font-size: 13px; font-weight: 500; }
+  #workspace-plant::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: #ff7a4d; box-shadow: 0 0 10px #ee4f26; vertical-align: 1px; }
+  #workspace-location { display: none !important; }
+  #workspace-sidebar .plant-tabs { grid-area: tabs; justify-self: center; display: flex; flex-wrap: nowrap; gap: 4px; padding: 4px; border: 1px solid rgba(255,255,255,.1); border-radius: 999px;
+    background: rgba(255,255,255,.03); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  #workspace-sidebar .plant-tabs::-webkit-scrollbar { display: none; }
+  #workspace-sidebar .plant-tabs button { flex: none; min-height: 38px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--text-dim); font-size: 14px; white-space: nowrap; box-shadow: none; }
+  #workspace-sidebar .plant-tabs button:hover { color: #fff; background: rgba(255,255,255,.05); }
+  #workspace-sidebar .plant-tabs button[aria-selected="true"] { color: #fff; background: linear-gradient(120deg,#1f2a8f,#3a48c9); box-shadow: inset 0 -2px 0 #ff7a4d, 0 6px 18px -8px rgba(58,72,201,.9); }
+  body:has(#board-tabs:not(:empty)) #header-actions { grid-area: actions; }
+  .workspace-eyebrow { display: none !important; }
+  .account-button { display: none; }
+  body:has(#board-tabs:not(:empty)) .account-button { display: grid; place-items: center; width: 40px; height: 40px; min-height: 0; padding: 0; border-radius: 50%; border: 0;
+    background: linear-gradient(140deg,#ee4f26,#ff7a4d 55%,#3a48c9); color: #fff; font: 600 16px/1 Inter,sans-serif; box-shadow: 0 0 0 2px rgba(8,10,28,1), 0 0 0 3px rgba(255,255,255,.18); cursor: pointer; }
+  .account-button:hover { box-shadow: 0 0 0 2px rgba(8,10,28,1), 0 0 0 3px #ff7a4d; }
+  .account-menu { position: fixed; inset: calc(70px + env(safe-area-inset-top)) max(var(--gutter),12px) auto auto; width: min(300px, calc(100vw - 24px)); margin: 0; padding: 18px;
+    border: 1px solid rgba(255,255,255,.14); border-radius: 20px; background: #0e1232; color: #fff; box-shadow: 0 24px 60px -18px rgba(0,0,0,.85); }
+  .account-menu:popover-open { animation: menu-in .35s cubic-bezier(.16,1,.3,1); }
+  @keyframes menu-in { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
+  .account-head { display: flex; align-items: center; gap: 12px; }
+  .account-avatar { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: linear-gradient(140deg,#ee4f26,#ff7a4d 55%,#3a48c9); font-weight: 600; font-size: 18px; }
+  .account-who { display: grid; gap: 4px; min-width: 0; }
+  .account-who strong { font-size: 14px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #workspace-role { width: max-content; padding: 2px 10px; border-radius: 999px; background: rgba(255,122,77,.12); border: 1px solid rgba(255,122,77,.35); color: #ffb595; font-size: 12px; text-transform: capitalize; }
+  .account-plant { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.1); color: var(--text-dim); font-size: 13px; }
+  .account-menu #logout { width: 100%; min-height: 44px; margin-top: 14px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); color: #fff; font-size: 14px; }
+  .account-menu #logout:hover { border-color: rgba(238,79,38,.6); background: rgba(238,79,38,.12); }
+  @media (max-width: 860px) {
+    body:has(#board-tabs:not(:empty)) header { grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "brand plant actions" "tabs tabs tabs"; column-gap: 10px; padding-inline: 16px; }
+    body:has(#board-tabs:not(:empty)) header .brand { font-size: 19px; gap: 9px; }
+    body:has(#board-tabs:not(:empty)) .brand-mark { width: 34px; height: 34px; }
+    #workspace-plant { max-width: 100%; padding: 5px 10px; font-size: 12px; }
+    #workspace-sidebar .plant-tabs { justify-self: stretch; }
+    #workspace-sidebar .plant-tabs button { flex: 1 0 auto; padding: 0 14px; font-size: 13.5px; }
+    .account-menu { inset-block-start: calc(64px + env(safe-area-inset-top)); }
+  }
   #application, #logout-panel { grid-row: 2; }
   #logout-panel { align-self: center; justify-self: center; max-width: 600px; padding: 24px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
@@ -603,6 +649,10 @@
 <div class="hero">
 <header>
   <a class="brand" href="#application" aria-label="Chaukas home" data-entrance><span class="brand-mark" aria-hidden="true"><img src="data:image/png;base64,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" alt="" width="30" height="30"></span><span class="brand-name">Chaukas<small id="plant-brand" class="sr-only" hidden> / Plant workspace</small></span></a>
+  <aside id="workspace-sidebar" hidden aria-label="Plant workspace navigation">
+    <div class="workspace-meta"><span id="workspace-plant"></span><span id="workspace-location" hidden>Workspace / <strong id="workspace-view"></strong></span></div>
+    <nav class="plant-tabs" id="board-tabs" aria-label="Plant workspace sections" role="tablist" aria-orientation="horizontal"></nav>
+  </aside>
   <div class="nav-cluster" id="header-actions">
     <nav class="desktop-links" aria-label="Main navigation">
       <a id="nav-transcript" href="#transcript-panel" data-plant-tab="conversation" data-entrance>Transcript</a>
@@ -611,7 +661,13 @@
       <a id="nav-preview" href="/preview/workspace" hidden>Sign in</a>
     </nav>
     <a class="nav-cta" id="nav-conversation" href="#assistant-panel" data-plant-tab="conversation">Voice assistant</a>
-    <button id="logout" hidden>Logout</button>
+    <button id="account-button" class="account-button" type="button" popovertarget="account-menu" aria-label="Account and sign out"><span id="account-initial" aria-hidden="true">?</span></button>
+    <div id="account-menu" class="account-menu" popover>
+      <div class="account-head"><span class="account-avatar" id="account-avatar" aria-hidden="true">?</span>
+        <div class="account-who"><strong id="account-email">Signed in</strong><span id="workspace-role" hidden></span></div></div>
+      <p class="account-plant" id="account-plant"></p>
+      <button id="logout" type="button" hidden>Log out</button>
+    </div>
     <button class="menu-toggle" id="menu-toggle" aria-expanded="false" aria-controls="mobileMenu" aria-label="Open menu"><span></span><span></span><span></span></button>
   </div>
 </header>
@@ -627,10 +683,6 @@
 </div>
 <section id="logout-panel" hidden aria-live="polite"><h1>Chaukas session stopped</h1><p id="logout-status"></p><button id="logout-retry" hidden>Retry logout</button></section>
 <main id="application" tabindex="-1" aria-label="Voice workspace">
- <aside id="workspace-sidebar" hidden aria-label="Plant workspace navigation">
-  <div class="workspace-meta"><span id="workspace-plant"></span><span id="workspace-role" hidden></span><span id="workspace-location" hidden>Workspace / <strong id="workspace-view"></strong></span></div>
-  <nav class="plant-tabs" id="board-tabs" aria-label="Plant workspace sections" role="tablist" aria-orientation="horizontal"></nav>
- </aside>
  <div class="hero-content">
  <div class="panel">
   <section id="assistant-panel">
@@ -1518,6 +1570,9 @@ async function initPlantBoard(config) {
   document.body?.classList.add("plant-demo");
   $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = false;
   $("workspace-plant").textContent = `${context.tenant} / ${context.site}`;
+  $("account-plant").textContent = `${context.tenant} / ${context.site}`;
+  $("account-email").textContent = context.email || "Signed in";
+  $("account-initial").textContent = $("account-avatar").textContent = String(context.email || context.role || "?").charAt(0).toUpperCase();
   $("workspace-role").textContent = `${context.role}${context.role === "admin" && context.engineer ? " + engineer" : ""}`;
   $("plant-brand").hidden = false; $("upload-link").hidden = true; $("plant-board").hidden = false;
   $("workspace-review-aside").hidden = !boardEngineer();

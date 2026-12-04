@@ -250,7 +250,7 @@
     const path = url.pathname;
     let match;
     if (path === "/auth/logout") return respond({ status: "signed_out" });
-    if (path === "/api/v1/plant/context") return respond({ ...plant, role: roleId, engineer: roleId === "engineer", permissions, assets, parts, admissionNotice });
+    if (path === "/api/v1/plant/context") return respond({ ...plant, email: role.email, role: roleId, engineer: roleId === "engineer", permissions, assets, parts, admissionNotice });
     if (path === "/api/v1/plant/requests") return respond({ requests: visibleRequests(), prototypeSelfApprovalEnabled: false });
     if ((match = path.match(/^\/api\/v1\/plant\/requests\/(\d+)\/decision$/))) {
       const request = requests.find(r => r.id === Number(match[1]));
