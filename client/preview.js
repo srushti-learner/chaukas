@@ -131,7 +131,7 @@
   const runTurn = () => {
     if (!sim.on) return;
     const { you, reply } = exchanges[sim.turn++ % exchanges.length];
-    setState("listening", "Listening", "Microphone active. Just speak; Chaukas responds automatically. Tap End to stop listening.");
+    setState("listening", "Listening", "Microphone active. Just speak; Chaukas responds automatically. Tap ✕ to stop listening.");
     el("voice-caption").textContent = "";
     later(1600, () => {
       setState("hearing", "I hear you");
@@ -160,6 +160,7 @@
     if (target.id === "stop") { stopSim(); return; }
     if (sim.on) return;
     sim.on = true;
+    el("keyboard-fallback").open = false;
     el("start").hidden = true; el("stop").hidden = false; el("stop").disabled = false;
     setState("connecting", "Connecting", "Opening a fresh voice connection. Previous actions are not replayed.");
     later(900, runTurn);
