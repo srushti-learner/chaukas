@@ -1,4 +1,7 @@
 import { hasLanguageScript, type Language } from "./language.js";
+import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
+import { spokenEquipment } from "./readback.js";
+import { VoiceIntentError } from "./voiceIntent.js";
 
 const categories = {
   motor: ["motor", "motors", "मोटर", "मोटर्स", "মোটর", "மோட்டார்", "మోటార్", "మోటార్లు"],
@@ -11,9 +14,9 @@ const categories = {
 } as const;
 export type AssetCategory = keyof typeof categories;
 export type AssetFocus = { kind: "category"; category?: AssetCategory }
-  | { kind: "all"; count: boolean } | { kind: "categories" } | { kind: "lookup"; name: string };
+  | { kind: "all"; count: boolean } | { kind: "categories"; exclude?: AssetCategory[] } | { kind: "lookup"; name: string };
 const words = (value: string) => value.toLocaleLowerCase().replace(/[?.!।,]/gu, "").trim().split(/\s+/u);
-const generic = /^(?:machines?|assets?|equipment|मशीनें?|मशीनों|यंत्र|यंत्रे|उपकरणं|उपकरणे|মেশিন|இயந்திரங்கள்|యంత్రాలు)$/iu;
+const generic = /^(?:machines?|assets?|equipment|मशीन(?:ें|े|ों)?|एसेट(?:्स)?|असेट(?:्स)?|यंत्र|यंत्रे|उपकरण|उपकरणं|उपकरणे|মেশিন|இயந்திரங்கள்|యంత్రాలు)$/iu;
 const missingId = /^(?:(?:मुझे\s+)?(?:आईडी|नाम|मशीन का नाम)(?:\s+या\s+(?:आईडी|नाम))?\s+(?:(?:याद|पता)\s+नहीं|नहीं\s+(?:पता|याद))(?:\s+है)?|(?:I\s+)?(?:don['’]t|do not)\s+(?:know|remember)\s+(?:(?:the|its|machine|asset)\s+)*(?:name|ID)(?:\s+or\s+(?:name|ID))?|(?:mujhe\s+)?(?:id|naam)\s+(?:(?:yaad|pata)\s+nahi|nahi\s+(?:pata|yaad))(?:\s+hai)?)[।.!?]*$/iu;
 
 export function missingAssetId(text: string): boolean {
@@ -34,6 +37,46 @@ export function assetNameCategory(name: string): AssetCategory | undefined {
   return found.length === 1 ? found[0] : undefined;
 }
 
+export function assetQueryFocus(question: string, args: Record<string, unknown>, equipmentContext = true): AssetFocus | undefined {
+  if (args.intent === undefined) {
+    if (args.turn !== undefined) throw new VoiceIntentError("Specify list, count, groups or lookup for asset discovery.");
+    return assetFocus(question, equipmentContext);
+  }
+  if (typeof args.intent !== "string" || !["list", "count", "groups", "lookup"].includes(args.intent))
+    throw new VoiceIntentError("Unsupported equipment read intent.");
+  if (!question.trim()) throw new VoiceIntentError("A current equipment question is required.");
+  for (const key of ["group", "name"]) {
+    const value = args[key];
+    if (value !== undefined && (typeof value !== "string" || value.length > 160))
+      throw new VoiceIntentError("Invalid equipment read subject.");
+  }
+  const group = typeof args.group === "string" ? args.group.trim() : "";
+  const name = typeof args.name === "string" ? args.name.trim() : "";
+  const category = (value: string) => (Object.keys(categories) as AssetCategory[])
+    .find(key => categories[key].some(alias => alias === value.toLocaleLowerCase()));
+  const excluded = args.exclude_groups;
+  if (excluded !== undefined && (!Array.isArray(excluded) || excluded.length > 7
+    || !excluded.every(value => typeof value === "string" && value.trim().length > 0 && value.length <= 160)))
+    throw new VoiceIntentError("Invalid excluded equipment groups.");
+  if (args.intent === "groups") {
+    if (group || name) throw new VoiceIntentError("Group discovery cannot select equipment.");
+    const exclude: AssetCategory[] = [];
+    for (const value of excluded ?? []) {
+      const key = category(value.trim());
+      if (!key) return { kind: "category" };
+      if (!exclude.includes(key)) exclude.push(key);
+    }
+    return { kind: "categories", ...(exclude.length ? { exclude } : {}) };
+  }
+  if (excluded?.length) throw new VoiceIntentError("Only group discovery can exclude groups.");
+  if (args.intent === "lookup") {
+    if (!name || group) throw new VoiceIntentError("An equipment lookup needs one exact name or ID.");
+    return { kind: "lookup", name };
+  }
+  if (name) throw new VoiceIntentError("Use an exact lookup to select named equipment.");
+  return group ? { kind: "category", category: category(group) } : { kind: "all", count: args.intent === "count" };
+}
+
 export function assetFocus(question: string, equipmentContext = false): AssetFocus | undefined {
   let text = question.trim().replace(/\s+(?:with|without|including|and)\s+(?:their\s+)?(?:asset\s+|machine\s+)?ids?[.!?]*$/iu, "")
     .replace(/\s+आईडी\s+(?:के साथ|सहित)/u, "");
@@ -46,7 +89,9 @@ export function assetFocus(question: string, equipmentContext = false): AssetFoc
   if (!text || /\b(?:what is|what are|define|definition|explain|how.*work|used|required|needed)\b|क्या है|म्हणजे काय|কী|என்றால்|అంటే/u.test(text.toLowerCase())) return;
   if (/\b(?:tickets?|work orders?|parts?|bearings?|stock|inventory|repair|fault|breakdown)\b|कार्य आदेश|टिकट|बेयरिंग|स्टॉक/iu.test(text)) return;
   const marathiList = text.match(/^(?:(?:प्लांटमध्ये|कारखान्यात)\s+)?(?:आता\s+)?(?:कुठली|कोणती)\s+(.+?)\s+आहेत[।?]*$/u);
-  const collection = !!marathiList || /\b(?:how many|count|list|show|kitne|kitni|kitna|kiti)\b|कितन|किती|सूची|लिस्ट|কত|তালিকা|எத்தனை|பட்டியல்|ఎన్ని|జాబితా/iu.test(text);
+  const hindiList = text.match(/^(?:(?:हमारे|इस)\s+)?(?:(?:प्लांट|कारखाने|साइट)\s+में\s+)?(?:कौन(?:[-\s]+कौन)?\s*(?:से|सी)|क्या\s+क्या)\s+(.+?)\s+(?:हैं|है)[।?!]*$/u);
+  const hinglishList = text.match(/^(?:(?:(?:hamare|humare|is|iss)\s+)?(?:plant|factory|site)\s+(?:me|mein)\s+)?(?:(?:kaun|kon|koun)\s*(?:se|si)?(?:[-\s]+(?:kaun|kon|koun|kopn)\s*(?:se|si)?)?|kya(?:\s+kya)?)\s+(.+?)\s+(?:hai|hain|he)[।?!]*$/iu);
+  const collection = !!(marathiList || hindiList || hinglishList) || /\b(?:how many|count|list|show|kitne|kitni|kitna|kiti)\b|कितन|किती|सूची|लिस्ट|কত|তালিকা|எத்தனை|பட்டியல்|ఎన్ని|జాబితా/iu.test(text);
   const count = /\b(?:how many|count|kitne|kitni|kitna|kiti)\b|कितन|किती|কত|எத்தனை|ఎన్ని/iu.test(text);
   const plant = /\b(?:plant|factory|site|registered|machines?|assets?|equipment)\b|प्लांट|कारखान|मशीन|नोंदणीकृत|उपकरणं|उपकरणे|यंत्रे|কারখানা|மெஷின்|ஆலை|ప్లాంట్/iu.test(text);
   if (!plant && (/\b(?:types?|kinds?) of\b.*\b(?:exist|are there)\b/iu.test(text)
@@ -63,7 +108,7 @@ export function assetFocus(question: string, equipmentContext = false): AssetFoc
       ?? text.match(/\b(?:list|show|count)(?:\s+(?:me|all|the|registered|available|our))*\s+(.+?)(?:\s+(?:in|at|from|registered|available)\b|[?.!]|$)/iu)?.[1]
       ?? text.match(/कितन[ेीा]\s+(.+?)(?:\s+(?:हैं|है|आहेत|मौजूद|उपलब्ध)|[?।]|$)/u)?.[1]
       ?? text.match(/^(?:(?:प्लांट|कारखाने)\s+में\s+)?(?:(?:पंजीकृत|दर्ज|सभी|कुल|उपलब्ध)\s+)*(.+?)\s+की\s+(?:सूची|लिस्ट)(?:\s+(?:बताओ|बताएं|बताइए|दिखाओ|दिखाएं|दिखाइए|सुनाओ|सुनाएं|सुनाइए))?[।?]*$/u)?.[1]
-      ?? marathiList?.[1];
+      ?? marathiList?.[1] ?? hindiList?.[1] ?? hinglishList?.[1];
     if (subject) subject = subject.replace(/^(?:(?:all|the|registered|available|our)\s+)+/iu, "").trim();
     if (subject && /\p{N}/u.test(subject)) return { kind: "lookup", name: subject };
     if (subject && generic.test(subject)) return { kind: "all", count };
@@ -86,18 +131,22 @@ export function categoryNameMatches(category: AssetCategory, label: string): boo
   return words(label).some(word => categories[category].some(alias => alias === word));
 }
 
-export function registryGroupSpeech(labels: readonly string[], language: Language): string {
-  const groups = (Object.keys(categories) as AssetCategory[])
-    .filter(category => labels.some(label => categoryNameMatches(category, label)))
+export function registryGroupSpeech(labels: readonly string[], language: Language, exclude: readonly AssetCategory[] = [],
+  numberSpeech: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
+  const keys = Object.keys(categories) as AssetCategory[];
+  const groups = keys
+    .filter(category => !exclude.includes(category) && labels.some(label => categoryNameMatches(category, label)))
     .map(category => categories[category].find(alias => hasLanguageScript(alias, language)) ?? category);
   const names = groups.join(", ");
+  const other = labels.filter(label => !keys.some(category => categoryNameMatches(category, label)))
+    .slice(0, 3).map(label => spokenEquipment(label, language, false, numberSpeech)).join(", ");
   return {
-    en: `${names ? `Accessible name-based groups: ${names}.` : "No supported name-based groups matched the accessible registered names."} These are registered-name groups, not verified CMMS categories or a complete plant inventory. Ask for a group's list, or all registered machines.`,
-    hi: `${names ? `नामों से बने ग्रुप: ${names}।` : "दर्ज नामों से कोई जाना हुआ ग्रुप नहीं मिला।"} ये CMMS में जाँचकर तय किए गए ग्रुप या पूरे प्लांट की लिस्ट नहीं हैं। किस ग्रुप की लिस्ट सुनाऊँ?`,
-    mr: `${names ? `उपलब्ध नावांवर आधारित गट: ${names}.` : "उपलब्ध नोंदणीकृत नावांत ओळखीचे गट सापडले नाहीत."} हे नावांचे गट आहेत, पडताळलेल्या सीएमएमएस श्रेणी किंवा संपूर्ण प्लांटची यादी नाही. गटाची किंवा सर्व नोंदणीकृत मशीनची यादी विचारा.`,
-    bn: `${names ? `অনুমোদিত নামভিত্তিক গোষ্ঠী: ${names}।` : "অনুমোদিত নথিভুক্ত নামে পরিচিত গোষ্ঠী মেলেনি।"} এগুলি নামের গোষ্ঠী, যাচাইকৃত সিএমএমএস শ্রেণি বা পুরো প্ল্যান্টের তালিকা নয়। কোনো গোষ্ঠীর বা সব নথিভুক্ত মেশিনের তালিকা চান।`,
-    ta: `${names ? `அனுமதிக்கப்பட்ட பெயர் அடிப்படைக் குழுக்கள்: ${names}.` : "அனுமதிக்கப்பட்ட பதிவுப் பெயர்களில் அறிந்த குழுக்கள் பொருந்தவில்லை."} இவை பெயர் குழுக்கள்; சரிபார்த்த சிஎம்எம்எஸ் வகைகளோ முழு ஆலைப் பட்டியலோ அல்ல. குழுவின் பட்டியல் அல்லது அனைத்துப் பதிவு இயந்திரங்களையும் கேளுங்கள்.`,
-    te: `${names ? `అందుబాటులోని పేర్ల ఆధారిత సమూహాలు: ${names}.` : "అందుబాటులోని నమోదిత పేర్లలో తెలిసిన సమూహాలు లేవు."} ఇవి పేర్ల సమూహాలు, ధృవీకరించిన సీఎంఎంఎస్ వర్గాలు లేదా మొత్తం ప్లాంట్ జాబితా కావు. ఒక సమూహం లేదా అన్ని నమోదిత యంత్రాల జాబితా అడగండి.`,
+    en: `${names ? `Accessible name-based groups: ${names}.` : `No ${exclude.length ? "other " : ""}supported name-based groups matched the accessible registered names.`}${other ? ` Other registered names without a verified group include: ${other}.` : ""} These are registered-name groups, not verified CMMS categories or a complete plant inventory. Ask for a group's list, or all registered machines.`,
+    hi: `${names ? `नामों से बने ग्रुप: ${names}।` : `दर्ज नामों से कोई ${exclude.length ? "दूसरा " : ""}जाना हुआ ग्रुप नहीं मिला।`}${other ? ` कुछ और दर्ज मशीनों के नाम हैं: ${other}। इनका ग्रुप पक्का नहीं है।` : ""} ये CMMS में जाँचकर तय किए गए ग्रुप या पूरे प्लांट की लिस्ट नहीं हैं। किसी ग्रुप या सभी दर्ज मशीनों की लिस्ट पूछ सकते हैं।`,
+    mr: `${names ? `उपलब्ध नावांवर आधारित गट: ${names}.` : `उपलब्ध नोंदणीकृत नावांत ${exclude.length ? "इतर " : ""}ओळखीचे गट सापडले नाहीत.`}${other ? ` गट पडताळलेला नसलेली इतर काही नोंदणीकृत नावे: ${other}.` : ""} हे नावांचे गट आहेत, पडताळलेल्या सीएमएमएस श्रेणी किंवा संपूर्ण प्लांटची यादी नाही. गटाची किंवा सर्व नोंदणीकृत मशीनची यादी विचारा.`,
+    bn: `${names ? `অনুমোদিত নামভিত্তিক গোষ্ঠী: ${names}।` : `অনুমোদিত নথিভুক্ত নামে ${exclude.length ? "অন্য " : ""}পরিচিত গোষ্ঠী মেলেনি।`}${other ? ` যাচাইকৃত গোষ্ঠী ছাড়া অন্য কিছু নথিভুক্ত নাম: ${other}।` : ""} এগুলি নামের গোষ্ঠী, যাচাইকৃত সিএমএমএস শ্রেণি বা পুরো প্ল্যান্টের তালিকা নয়। কোনো গোষ্ঠীর বা সব নথিভুক্ত মেশিনের তালিকা চান।`,
+    ta: `${names ? `அனுமதிக்கப்பட்ட பெயர் அடிப்படைக் குழுக்கள்: ${names}.` : `அனுமதிக்கப்பட்ட பதிவுப் பெயர்களில் ${exclude.length ? "வேறு " : ""}அறிந்த குழுக்கள் பொருந்தவில்லை.`}${other ? ` சரிபார்த்த குழு இல்லாத வேறு சில பதிவுப் பெயர்கள்: ${other}.` : ""} இவை பெயர் குழுக்கள்; சரிபார்த்த சிஎம்எம்எஸ் வகைகளோ முழு ஆலைப் பட்டியலோ அல்ல. குழுவின் பட்டியல் அல்லது அனைத்துப் பதிவு இயந்திரங்களையும் கேளுங்கள்.`,
+    te: `${names ? `అందుబాటులోని పేర్ల ఆధారిత సమూహాలు: ${names}.` : `అందుబాటులోని నమోదిత పేర్లలో ${exclude.length ? "ఇతర " : ""}తెలిసిన సమూహాలు లేవు.`}${other ? ` ధృవీకరించిన సమూహం లేని మరికొన్ని నమోదిత పేర్లు: ${other}.` : ""} ఇవి పేర్ల సమూహాలు, ధృవీకరించిన సీఎంఎంఎస్ వర్గాలు లేదా మొత్తం ప్లాంట్ జాబితా కావు. ఒక సమూహం లేదా అన్ని నమోదిత యంత్రాల జాబితా అడగండి.`,
   }[language];
 }
 

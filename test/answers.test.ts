@@ -9,6 +9,34 @@ const signal = () => new AbortController().signal;
 const index = () => AliasIndex.fromDb(freshDb());
 const answer: GeneralProvider = async () => ({ kind: "answer", answer: "Plants use light to make sugars." });
 
+test("semantic general follow-ups retain context without a recognised follow-up prefix", async () => {
+  const conn = freshDb();
+  const provider = vi.fn<GeneralProvider>(async () => ({ kind: "answer", answer: "Friction opposes relative movement." }));
+  const route = answerer(AliasIndex.fromDb(conn), provider);
+  try {
+    await route("ask_general_question", { question: "What is friction?",
+      turn: { kind: "question", purpose: "information" } }, "en", signal());
+    await route("ask_general_question", { question: "Ek rozmarra ki misaal se baat baithegi.",
+      turn: { kind: "follow_up", purpose: "information", reference: "answer" } }, "en", signal());
+    expect(provider.mock.calls[1]?.[3]).toEqual({ question: "What is friction?", answer: "Friction opposes relative movement." });
+    expect(provider.mock.calls[1]?.[5]).toBe(true);
+  } finally { conn.close(); }
+});
+
+test("semantic clock and weather choices use their typed component, not the sentence pattern", async () => {
+  const conn = freshDb();
+  const provider = vi.fn<GeneralProvider>(async () => { throw new Error("No general call for clock/weather"); });
+  const route = answerer(AliasIndex.fromDb(conn), provider, undefined, () => Date.parse("2026-11-28T09:00:00Z"));
+  const turn = { kind: "question", purpose: "information" };
+  try {
+    expect(await route("get_current_datetime", { question: "Calendar ka aaj wala panna batao", component: "date", turn },
+      "en", signal(), undefined, "Asia/Kolkata")).toMatchObject({ status: "answer", answerSource: { workflow: "clock" } });
+    expect(await route("get_weather", { question: "Is there going to be fog?", measurement: "unsupported", turn },
+      "en", signal())).toMatchObject({ status: "blocked" });
+    expect(provider).not.toHaveBeenCalled();
+  } finally { conn.close(); }
+});
+
 test.each(["What is a motor?", "Explain how motors work", "How many types of motors exist?",
   "How many motors are in a car?", "How many motors are required for a pump?", "Show today's date",
   "How many motors does a robot use?", "How many motors are inside a refrigerator?", "कार में कितनी मोटर होती हैं?"])(

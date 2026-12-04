@@ -36,8 +36,9 @@ import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, 
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
-import { assetFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, registryGroupSpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
+import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, registryGroupSpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
 import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
+import { voiceTurn, VoiceIntentError } from "./voiceIntent.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
@@ -534,7 +535,7 @@ export class Chaukas {
         return this.browseMachines(session, "next");
       }
       const groups = session.lastRead?.name === "query_assets"
-        && assetFocus(str(session.lastRead.args.question), true)?.kind === "categories";
+        && assetQueryFocus(str(session.lastRead.args.question), session.lastRead.args)?.kind === "categories";
       const focus = assetFocus(text, true);
       if (focus && (focus.kind !== "category" || /\s/u.test(text.trim()) || groups)) {
         return this.propose(session, "query_assets", { question: text }, trace, signal);
@@ -592,7 +593,7 @@ export class Chaukas {
     await this.flushAudit();
     const previousRead = session.lastRead;
     if (["read_record", "browse_machines"].includes(name) && args?.action === "repeat"
-      && previousRead?.name === "query_assets" && assetFocus(str(previousRead.args.question), true)?.kind === "categories") {
+      && previousRead?.name === "query_assets" && assetQueryFocus(str(previousRead.args.question), previousRead.args)?.kind === "categories") {
       if (previousRead.scope === await this.recordScope(session)) {
         return this.propose(session, previousRead.name, previousRead.args, trace, signal);
       }
@@ -649,12 +650,23 @@ export class Chaukas {
       await this.authoriseSession(session);
       if (signal?.aborted || generation !== session.requestGeneration) throw new Cancelled();
     }
-    if (name === "set_number_speech") return this.setNumberSpeech(session, str(a.text), trace, signal, a.repeat_read !== false);
-    const assetRequest = ["query_assets", "browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock"].includes(name)
-      ? assetFocus(str(a.spoken_question) || (name === "query_assets" ? str(a.question) : ""),
-        ["query_assets", "browse_machines", "read_record"].includes(name) || name === "read_cmms" && a.operation === "asset_details") : undefined;
+    if (name === "set_number_speech") {
+      const turn = voiceTurn(a.turn, str(a.text));
+      const language = LANGUAGES.find(value => value === a.language);
+      if (turn && (!language || a.field !== "identifierLanguage" && a.field !== "numberLanguage"))
+        throw new VoiceIntentError("Specify identifierLanguage or numberLanguage and a supported language.");
+      return this.setNumberSpeech(session, str(a.text), trace, signal, a.repeat_read !== false,
+        turn && language && (a.field === "identifierLanguage" || a.field === "numberLanguage")
+          ? { kind: "change", field: a.field, language } : undefined);
+    }
+    const turn = voiceTurn(a.turn, str(a.spoken_question) || str(a.question) || str(a.query) || str(a.text));
+    const assetRequest = name === "query_assets" ? assetQueryFocus(str(a.question), a)
+      : !turn && ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock"].includes(name)
+        ? assetFocus(str(a.spoken_question), ["browse_machines", "read_record"].includes(name)
+          || name === "read_cmms" && a.operation === "asset_details") : undefined;
     if (assetRequest || name === "query_assets") return this.queryAssets(session, assetRequest, trace, signal,
-      ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_general_question"].includes(str(a.requested_tool)) ? str(a.requested_tool) : name,
+      ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_general_question",
+        "ask_plant_knowledge", "answer_with_sources"].includes(str(a.requested_tool)) ? str(a.requested_tool) : name,
       a.include_record_id === true || assetIdsRequested(str(a.question) || str(a.spoken_question)));
     if (name === "browse_machines") {
       const out = await this.browseMachines(session, str(a.action) || "list", undefined, a.include_record_id === true ? true : undefined);
@@ -687,7 +699,7 @@ export class Chaukas {
       const identity = await this.authoriseSession(session);
       const result = await trace.stageAsync("knowledge", () => this.knowledge!.ask(identity,
         typeof a.machine === "string" ? a.machine : "", typeof a.query === "string" ? a.query : "", signal,
-        () => this.authoriseSession(session), a.query_assistance_allowed !== false));
+        () => this.authoriseSession(session), a.query_assistance_allowed !== false, turn?.purpose, a.compose_evidence === true));
       if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
       await this.authoriseSession(session);
       const status = result.status === "error" ? "error" : result.status === "ambiguous_machine" ? "clarify"
@@ -980,14 +992,23 @@ export class Chaukas {
     return out;
   }
 
+  async readReference(session: Session, field: "machine" | "part"): Promise<string | undefined> {
+    const previous = session.lastRead;
+    if (!previous || previous.scope !== await this.recordScope(session)) return undefined;
+    const value = str(previous.args[field]);
+    return value || (field === "machine" && previous.name === "query_assets"
+      && previous.args.intent === "lookup" ? str(previous.args.name) : undefined);
+  }
+
   private async recordScope(session: Session): Promise<string> {
     return JSON.stringify([(await this.authoriseSession(session)) ?? null, session.user,
       this.cfg.cmmsProvider, (await readDataVersion(asStorage(this.conn)))]);
   }
 
-  private async setNumberSpeech(session: Session, text: string, trace: TurnTrace, signal?: AbortSignal, repeatRead = true): Promise<Out> {
+  private async setNumberSpeech(session: Session, text: string, trace: TurnTrace, signal?: AbortSignal, repeatRead = true,
+    preference?: ReturnType<typeof numberPreference>): Promise<Out> {
     await this.authoriseSession(session);
-    const request = numberPreference(text);
+    const request = preference ?? numberPreference(text);
     const messages = {
       en: ["Say identifier digits in English, Hindi, Marathi, Bengali, Tamil or Telugu; or say quantities in one of those languages.",
         "Number speech updated for this connection. Which record or part should I read?"],
@@ -1052,7 +1073,7 @@ export class Chaukas {
       out = operational("clarify", text, { kind: "record_read", text });
     } else if (request.kind === "categories") {
       session.machineBrowse = undefined;
-      const text = registryGroupSpeech(this.index.options("machine").map(([, label]) => label), session.language);
+      const text = registryGroupSpeech(this.index.options("machine").map(([, label]) => label), session.language, request.exclude, session.numberSpeech);
       out = operational("answer", text, { kind: "record_read", text });
     } else if (request.kind === "category" || request.kind === "all") {
       out = await this.browseMachines(session, "list", request.kind === "category" ? request.category : undefined, includeRecordId);
@@ -1072,6 +1093,7 @@ export class Chaukas {
     }
     this.recordAudit(trace.turnId, "asset_query_route", { tool: "query_assets", requested_tool: requestedTool, source,
       intent: request?.kind ?? "unsupported", category: request?.kind === "category" ? request.category ?? "unsupported" : null,
+      excluded_categories: request?.kind === "categories" ? request.exclude ?? [] : [],
       status: out.status, registry_version: (await readDataVersion(asStorage(this.conn))) });
     return out;
   }

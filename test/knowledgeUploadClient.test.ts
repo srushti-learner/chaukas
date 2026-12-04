@@ -621,12 +621,13 @@ test("stale status, receipts and queued progress cannot overwrite the current qu
   send({ type: "work_status", request_id: "CH-old", turn_id: "old", sequence: 1, stage: "success", elapsed_ms: 0 });
   send({ type: "receipt", request_id: "CH-old", kind: "work_order", state: "confirmed", record_id: 999 });
   send({ type: "progress_audio", request_id: "CH-old", text: "Old update", data: "AAAAAA==" });
-  expect(client.element("work-detail").textContent).toContain("CH-new");
+  expect(client.element("work-detail").textContent).toBe("7s elapsed");
+  expect(client.element("work-status").hidden).toBe(false);
   expect(client.element("receipts").textContent).toBe("");
   expect(client.playback).toHaveLength(0);
   send({ type: "receipt", request_id: "CH-new", turn_id: "new", kind: "query", state: "answered", timestamp: "synthetic" });
-  expect(client.element("receipts").textContent).toContain("Query request CH-new");
-  expect(client.element("receipts").textContent).toContain("Not a CMMS ticket");
+  expect(client.element("receipts").textContent).toBe("");
+  expect(client.element("trace").textContent).toContain("CH-new");
   vm.runInContext("stop();", client.context);
 });
 

@@ -8,7 +8,7 @@ import type { OriginalStore, OriginalReference } from "./originalStore.js";
 import { Audit } from "./audit.js";
 import type { AliasIndex } from "./resolve.js";
 import { normalize } from "./normalize.js";
-import { unsafeKnowledgeText } from "./language.js";
+import { unsafeKnowledgeText, physicalWorkInstruction } from "./language.js";
 import { QueryAssistanceError, type QueryAssistant, type RetrievalAssistance } from "./queryAssistance.js";
 import type { ReviewEvidence, ReviewQualification } from "./enterpriseReview.js";
 
@@ -95,7 +95,7 @@ export interface KnowledgeProvider {
   close?(): Promise<void>;
   upload(chunk: Chunk, signal: AbortSignal, reindex?: boolean, claim?: IndexClaim): Promise<string>;
   retrieve(query: string, files: Record<string, string>, signal: AbortSignal): Promise<Evidence[]>;
-  select(query: string, evidence: Evidence[], signal: AbortSignal): Promise<{
+  select(query: string, evidence: Evidence[], signal: AbortSignal, multiple?: boolean): Promise<{
     status: "success" | "no_evidence" | "conflicting_source";
     evidence: Evidence[];
   }>;
@@ -528,7 +528,7 @@ export class Knowledge {
 
   async ask(identity: PlantIdentity | undefined, machine: string, query: string, signal?: AbortSignal,
     refreshIdentity?: () => PlantIdentity | undefined | Promise<PlantIdentity | undefined>,
-    allowQueryAssistance = true): Promise<KnowledgeResult> {
+    allowQueryAssistance = true, readPurpose?: "information" | "physical_work", multiple = false): Promise<KnowledgeResult> {
     const request_id = randomUUID();
     const absent = (reason: "missing" | "insufficient" | "unsupported_safety" | "unknown_machine", say: string): Extract<KnowledgeResult, { status: "no_evidence" }> =>
       ({ request_id, status: "no_evidence", reason, say, evidence: [], escalate: reason === "unsupported_safety" });
@@ -551,7 +551,7 @@ export class Knowledge {
         result = { request_id, status: "ambiguous_machine", say: question, question, candidates: alternatives.map((c) => ({ asset_id: c.id, label: c.label })) };
       } else if (resolution.status !== "resolved" || !candidates.length) {
         result = absent("unknown_machine", "I could not identify an authorised machine. Please specify the machine.");
-      } else if (dangerous(query)) {
+      } else if (readPurpose === "physical_work" || readPurpose === undefined && dangerous(query)) {
         result = absent("unsupported_safety", "I cannot provide operational safety or repair instructions. Consult your authorised engineer.");
       } else {
         const asset = candidates[0].id;
@@ -605,7 +605,7 @@ export class Knowledge {
               throw new KnowledgeError("invalid_citation", "Retrieval returned unsupported or no longer eligible context.", 503);
             }
           }
-          const selected = evidence.length ? await bounded(this.provider.select(query, evidence, abort), abort) : { status: "no_evidence" as const, evidence: [] };
+          const selected = evidence.length ? await bounded(this.provider.select(query, evidence, abort, multiple), abort) : { status: "no_evidence" as const, evidence: [] };
           abort.throwIfAborted();
           // Re-read authority after retrieval/selection, so revocation or expiry fails closed.
           const current = (await this.documents(identity)).filter((d) => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
@@ -617,7 +617,7 @@ export class Knowledge {
                 || !evidence.some((candidate) => candidate.chunkId === e.chunkId && normal(candidate.quote).includes(normal(e.quote)))) {
               throw new KnowledgeError("invalid_citation", "Retrieved evidence is no longer eligible or the quote is unsupported.", 503);
             }
-            if (dangerous(e.quote)) continue;
+            if ((readPurpose === "information" ? physicalWorkInstruction : dangerous)(e.quote)) continue;
             citations.push(this.citation(doc, chunk, normal(e.quote)));
           }
           if ((selected.status === "conflicting_source" || concurrentVersions) && citations.length >= 2) {

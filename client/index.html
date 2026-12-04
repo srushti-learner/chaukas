@@ -3100,9 +3100,9 @@ function onServer(e) {
       recorded_for_review: "Internal request recorded; engineer decision is separate",
       reconciling: "Checking the exact vendor receipt", success: "Request completed", error: "Request failed",
       unknown: "Outcome unknown; do not resubmit", cancelled: "Request cancelled" };
-    $("work-status").hidden = false;
+    $("work-status").hidden = ["success", "needs_input", "cancelled"].includes(m.stage);
     $("work-stage").textContent = labels[m.stage] || m.stage;
-    $("work-detail").textContent = `${m.request_id} · ${Math.floor(m.elapsed_ms / 1000)}s elapsed`;
+    $("work-detail").textContent = `${Math.floor(m.elapsed_ms / 1000)}s elapsed`;
   }
   else if (m.type === "progress_audio") {
     if (m.request_id !== currentWork?.request_id || (m.playback_id && m.playback_id === interruptedProgressId)
@@ -3138,24 +3138,33 @@ function onServer(e) {
   else if (m.type === "receipt") {
     if (plantDemoEnabled && boardContext && (boardContext.role === "worker" || boardEngineer())) void refreshBoardRequests();
     if (currentWork && m.request_id !== currentWork.request_id) return;
-    const el = $("receipts"); el.hidden = false;
-    const entry = document.createElement("div");
-    entry.textContent = (m.kind === "internal_request" && m.state === "recorded_for_review" && Number.isSafeInteger(m.internal_request_id) && m.internal_request_id > 0
-      ? `Chaukas internal request ${m.internal_request_id} recorded for engineer review. This receipt is not approval, a CMMS ticket or physical clearance.`
-      : m.kind === "note" && m.state === "confirmed"
-      ? `Verified ${m.provider} note ${m.record_id} on ticket ${m.ticket_id}. Not independently verified physical work or engineer approval.`
-      : m.kind === "ticket_update" && m.state === "confirmed"
-      ? `Verified ${m.provider} metadata change on ticket ${m.ticket_id}. Not physical-work verification or engineer approval.`
-      : m.kind === "schedule_update" && m.state === "confirmed"
-      ? `Verified ${m.provider} schedule ${m.record_id} metadata change. Not inspection completion or engineer approval.`
-      : m.kind === "inventory_update" && m.state === "confirmed"
-      ? `Verified ${m.provider} full-order inventory update on ticket ${m.ticket_id}. Not proof of installation or engineer approval.`
-      : m.kind === "work_order" && m.state === "confirmed"
-      ? `Verified ${m.provider} work order ${m.record_id} (${m.vendor_status || "confirmed"}). ${m.machine || ""}. Not engineer approval.`
-      : `${m.kind === "query" ? "Query request" : "Chaukas request"} ${m.request_id}: ${m.state}. Not a CMMS ticket.`)
-      + ` ${m.timestamp} · Trace ${m.turn_id}`;
-    el.append(entry);
-    while (el.children.length > 6) el.firstChild.remove();
+    log("Receipt " + JSON.stringify(m));
+    const recorded = m.kind === "internal_request" && m.state === "recorded_for_review"
+      && Number.isSafeInteger(m.internal_request_id) && m.internal_request_id > 0;
+    const confirmed = ["work_order", "note", "ticket_update", "schedule_update", "inventory_update"].includes(m.kind)
+      && m.state === "confirmed";
+    const needsAttention = m.kind !== "query" && ["unknown", "error", "blocked"].includes(m.state);
+    if (recorded || confirmed || needsAttention) {
+      const el = $("receipts"); el.hidden = false;
+      const entry = document.createElement("div");
+      entry.textContent = (recorded
+        ? `Chaukas internal request ${m.internal_request_id} recorded for engineer review. This receipt is not approval, a CMMS ticket or physical clearance.`
+        : m.kind === "note" && m.state === "confirmed"
+        ? `Verified ${m.provider} note ${m.record_id} on ticket ${m.ticket_id}. Not independently verified physical work or engineer approval.`
+        : m.kind === "ticket_update" && m.state === "confirmed"
+        ? `Verified ${m.provider} metadata change on ticket ${m.ticket_id}. Not physical-work verification or engineer approval.`
+        : m.kind === "schedule_update" && m.state === "confirmed"
+        ? `Verified ${m.provider} schedule ${m.record_id} metadata change. Not inspection completion or engineer approval.`
+        : m.kind === "inventory_update" && m.state === "confirmed"
+        ? `Verified ${m.provider} full-order inventory update on ticket ${m.ticket_id}. Not proof of installation or engineer approval.`
+        : m.kind === "work_order" && m.state === "confirmed"
+        ? `Verified ${m.provider} work order ${m.record_id} (${m.vendor_status || "confirmed"}). ${m.machine || ""}. Not engineer approval.`
+        : m.state === "unknown" ? "Submission not confirmed. Check its status before trying again."
+        : m.state === "blocked" ? "Request not submitted."
+        : "Request failed. Nothing was confirmed.");
+      el.append(entry);
+      while (el.children.length > 6) el.firstChild.remove();
+    }
     if (receiptOnly && conversationContinuity && !submissionBusy) queueMicrotask(() => { void pauseVoice(); });
   }
   else if (m.type === "cmms_read") {

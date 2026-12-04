@@ -86,6 +86,24 @@ test("everyday Hindi help and fault prompts keep short scaffolding and literal m
   expect(reply).toEqual(before);
 });
 
+test("Marathi fault prompts cover every phase locally and preserve quoted observations and missing-evidence boundaries", () => {
+  for (const phase of ["sound", "onset", "machine", "pattern", "history", "report", "changed"] as const) {
+    expect(renderOperationalReply({ kind: "fault_help", phase }, "mr")).toMatch(/[अ-ह]/u);
+  }
+  const reply: OperationalReply = { kind: "fault_help", phase: "pattern", noGuidance: true,
+    facts: { machine: "Process Pump 1", description: "खडखड आवाज", onset: "पाच मिनिटां आधी" } };
+  const before = structuredClone(reply), text = renderOperationalReply(reply, "mr")!;
+  expect(text).toContain("Process Pump one");
+  expect(text).toContain('"खडखड आवाज"');
+  expect(text).toContain('"पाच मिनिटां आधी"');
+  expect(text).toContain("मंजूर दस्तऐवजांत तपासणीचे निर्देश सापडले नाहीत");
+  expect(text).toContain("सतत होता की मधूनमधून");
+  expect(text.match(/\?/g)).toHaveLength(1);
+  expect(renderOperationalReply({ kind: "fault_help", phase: "history", canReadHistory: false }, "mr"))
+    .toBe("ही निरीक्षणे अभियंत्याला सांगू शकता. कोणतीही रिक्वेस्ट पाठवलेली नाही.");
+  expect(reply).toEqual(before);
+});
+
 test("calm uncertainty retains no-replay instructions and exact confirmation values", () => {
   const unknown: OperationalReply = { kind: "outcome", machine: "Compressor 12", partCount: 0,
     result: { ok: false, kind: "unknown", created: false, id: null, say: "Not verified." } };

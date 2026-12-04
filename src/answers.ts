@@ -1,5 +1,6 @@
 import { ThinkingLevel, type GoogleGenAI } from "@google/genai";
-import { LANGUAGE_NAMES, LANGUAGE_LOCALES, hasLanguageScript, unsafeKnowledgeText, type Language } from "./language.js";
+import { LANGUAGE_NAMES, LANGUAGE_LOCALES, hasLanguageScript, unsafeKnowledgeText, physicalWorkInstruction, type Language } from "./language.js";
+import { voiceTurn, VoiceIntentError } from "./voiceIntent.js";
 import { normalize } from "./normalize.js";
 import type { AliasIndex } from "./resolve.js";
 import { generateContent } from "./modelUsage.js";
@@ -60,7 +61,7 @@ export interface RoutedAnswer {
   needsBrowserLocation?: boolean;
 }
 export type GeneralProvider = (question: string, language: Language, signal: AbortSignal,
-  previous?: { question: string; answer: string }, numbers?: Readonly<NumberSpeech>) => Promise<GeneralAnswer>;
+  previous?: { question: string; answer: string }, numbers?: Readonly<NumberSpeech>, informationOnly?: boolean) => Promise<GeneralAnswer>;
 export type WeatherProvider = (location: string | WeatherLocation, signal: AbortSignal) => Promise<RoutedAnswer>;
 export type Answerer = (name: "ask_general_question" | "get_weather" | "get_current_datetime", args: Record<string, unknown>, language: Language, signal: AbortSignal, browserLocation?: WeatherLocation, timeZone?: string) => Promise<RoutedAnswer>;
 
@@ -78,7 +79,7 @@ function result(workflow: "general" | "weather" | "clock", status: RoutedAnswer[
   return { status, say, answerSource: { workflow, status, text: say, ...source } };
 }
 
-function generalSpeech(body: Record<string, unknown>, style: Readonly<NumberSpeech>): string {
+export function generalSpeech(body: Record<string, unknown>, style: Readonly<NumberSpeech>): string {
   const template = text(body.answer, GENERAL_SPEECH_MAX);
   if (!Array.isArray(body.numbers) || body.numbers.length > 16) throw new Error("General answer needs typed numeric speech slots.");
   const slots = body.numbers.map(value => {
@@ -103,7 +104,7 @@ function generalSpeech(body: Record<string, unknown>, style: Readonly<NumberSpee
 }
 
 export function generalProvider(client: GoogleGenAI, model: string, location?: string): GeneralProvider {
-  return async (question, language, signal, previous, numbers = DEFAULT_NUMBER_SPEECH) => {
+  return async (question, language, signal, previous, numbers = DEFAULT_NUMBER_SPEECH, informationOnly = false) => {
     const response = await generateContent(client, {
       model,
       contents: JSON.stringify({ question, language: LANGUAGE_NAMES[language], ...(previous ? { previous } : {}) }),
@@ -145,9 +146,9 @@ Safe conceptual definitions without site-specific values or operational steps ar
     if (typeof body.answer !== "string" || body.answer.length > GENERAL_SPEECH_MAX) throw new Error("General answer returned invalid text.");
     let spoken = body.answer;
     if (kind === "answer") {
-      if (unsafeKnowledgeText(body.answer)) return { kind: "safety", answer: "" };
+      if ((informationOnly ? physicalWorkInstruction : unsafeKnowledgeText)(body.answer)) return { kind: "safety", answer: "" };
       spoken = generalSpeech(body, numbers);
-      if (unsafeKnowledgeText(spoken)) return { kind: "safety", answer: "" };
+      if ((informationOnly ? physicalWorkInstruction : unsafeKnowledgeText)(spoken)) return { kind: "safety", answer: "" };
       if (!hasLanguageScript(spoken, language)) throw new Error("General answer did not use the requested language.");
     }
     return { kind, answer: spoken };
@@ -234,7 +235,7 @@ function clockQuestion(question: string): boolean {
       && (/\b(?:day|weekday|date|time|vaar|var|din|tarikh|taarikh|vel|vajle|baje)\b/i.test(question)
         || /दिन|वार|तारीख|वेळ|समय|वाजले|बजे|দিন|বার|তারিখ|সময়|நாள்|கிழமை|தேதி|நேரம்|மணி|ఏ\s*రోజు|వారం|తేదీ|సమయం|గంట/u.test(question)));
 }
-function clockAnswer(question: string, language: Language, timeZone: string, clock: () => number): RoutedAnswer {
+function clockAnswer(question: string, language: Language, timeZone: string, clock: () => number, component?: string): RoutedAnswer {
   const zone = validateTimeZone(timeZone);
   const instant = new Date(clock());
   if (!Number.isFinite(instant.getTime())) throw new Error("The server clock returned an invalid time.");
@@ -242,7 +243,7 @@ function clockAnswer(question: string, language: Language, timeZone: string, clo
   const weekday = new Intl.DateTimeFormat(locale, { timeZone: zone, weekday: "long" }).format(instant);
   const date = new Intl.DateTimeFormat(locale, { timeZone: zone, day: "numeric", month: "long", year: "numeric" }).format(instant);
   const time = new Intl.DateTimeFormat(locale, { timeZone: zone, hour: "numeric", minute: "2-digit", hour12: true }).format(instant);
-  const wantsTime = /\b(?:time|vel|vajle|baje)\b/i.test(question) || /वेळ|समय|वाजले|बजे|সময়|நேரம்|மணி|సమయం|గంట/u.test(question);
+  const wantsTime = component ? component === "time" : /\b(?:time|vel|vajle|baje)\b/i.test(question) || /वेळ|समय|वाजले|बजे|সময়|நேரம்|மணி|సమయం|గంట/u.test(question);
   const says = wantsTime
     ? { en: `The current time is ${time} (${zone}).`, hi: `अभी समय ${time} है (${zone})।`, mr: `सध्याची वेळ ${time} आहे (${zone}).`,
       bn: `এখন সময় ${time} (${zone})।`, ta: `தற்போதைய நேரம் ${time} (${zone}).`, te: `ప్రస్తుత సమయం ${time} (${zone}).` }
@@ -258,21 +259,27 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
   return async (name, args, language, signal, browserLocation, timeZone = "UTC") => {
     signal.throwIfAborted();
     const question = text(args.question, 2000);
-    if (assetFocus(question)) return { ...result("general", "redirect", assetNotice("registry", language)), localized: true,
+    const turn = voiceTurn(args.turn, question);
+    if (!turn && assetFocus(question)) return { ...result("general", "redirect", assetNotice("registry", language)), localized: true,
       instruction: "Use query_assets with the actual worker question. Do not guess asset counts or replace a category/unknown-name query with all-machines browsing." };
-    if (inventoryQuestion(question)) return { ...result("general", "redirect", inventoryClarification(language, question)),
+    if (!turn && inventoryQuestion(question)) return { ...result("general", "redirect", inventoryClarification(language, question)),
       localized: true, instruction: "Use the scoped stock tool for an explicitly identified part, or clarify its name/model. Do not invent inventory totals or substitute a nearby part." };
-    if (plantQuestion(question, index)) {
+    if (!turn && plantQuestion(question, index)) {
       const out = result(name === "get_weather" ? "weather" : "general", "redirect",
         "That needs approved plant documents or the live plant-system tool. Please specify the machine or part; I will not guess its details.");
       out.instruction = "Use the appropriate plant tool with the worker's actual machine/part name. Never fall back to general knowledge after missing plant evidence.";
       return out;
     }
-    if (unsafeKnowledgeText(question)) return result("general", "blocked", "I cannot provide instructions or unverified values for physical work. Consult your authorised engineer.");
-    if (clockQuestion(question)) return clockAnswer(question, language, timeZone, clock);
+    if (turn?.purpose === "physical_work" || !turn && unsafeKnowledgeText(question))
+      return result("general", "blocked", "I cannot provide instructions or unverified values for physical work. Consult your authorised engineer.");
+    if (turn && name === "get_current_datetime") {
+      if (args.component !== "date" && args.component !== "time") throw new VoiceIntentError("Specify date or time for the clock read.");
+      return clockAnswer(question, language, timeZone, clock, args.component);
+    }
+    if (!turn && clockQuestion(question)) return clockAnswer(question, language, timeZone, clock);
     if (name === "get_current_datetime") return result("clock", "clarify", "The clock tool answers the current weekday, date or time, not news, holidays or plant schedules. What would you like to check?");
     if (name === "get_weather") {
-      if (/tomorrow|yesterday|forecast|rain|maximum|minimum|humidity|wind|snow|sunrise|sunset|उद्या|बारिश|पाऊस|कमाल|किमान|अधिकतम|न्यूनतम|आर्द्रता|आर्द्रते|वारा|वाऱ|कल|काल|আগামীকাল|গতকাল|পূর্বাভাস|বৃষ্টি|সর্বোচ্চ|সর্বনিম্ন|আর্দ্রতা|বাতাস|நாளை|நேற்று|முன்னறிவிப்பு|மழை|அதிகபட்ச|குறைந்தபட்ச|ஈரப்பதம்|காற்று|రేపు|నిన్న|వర్షం|గరిష్ఠ|కనిష్ఠ|తేమ|గాలి/iu.test(question)) {
+      if (turn ? args.measurement !== "current_temperature" : /tomorrow|yesterday|forecast|rain|maximum|minimum|humidity|wind|snow|sunrise|sunset|उद्या|बारिश|पाऊस|कमाल|किमान|अधिकतम|न्यूनतम|आर्द्रता|आर्द्रते|वारा|वाऱ|कल|काल|আগামীকাল|গতকাল|পূর্বাভাস|বৃষ্টি|সর্বোচ্চ|সর্বনিম্ন|আর্দ্রতা|বাতাস|நாளை|நேற்று|முன்னறிவிப்பு|மழை|அதிகபட்ச|குறைந்தபட்ச|ஈரப்பதம்|காற்று|రేపు|నిన్న|వర్షం|గరిష్ఠ|కనిష్ఠ|తేమ|గాలి/iu.test(question)) {
         return result("weather", "blocked", "The live weather tool currently supports current outdoor temperature only, not forecasts, historical weather or other weather measurements.");
       }
       if (needsBrowserWeatherLocation(args.location)) {
@@ -284,7 +291,7 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
       if (!/^[\p{L}\p{M}\p{N} ,.'’-]+$/u.test(location)) throw new Error("Supply a city and country, not a URL or other instructions.");
       return weather(location, signal);
     }
-    if (liveQuestion(question)) {
+    if (!turn && liveQuestion(question)) {
       const out = result("general", "redirect", webAvailable
         ? "That needs a current source. I can check public web information; please give a public question without private plant details."
         : "That requires a live source. Current date/time and outdoor temperature are supported; general web search and other live sources are not configured.");
@@ -293,8 +300,8 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
       return out;
     }
     if (!general) throw new Error("The general Gemini answer service is not configured.");
-    const followup = /^(?:please\s+|कृपया\s+)?(?:why|how so|explain (?:that|more)|tell me more|what does (?:that|it) mean|give (?:me )?(?:an? )?example|isi baat|isko|ise|aur samjha|इसी बात|इस बात|इसे|इसको|और समझा|ऐसा क्यों|याचे उदाहरण|याचा अर्थ|आणखी समजाव|এর উদাহরণ|এর মানে|আরও বোঝা|இதற்கு எடுத்துக்காட்டு|இதன் பொருள்|மேலும் விளக்|దీనికి ఉదాహరణ|దీని అర్థం|మరింత వివరి)/iu.test(question);
-    const generated = await general(question, language, signal, followup ? previous : undefined, numberStyle());
+    const followup = turn ? turn.kind === "follow_up" : /^(?:please\s+|कृपया\s+)?(?:why|how so|explain (?:that|more)|tell me more|what does (?:that|it) mean|give (?:me )?(?:an? )?example|isi baat|isko|ise|aur samjha|इसी बात|इस बात|इसे|इसको|और समझा|ऐसा क्यों|याचे उदाहरण|याचा अर्थ|आणखी समजाव|এর উদাহরণ|এর মানে|আরও বোঝা|இதற்கு எடுத்துக்காட்டு|இதன் பொருள்|மேலும் விளக்|దీనికి ఉదాహరణ|దీని అర్థం|మరింత వివరి)/iu.test(question);
+    const generated = await general(question, language, signal, followup ? previous : undefined, numberStyle(), !!turn);
     signal.throwIfAborted();
     if (generated.kind !== "answer") {
       const messages: Record<Exclude<AnswerKind, "answer">, string> = {
@@ -306,7 +313,8 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
       };
       return result("general", generated.kind === "safety" ? "blocked" : "clarify", messages[generated.kind]);
     }
-    if (plantIdentity(generated.answer, index) || timeSensitive(generated.answer) || unsafeKnowledgeText(generated.answer)) {
+    if (plantIdentity(generated.answer, index) || timeSensitive(generated.answer)
+      || (turn ? physicalWorkInstruction : unsafeKnowledgeText)(generated.answer)) {
       return result("general", "blocked", "The generated answer crossed the general-knowledge boundary. I will not provide unverified plant or current information.");
     }
     previous = { question, answer: generated.answer };
