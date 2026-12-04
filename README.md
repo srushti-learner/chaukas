@@ -141,7 +141,7 @@ or simulated conversation. It does not expose workspace APIs. The Docker
 `public-landing` target packages the static server, pages, demo scripts and fonts,
 without the application backend or its dependencies;
 deploying it as a separate public service requires separate operator approval.
-The existing pilot URL and its Google/IAP protection are unchanged.
+Running this command does not change any hosted service or its Google/IAP protection.
 
 For a public **sample-only judge demo**, add `LANDING_DEMO_ENABLED=true` to the
 same command. The intro's Sign in button offers prepopulated Worker, Engineer
@@ -152,6 +152,13 @@ transfer or real account access. The public server still exposes no application
 APIs, authentication or WebSocket endpoint; its browser policy blocks network
 connections. This is separate from the protected plant workspace, not a way to
 sign into it as another role.
+
+For a **public sample-only prototype at the existing URL**, run only this
+standalone server with an isolated, unprivileged runtime and no plant credentials,
+database/model mounts or real application bootstrap. Real plant access is
+unavailable at that URL in this mode. Changing IAP/public invocation requires
+explicit operator approval; restore the protected boundary before restoring the
+real backend. See [same-URL prototype hosting](docs/CLOUD_RUN.md#same-url-sample-only-prototype).
 
 For the **same-URL public intro with a protected real workspace**, see the
 opt-in Google web sign-in mode in [Cloud Run hosting](docs/CLOUD_RUN.md#same-url-public-entry).

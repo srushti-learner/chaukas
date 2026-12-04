@@ -12,8 +12,9 @@ only the pinned Secret Manager path described below.
 
 ### Public starting page
 
-To show the home page before Google sign-in, use a **separate public entry point**,
-not an IAP exemption on the existing workspace. `npm run start:landing` and the
+To show the home page before Google sign-in while retaining the existing
+IAP-protected real workspace, use a **separate public entry point**,
+not an IAP exemption on that workspace. `npm run start:landing` and the
 Docker `public-landing` target serve the shared "Your plant, connected by voice"
 home design without importing the application, loading dotenv, connecting to
 PostgreSQL, fetching credentials or calling providers. Set
@@ -39,6 +40,56 @@ self-hosted scripts and exact hashes for authored inline code, with
 `connect-src 'none'` and microphone/camera/geolocation disabled. Do not copy the
 pilot's runtime identity, secrets, database/model mounts, admission or policies
 into the demo. Default static landing mode is unchanged when the flag is off.
+
+### Same-URL sample-only prototype
+
+An operator can explicitly approve replacing the existing URL's real workspace
+with the standalone sample server. This is a different mode from the real
+Google sign-in integration below: **real plant access is unavailable at this URL**,
+not anonymously enabled. The intro appears before any login; its Sign in button
+opens the prepopulated Worker, Engineer and Admin sample aliases immediately.
+There is no Google step, shared live account, backend session or live voice.
+
+Use the `public-landing` image target, or reuse a previously qualified image
+containing the same files with this explicit entrypoint:
+
+```text
+command: node
+args: ["--disable-warning=ExperimentalWarning", "src/publicLanding.ts"]
+```
+
+Set only `NODE_ENV=production`, `HOST=0.0.0.0`, `LANDING_DEMO_ENABLED=true` and
+`LANDING_WORKSPACE_ORIGIN=<exact-canonical-HTTPS-origin>` as the service's explicit
+environment. Cloud Run supplies `PORT`. Do not launch `src/main.ts` in this mode.
+Use a dedicated runtime identity without plant/provider/project-role grants.
+Remove real application environment and secret references, Cloud SQL bindings,
+database/model volumes and mounts; do not give the sample runtime the plant
+identity's permissions. Existing databases and business records are not deleted.
+
+Before removing the outer access gate, obtain the applicable organization-access
+review and explicit approval to change IAP/public invocation. First stage and
+activate only the isolated sample runtime behind the existing IAP gate, verify its
+actual startup, and check that all traffic targets it with no tagged real-backend
+routes. Only then change public access through normal service IAM, subject to
+organization policy. Do not disable the invoker IAM check to bypass a denied
+public grant. Preserve unrelated service settings and private rollback snapshots.
+
+Verify cookie-free HTTP 200 without redirects or cookies for the intro, all three
+role pages, scripts and fonts. Verify `/config`, `/auth/*`, `/api/*`, audio and
+WebSocket handshakes remain unavailable, and click each sample role in the browser.
+Keep CSP `connect-src 'none'` and microphone/camera/geolocation disabled. A normal
+browser check is not an incognito check; record cookie-free HTTP separately.
+
+**Restoring the real backend must fail closed:** remove anonymous invocation and
+restore/verify IAP protection first. Only then restore the protected runtime
+identity, environment, mounts, application entrypoint and traffic. Never deploy
+the real application directly into the now-public sample service.
+
+Reusing a qualified image for this configuration-only switch does not require
+another Cloud Build. Build, hosting and retained database/storage usage still
+have separate pricing; this mode is not a promise of free hosting. The existing
+`chaukas-pr-ci` trigger runs `cloudbuild.ci.yaml` on PRs to main (20-minute timeout),
+so publishing a PR can itself start a billed build.
 
 ### Same-URL public entry
 
