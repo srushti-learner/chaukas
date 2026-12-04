@@ -192,7 +192,7 @@
     }
     if (path === "/api/v1/plant/enterprise/status") return respond({ status: "not_configured", message: "Enterprise review is not configured in this preview." });
     if (path === "/api/v1/plant/cmms/write/status") return respond({ enabled: roleId === "engineer", syntheticOnly: true,
-      operations: ["create_work_order", "update_status", "add_comment", "reserve_parts", "update_pm_schedule"] });
+      operations: ["create_work_order", "add_ticket_note", "set_ticket_status", "set_ticket_priority", "assign_technician", "reserve_parts", "update_pm_schedule"] });
     if (path === "/api/v1/plant/cmms/write/preview") {
       return respond({ input: body, digest: "sample-write", message: "Preview only. Confirming will not contact MaintainX.",
         preview: { ...body, target: "Sample CMMS", change: body.value ?? body.parts } });

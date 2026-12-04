@@ -469,22 +469,34 @@
   .doc-drop-text { color: #fff; font-weight: 550; overflow-wrap: anywhere; }
   .doc-drop small, .doc-hint { color: #8f8e94; font-size: 12px; line-height: 1.45; letter-spacing: 0; text-transform: none; }
   .doc-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px 18px; }
-  .doc-grid > label, .doc-groups-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; color: #b9b8bb; font-size: 13px; }
+  .doc-grid > label { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; color: #b9b8bb; font-size: 13px; }
   .doc-wide { grid-column: 1 / -1; }
   .docs-card .doc-grid input, .docs-card .doc-grid select, .doc-review input[type="text"], .doc-review label > input:not([type]) { width: 100%; min-height: 48px; margin: 0; padding: 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.28); color: #fff; font-size: 15px; box-sizing: border-box; }
   .docs-card .doc-grid select { padding-right: 40px; appearance: none; -webkit-appearance: none; background: rgba(0,0,0,.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; }
   .docs-card .doc-grid input:focus, .docs-card .doc-grid select:focus, .doc-review label > input:not([type]):focus { border-color: #ff7a4d; outline: none; box-shadow: 0 0 0 3px rgba(255,122,77,.12); }
   .docs-card .doc-grid input[readonly] { border-style: dashed; color: #d3d3d7; background: rgba(255,255,255,.03); }
   .doc-label { color: #b9b8bb; font-size: 13px; }
-  .doc-groups { display: flex; flex-wrap: wrap; gap: 8px; }
-  .doc-group { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 12px; border: 1px solid var(--line); border-radius: 999px; color: #d3d3d7; cursor: pointer; text-transform: capitalize; transition: background .25s ease, border-color .25s ease, color .25s ease; }
-  #board-doc-groups .doc-group input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: #3a48c9; }
-  .doc-group span { white-space: nowrap; }
-  .doc-group:has(input:checked) { border-color: rgba(255,122,77,.45); background: rgba(58,72,201,.16); color: #fff; }
-  .doc-more { border-top: 1px solid var(--line); padding-top: 14px; }
-  .doc-more > summary { justify-content: flex-start; gap: 8px; min-height: 40px; padding: 4px 0; color: #d3d3d7; }
-  .doc-more > summary::after { margin-left: auto; color: #ff7a4d; }
-  .doc-more > .doc-grid { margin-top: 14px; }
+  .cm-card { display: grid; gap: 0; padding: 0; overflow: hidden; }
+  .cm-section { display: grid; gap: 16px; padding: clamp(20px,3vw,32px); }
+  .cm-section + .cm-section { border-top: 1px solid var(--line); }
+  .cm-section > h2 { margin: 0; }
+  .cm-section > .muted { margin: -8px 0 0; font-size: 14px; }
+  .cm-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cm-kinds .rc-chip { border: 1px solid var(--line); }
+  .cm-kinds .rc-chip[aria-pressed="true"] { border-color: transparent; }
+  .cm-fields [hidden], .cm-section [hidden] { display: none !important; }
+  .cm-section .doc-submit { justify-self: start; }
+  .cm-result { margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(8,10,28,.6); color: #d3d3d7; font: 13px/1.6 "Inter",sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cm-result:empty, #board-cmms-state:empty { display: none; }
+  .cm-check { display: flex !important; flex-direction: row !important; align-items: center; gap: 10px; margin: 0; color: #d3d3d7; font-size: 14px; cursor: pointer; }
+  .cm-check input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; accent-color: #3a48c9; }
+  .cm-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 16px; border: 1px solid rgba(255,122,77,.35); border-radius: 14px; background: rgba(255,122,77,.06); }
+  .cm-history { border-top: 1px solid var(--line); padding-top: 8px; }
+  .cm-history > summary { min-height: 40px; color: #d3d3d7; }
+  .cm-history-body { display: grid; gap: 12px; padding-top: 10px; }
+  .cm-history-body .rc-refresh { justify-self: start; }
+  @media (max-width: 720px) { .cm-section .doc-submit { justify-self: stretch; } .cm-confirm { flex-direction: column; align-items: stretch; } }
+  .doc-auto { margin: 4px 0 0; font-size: 13px; line-height: 1.5; }
   .doc-submit { align-self: flex-start; min-height: 48px; margin: 0; padding: 0 26px; border-color: transparent; background: linear-gradient(110deg,#1f2a8f,#3a48c9); color: #fff; box-shadow: 0 8px 24px rgba(58,72,201,.3); }
   .doc-list-head { margin-top: 6px; }
   .doc-list-head + .rq-note:empty { display: none; }
@@ -651,26 +663,36 @@
     <section id="board-requests" data-enterprise="off" hidden><details id="workspace-review-aside" class="card" hidden><summary><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="er-pill">Not configured</span><span class="er-sub">Optional AI draft for a pending request. It can't approve anything.</span></summary><div class="er-body"><p class="er-lede">Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><div class="er-form"><label class="er-field"><span>Pending request for synthetic qualification</span><select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button></div><p id="enterprise-status" class="er-status" role="status"></p><div id="enterprise-draft"></div><p class="er-foot">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p></div></details>
       <article class="card requests-card"><div class="rq-head"><h2 id="board-requests-heading">Requests</h2><button id="board-requests-refresh" class="secondary rc-refresh" aria-label="Refresh requests"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button></div><p class="muted rq-note">Reported conditions are not independently verified. A request is not a MaintainX ticket or permission to work.</p><div class="rc-toolbar"><div id="board-status-filter" class="rc-seg" role="group" aria-label="Request status"></div><div id="board-type-filter" class="rc-types"><span class="rc-types-label">Type</span><div id="board-request-filter" class="rc-filter" role="group" aria-label="Filter requests by type"></div></div></div><div id="board-request-list"></div><section id="board-reviewed" hidden><div id="board-reviewed-list"></div></section><p id="board-filter-empty" class="rc-empty" hidden></p></article>
     </section>
-    <section id="board-cmms" class="card" hidden><h2>CMMS · live records</h2><p class="muted">Scoped live MaintainX reads. The read controls never change a ticket or stock.</p>
-      <div class="plant-grid"><label>Equipment<select id="board-cmms-asset"></select></label><label>Part<select id="board-cmms-part"></select></label>
-      <label>Read operation<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Exact ticket details / comments</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Exact ticket checklist</option></select></label>
-      <label>Exact ticket ID (ticket reads only)<input id="board-cmms-ticket" inputmode="numeric" placeholder="Explicit ticket ID"></label></div>
-      <button id="board-cmms-read">Read live CMMS</button><p id="board-cmms-state" role="status"></p><pre id="board-cmms-result"></pre>
-      <section id="board-cmms-writes" hidden><h3>Engineer-authorised synthetic CMMS changes</h3>
-        <p>Reads above never write. An authorised engineer can preview and explicitly confirm an exact vendor edit here
-          or through the same voice conversation. Worker/internal requests normally require a different engineer's review
-          followed by explicit vendor submission in request history. Approval alone never dispatches.
-          Only an operator-pinned single-account synthetic demo can exempt an individually eligible self-request.
-          No completion, cancellation, checklist completion, physical clearance or cross-organisation transfer.</p>
-        <div class="plant-grid"><label>Change<select id="board-write-operation"></select></label>
-          <label>Exact ticket or schedule ID<input id="board-write-id" inputmode="numeric"></label>
-          <label>Exact note, status, priority, technician ID or future UTC date/time (YYYY-MM-DD for midnight; YYYY-MM-DDTHH:mm:ss.SSSZ for exact time)<input id="board-write-value" maxlength="1000"></label>
-          <label>Inventory only: ALL attached part IDs and quantities (ID:quantity,ID:quantity)<input id="board-write-parts"></label></div>
-        <label><input id="board-write-all-parts" type="checkbox">For inventory, change the ENTIRE order and every listed quantity, including the previewed stock effects.</label>
-        <button id="board-write-preview" class="secondary">Preview vendor change</button><pre id="board-write-result"></pre>
-        <label><input id="board-write-confirmed" type="checkbox">I read the exact preview and explicitly confirm this vendor change, including all listed stock effects.</label>
-        <button id="board-write-submit" disabled>Confirm vendor change</button>
-        <button id="board-write-refresh" class="secondary">Refresh recorded CMMS outcomes</button><div id="board-write-operations"></div>
+    <section id="board-cmms" class="card cm-card" hidden>
+      <div class="cm-section">
+        <h2>Look up</h2>
+        <p class="muted">Live from MaintainX. Looking never changes anything.</p>
+        <div id="board-cmms-kinds" class="cm-kinds" role="group" aria-label="What to look up">
+          <button type="button" class="rc-chip" data-op="asset_details">Equipment</button><button type="button" class="rc-chip" data-op="asset_history">History</button><button type="button" class="rc-chip" data-op="find_tickets">Open work orders</button><button type="button" class="rc-chip" data-op="pm_schedules">PM schedules</button><button type="button" class="rc-chip" data-op="part_storage">Part stock</button><button type="button" class="rc-chip" data-op="ticket_details">Work order</button><button type="button" class="rc-chip" data-op="checklist">Checklist</button>
+        </div>
+        <select id="board-cmms-operation" hidden><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Work order details</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Work order checklist</option></select>
+        <div class="doc-grid cm-fields">
+          <label id="board-cmms-asset-field">Equipment<select id="board-cmms-asset"></select></label>
+          <label id="board-cmms-part-field" hidden>Part<select id="board-cmms-part"></select></label>
+          <label id="board-cmms-ticket-field" hidden>Work order number<input id="board-cmms-ticket" inputmode="numeric" placeholder="e.g. 1042"></label>
+        </div>
+        <button id="board-cmms-read" class="doc-submit">Look up</button>
+        <p id="board-cmms-state" role="status"></p><pre id="board-cmms-result" class="cm-result"></pre>
+      </div>
+      <section id="board-cmms-writes" class="cm-section" hidden>
+        <h2>Change a work order</h2>
+        <p class="muted">You see exactly what will change before anything is sent. New work orders come from approved requests.</p>
+        <div class="doc-grid">
+          <label>What to change<select id="board-write-operation"></select></label>
+          <label><span id="board-write-id-label">Work order number</span><input id="board-write-id" inputmode="numeric" placeholder="e.g. 1042"></label>
+          <label id="board-write-value-field" class="doc-wide"><span id="board-write-value-label">Note</span><select id="board-write-choice" hidden></select><input id="board-write-value" maxlength="1000"><small id="board-write-value-hint" class="doc-hint"></small></label>
+          <label id="board-write-parts-field" class="doc-wide" hidden>Parts and quantities<input id="board-write-parts" placeholder="e.g. 4512:2, 4513:1"><small class="doc-hint">Part ID and quantity for every part on the work order.</small></label>
+        </div>
+        <label id="board-write-all-parts-field" class="cm-check" hidden><input id="board-write-all-parts" type="checkbox"><span>These are all the parts on this work order</span></label>
+        <button id="board-write-preview" class="doc-submit">Preview change</button>
+        <pre id="board-write-result" class="cm-result"></pre>
+        <div id="board-write-confirm" class="cm-confirm" hidden><label class="cm-check"><input id="board-write-confirmed" type="checkbox"><span>I checked the preview. Make this change.</span></label><button id="board-write-submit" class="doc-submit" disabled>Confirm change</button></div>
+        <details class="cm-history"><summary>Recent changes</summary><div class="cm-history-body"><button id="board-write-refresh" class="secondary rc-refresh"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button><div id="board-write-operations"></div></div></details>
       </section>
     </section>
     <section id="board-documents" class="card docs-card" hidden>
@@ -681,14 +703,9 @@
           <label>Equipment<select id="board-doc-asset"></select></label>
           <label>Manufacturer model<input id="board-doc-model" maxlength="500" placeholder="As on the nameplate"><small id="board-doc-model-hint" class="doc-hint">Entered once per equipment, then filled in for you.</small></label>
           <label class="doc-wide">Title<input id="board-doc-title" maxlength="500" placeholder="e.g. P-101 operation and maintenance manual"></label>
-          <label>Revision<input id="board-doc-revision" maxlength="500" value="1"><small id="board-doc-revision-hint" class="doc-hint">New title starts at 1.</small></label>
-          <label>Language<select id="board-doc-language"><option value="en" selected>English</option><option value="hi">Hindi</option><option value="mr">Marathi</option><option value="bn">Bengali</option><option value="ta">Tamil</option><option value="te">Telugu</option></select></label>
-          <div class="doc-wide doc-groups-field"><span class="doc-label">Who can get answers from it</span><div id="board-doc-groups" class="doc-groups" role="group" aria-label="Who can get answers from it"></div><small class="doc-hint">Only people in the checked plant groups get answers from this document.</small></div>
         </div>
-        <details class="doc-more"><summary>Validity dates <span class="muted">· optional</span></summary><div class="doc-grid">
-          <label>Use from<input id="board-doc-effective" type="datetime-local"><small class="doc-hint">Blank means right after approval.</small></label>
-          <label>Stop using after<input id="board-doc-expires" type="datetime-local"><small class="doc-hint">Blank means no expiry.</small></label>
-        </div></details>
+        <input id="board-doc-revision" type="hidden" value="1">
+        <p class="doc-auto muted"><span id="board-doc-revision-hint">Saved as revision 1.</span> Everyone authorised for this equipment gets answers from it once approved.</p>
         <button id="board-document-upload" class="doc-submit">Upload for review</button>
       </fieldset>
       <div class="rq-head doc-list-head"><h2>Documents</h2><button id="board-documents-refresh" class="secondary rc-refresh" aria-label="Refresh documents"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button></div>
@@ -1280,8 +1297,8 @@ const boardTextIds = ["board-identity", "board-scope", "board-tabs", "board-stat
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
   "workspace-heading", "workspace-description", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
   "board-demo-self-review", "board-prototype-self-approval"];
-const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-title", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
-const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
+const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-title", "board-doc-pdf", "board-doc-reason", "board-person-email"];
+const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset"];
 function clearPlantBoard() {
   boardRequestMessages.clear(); enterpriseEligibility.clear(); boardOpenRequests.clear();
   boardPersonSaving = boardPersonStale = false;
@@ -1292,7 +1309,7 @@ function clearPlantBoard() {
   $("board-cmms-writes").hidden = true; $("board-write-result").textContent = $("board-write-operations").textContent = "";
   for (const id of ["board-write-id", "board-write-value", "board-write-parts"]) $(id).value = "";
   $("board-write-operation").textContent = "";
-  $("board-write-confirmed").checked = $("board-write-all-parts").checked = false;
+  $("board-write-confirmed").checked = $("board-write-all-parts").checked = false; $("board-write-confirm").hidden = true;
   $("board-write-submit").disabled = true;
   clearEnterpriseReview();
   $("enterprise-request").value = "";
@@ -1303,11 +1320,11 @@ function clearPlantBoard() {
   for (const id of boardInputIds) $(id).value = "";
   for (const id of boardSelectIds) $(id).textContent = "";
   $("board-person-role").value = "worker";
-  $("board-doc-language").value = "en"; $("board-doc-revision").value = "1";
+  $("board-doc-revision").value = "1";
   $("board-doc-model").readOnly = false; $("board-doc-file").textContent = "Choose a PDF";
-  boardDocGroupInputs = []; boardDocumentManifests = [];
+  boardDocumentManifests = [];
   $("board-person-engineer").checked = $("board-doc-reviewed").checked = false;
-  $("board-cmms-operation").value = "asset_details";
+  cmmsKind("asset_details");
   $("board-person-heading").textContent = "Add plant assignment";
   $("board-person-email").disabled = false;
   $("plant-board").hidden = true; $("board-document-review").hidden = true;
@@ -1344,7 +1361,7 @@ function boardOptions(id, choices, selected = []) {
 const boardSelected = id => Array.from($(id).selectedOptions || []).map(option => option.value);
 let enterpriseReady = false, enterpriseSequence = 0;
 const enterpriseEligibility = new Map(), boardRequestMessages = new Map(), boardOpenRequests = new Set();
-let boardDocGroupInputs = [], boardDocumentManifests = [];
+let boardDocumentManifests = [];
 function boardSlug(text) { return String(text).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60); }
 function boardDocumentId() {
   const asset = boardSlug($("board-doc-asset").value), title = boardSlug($("board-doc-title").value);
@@ -1354,22 +1371,13 @@ function suggestBoardRevision() {
   const id = boardDocumentId();
   const revisions = boardDocumentManifests.filter(manifest => manifest.documentId === id).map(manifest => Number.parseInt(manifest.revision, 10)).filter(Number.isFinite);
   $("board-doc-revision").value = String(revisions.length ? Math.max(...revisions) + 1 : 1);
-  $("board-doc-revision-hint").textContent = revisions.length ? "Next revision of an existing document." : "New title starts at 1.";
+  $("board-doc-revision-hint").textContent = revisions.length ? `Saved as revision ${$("board-doc-revision").value}, replacing the earlier one.` : "Saved as revision 1.";
 }
 function fillBoardDocModel() {
   const model = boardKnowledge?.assetModels?.[$("board-doc-asset").value];
   $("board-doc-model").readOnly = Boolean(model);
   if (model) $("board-doc-model").value = model;
   $("board-doc-model-hint").textContent = model ? "Registered for this equipment." : "Entered once per equipment, then filled in for you.";
-}
-function renderBoardDocGroups(groups) {
-  $("board-doc-groups").textContent = ""; boardDocGroupInputs = [];
-  for (const group of groups) {
-    const label = boardNode("label", undefined, "doc-group"), input = document.createElement("input");
-    input.type = "checkbox"; input.value = group; input.checked = true;
-    label.append(input, boardNode("span", boardLabel(group)));
-    boardDocGroupInputs.push(input); $("board-doc-groups").append(label);
-  }
 }
 function enterpriseSelectionEligible() {
   return enterpriseReady && enterpriseEligibility.get($("enterprise-request").value)?.eligible === true;
@@ -1535,7 +1543,6 @@ async function initPlantBoard(config) {
       boardKnowledge = knowledge;
       const allowed = new Set(knowledge.assets.map(asset => typeof asset === "string" ? asset : asset.id || asset.asset));
       boardOptions("board-doc-asset", context.assets.filter(asset => allowed.has(asset.id)));
-      renderBoardDocGroups(knowledge.groups);
       fillBoardDocModel(); suggestBoardRevision();
       $("board-document-scope").textContent = "";
       $("board-document-upload-fields").hidden = !context.permissions.documentsUpload;
@@ -1731,7 +1738,7 @@ async function refreshBoardRequests() {
       if (boardEngineer() && boardContext.permissions.cmmsRead && Number.isSafeInteger(request.vendor_ticket_id) && request.vendor_ticket_id > 0) {
         boardButton(`Read linked CMMS ticket ${request.vendor_ticket_id}`, () => {
           if (!active()) return;
-          boardTab("cmms"); $("board-cmms-operation").value = "ticket_details";
+          boardTab("cmms"); cmmsKind("ticket_details");
           $("board-cmms-ticket").value = String(request.vendor_ticket_id); return $("board-cmms-read").onclick();
         }, row);
       }
@@ -1805,18 +1812,53 @@ async function refreshCmmsWriteStatus() {
     $("board-demo-self-review").textContent = $("board-demo-self-review").hidden ? ""
       : "Pinned single-account synthetic CMMS exception for this engineer only; not independent review. Only explicitly labelled, operator-scoped synthetic self-requests qualify for that exception. Internal prototype approval, if enabled separately, does not widen CMMS rights. Self-rejection still requires a different engineer.";
     $("board-cmms-writes").hidden = !boardWritesEnabled;
-    boardOptions("board-write-operation", (status.operations || []).filter(op => op !== "create_work_order").map(op => ({ id: op, name: op.replaceAll("_", " ") })));
+    boardOptions("board-write-operation", (status.operations || []).filter(op => op !== "create_work_order").map(op => ({ id: op, name: CMMS_WRITE_LABELS[op] || op.replaceAll("_", " ") })));
+    cmmsWriteFields();
   } catch (error) {
     if (!boardActive(generation)) return;
     boardWritesEnabled = boardDispatchEnabled = false; $("board-cmms-writes").hidden = true; boardError(error, generation);
     $("board-demo-self-review").hidden = true; $("board-demo-self-review").textContent = "";
   }
 }
+const CMMS_WRITE_LABELS = { add_ticket_note: "Add a note", set_ticket_status: "Change status", set_ticket_priority: "Change priority",
+  assign_technician: "Assign a technician", update_pm_schedule: "Move a PM schedule date", reserve_parts: "Reserve parts", consume_parts: "Use parts" };
+const CMMS_WRITE_CHOICES = { set_ticket_status: [["OPEN", "Open"], ["IN_PROGRESS", "In progress"], ["ON_HOLD", "On hold"]],
+  set_ticket_priority: [["NONE", "None"], ["LOW", "Low"], ["MEDIUM", "Medium"], ["HIGH", "High"]] };
+const CMMS_READ_FIELDS = { asset_details: "asset", asset_history: "asset", find_tickets: "asset", pm_schedules: "asset",
+  part_storage: "part", ticket_details: "ticket", checklist: "ticket" };
+function cmmsKind(operation) {
+  $("board-cmms-operation").value = operation;
+  for (const chip of Array.from($("board-cmms-kinds").children || [])) chip.setAttribute("aria-pressed", String(chip.dataset.op === operation));
+  for (const field of ["asset", "part", "ticket"]) $(`board-cmms-${field}-field`).hidden = CMMS_READ_FIELDS[operation] !== field;
+  $("board-cmms-state").textContent = $("board-cmms-result").textContent = "";
+}
+for (const chip of Array.from($("board-cmms-kinds").children || [])) chip.onclick = () => cmmsKind(chip.dataset.op);
+cmmsKind("asset_details");
+function cmmsWriteFields() {
+  const operation = $("board-write-operation").value, parts = ["reserve_parts", "consume_parts"].includes(operation), choices = CMMS_WRITE_CHOICES[operation];
+  $("board-write-id-label").textContent = operation === "update_pm_schedule" ? "PM schedule number" : "Work order number";
+  $("board-write-value-field").hidden = parts; $("board-write-parts-field").hidden = $("board-write-all-parts-field").hidden = !parts;
+  $("board-write-choice").hidden = !choices; $("board-write-value").hidden = Boolean(choices);
+  $("board-write-value").type = operation === "update_pm_schedule" ? "date" : "text";
+  $("board-write-value-label").textContent = { set_ticket_status: "New status", set_ticket_priority: "New priority",
+    assign_technician: "Technician ID", update_pm_schedule: "New first due date" }[operation] || "Note";
+  $("board-write-value-hint").textContent = operation === "update_pm_schedule" ? "Starts at midnight UTC on this date."
+    : operation === "assign_technician" ? "Adds this person; nobody is removed." : operation === "add_ticket_note" ? "Added as a new note on the work order." : "";
+  $("board-write-choice").textContent = ""; $("board-write-value").value = "";
+  if (choices) {
+    for (const [value, label] of choices) { const option = document.createElement("option"); option.value = value; option.textContent = label; $("board-write-choice").append(option); }
+    $("board-write-choice").value = $("board-write-value").value = choices[0][0];
+  }
+}
+$("board-write-choice").onchange = () => { $("board-write-value").value = $("board-write-choice").value; clearCmmsWritePreview(); };
 function clearCmmsWritePreview() {
   boardWriteSequence++; boardWritePreview = undefined;
   $("board-write-confirmed").checked = false; $("board-write-submit").disabled = true; $("board-write-result").textContent = "";
+  $("board-write-confirm").hidden = true;
 }
-for (const id of ["board-write-operation", "board-write-id", "board-write-value", "board-write-parts", "board-write-all-parts"]) {
+$("board-write-operation").onchange = () => { cmmsWriteFields(); clearCmmsWritePreview(); };
+$("board-write-operation").oninput = clearCmmsWritePreview;
+for (const id of ["board-write-id", "board-write-value", "board-write-parts", "board-write-all-parts"]) {
   $(id).oninput = clearCmmsWritePreview;
   $(id).onchange = clearCmmsWritePreview;
 }
@@ -1826,18 +1868,24 @@ $("board-write-preview").onclick = async () => {
   if (!boardEngineer() || !boardWritesEnabled) return;
   try {
     const operation = $("board-write-operation").value, recordId = $("board-write-id").value.trim();
-    if (!/^[1-9]\d*$/.test(recordId)) throw new Error("Enter an exact ticket or schedule ID.");
+    if (!/^[1-9]\d*$/.test(recordId)) throw new Error(operation === "update_pm_schedule" ? "Enter the PM schedule number." : "Enter the work order number.");
     const input = { operation, [operation === "update_pm_schedule" ? "scheduleId" : "ticketId"]: recordId };
     if (["reserve_parts", "consume_parts"].includes(operation)) {
-      const parts = $("board-write-parts").value.trim();
-      if (!$("board-write-all-parts").checked || !/^[1-9]\d*:[1-9]\d*(,[1-9]\d*:[1-9]\d*)*$/.test(parts)) throw new Error("Confirm ALL parts with exact ID:quantity pairs.");
+      const parts = $("board-write-parts").value.replace(/\s+/g, "");
+      if (!/^[1-9]\d*:[1-9]\d*(,[1-9]\d*:[1-9]\d*)*$/.test(parts)) throw new Error("List parts as ID:quantity, separated by commas.");
+      if (!$("board-write-all-parts").checked) throw new Error("Tick the box to confirm these are all the parts on the work order.");
       input.allParts = true; input.parts = parts.split(",").map(line => { const [id, quantity] = line.split(":"); return { id, quantity }; });
-    } else input.value = $("board-write-value").value;
+    } else {
+      input.value = $("board-write-value").value.trim();
+      if (!input.value) throw new Error(`Enter the ${$("board-write-value-label").textContent.toLowerCase()}.`);
+    }
     const preview = await requestJson("/api/v1/plant/cmms/write/preview", input);
     if (!boardActive(generation) || sequence !== boardWriteSequence) return;
     boardWritePreview = preview;
-    $("board-write-result").textContent = JSON.stringify(preview.preview, null, 2) + "\n" + preview.message;
-    $("board-write-submit").disabled = false;
+    const shown = preview.preview && typeof preview.preview === "object" ? preview.preview : {};
+    $("board-write-result").textContent = Object.entries(shown).map(([key, value]) =>
+      `${key}: ${value && typeof value === "object" ? JSON.stringify(value) : value}`).join("\n") + "\n\n" + preview.message;
+    $("board-write-submit").disabled = false; $("board-write-confirm").hidden = false;
   } catch (error) { boardError(error, generation); }
 };
 $("board-write-submit").onclick = async () => {
@@ -1862,9 +1910,9 @@ async function refreshCmmsOperations() {
     $("board-write-operations").textContent = result.message;
     for (const operation of result.operations) {
       const row = boardNode("article", undefined, "plant-record");
-      row.append(boardNode("p", `${operation.operation} · ${operation.asset} · ${operation.state} · receipt ${operation.receiptId ?? "unverified"}`),
-        boardNode("p", operation.id));
-      boardButton("Reconcile recorded outcome (no replay)", async () => {
+      row.append(boardNode("p", `${CMMS_WRITE_LABELS[operation.operation] || operation.operation} · ${operation.asset}`),
+        boardNode("p", `${operation.state === "verified" ? "Done" : operation.state} · ${operation.receiptId ? "receipt " + operation.receiptId : "not confirmed yet"}`, "muted"));
+      boardButton("Check outcome", async () => {
         if (!boardActive(generation) || !boardEngineer() || !boardWritesEnabled) return;
         try {
           const outcome = await requestJson("/api/v1/plant/cmms/write/reconcile", { operationId: operation.id });
@@ -2088,20 +2136,14 @@ $("board-document-upload").onclick = async () => {
   if (!boardActive(generation) || !boardKnowledge || !boardContext.permissions.documentsUpload) return;
   try {
     const asset = $("board-doc-asset").value, model = $("board-doc-model").value.trim();
-    const groups = boardDocGroupInputs.filter(input => input.checked).map(input => input.value);
+    const groups = [...boardKnowledge.groups];
     if (!asset || !boardContext.assets.some(entry => entry.id === asset) || !model || !groups.length
-      || groups.some(group => !boardKnowledge.groups.includes(group))) throw new Error("Choose equipment, model and at least one group.");
-    const effective = $("board-doc-effective").value;
+      || groups.some(group => !boardKnowledge.groups.includes(group))) throw new Error("Choose equipment and enter its model.");
     const manifest = { documentId: boardDocumentId(), title: $("board-doc-title").value.trim(),
-      revision: $("board-doc-revision").value.trim() || "1", language: $("board-doc-language").value || "en",
+      revision: $("board-doc-revision").value.trim() || "1", language: "en",
       tenant: boardKnowledge.tenant, site: boardKnowledge.site, assets: [asset], model, groups,
-      effectiveAt: effective ? new Date(effective).getTime() : Date.now(), source: "Engineer uploaded plant PDF" };
+      effectiveAt: Date.now(), source: "Engineer uploaded plant PDF" };
     if (!manifest.title || !manifest.documentId) throw new Error("Enter a document title.");
-    if (!Number.isFinite(manifest.effectiveAt)) throw new Error("Enter a valid start date or leave it blank.");
-    if ($("board-doc-expires").value) {
-      manifest.expiresAt = new Date($("board-doc-expires").value).getTime();
-      if (!Number.isFinite(manifest.expiresAt) || manifest.expiresAt <= manifest.effectiveAt) throw new Error("Stop date must be after the start date.");
-    }
     const file = $("board-doc-pdf").files[0];
     if (!file || !/\.pdf$/i.test(file.name) || file.size > 4 * 1024 * 1024 || !file.size) throw new Error("Select a text PDF of at most 4 MiB.");
     $("board-document-upload").disabled = true;

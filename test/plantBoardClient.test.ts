@@ -184,7 +184,7 @@ test("engineer CMMS controls require an exact preview and explicit confirmation,
   client.element("board-write-operation").value = "set_ticket_priority";
   client.element("board-write-id").value = "123"; client.element("board-write-value").value = "HIGH";
   await client.element("board-write-preview").onclick?.();
-  expect(client.element("board-write-result").textContent).toContain('"before": "LOW"');
+  expect(client.element("board-write-result").textContent).toContain("before: LOW");
   await client.element("board-write-submit").onclick?.();
   expect(client.calls.filter(call => call.url.endsWith("/write/submit"))).toHaveLength(0);
   client.element("board-write-confirmed").checked = true;
