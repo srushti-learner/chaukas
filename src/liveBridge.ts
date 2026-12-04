@@ -34,6 +34,7 @@ import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } fr
 import { CMMS_READS, CMMS_WRITES } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
 import { faultMachineName, observeFault, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
+import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
 import { assetFocus, assetIdsRequested, assetNameCategory, categoryNameMatches, missingAssetId, uncertainAssetIdentity } from "./assetQuery.js";
 import type { KnowledgeResult } from "./knowledge.js";
@@ -227,6 +228,8 @@ export class LiveBridge implements Bridge {
   private faultInput?: object | number;
   private publicInput?: object | number;
   private publicSearchCount = 0;
+  private rememberedInput?: object | number;
+  private awaitingResumeInput: boolean;
 
   constructor(
     private cfg: Config,
@@ -239,6 +242,7 @@ export class LiveBridge implements Bridge {
     progressSpeaker?: (text: string, signal: AbortSignal) => Promise<Buffer>,
     webAnswer?: WebProvider,
   ) {
+    this.awaitingResumeInput = !!(session.conversationTurns.length || session.conversationDraft || session.symptom);
     this.client = client === undefined ? makeClient(cfg) : client; // AI Studio key or Vertex sign-in
     this.pricingLocation = client === undefined && cfg.useVertex ? cfg.vertexLocation : undefined;
     const translationClient = client === undefined && cfg.useVertex
@@ -446,6 +450,10 @@ export class LiveBridge implements Bridge {
       return;
     }
     this.live = session;
+    if (this.session.conversationTurns.length || this.session.conversationDraft || this.session.symptom) {
+      if (!session.sendClientContent) throw new Error("This Live connection cannot restore conversational context.");
+      session.sendClientContent({ turns: [{ role: "user", parts: [{ text: modelConversationContext(snapshot(this.session)) }] }], turnComplete: false });
+    }
     if (!this.cfg.liveVocabularyEnabled) this.toClient("event", {
       type: "voice_capability", capability: "custom_vocabulary", status: "disabled", phrase_count: 0 });
     this.toClient("event", { type: "ready", model: this.cfg.liveModel });
@@ -822,6 +830,21 @@ export class LiveBridge implements Bridge {
     let out: Out;
     let language = this.session.language;
     const workerText = transcript.trim() || (this.session.requireAudioEvidence ? "" : this.typedInput);
+    if (this.awaitingResumeInput && !workerText) {
+      if (!this.live || this.closed) return;
+      this.cancelProgress();
+      this.work.end(item, "needs_input");
+      this.live.sendToolResponse({ functionResponses: [{ id, name, response: {
+        status: "needs_input", say: "", instruction: "Wait for new worker input. Historical context cannot initiate a tool request.",
+      } }] });
+      return;
+    }
+    if (workerText) this.awaitingResumeInput = false;
+    const inputIdentity = this.session.requireAudioEvidence ? this.nativeInput ?? this.typedTurn : this.typedTurn;
+    if (workerText && this.rememberedInput !== inputIdentity && this.session.conversationSave) {
+      this.rememberedInput = inputIdentity;
+      remember(this.session, "user", workerText);
+    }
     const explicitReport = reportBody(workerText);
     const helpTopic = assistantQuestion(workerText || (typeof args.text === "string" ? args.text : "")
       || (name === "ask_general_question" && typeof args.question === "string" ? args.question : ""));
@@ -1080,6 +1103,18 @@ export class LiveBridge implements Bridge {
         || !await this.chaukas.requestNoticesCurrent(this.session, out.requestNoticeScope)
         || signal.aborted || this.closed) return;
     }
+    if (this.session.conversationSave) {
+      if (out.status === "cancelled" || out.result) this.session.conversationDraft = undefined;
+      if (typeof response.say === "string" && response.say) remember(this.session, "assistant", response.say);
+      try { await this.session.conversationSave(); }
+      catch {
+        this.toClient("event", { type: "conversation_error", code: "conversation_save_failed",
+          message: "Conversation context could not be saved. Voice is paused; do not assume the latest turn will resume." });
+        this.close();
+        return;
+      }
+      if (signal.aborted || this.closed) return;
+    }
     this.live.sendToolResponse({ functionResponses: [{ id, name, response }] });
     if (!translationFailed && Array.isArray(out.requestNoticeIds) && out.requestNoticeIds.length
       && typeof out.requestNoticeScope === "string") {
@@ -1205,7 +1240,7 @@ export class LiveBridge implements Bridge {
     let initial = false;
     if (!state) {
       state = this.session.symptom = { symptom: text, noise: /\b(?:noise|sound|rattl)\w*|आवाज़|आवाज|शोर/iu.test(text),
-        details: [], phase: "sound", scope };
+        details: [], phase: "sound", scope, observedAt: Date.now() };
       initial = true;
     }
     state.lastInput = text;

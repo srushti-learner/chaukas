@@ -43,6 +43,22 @@ The animated artwork can be paused and becomes a still image with reduced motion
 Browser microphone/audio consent remains required; Pause and
 hiding the page stop capture. Keyboard input and transcripts are collapsed
 alternatives, not the primary workflow.
+**Pause voice** now saves bounded conversational context; **Resume voice** reconnects
+to the same conversation. Two minutes without conversational activity auto-pauses capture
+(not while a request or playback is active). Returning to a hidden page never restarts
+the microphone automatically. **End conversation** explicitly deletes the retained context;
+it does not undo submitted requests.
+
+Cloud context is bound to the current signed-in worker, plant, permissions and master-data
+scope. It expires with that application session, at most eight hours after creation.
+Only the opaque conversation ID is kept in browser session storage. PostgreSQL retains
+up to 24 bounded text turns, symptom observations with their original timestamps,
+language preferences and a non-executable draft; raw audio and old confirmations are not
+archived or restored. Generated replies are not proof that they were heard.
+Resumed reads fetch current data; submitting a retained draft requires the complete request
+again, independent hearing, full readback and fresh confirmation. An uncertain submission
+is never resent: its exact saved ledger reference is checked and new writes remain blocked
+if no verified receipt exists. See [the continuity protocol](docs/PROTOCOL.md#conversation-continuity).
 Connected requests now show real backend stages, elapsed time and a Chaukas trace/request ID.
 Confirmed MaintainX submissions show the externally verified work-order ID; query IDs are explicitly
 not CMMS tickets. Slow operations attempt one concise native progress announcement after six seconds,

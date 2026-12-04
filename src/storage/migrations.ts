@@ -84,4 +84,14 @@ CREATE TABLE plant_cmms_dispatch(
 ALTER TABLE plant_requests ADD COLUMN review_mode TEXT
  CHECK(review_mode IN ('independent','single-account-synthetic-demo','prototype-self-approval'));
 `,
+}, {
+  version: 6,
+  sql: `
+CREATE TABLE voice_conversations(
+ id TEXT PRIMARY KEY,app_session TEXT NOT NULL,subject TEXT NOT NULL,tenant TEXT NOT NULL,site TEXT NOT NULL,
+ scope TEXT NOT NULL,owner TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('active','paused','ended')),
+ memory TEXT NOT NULL,submission TEXT,created_at DOUBLE PRECISION NOT NULL,updated_at DOUBLE PRECISION NOT NULL,
+ expires_at DOUBLE PRECISION NOT NULL);
+CREATE INDEX voice_conversations_expiry ON voice_conversations(expires_at);
+`,
 }].map(migration => ({ ...migration, checksum: createHash("sha256").update(migration.sql).digest("hex") }));

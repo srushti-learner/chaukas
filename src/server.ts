@@ -22,6 +22,7 @@ import { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials, makeClient } fro
 import { type Bridge, LiveBridge, type ToClient } from "./liveBridge.js";
 import { Chaukas, Session } from "./pipeline.js";
 import { AliasIndex } from "./resolve.js";
+import { sha256Hex } from "./readback.js";
 import { validateTimeZone } from "./answers.js";
 import { GeminiSecondListener, type SecondListener } from "./secondListen.js";
 import { seed } from "./seed.js";
@@ -32,7 +33,9 @@ import { embeddingModel } from "./localEmbedding.js";
 import { LocalPlant, checkLocalRequest } from "./localPlant.js";
 import { handleKnowledge, type KnowledgeRequestContext } from "./knowledgeRoutes.js";
 import { CloudIdentityService, checkCloudRequest, type CloudPrincipal } from "./cloudIdentity.js";
-import type { Storage } from "./storage.js";
+import { asStorage, readDataVersion, type Storage } from "./storage.js";
+import { CONVERSATION_IDLE, CONVERSATION_LIFETIME, Conversations, conversationFingerprint, restore, snapshot,
+  type ConversationLease, type ConversationScope } from "./conversation.js";
 import type { OriginalStore } from "./originalStore.js";
 import { MaintainXClient, MaintainXExecutor } from "./maintainx.js";
 import { createCloudMaintainX, type CloudMaintainX } from "./cloudMaintainx.js";
@@ -207,6 +210,19 @@ export function createApp(opts: AppOptions = {}): App {
   let draining = false;
   const invalidateSessions = new Set<() => void>();
   const identities = opts.cloudRuntime?.identities;
+  const conversations = new Conversations(asStorage(conn));
+  const conversationConnections = new Map<string, () => void>();
+  const conversationWrites = new Set<Promise<void>>();
+  const conversationCleanup = setInterval(() => {
+    void conversations.prune().catch(() => log("expired conversation cleanup failed"));
+  }, 60_000);
+  conversationCleanup.unref();
+  const conversationScope = async (principal?: CloudPrincipal): Promise<ConversationScope> => {
+    const identity = cloud ? await identities!.authorise(principal!, "voice") : plant!.identity();
+    return { session: principal?.appSession ?? "local", subject: identity.subject, tenant: identity.tenant, site: identity.site,
+      fingerprint: conversationFingerprint(identity, await readDataVersion(asStorage(conn)), cfg.cmmsProvider),
+      expires: cloud ? await identities!.sessions.require(principal!.appSession!, identity.subject) : Date.now() + CONVERSATION_LIFETIME };
+  };
   const memberships = identities?.memberships;
   const workflow = memberships ? new PlantWorkflow(memberships.db, memberships, cfg) : undefined;
   const enterpriseReview = memberships && workflow && knowledge ? new PlantReview(cfg, memberships, workflow, knowledge, opts.enterpriseHttp) : undefined;
@@ -240,6 +256,7 @@ export function createApp(opts: AppOptions = {}): App {
           } else {
             const hash = await identities!.sessions.revoke(req, principal.identity.subject);
             if (hash) for (const close of browserSessions.get(hash) ?? []) close();
+            if (hash) await conversations.revoke(hash, principal.identity.subject);
             res.setHeader("set-cookie", identities!.sessions.clearCookie());
           }
           json(res, { status: url.pathname === "/auth/login" ? "signed_in" : "signed_out" });
@@ -313,7 +330,26 @@ export function createApp(opts: AppOptions = {}): App {
         denoisingCandidateEnabled: cfg.denoisingCandidateEnabled,
         automaticProgressInterruption: cfg.automaticProgressInterruptionEnabled,
         audioCapture: { sampleRate: 48000, frameSamples: 480, pairedRate: 16000,
-          automaticInterruptionRequiresEchoCancellation: true, physicalDeviceQualified: false } });
+          automaticInterruptionRequiresEchoCancellation: true, physicalDeviceQualified: false },
+        conversationContinuityEnabled: true, conversationIdleMs: CONVERSATION_IDLE, conversationLifetimeMs: CONVERSATION_LIFETIME });
+      return;
+    }
+    const endConversation = url.pathname.match(/^\/api\/v1\/conversations\/([a-f0-9]{48})\/end$/);
+    if (endConversation) {
+      if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
+      req.resume();
+      try {
+        await conversations.end(endConversation[1], await conversationScope(principal));
+        conversationConnections.get(endConversation[1])?.();
+        json(res, { status: "ended" });
+      } catch (error) {
+        const status = error instanceof KnowledgeError ? error.httpStatus : 503;
+        if (status === 503) log("conversation end failed");
+        res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({
+          code: error instanceof KnowledgeError ? error.code : "conversation_save_failed",
+          message: error instanceof KnowledgeError ? error.message : "Conversation could not be ended. Retry; no new conversation was started.",
+        }));
+      }
       return;
     }
     if (memberships && workflow && url.pathname.startsWith("/api/v1/plant/")) {
@@ -469,12 +505,23 @@ export function createApp(opts: AppOptions = {}): App {
     let active = true;
     let bridge: Bridge;
     let bridgeClosed = false;
+    let lease: ConversationLease | undefined, scope: ConversationScope | undefined;
+    let saveChain = Promise.resolve();
+    const checkpoint = (paused = false): Promise<void> => {
+      if (!lease || !scope) return Promise.resolve();
+      const currentLease = lease, currentScope = scope, memory = snapshot(session);
+      session.conversationDraft = memory.draft;
+      const write = saveChain = saveChain.then(() => conversations.save(currentLease, currentScope, memory, paused));
+      conversationWrites.add(write);
+      void write.then(() => conversationWrites.delete(write), () => conversationWrites.delete(write));
+      return write;
+    };
     const closeBridge = () => {
       if (!bridge || bridgeClosed) return;
       bridgeClosed = true;
       bridge.close();
     };
-    const outputQueue: { data: Buffer | string; bytes: number; closeAfterSend: boolean }[] = [];
+    const outputQueue: { data: Buffer | string; bytes: number; closeAfterSend: boolean; lifecycle: boolean }[] = [];
     const inputQueue: { data: import("ws").RawData; binary: boolean; bytes: number }[] = [];
     let outputBytes = 0, outputPumping = false;
     let inputBytes = 0, inputPumping = false;
@@ -485,6 +532,9 @@ export function createApp(opts: AppOptions = {}): App {
       | "input_authorisation_failed" | "input_dispatch_failed" | "input_queue_limit";
     const endSession = (reason: string, cause: CloseCause) => {
       if (!active) return;
+      if (lease && !bridgeClosed) void checkpoint(true).catch(error => {
+        log("closing conversation checkpoint failed:", error instanceof KnowledgeError ? error.code : "conversation_save_failed");
+      });
       active = false;
       if (cloud) console.warn("[chaukas] voice session closed", { cause });
       clearTimeout(voiceChangeDeadline);
@@ -497,11 +547,15 @@ export function createApp(opts: AppOptions = {}): App {
       closeBridge();
       ws.close(cloud ? 4401 : 1001, reason.slice(0, 100));
     };
-    session.authorise = cloud ? async () => {
+    session.authorise = async () => {
       if (!active || draining) throw new Error("Session is no longer active.");
-      try { return await identities!.authorise(principal!, "voice"); }
+      try {
+        const identity = cloud ? await identities!.authorise(principal!, "voice") : plant!.identity();
+        if (lease && scope) await conversations.current(lease, scope);
+        return identity;
+      }
       catch (error) { endSession("Session policy changed. Start a fresh authorised session.", "session_authorisation_failed"); throw error; }
-    } : () => plant!.identity();
+    };
     if (workflow && memberships) {
       session.authoriseInternalRequest = async () => { await memberships.require(await session.authorise!(), "requests:create"); };
       session.helpCapabilities = async () => {
@@ -530,6 +584,7 @@ export function createApp(opts: AppOptions = {}): App {
           const frame = outputQueue[0];
           failureCause = "output_authorisation_failed";
           await identities!.authorise(principal!, "voice");
+          if (lease && scope && !frame.lifecycle) await conversations.current(lease, scope);
           if (!active || draining || Date.now() >= principal!.expiresAt || ws.readyState !== WebSocket.OPEN) return;
           failureCause = "output_backpressure";
           if (ws.bufferedAmount + frame.bytes > 512_000) throw new Error("Output backpressure limit.");
@@ -552,6 +607,8 @@ export function createApp(opts: AppOptions = {}): App {
     };
     const toClient = (kind: "audio" | "event", payload: Buffer | Record<string, unknown>, closeAfterSend = false) => {
       if (!active || draining || (cloud && Date.now() >= principal!.expiresAt) || ws.readyState !== WebSocket.OPEN) return;
+      if (bridgeClosed && (kind === "audio" || !["conversation_paused", "conversation_error", "conversation_replaced",
+        "voice_change_ready", "receipt", "submission_state"].includes(String((payload as Record<string, unknown>).type)))) return;
       if (!cloud) {
         ws.send(kind === "audio" ? (payload as Buffer) : JSON.stringify(payload), closeAfterSend ? error => {
           if (error) { endSession("Voice change acknowledgement could not be delivered.", "voice_change_ack_failed"); return; }
@@ -566,9 +623,31 @@ export function createApp(opts: AppOptions = {}): App {
         endSession("Voice output exceeded the bounded queue. Start a fresh session.", "output_queue_limit");
         return;
       }
-      outputQueue.push({ data, bytes, closeAfterSend });
+      outputQueue.push({ data, bytes, closeAfterSend,
+        lifecycle: kind === "event" && ["conversation_replaced", "conversation_error"].includes(String((payload as Record<string, unknown>).type)) });
       outputBytes += bytes;
       void pumpOutput();
+    };
+    const pauseConnection = async () => {
+      if (!lease || !scope) throw new Error("This connection has no resumable conversation.");
+      await session.authorise!();
+      if (session.executing) {
+        toClient("event", { type: "conversation_pause_pending", message: "Microphone paused. Waiting for the existing submission receipt; it will not be replayed." });
+        return;
+      }
+      const saved = checkpoint(true);
+      closeBridge();
+      await saved;
+      toClient("event", { type: "conversation_paused", id: lease.id, expires_at: lease.expires }, true);
+    };
+    const conversationError = (error: unknown) => {
+      log("conversation lifecycle failed:", error instanceof KnowledgeError ? error.code : "conversation_save_failed");
+      closeBridge();
+      toClient("event", { type: "conversation_error",
+        code: error instanceof KnowledgeError ? error.code : "conversation_save_failed",
+        message: error instanceof KnowledgeError ? error.message
+          : "Conversation could not be saved or restored. Voice is paused; the last completed saved turn may still be available." });
+      ws.close(4410, "Conversation requires attention");
     };
     session.onSubmission = inFlight => toClient("event", { type: "submission_state", in_flight: inFlight });
     let voiceCfg: Config;
@@ -588,20 +667,77 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
 
-    try {
+    const replaceConnection = () => {
+      closeBridge();
+      toClient("event", { type: "conversation_replaced", message: "This conversation was resumed elsewhere or ended. The microphone is paused here." });
+      ws.close(4409, "Conversation replaced");
+    };
+    const startBridge = async () => {
+      if (params.has("conversation") && !voiceCfg.voiceAudition) {
+        scope = await conversationScope(principal);
+        lease = await conversations.attach(params.get("conversation")!, scope);
+        if (!active) return;
+        await conversations.reconcile(lease, scope, async key => {
+          const db = asStorage(conn);
+          if (!cloud) {
+            const row = await db.get<{ id: number; kind: "approval" | "work_order" | "part_request" }>({
+              sqlite: `SELECT id,'approval' AS kind FROM approvals WHERE idem_key=?
+                UNION ALL SELECT id,'work_order' AS kind FROM work_orders WHERE idem_key=?
+                UNION ALL SELECT id,'part_request' AS kind FROM part_requests WHERE idem_key=? LIMIT 1`,
+              postgres: "",
+            }, [key, key, key]);
+            return row && { ok: true, created: false, kind: row.kind, id: row.id,
+              say: `An earlier ${row.kind} ${row.id} was recorded. Nothing was resent; this is not physical-work authorisation.` };
+          }
+          const request = await db.get<{ id: number }>({
+            sqlite: "SELECT id FROM plant_requests WHERE idem_key=? AND tenant=? AND site=? AND requester=?",
+            postgres: "SELECT id FROM plant_requests WHERE idem_key=$1 AND tenant=$2 AND site=$3 AND requester=$4",
+          }, [key, scope!.tenant, scope!.site, scope!.subject]);
+          if (request) return { ok: true, created: false, kind: "approval", id: request.id,
+            say: `Internal request ${request.id} was recorded for review. Nothing was resent; this is not engineer approval.` };
+          if (cfg.cmmsProvider !== "maintainx") return;
+          const externalId = `chaukas-${sha256Hex(`${cfg.maintainxOrganizationId}:${cfg.maintainxLocationId}:${key}`)}`;
+          const order = await db.get<{ work_order_id: number; status: string }>({
+            sqlite: "SELECT work_order_id,status FROM cmms_submissions WHERE request_id=? AND state='created'",
+            postgres: "SELECT work_order_id,status FROM cmms_submissions WHERE request_id=$1 AND state='created'",
+          }, [externalId]);
+          if (order) return { ok: true, created: false, kind: "work_order", id: order.work_order_id,
+            externalId, externalStatus: order.status,
+            say: `MaintainX work order ${order.work_order_id} was recorded. This is a saved receipt, not its current status or engineer approval.` };
+          const operation = await db.get<{ receipt_id: number; ticket_id: number }>({
+            sqlite: "SELECT receipt_id,ticket_id FROM cmms_operations WHERE request_id=? AND state='verified'",
+            postgres: "SELECT receipt_id,ticket_id FROM cmms_operations WHERE request_id=$1 AND state='verified'",
+          }, [key]);
+          return operation && { ok: true, created: false, kind: "ticket_update", id: operation.receipt_id,
+            ticketId: operation.ticket_id, say: `The earlier CMMS operation for ticket ${operation.ticket_id} has a verified saved receipt. Nothing was resent; re-read the ticket for current data.` };
+        });
+        conversationConnections.get(lease.id)?.();
+        conversationConnections.set(lease.id, replaceConnection);
+        session.id = lease.id;
+        restore(session, lease.memory);
+        session.conversationSubmissionBlocked = !!lease.submission && lease.submission.state !== "resolved";
+        session.conversationSave = () => checkpoint();
+        session.conversationExecute = async (key, run) => {
+          const result = await conversations.execute(lease!, scope!, key, run);
+          session.conversationDraft = undefined;
+          session.conversationSubmissionBlocked = result.kind === "unknown";
+          await checkpoint();
+          return result;
+        };
+        toClient("event", { type: "conversation", id: lease.id, expires_at: lease.expires,
+          turns: lease.memory.turns, resumed: params.get("conversation") !== "new",
+          draft: lease.memory.draft, submission: lease.submission });
+      }
       bridge = bridgeFactory(voiceCfg, connectionChaukas, session, toClient);
-    } catch (e) {
-      // e.g. no API key: tell the browser why, then close
+      if (!active) { closeBridge(); return; }
+      await bridge.start();
+    };
+    void startBridge().catch(e => {
+      if (params.has("conversation")) { conversationError(e); return; }
       const msg = hasCredentials(cfg) ? (e instanceof Error ? `${e.name}: ${e.message}` : String(e)) : NO_CREDENTIALS_MESSAGE;
       log("bridge setup failed:", msg);
       toClient("event", { type: "error", message: msg });
       ws.close();
-      return;
-    }
-    if (!active) { closeBridge(); return; }
-    bridge.start().catch((e) => {
-      log("bridge failed:", e);
-      toClient("event", { type: "error", message: e instanceof Error ? `${e.name}: ${e.message}` : String(e) });
     });
 
     const expiry = cloud ? setTimeout(() => endSession("Session expired. Refresh your authorised session.", "principal_expired"),
@@ -615,7 +751,7 @@ export function createApp(opts: AppOptions = {}): App {
     const sessionPoll = cloud ? setInterval(() => {
       if (!active || checking) return;
       checking = true;
-      void identities!.authorise(principal!, "voice").catch(() => endSession("Application session ended. Sign in again.", "session_poll_failed"))
+      void Promise.resolve(session.authorise!()).catch(() => endSession("Application session ended. Sign in again.", "session_poll_failed"))
         .finally(() => { checking = false; });
     }, 1000) : undefined;
     sessionPoll?.unref();
@@ -624,7 +760,7 @@ export function createApp(opts: AppOptions = {}): App {
     expiry?.unref();
     const onMessage = (data: import("ws").RawData, isBinary: boolean) => {
       if (!active || draining || (cloud && Date.now() >= principal!.expiresAt)) { endSession("Session is no longer active.", "inactive_input"); return; }
-      if (bridgeClosed) return;
+      if (!bridge || bridgeClosed) return;
       if (isBinary) {
         if (voiceCfg.voiceAudition) {
           toClient("event", { type: "error", message: "Voice samples do not accept microphone audio." });
@@ -647,7 +783,10 @@ export function createApp(opts: AppOptions = {}): App {
         toClient("event", { type: "error", message: "Expected a valid microphone/control JSON object." });
         return;
       }
-      if (ctrl.type === "audio_frame") {
+      if (ctrl.type === "pause_conversation") {
+        void pauseConnection().catch(conversationError);
+      }
+      else if (ctrl.type === "audio_frame") {
         if ((!cfg.denoisingCandidateEnabled && !cfg.automaticProgressInterruptionEnabled) || voiceCfg.voiceAudition) {
           toClient("event", { type: "error", message: "Paired denoised microphone audio is not enabled for this session." });
           return;
@@ -667,11 +806,12 @@ export function createApp(opts: AppOptions = {}): App {
           toClient("event", { type: "voice_change_rejected", message: "A CMMS submission is in flight. Wait for its result before changing voice." });
           return;
         }
+        const saved = checkpoint(true);
         connectionChaukas.resetSession(session, "voice_changed");
         voiceChangeDeadline = setTimeout(() => endSession("Voice change acknowledgement could not be delivered. Start a fresh session.", "voice_change_ack_timeout"), 5000);
         voiceChangeDeadline.unref();
         closeBridge();
-        toClient("event", { type: "voice_change_ready" }, true);
+        void saved.then(() => toClient("event", { type: "voice_change_ready" }, true), conversationError);
       }
       else if (ctrl.type === "voice_sample") {
         try {
@@ -728,6 +868,7 @@ export function createApp(opts: AppOptions = {}): App {
           const frame = inputQueue[0];
           failureCause = "input_authorisation_failed";
           await identities!.authorise(principal!, "voice");
+          if (lease && scope) await conversations.current(lease, scope);
           if (!active || draining) return;
           failureCause = "input_dispatch_failed";
           onMessage(frame.data, frame.binary);
@@ -750,6 +891,9 @@ export function createApp(opts: AppOptions = {}): App {
       void pumpInput();
     });
     ws.on("close", () => {
+      if (lease && !bridgeClosed) void checkpoint(true).catch(error => {
+        log("disconnected conversation checkpoint failed:", error instanceof KnowledgeError ? error.code : "conversation_save_failed");
+      });
       active = false;
       clearTimeout(voiceChangeDeadline);
       outputQueue.length = 0;
@@ -766,6 +910,7 @@ export function createApp(opts: AppOptions = {}): App {
       }
       connectionChaukas.resetSession(session, "connection_closed");
       closeBridge();
+      if (lease && conversationConnections.get(lease.id) === replaceConnection) conversationConnections.delete(lease.id);
     });
   });
 
@@ -775,6 +920,7 @@ export function createApp(opts: AppOptions = {}): App {
     stats,
     close: async () => {
       draining = true;
+      clearInterval(conversationCleanup);
       enterpriseReview?.close();
       for (const invalidate of invalidateSessions) invalidate();
       await new Promise<void>((resolve) => {
@@ -784,6 +930,7 @@ export function createApp(opts: AppOptions = {}): App {
       server.closeAllConnections();
       });
       await knowledge?.close();
+      await Promise.allSettled([...conversationWrites]);
       await Promise.all([...processors].map(processor => processor.flushAudit()));
       if (!opts.conn && localConn) localConn.close();
     },

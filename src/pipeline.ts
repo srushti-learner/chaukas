@@ -18,7 +18,8 @@ import { classifyReply } from "./confirm.js";
 import { LANGUAGES, type Language } from "./language.js";
 import type { Db } from "./db.js";
 import { asStorage, readDataVersion, type Storage } from "./storage.js";
-import { Executor, type OperationalExecutor } from "./executor.js";
+import { Executor, type OperationalExecutor, type ExecResult } from "./executor.js";
+import type { ConversationTurn } from "./conversation.js";
 import { CmmsError } from "./maintainx.js";
 import { normalize, numbers } from "./normalize.js";
 import { type Challenge, type Step, challengeFor, fingerprint, readbackSteps, sha256Hex, spokenDigits, spokenEquipment, spokenQuantity } from "./readback.js";
@@ -137,6 +138,11 @@ export class Session {
   readonly records = new RecordConversation();
   machineBrowse?: { scope: string; page: number; expires: number; token: string; delivered: boolean; category?: AssetCategory; includeRecordId: boolean };
   lastRead?: { name: string; args: Args; scope: string; expires: number };
+  conversationTurns: ConversationTurn[] = [];
+  conversationDraft?: { text: string; at: number };
+  conversationSave?: () => Promise<void>;
+  conversationExecute?: (key: string, run: () => Promise<ExecResult>) => Promise<ExecResult>;
+  conversationSubmissionBlocked = false;
   private utterances: { seq: number; pcm: Buffer; rawPcm: Buffer }[] = [];
   private seq = 0;
 
@@ -622,6 +628,9 @@ export class Chaukas {
   private async proposeInner(session: Session, name: string, a: Args, trace: TurnTrace, signal?: AbortSignal): Promise<Out> {
     if (session.executing) return operational("in_progress", "A confirmed CMMS submission is still in progress. Wait for its result.", { kind: "in_progress" });
     await this.authoriseSession(session);
+    if (session.conversationSubmissionBlocked && !["set_number_speech", "query_assets", "browse_machines",
+      "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_plant_knowledge", "read_request_updates"].includes(name))
+      return say("submission_unknown", "An earlier submission has an unresolved outcome. Check its recorded result; it was not replayed.");
     if (this.cfg.deploymentMode === "cloud-run" && !["set_number_speech", "query_assets", "browse_machines",
       "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_plant_knowledge", "read_request_updates"].includes(name)
       && !this.internalRequest(name) && !this.cloudCmmsChange(session, name)) {
@@ -1291,6 +1300,12 @@ export class Chaukas {
 
   private async handleReplyInner(session: Session, text: string, trace: TurnTrace): Promise<Out> {
     if (session.executing) return operational("in_progress", "The confirmed submission is still in progress. Do not repeat it.", { kind: "in_progress" });
+    if (!session.pending && session.conversationDraft && classifyReply(text) === "reject") {
+      session.conversationDraft = undefined;
+      if (session.conversationSubmissionBlocked)
+        return say("submission_unknown", "The unsubmitted draft was cleared, but an earlier submission still needs reconciliation. It was not cancelled or resent.");
+      return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
+    }
     if (!session.pending && session.replayable && isReadbackQuestion(text)) {
       session.pending = { ...session.replayable };
       session.replayable = null;
@@ -1389,9 +1404,11 @@ export class Chaukas {
       session.onSubmission?.(true);
       let out;
       try {
-        out = await trace.stageAsync("execute", async () => this.executor.execute(p.action, {
-          idemKey: idem, user: session.user, tier: p.tier, onStage: name => trace.onStage?.(name),
-        }));
+        const execute = async () => this.executor.execute(p.action, {
+          idemKey: idem, user: session.user, tier: p.tier, onStage: (name: string) => trace.onStage?.(name),
+        });
+        out = await trace.stageAsync("execute", () => session.conversationExecute
+          ? session.conversationExecute(idem, execute) : execute());
       } catch (error) {
         if (!(error instanceof CmmsError)) throw error;
         this.recordAudit(p.turnId, "cmms_error", { code: error.code, http_status: error.httpStatus, idem_key: idem });
@@ -1532,7 +1549,8 @@ export class Chaukas {
     session.requestGeneration++;
     if (session.pending) this.dropPending(session, reason, session.pending.turnId);
     session.clarification = null;
-    session.symptom = undefined;
+    if (session.conversationSave && session.symptom) delete session.symptom.evidence;
+    else session.symptom = undefined;
     session.replayable = null;
     session.consumeSpeech(session.utterance);
   }

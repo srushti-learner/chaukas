@@ -11,7 +11,7 @@ export async function grantRuntimeAccess(db: Storage, role: string): Promise<voi
     await tx.run({ sqlite: "", postgres: `GRANT SELECT,INSERT,UPDATE,DELETE ON
       machines,parts,aliases,work_orders,part_requests,approvals,audit,meta,cmms_scope,cmms_entities,
       cmms_submissions,cmms_operations,cmms_resource_claims,knowledge_assets,knowledge_documents,
-      knowledge_local_vectors,knowledge_objects TO ${identifier}` });
+      knowledge_local_vectors,knowledge_objects,voice_conversations TO ${identifier}` });
     await tx.run({ sqlite: "", postgres: `GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA chaukas TO ${identifier}` });
     await tx.run({ sqlite: "", postgres: `REVOKE ALL ON schema_migrations,cloud_policy FROM ${identifier}` });
     await tx.run({ sqlite: "", postgres: `GRANT SELECT ON schema_migrations,cloud_policy TO ${identifier}` });

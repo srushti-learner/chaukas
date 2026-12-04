@@ -19,6 +19,8 @@ import { MaintainXClient, MaintainXExecutor } from "../src/maintainx.js";
 import { importMaintainXSelection } from "../src/maintainxImport.js";
 import { scopedMaintainXExecutor, scopedMaintainXWriter } from "../src/cloudMaintainx.js";
 import { DemoKnowledgeProvider, demoEngineer, demoReader, syntheticPdf, demoManifest } from "../scripts/ragFixtures.js";
+import { Conversations, remember, snapshot } from "../src/conversation.js";
+import { Session } from "../src/pipeline.js";
 
 // Separate opt-in runner only. Never provisions a server; accepts only explicit loopback PostgreSQL.
 const url = process.env.CHAUKAS_TEST_POSTGRES_URL;
@@ -67,6 +69,7 @@ describe("PostgreSQL storage contract", () => {
         if (!await claimResources(tx, owner, resources)) throw new Error("resource already claimed");
         return owner;
       });
+
       const outcomes = await Promise.allSettled([
         claim(first, owner1, [a, b]), claim(second, owner2, [b, a]),
       ]);
@@ -88,6 +91,34 @@ describe("PostgreSQL storage contract", () => {
       await releaseResources(second, owner2);
       await second.close();
     }
+  });
+
+  test("voice context and submission journal survive pools while an old connection loses authority", async () => {
+    const first = connectLoopbackPostgres(url!), second = connectLoopbackPostgres(url!);
+    const scope = { session: randomUUID(), subject: "synthetic-worker", tenant: "synthetic", site: "test",
+      fingerprint: "scope-v1", expires: Date.now() + 60000 };
+    const old = new Conversations(first), current = new Conversations(second);
+    try {
+      const lease = await old.attach("new", scope), session = new Session();
+      remember(session, "user", "Synthetic Press 14 is noisy.");
+      remember(session, "assistant", "When did it start?");
+      await old.save(lease, scope, snapshot(session), true);
+      const resumed = await current.attach(lease.id, scope);
+      expect(resumed.memory.turns.at(-1)?.text).toBe("When did it start?");
+      await expect(old.save(lease, scope, lease.memory)).rejects.toMatchObject({ code: "conversation_replaced" });
+      await expect(current.execute(resumed, scope, "1234567890abcdef1234", async () => {
+        throw new Error("synthetic transport loss");
+      })).rejects.toThrow("synthetic transport loss");
+      const restarted = await old.attach(lease.id, scope);
+      expect(restarted.submission?.state).toBe("unknown");
+      await expect(old.execute(restarted, scope, "abcdef12345678901234", async () => {
+        throw new Error("must not execute");
+      })).rejects.toThrow("needs reconciliation");
+      await old.reconcile(restarted, scope, async key => key === "1234567890abcdef1234"
+        ? { ok: true, created: false, kind: "approval", id: 21, say: "Synthetic request 21 was recorded for review." } : undefined);
+      expect((await current.attach(lease.id, scope)).submission?.result?.id).toBe(21);
+      await current.end(lease.id, scope);
+    } finally { await first.close(); await second.close(); }
   });
 
   test("selected MaintainX import is durable/idempotent and scoped reads never mutate vendor, policy or app sessions", async () => {
@@ -180,6 +211,12 @@ describe("PostgreSQL storage contract", () => {
       await expect(runtime.run({ sqlite: "", postgres: "UPDATE cloud_sessions SET subject='forbidden'" })).rejects.toThrow(/permission denied/);
       await sessions.revoke(request, "synthetic-runtime");
       await expect(sessions.require(sessions.hash(request), "synthetic-runtime")).rejects.toThrow();
+      const conversations = new Conversations(runtime);
+      const scope = { session: randomUUID(), subject: "synthetic-runtime", tenant: "test", site: "test",
+        fingerprint: "current", expires: Date.now() + 60000 };
+      const conversation = await conversations.attach("new", scope);
+      await conversations.save(conversation, scope, conversation.memory, true);
+      await conversations.end(conversation.id, scope);
     } finally {
       await runtime?.close();
       await db.run({ sqlite: "", postgres: `DROP OWNED BY "${role}"` });

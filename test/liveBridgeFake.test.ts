@@ -19,6 +19,8 @@ import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
 import { assetFocus } from "../src/assetQuery.js";
 import { reportBody } from "../src/faultConversation.js";
+import { remember, restore, snapshot } from "../src/conversation.js";
+import { Session } from "../src/pipeline.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -45,6 +47,59 @@ function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0], 
   b.live = live;
   return { b, c, s, sent, live, conn: env.conn };
 }
+
+test.each([
+  ["hi", "यह आवाज़ कब शुरू हुई?"],
+  ["mr", "हा आवाज कधी सुरू झाला?"],
+] as const)("resume injects %s context without fresh-input authority and reads stock again", async (language, question) => {
+  const env = setup(), { c, s: old } = env.make();
+  old.language = language;
+  remember(old, "user", "Press 14 is noisy.");
+  remember(old, "assistant", question);
+  old.conversationDraft = { text: '{"action":"request_part","parts":[{"qty":1}]}', at: 1000 };
+  const resumed = new Session(); restore(resumed, snapshot(old));
+  resumed.conversationSave = vi.fn(async () => {});
+  const live = new FakeLive(), sent: [string, unknown][] = [];
+  const client = { live: { connect: async () => live } };
+  const bridge = new LiveBridge(c.cfg, c, resumed, (kind, event) => sent.push([kind, event]), client as never,
+    undefined, undefined, async () => Buffer.alloc(4800));
+  try {
+    await bridge.start();
+    expect(live.textIn[0].turnComplete).toBe(false);
+    expect(live.textIn[0].turns[0].parts[0].text).toContain(question);
+    expect(live.textIn[0].turns[0].parts[0].text).toContain("Wait for NEW worker input");
+    await bridge.onMessage(call("replay", "request_part", { machine: "press 14", part: "bearing 6205", qty: 1 }));
+    await settle(bridge);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("needs_input");
+    expect(resumed.pending).toBeNull();
+    bridge.sendText("yes");
+    await bridge.onMessage(call("old-consent", "user_reply", { text: "yes" })); await settle(bridge);
+    expect(count(env.conn, "part_requests")).toBe(0);
+    env.conn.exec("UPDATE parts SET stock=123");
+    bridge.sendText("Check the stock of bearing 6205.");
+    await bridge.onMessage(call("fresh-stock", "check_stock", { part: "bearing 6205", reply_language: "en" })); await settle(bridge);
+    expect(sent.some(([, event]) => (event as { type?: string; result?: { quantity?: number } }).type === "cmms_read"
+      && (event as { result?: { quantity?: number } }).result?.quantity === 123)).toBe(true);
+    expect(resumed.conversationSave).toHaveBeenCalled();
+    resumed.symptom = { symptom: "noise", noise: true, details: ["five minutes ago"], phase: "pattern",
+      scope: "old-source", onset: "five minutes ago", onsetObservedAt: 1000, evidence: "answered" };
+    bridge.close();
+    const afterProviderClose = new Session(); restore(afterProviderClose, snapshot(resumed));
+    expect(afterProviderClose.symptom).toMatchObject({ onsetObservedAt: 1000, phase: "pattern" });
+    expect(afterProviderClose.symptom?.evidence).toBeUndefined();
+  } finally { bridge.close(); env.conn.close(); }
+});
+
+test("a failed context checkpoint pauses voice explicitly instead of delivering a falsely resumable answer", async () => {
+  const { b, s, live, sent, conn } = makeBridge();
+  s.conversationSave = vi.fn(async () => { throw new Error("storage unavailable"); });
+  try {
+    b.sendText("Who are you?");
+    await b.onMessage(call("save-error", "converse", { reply_language: "en" })); await settle(b);
+    expect(sent.some(([, event]) => (event as { type?: string }).type === "conversation_error")).toBe(true);
+    expect(live.toolResponses).toHaveLength(0);
+  } finally { b.close(); conn.close(); }
+});
 
 test("plant voice omits weather tools and blocks legacy weather/location without invoking a source", async () => {
   const questions = vi.fn<Answerer>(async () => { throw new Error("Weather must not call a source"); });
