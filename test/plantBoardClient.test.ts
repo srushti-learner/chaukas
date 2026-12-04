@@ -423,6 +423,17 @@ test("request type chips count kinds within the status and toggle off to show ev
   expect([maintenance.hidden, parts.hidden]).toEqual([false, false]);
 });
 
+test("request cards start collapsed and stay open across refresh once expanded", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  const row = () => client.element("board-request-list").children[0];
+  expect(row().dataset.open).toBe("false");
+  await row().children[0].onclick?.();
+  expect(row().dataset.open).toBe("true");
+  await client.element("board-requests-refresh").onclick?.();
+  expect(row().dataset.open).toBe("true");
+});
+
 test("ineligible Enterprise choices are labelled/disabled and cannot POST even if selected programmatically", async () => {
   const client = fixture("engineer");
   client.enterpriseStatus.status = "synthetic_qualification";
