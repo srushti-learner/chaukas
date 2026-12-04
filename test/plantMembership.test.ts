@@ -100,12 +100,12 @@ test("same-origin sample entry never grants plant authority; verified real Googl
   expect(intro.cookies).toEqual([]);
   for (const role of ["worker", "engineer", "admin"]) {
     expect((await call("/?preview=" + role)).text).toContain('data-public-demo="true"');
-    const sampleCookie = "__Host-chaukas-session=" + role + "@sample-plant.example";
+    const sampleCookie = "__Host-chaukas-web-session=" + role + "@sample-plant.example";
     expect((await call("/config", "GET", undefined, sampleCookie)).status).toBe(401);
     expect((await call("/api/v1/plant/people", "POST", { role }, sampleCookie)).status).toBe(401);
   }
   expect((await call("/config", "GET", undefined, undefined, { "x-goog-authenticated-user-id": admin.subject })).status).toBe(401);
-  expect((await call("/ws", "GET", undefined, "__Host-chaukas-session=" + "x".repeat(43), {
+  expect((await call("/ws", "GET", undefined, "__Host-chaukas-web-session=" + "x".repeat(43), {
     connection: "Upgrade", upgrade: "websocket", "sec-websocket-version": "13",
     "sec-websocket-key": Buffer.alloc(16).toString("base64"),
   })).status).toBe(401);

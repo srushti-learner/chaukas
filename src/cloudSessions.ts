@@ -9,17 +9,21 @@ const required = () => new KnowledgeError("app_session_required", "Sign in to Ch
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export class CloudSessions {
-  constructor(private storage: Storage, private now: () => number = Date.now) {}
+  constructor(private storage: Storage, private now: () => number = Date.now,
+    private cookieName: typeof COOKIE | "__Host-chaukas-web-session" = COOKIE) {}
+  private digest(token: string): string {
+    return digest(this.cookieName === COOKIE ? token : this.cookieName + ":" + token);
+  }
   private token(req: http.IncomingMessage): string | undefined {
-    const matches = (req.headers.cookie ?? "").split(";").map(value => value.trim()).filter(value => value.startsWith(COOKIE + "="));
+    const matches = (req.headers.cookie ?? "").split(";").map(value => value.trim()).filter(value => value.startsWith(this.cookieName + "="));
     if (matches.length !== 1) return undefined;
-    const token = matches[0].slice(COOKIE.length + 1);
+    const token = matches[0].slice(this.cookieName.length + 1);
     return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined;
   }
   hash(req: http.IncomingMessage): string {
     const token = this.token(req);
     if (!token) throw required();
-    return digest(token);
+    return this.digest(token);
   }
   async require(hash: string, subject: string): Promise<number> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -55,7 +59,7 @@ export class CloudSessions {
   }
   async create(req: http.IncomingMessage, subject: string, maximumExpiry?: number): Promise<string> {
     const { token, expiry, now } = await this.issue(req, subject, maximumExpiry);
-    return `${COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.floor((expiry - now) / 1000)}`;
+    return `${this.cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.floor((expiry - now) / 1000)}`;
   }
   async createLoginChallenge(): Promise<string> {
     return (await this.issue(undefined, "google-login-challenge", this.now() + 300_000)).token;
@@ -65,7 +69,7 @@ export class CloudSessions {
     const result = await this.storage.run({
       sqlite: "DELETE FROM cloud_sessions WHERE id=? AND subject=? AND expires_at>?",
       postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2 AND expires_at>$3",
-    }, [digest(nonce), "google-login-challenge", this.now()]);
+    }, [this.digest(nonce), "google-login-challenge", this.now()]);
     if (result.changes !== 1) throw required();
   }
   private async issue(req: http.IncomingMessage | undefined, subject: string, maximumExpiry?: number) {
@@ -76,19 +80,19 @@ export class CloudSessions {
       await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE expires_at<=?", postgres: "DELETE FROM cloud_sessions WHERE expires_at<=$1" }, [now]);
       const previous = req && this.token(req);
       if (previous) await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE id=? AND subject=?",
-        postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [digest(previous), subject]);
+        postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [this.digest(previous), subject]);
       await tx.run({ sqlite: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES(?,?,?)",
-        postgres: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES($1,$2,$3)" }, [digest(token), subject, expiry]);
+        postgres: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES($1,$2,$3)" }, [this.digest(token), subject, expiry]);
     });
     return { token, expiry, now };
   }
   async revoke(req: http.IncomingMessage, subject: string): Promise<string | undefined> {
     const token = this.token(req);
     if (!token) return undefined;
-    const hash = digest(token);
+    const hash = this.digest(token);
     const result = await this.storage.run({ sqlite: "DELETE FROM cloud_sessions WHERE id=? AND subject=?",
       postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [hash, subject]);
     return result.changes ? hash : undefined;
   }
-  clearCookie(): string { return `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`; }
+  clearCookie(): string { return `${this.cookieName}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`; }
 }

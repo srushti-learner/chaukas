@@ -33,6 +33,7 @@ COPY --chown=node:node package.json package-lock.json tsconfig.json ./
 COPY --chown=node:node src/ src/
 COPY --chown=node:node client/ client/
 COPY --chown=node:node scripts/container-smoke.mjs scripts/container-smoke.mjs
+COPY --chown=node:node scripts/public-landing-smoke.mjs scripts/public-landing-smoke.mjs
 COPY --chown=node:node scripts/migrate-postgres.ts scripts/migrate-postgres.ts
 COPY --chown=node:node scripts/import-maintainx.ts scripts/import-maintainx.ts
 COPY --chown=node:node scripts/provision-plant-access.ts scripts/provision-plant-access.ts

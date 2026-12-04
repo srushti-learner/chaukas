@@ -65,7 +65,7 @@ export class CloudIdentityService {
   private readonly audience: string;
   constructor(readonly cfg: Config, private readonly storage: Storage, options: { key?: JWTVerifyGetKey; googleKey?: JWTVerifyGetKey; now?: () => number } = {}) {
     this.now = options.now ?? Date.now;
-    this.sessions = new CloudSessions(storage, this.now);
+    this.sessions = new CloudSessions(storage, this.now, cfg.cloudAuthMode === "google" ? "__Host-chaukas-web-session" : "__Host-chaukas-session");
     if (cfg.plantDemoEnabled) this.memberships = new PlantMemberships(storage, cfg.plantTenant, cfg.plantSite);
     if (cfg.cloudAuthMode === "google") this.googleSignIn = new GoogleSignIn(cfg.googleWebClientId, this.now, options.googleKey);
     this.audience = `/projects/453264103690/locations/us-central1/services/${cfg.iapService}`;

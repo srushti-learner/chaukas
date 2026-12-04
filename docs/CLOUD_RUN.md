@@ -58,6 +58,10 @@ single-use browser challenge. Challenge/session secrets are stored only as
 hashes in the existing `cloud_sessions` table; no schema migration is required.
 Session expiry cannot exceed the verified Google credential's expiry, and
 `/auth/login` cannot extend a Google session without a fresh sign-in.
+Google mode uses a separate `__Host-chaukas-web-session` cookie and
+domain-separated session hashes: legacy IAP cookies cannot be renamed or
+replayed to skip the fresh Google login. Existing IAP session rows are not
+deleted or modified by changing authentication modes.
 
 The verified numeric Google subject maps to the existing
 `accounts.google.com:<subject>` member namespace used by IAP. Existing
