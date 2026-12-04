@@ -84,13 +84,16 @@ export async function createPublicPrototype(options: Options) {
     const found = sessions.get(token);
     return found && found.expires > Date.now() ? found : undefined;
   };
-  const trusted = (req: http.IncomingMessage) => [...allowedOrigins].some(value => req.headers.host === new URL(value).host)
-    && req.headers["sec-fetch-site"] !== "cross-site";
+  const trusted = (req: http.IncomingMessage, publicNavigation = false) =>
+    [...allowedOrigins].some(value => req.headers.host === new URL(value).host)
+    && (req.headers["sec-fetch-site"] !== "cross-site"
+      || publicNavigation && req.method === "GET" && (req.url ?? "/").split("?")[0] === "/"
+      && req.headers["sec-fetch-mode"] === "navigate" && req.headers["sec-fetch-dest"] === "document");
   const json = (res: http.ServerResponse, status: number, value: unknown) =>
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(value));
   const server = http.createServer((req, res) => {
     if (draining) { json(res, 503, { message: "Voice server is restarting. Reload this page." }); return; }
-    if (!trusted(req)) { json(res, 403, { message: "Use the configured Chaukas URL." }); return; }
+    if (!trusted(req, true)) { json(res, 403, { message: "Use the configured Chaukas URL." }); return; }
     const url = new URL(req.url ?? "/", options.origin);
     if (url.pathname === "/config" && req.method === "GET") {
       if (!session(req)) { json(res, 401, { message: "Choose your role again to renew voice access." }); return; }

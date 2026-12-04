@@ -33,8 +33,9 @@ async function setup(options: { budget?: { reserve(): Promise<void> }; connectio
   apps.push(app);
   await new Promise<void>(resolve => app.server.listen(0, "127.0.0.1", resolve));
   const port = (app.server.address() as AddressInfo).port;
-  const request = (path: string, cookie?: string) => new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
-    http.get({ hostname: "127.0.0.1", port, path, headers: { host: "127.0.0.1", ...(cookie ? { cookie } : {}) } }, response => {
+  const request = (path: string, cookie?: string, headers: http.OutgoingHttpHeaders = {}) =>
+    new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
+    http.get({ hostname: "127.0.0.1", port, path, headers: { host: "127.0.0.1", ...(cookie ? { cookie } : {}), ...headers } }, response => {
       let body = "";
       response.on("data", chunk => { body += String(chunk); });
       response.on("end", () => resolve({ status: response.statusCode!, headers: response.headers, body }));
@@ -68,6 +69,18 @@ test("live aliases enable actual microphone assets but expose no plant backend o
   for (const path of ["/api/v1/plant/context", "/api/v1/plant/requests", "/auth/plant", "/console", "/src/server.ts"]) {
     expect((await ui.request(path, cookie)).status).toBe(404);
   }
+  expect(ui.reserve).not.toHaveBeenCalled();
+});
+test("external links open public role pages without relaxing cross-site API or host admission", async () => {
+  const ui = await setup();
+  const headers = { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+  expect((await ui.request("/", undefined, headers)).status).toBe(200);
+  const page = await ui.request("/?preview=engineer", undefined, headers);
+  expect(page.status).toBe(200);
+  const cookie = page.headers["set-cookie"]![0].split(";")[0];
+  expect((await ui.request("/config", cookie, headers)).status).toBe(403);
+  expect((await ui.request("/?preview=engineer", cookie, { ...headers, "sec-fetch-mode": "cors" })).status).toBe(403);
+  expect((await ui.request("/?preview=engineer", cookie, { ...headers, host: "foreign.example" })).status).toBe(403);
   expect(ui.reserve).not.toHaveBeenCalled();
 });
 test.each(["worker", "engineer"])("%s PCM microphone frames and real audio replies traverse the existing voice bridge", async role => {
