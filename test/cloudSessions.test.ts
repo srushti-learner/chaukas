@@ -31,3 +31,25 @@ test("opaque sessions persist only hashes, bind subjects, rotate and share revoc
     expect(() => first.hash({ headers: { cookie: replacement.split(";")[0] + "; " + replacement.split(";")[0] } } as http.IncomingMessage)).toThrow();
   } finally { await storage.close(); }
 });
+
+test("Google challenges are single-use across instances and real sessions cannot outlive the verified credential", async () => {
+  const raw = connect(), storage = asStorage(raw);
+  raw.exec(migrations.find(migration => migration.version === 2)!.sql);
+  let now = 1000;
+  const first = new CloudSessions(storage, () => now), second = new CloudSessions(storage, () => now);
+  try {
+    const challenge = await first.createLoginChallenge();
+    expect(JSON.stringify(await storage.all({ sqlite: "SELECT * FROM cloud_sessions", postgres: "" }))).not.toContain(challenge);
+    await second.consumeLoginChallenge(challenge);
+    await expect(first.consumeLoginChallenge(challenge)).rejects.toThrow();
+    const expired = await first.createLoginChallenge();
+    now += 300_000;
+    await expect(second.consumeLoginChallenge(expired)).rejects.toThrow();
+    const cookie = await first.create({ headers: {} } as http.IncomingMessage, "accounts.google.com:123", now + 60_000);
+    const req = { headers: { cookie: cookie.split(";")[0] } } as http.IncomingMessage;
+    expect(await second.lookup(req)).toEqual({ subject: "accounts.google.com:123", expiresAt: now + 60_000 });
+    expect(cookie).toContain("Max-Age=60");
+    now += 60_000;
+    await expect(second.lookup(req)).rejects.toThrow();
+  } finally { await storage.close(); }
+});

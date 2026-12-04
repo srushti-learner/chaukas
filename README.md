@@ -153,6 +153,11 @@ APIs, authentication or WebSocket endpoint; its browser policy blocks network
 connections. This is separate from the protected plant workspace, not a way to
 sign into it as another role.
 
+For the **same-URL public intro with a protected real workspace**, see the
+opt-in Google web sign-in mode in [Cloud Run hosting](docs/CLOUD_RUN.md#same-url-public-entry).
+The sample aliases enter immediately; real plant access still requires a
+verified, currently admitted Google identity. Default IAP hosting is unchanged.
+
 Configure `secrets.env` (git-ignored) using `.env.example`: set `PLANT_TENANT` and
 `PLANT_SITE` for your authorised plant. Configure Gemini through Vertex AI or an API key,
 and explicitly approve excerpt transfer before enabling grounded Gemini replies.

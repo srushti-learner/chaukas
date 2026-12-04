@@ -13,7 +13,13 @@ function workspaceOrigin(value: string): string {
   return url.origin;
 }
 
-export async function createPublicLanding(protectedWorkspace: string, options: { demoEnabled?: boolean } = {}): Promise<http.Server> {
+interface LandingOptions { demoEnabled?: boolean; plantSignIn?: boolean }
+
+export async function createPublicLanding(protectedWorkspace: string, options: LandingOptions = {}): Promise<http.Server> {
+  return http.createServer(await createPublicLandingHandler(protectedWorkspace, options));
+}
+
+export async function createPublicLandingHandler(protectedWorkspace: string, options: LandingOptions = {}): Promise<http.RequestListener> {
   const origin = workspaceOrigin(protectedWorkspace);
   const escape = (value: string) => value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
   let html = await readFile(new URL("../client/signed-out.html", import.meta.url), "utf8");
@@ -48,6 +54,8 @@ export async function createPublicLanding(protectedWorkspace: string, options: {
       .replace(/<details><summary>About sign-in<\/summary>[\s\S]*?<\/details>/,
         "<details><summary>About this demo</summary><p>Worker, Engineer and Admin are sample aliases, not real accounts. Nothing is saved or sent; the microphone stays off.</p></details>")
       .replace("</body>", '<script src="/preview.js"></script>\n</body>');
+    if (options.plantSignIn) html = html.replace("</main>",
+      '<p style="text-align:center"><a class="btn" href="/auth/plant">Real plant sign-in</a></p></main>');
     let app = await readFile(new URL("../client/index.html", import.meta.url), "utf8");
     const interfaceScript = '<script src="/interface.js"></script>';
     const audioScript = '<script src="/audio/progress-speech.js"></script>';
@@ -61,7 +69,7 @@ export async function createPublicLanding(protectedWorkspace: string, options: {
     routes.set("/preview/workspace", asset(html, "text/html; charset=utf-8", true));
   }
   routes.set("/", asset(html, "text/html; charset=utf-8", options.demoEnabled));
-  return http.createServer((req, res) => {
+  return (req, res) => {
     res.setHeader("cache-control", "no-store");
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
@@ -95,7 +103,7 @@ export async function createPublicLanding(protectedWorkspace: string, options: {
       if (res.headersSent) res.destroy();
       else res.writeHead(500, { "content-type": "text/plain; charset=utf-8" }).end("Page unavailable");
     });
-  });
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

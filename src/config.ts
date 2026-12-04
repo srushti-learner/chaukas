@@ -39,6 +39,8 @@ export interface Config {
   postgresUser: string;
   canonicalOrigin: string;
   iapService: string;
+  cloudAuthMode: "iap" | "google";
+  googleWebClientId: string;
   cloudIdentityPolicy: string;
   ragArtifactManifestSha256: string;
   originalBucket: string;
@@ -142,6 +144,8 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     postgresUser: "",
     canonicalOrigin: "",
     iapService: "",
+    cloudAuthMode: "iap",
+    googleWebClientId: "",
     cloudIdentityPolicy: "",
     ragArtifactManifestSha256: "",
     originalBucket: "",
@@ -229,6 +233,10 @@ export function configFromEnv(): Config {
   d.postgresUser = s("PGUSER", "");
   d.canonicalOrigin = s("CANONICAL_ORIGIN", "");
   d.iapService = s("IAP_SERVICE", "");
+  const cloudAuthMode = s("CLOUD_AUTH_MODE", "iap");
+  if (cloudAuthMode !== "iap" && cloudAuthMode !== "google") throw new Error("CLOUD_AUTH_MODE must be iap or google.");
+  d.cloudAuthMode = cloudAuthMode;
+  d.googleWebClientId = s("GOOGLE_WEB_CLIENT_ID", "");
   d.cloudIdentityPolicy = s("CLOUD_IDENTITY_POLICY", "");
   d.ragArtifactManifestSha256 = s("RAG_ARTIFACT_MANIFEST_SHA256", "");
   d.originalBucket = s("ORIGINAL_BUCKET", "");
@@ -316,6 +324,11 @@ export function validateDeploymentConfig(cfg: Config): void {
     throw new Error("The plant demo requires authenticated Cloud Run with read-only MaintainX.");
   }
   if (cfg.ragQueryAssistance && !cfg.ragEnabled) throw new Error("Question assistance requires RAG_ENABLED=true.");
+  if (cfg.cloudAuthMode === "google" && (cfg.deploymentMode !== "cloud-run" || !cfg.plantDemoEnabled
+    || !/^[0-9]{6,30}-[a-z0-9-]{10,100}\.apps\.googleusercontent\.com$/.test(cfg.googleWebClientId))) {
+    throw new Error("Google web sign-in requires Cloud Run plant membership and a registered GOOGLE_WEB_CLIENT_ID.");
+  }
+  if (!["iap", "google"].includes(cfg.cloudAuthMode)) throw new Error("Unsupported cloud authentication mode.");
   if (cfg.deploymentMode !== "cloud-run") return;
   if (cfg.environment !== "production") throw new Error("Cloud Run requires CHAUKAS_ENV=production.");
   let origin: URL;

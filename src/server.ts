@@ -49,6 +49,7 @@ import { hasPlantPermission, checkPlantDeployment } from "./plantMembership.js";
 import { triggerAdmissionJob, admissionOptionsFromEnv } from "./plantAdmission.js";
 import { PlantReview } from "./plantReview.js";
 import type { ReviewHttp } from "./enterpriseReview.js";
+import { createPublicLandingHandler } from "./publicLanding.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
 
@@ -70,6 +71,7 @@ export interface AppOptions {
   cloudRuntime?: {
     storage: Storage; index: AliasIndex; knowledge: Knowledge; identities: CloudIdentityService;
     maintainx?: CloudMaintainX;
+    publicEntry?: http.RequestListener;
   };
 }
 
@@ -100,7 +102,9 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
     const knowledge = new Knowledge(storage, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(storage, {
       model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
     }), 15_000, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
-    const app = createApp({ ...opts, cfg, cloudRuntime: { storage, index, knowledge, identities, maintainx } });
+    const publicEntry = cfg.cloudAuthMode === "google"
+      ? await createPublicLandingHandler(cfg.canonicalOrigin, { demoEnabled: true, plantSignIn: true }) : undefined;
+    const app = createApp({ ...opts, cfg, cloudRuntime: { storage, index, knowledge, identities, maintainx, publicEntry } });
     const close = app.close;
     app.close = async () => { try { await close(); } finally { if (!opts.storage) await storage.close(); } };
     return app;
@@ -169,6 +173,7 @@ export function createApp(opts: AppOptions = {}): App {
   const cloud = cfg.deploymentMode === "cloud-run";
   validateDeploymentConfig(cfg);
   if (cloud && !opts.cloudRuntime) throw new Error("Cloud Run must use the awaited createCloudApp bootstrap.");
+  if (cloud && cfg.cloudAuthMode === "google" && !opts.cloudRuntime?.publicEntry) throw new Error("Google web mode requires the public entry handler.");
   if (cloud && cfg.cmmsProvider === "maintainx" && !opts.cloudRuntime?.maintainx) throw new Error("Cloud MaintainX bootstrap is required; local fallback is forbidden.");
   if (!cloud && opts.cloudRuntime) throw new Error("Cloud runtime cannot be used in local mode.");
   const protectedEnvironment = cfg.environment !== "development";
@@ -245,9 +250,56 @@ export function createApp(opts: AppOptions = {}): App {
     try {
       if (cloud) {
         checkCloudRequest(req, cfg);
-        const principal = await identities!.authenticate(req);
+        const entry = opts.cloudRuntime!.publicEntry;
+        if (cfg.cloudAuthMode === "google" && entry) {
+          if (url.pathname === "/auth/plant") {
+            if (req.method !== "GET") { res.writeHead(405, { allow: "GET" }).end(); return; }
+            const page = identities!.googleSignIn!.page(await identities!.sessions.createLoginChallenge());
+            res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
+              "content-security-policy": page.policy, "set-cookie": page.cookie, "referrer-policy": "no-referrer",
+              "x-content-type-options": "nosniff", "permissions-policy": "microphone=(), camera=(), geolocation=()" }).end(page.html);
+            return;
+          }
+          if (url.pathname === "/auth/google") {
+            if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
+            let body = "", size = 0;
+            for await (const chunk of req) {
+              size += Buffer.byteLength(chunk);
+              if (size > 20_000) throw new KnowledgeError("invalid_request", "Sign-in request is too large.", 413);
+              body += String(chunk);
+            }
+            let value: unknown;
+            try { value = JSON.parse(body); } catch { throw new KnowledgeError("invalid_request", "Expected a sign-in credential.", 400); }
+            if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 1 || !("credential" in value)) {
+              throw new KnowledgeError("invalid_request", "Expected only a sign-in credential.", 400);
+            }
+            const signedIn = await identities!.signInWithGoogle(req, value.credential);
+            await identities!.authorise(signedIn);
+            res.setHeader("set-cookie", [
+              await identities!.sessions.create(req, signedIn.identity.subject, signedIn.expiresAt),
+              identities!.googleSignIn!.clearChallenge(),
+            ]);
+            json(res, { status: "signed_in" });
+            return;
+          }
+          if (["/preview.js", "/interface.js", "/preview/workspace", "/fonts/inter-latin.woff2", "/fonts/dm-sans-latin.woff2"].includes(url.pathname)
+            || url.pathname === "/" && (url.searchParams.has("preview") || url.searchParams.has("home"))) {
+            entry(req, res); return;
+          }
+        }
+        let principal: CloudPrincipal;
+        try { principal = await identities!.authenticate(req); }
+        catch (error) {
+          if (entry && cfg.cloudAuthMode === "google" && url.pathname === "/"
+            && ["GET", "HEAD"].includes(req.method ?? "") && error instanceof KnowledgeError
+            && error.code === "app_session_required") { entry(req, res); return; }
+          throw error;
+        }
         await identities!.authorise(principal);
         if (url.pathname === "/auth/login" || url.pathname === "/auth/logout") {
+          if (cfg.cloudAuthMode === "google" && url.pathname === "/auth/login") {
+            throw new KnowledgeError("authentication_required", "Use a fresh Google sign-in.", 401);
+          }
           guardCloudResponse(res, identities!, principal, () => draining);
           if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
           req.resume();
@@ -280,7 +332,9 @@ export function createApp(opts: AppOptions = {}): App {
       log("local request rejected:", error instanceof Error ? error.message : String(error));
       res.writeHead(cloud ? (error && typeof error === "object" && "httpStatus" in error ? Number(error.httpStatus) : 401) : 403,
         { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({
-        code: cloud ? "authentication_required" : "local_access_denied", message: cloud ? "Authorised IAP access required." : error instanceof Error ? error.message : "Local access denied.",
+        code: cloud ? "authentication_required" : "local_access_denied", message: cloud
+          ? cfg.cloudAuthMode === "google" ? "Authorized plant sign-in required." : "Authorised IAP access required."
+          : error instanceof Error ? error.message : "Local access denied.",
       }));
       return;
     }

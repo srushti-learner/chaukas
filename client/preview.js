@@ -98,7 +98,7 @@
       if (id === roleId) link.setAttribute("aria-current", "true");
       nav.append(link);
     }
-    const exit = document.createElement("a"); exit.href = "/"; exit.textContent = "Exit"; nav.append(exit);
+    const exit = document.createElement("a"); exit.href = publicDemo ? "/?home" : "/"; exit.textContent = "Exit"; nav.append(exit);
     bar.append(title, note, nav);
     document.body.append(bar); document.body.classList.add("preview-active");
   };

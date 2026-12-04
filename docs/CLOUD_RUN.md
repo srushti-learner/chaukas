@@ -40,6 +40,54 @@ self-hosted scripts and exact hashes for authored inline code, with
 pilot's runtime identity, secrets, database/model mounts, admission or policies
 into the demo. Default static landing mode is unchanged when the flag is off.
 
+### Same-URL public entry
+
+The application also supports the explicitly opt-in `CLOUD_AUTH_MODE=google`
+with `GOOGLE_WEB_CLIENT_ID=<registered-web-client-id>`. This serves the same
+public intro and one-click sample aliases at the application's own origin.
+These are browser-only sample identities, not plant accounts or real Google
+addresses. They cannot authenticate `/config`, plant/knowledge APIs or `/ws`.
+Sample conversation playback remains scripted and never opens a microphone.
+An authenticated real user can return to the intro with `/?home`.
+
+**Real plant sign-in** opens `/auth/plant` and loads Google Identity Services
+only on that page, not for sample visitors. A real user signs in with their own
+Google account. The server verifies Google's RS256 signature, exact registered
+client audience, verified email, bounded token times and a five-minute
+single-use browser challenge. Challenge/session secrets are stored only as
+hashes in the existing `cloud_sessions` table; no schema migration is required.
+Session expiry cannot exceed the verified Google credential's expiry, and
+`/auth/login` cannot extend a Google session without a fresh sign-in.
+
+The verified numeric Google subject maps to the existing
+`accounts.google.com:<subject>` member namespace used by IAP. Existing
+subject/email bindings, current granted admission, membership, root policy,
+plant scope and role permissions are still required and rechecked. A chosen
+sample role or client-supplied role never supplies server authority. Logout,
+membership revocation and expiry invalidate real access. IAP-mode token
+verification remains unchanged when `CLOUD_AUTH_MODE` is omitted or `iap`.
+
+**Operator prerequisites before changing production access:**
+Register a Google OAuth **Web application** client with the exact canonical
+HTTPS origin as an authorized JavaScript origin. Supply only its public client
+ID, never a client secret, service-account key or an invented sample value.
+An IAP-managed OAuth client must not be assumed usable for this flow.
+Google consent-screen/organization restrictions still need operator
+qualification for the intended real users. The application's granted-admission
+checks do not themselves enforce IAP IAM conditions or Context-Aware Access;
+if those are required, do not replace IAP with this mode until equivalent
+controls have been designed and qualified.
+
+Keep the current IAP gate in place while qualifying the new image, registered
+web client and real sign-in flow. Changing Cloud Run's IAP/invoker boundary
+requires a separate bounded deployment approval and a fresh service/IAM
+snapshot; do not make an authenticated plant service public merely to show
+the landing page. Verify anonymous sample entry **and denial of real APIs and
+WebSockets**, authorized real Google login, scoped access and revocation before
+declaring the same-URL rollout complete. Preserve runtime identity, secret
+bindings, policies, records and business-provider settings. Never use a sample
+alias to exercise real vendor writes or document transfer.
+
 Publishing a new public service is a separate approved deployment, not performed
 by adding this source. Give that service no application secrets, model mounts or
 Cloud SQL bindings, and use an unprivileged identity without the pilot runtime's
