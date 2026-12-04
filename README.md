@@ -111,6 +111,21 @@ npm install
 npm run embedding-setup -- bge-m3
 npm start            # http://localhost:8080
 ```
+
+The public starting page can run separately without accounts, databases, models
+or application credentials:
+
+```bash
+LANDING_WORKSPACE_ORIGIN=https://chaukas-pilot-453264103690.us-central1.run.app PORT=8088 npm run start:landing
+```
+
+Open `http://127.0.0.1:8088`. This uses the same home design; **Sign in** and
+**Start talking** navigate to the protected workspace without starting a microphone
+or simulated conversation. It does not expose workspace APIs. The Docker
+`public-landing` target packages only this page, fonts and the static server;
+deploying it as a separate public service requires separate operator approval.
+The existing pilot URL and its Google/IAP protection are unchanged.
+
 Configure `secrets.env` (git-ignored) using `.env.example`: set `PLANT_TENANT` and
 `PLANT_SITE` to match your document manifests. Configure Gemini through Vertex AI or an API key,
 and explicitly approve excerpt transfer before enabling grounded Gemini replies.

@@ -1189,7 +1189,7 @@ test("failed server logout is explicit after local teardown and never claims sig
 
 test("signed-out shell never signs in automatically; explicit Sign in posts once and returns to a fresh root", async () => {
   const signedOut = readFileSync(new URL("../client/signed-out.html", import.meta.url), "utf8");
-  const script = signedOut.match(/<script>([\s\S]*?)<\/script>/)![1];
+  const script = signedOut.match(/<script data-workspace-auth>([\s\S]*?)<\/script>/)![1];
   const controls = new Map<string, { onclick?: () => Promise<void>; disabled?: boolean; textContent?: string }>();
   const calls: string[] = [], redirects: string[] = [];
   vm.runInNewContext(script, {

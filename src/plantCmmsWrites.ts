@@ -7,7 +7,7 @@ import { parseCmmsWritePolicy, permitsSyntheticSelfReview, writeDenied, type Pla
 import { exactCmmsId } from "./cmmsOperations.js";
 import type { ExecResult } from "./executor.js";
 import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
-import { PlantMemberships, lockPlant, statement } from "./plantMembership.js";
+import { PlantMemberships, lockPlant, statement, type ManagedIdentity } from "./plantMembership.js";
 import { sha256Hex } from "./readback.js";
 import { Tier } from "./risk.js";
 import type { Storage } from "./storage.js";
@@ -56,8 +56,18 @@ export class PlantCmmsWrites {
   }
   async status(current: () => Promise<PlantIdentity>) {
     const actor = await this.authorize(current);
-    return { enabled: true, mode: this.policy.syntheticOnly ? "synthetic" : "normal", syntheticOnly: this.policy.syntheticOnly, internalRequestsRequireIndependentApproval: true,
+    const normalSelfApprovalEnabled = this.normalSelfApprovalEnabled();
+    return { enabled: true, mode: this.policy.syntheticOnly ? "synthetic" : "normal", syntheticOnly: this.policy.syntheticOnly,
+      internalRequestsRequireIndependentApproval: !normalSelfApprovalEnabled, normalSelfApprovalEnabled,
       singleAccountSyntheticDemo: this.policy.demoSelfReviewSubject === actor.subject, operations: this.policy.operations };
+  }
+  private normalSelfApprovalEnabled() {
+    return this.policy.version === 2 && this.policy.allowSelfApproval === true
+      && this.cfg.plantPrototypeSelfApprovalEnabled;
+  }
+  private async permitsSelfReview(actor: ManagedIdentity, row: Request, db: Storage) {
+    return this.normalSelfApprovalEnabled() && row.review_mode === "prototype-self-approval"
+      || await permitsSyntheticSelfReview(this.cfg, db, actor, row);
   }
   async prepare(current: () => Promise<PlantIdentity>, input: unknown) {
     const body = object(input, ["operation", "ticketId", "scheduleId", "value", "allParts", "parts"]);
@@ -129,7 +139,7 @@ export class PlantCmmsWrites {
     if (!row || row.tenant !== actor.tenant || row.site !== actor.site || !actor.assets.includes(row.asset)
       || !this.policy.assets.includes(Number(row.asset.replace(/^MX-A-/, "")))) throw writeDenied();
     if (row.status !== "approved" || !row.decided_by || row.decided_by === row.requester
-      && !await permitsSyntheticSelfReview(this.cfg, db, actor, row)) {
+      && !await this.permitsSelfReview(actor, row, db)) {
       throw new KnowledgeError("independent_approval_required", "A different engineer must first approve this internal request.", 409);
     }
     const reviewer = await db.get(statement(
@@ -194,7 +204,7 @@ export class PlantCmmsWrites {
       await this.members.require(actor, "cmms:write", tx);
       const latest = await tx.get<Request>(statement("SELECT * FROM plant_requests WHERE id=?", "SELECT * FROM plant_requests WHERE id=$1"), [requestId]);
       if (!latest || latest.version !== row.version || latest.payload !== row.payload || latest.status !== "approved") throw writeDenied();
-      if (latest.requester === latest.decided_by && !await permitsSyntheticSelfReview(this.cfg, tx, actor, latest)) throw writeDenied();
+      if (latest.requester === latest.decided_by && !await this.permitsSelfReview(actor, latest, tx)) throw writeDenied();
       const inserted = await tx.run(statement(
         "INSERT INTO plant_cmms_dispatch(request_id,action,actor,policy_hash,state,created_at,updated_at) VALUES(?,?,?,?,'dispatching',?,?) ON CONFLICT(request_id) DO NOTHING",
         "INSERT INTO plant_cmms_dispatch(request_id,action,actor,policy_hash,state,created_at,updated_at) VALUES($1,$2,$3,$4,'dispatching',$5,$6) ON CONFLICT(request_id) DO NOTHING"),

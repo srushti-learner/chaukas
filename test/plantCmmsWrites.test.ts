@@ -178,6 +178,50 @@ test("normal policies forbid synthetic self-review and retain scope, drift and c
   expect(f.mutations()).toHaveLength(0);
 });
 
+test("normal self-approval requires both operator opt-ins and still confirms and dispatches once", async () => {
+  const f = await fixture(true);
+  f.cfg.plantPrototypeSelfApprovalEnabled = true;
+  const request = Number((await f.workflow.create(f.engineer, newAction("report_breakdown", {
+    machineId: "MX-A-12", machineLabel: "Pump", issue: "Pump vibration reported" }), "d".repeat(32))).id);
+  await f.workflow.decide(f.engineer, request, { decision: "approved", reason: "Engineer reviewed report", version: 1 });
+  await expect(f.writes.preview(f.current, request)).rejects.toMatchObject({ code: "independent_approval_required" });
+  f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...f.policy, allowSelfApproval: true });
+  const writes = f.service();
+  expect(await writes.status(f.current)).toMatchObject({
+    normalSelfApprovalEnabled: true, internalRequestsRequireIndependentApproval: false,
+  });
+  f.cfg.plantPrototypeSelfApprovalEnabled = false;
+  await expect(writes.preview(f.current, request)).rejects.toMatchObject({ code: "independent_approval_required" });
+  f.cfg.plantPrototypeSelfApprovalEnabled = true;
+  const preview = await writes.preview(f.current, request);
+  expect(preview.message).toContain("not independent review");
+  expect(f.mutations()).toHaveLength(0);
+  await expect(writes.submit(f.current, request, { digest: preview.digest, confirmed: false }))
+    .rejects.toMatchObject({ code: "invalid_request" });
+  expect(await writes.submit(f.current, request, { digest: preview.digest, confirmed: true })).toMatchObject({ ok: true, id: 456 });
+  expect(await writes.submit(f.current, request, { digest: preview.digest, confirmed: true })).toMatchObject({ ok: true, id: 456 });
+  expect(f.mutations()).toHaveLength(1);
+});
+
+test.each(["worker", "reviewer-revoked", "asset", "root", "legacy-mode"] as const)(
+  "normal self-approval does not bypass %s authority", async condition => {
+    const f = await fixture(true);
+    f.cfg.plantPrototypeSelfApprovalEnabled = true;
+    f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...f.policy, allowSelfApproval: true });
+    const request = Number((await f.workflow.create(f.engineer, newAction("report_breakdown", {
+      machineId: "MX-A-12", machineLabel: "Pump", issue: "Pump vibration" }), "e".repeat(32))).id);
+    await f.workflow.decide(f.engineer, request, { decision: "approved", reason: "Reviewed", version: 1 });
+    if (condition === "reviewer-revoked") await f.members.save(f.admin, {
+      role: "worker", engineer: false, enabled: true, version: f.engineer.membershipVersion,
+    }, f.engineer.membershipId);
+    if (condition === "asset") f.cfg.plantCmmsWritePolicy = JSON.stringify({ ...f.policy, assets: [13], allowSelfApproval: true });
+    if (condition === "root") await f.db.run(statement("UPDATE cloud_policy SET version=?", ""), ["0".repeat(64)]);
+    if (condition === "legacy-mode") await f.db.run(statement("UPDATE plant_requests SET review_mode='independent' WHERE id=?", ""), [request]);
+    const current = async () => condition === "worker" ? f.worker : f.reviewer;
+    await expect(f.service().preview(current, request)).rejects.toBeInstanceOf(Error);
+    expect(f.mutations()).toHaveLength(0);
+  });
+
 test("work-order creation requires independent approval and exact confirmation; concurrent/repeated submissions do not replay", async () => {
   const f = await fixture();
   const result = await f.workflow.create(f.worker, newAction("request_part", { machineId: "MX-A-12", machineLabel: "Synthetic pump",
@@ -294,6 +338,17 @@ test("a crash before the underlying ledger exists consumes no durable replay aut
 test("write-policy parsing rejects ambiguous or broadened policy shapes", () => {
   expect(() => parseCmmsWritePolicy("{}")).toThrow();
   expect(() => parseCmmsWritePolicy(JSON.stringify({ version: 1, syntheticOnly: false }))).toThrow();
+});
+
+test("normal self-approval is an optional strict boolean available only on version 2", async () => {
+  const f = await fixture(true);
+  for (const allowSelfApproval of [true, false]) {
+    expect(parseCmmsWritePolicy(JSON.stringify({ ...f.policy, allowSelfApproval })).allowSelfApproval).toBe(allowSelfApproval);
+  }
+  for (const policy of [
+    { ...f.policy, allowSelfApproval: "true" }, { ...f.policy, allowSelfApproval: null },
+    { ...f.policy, version: 1, syntheticOnly: true, allowSelfApproval: true },
+  ]) expect(() => parseCmmsWritePolicy(JSON.stringify(policy))).toThrow();
 });
 
 test("cloud writer requires the operator-prebound scope without a binding transaction or meta lock", async () => {
