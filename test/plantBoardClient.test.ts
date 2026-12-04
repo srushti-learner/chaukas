@@ -408,18 +408,18 @@ test.each(["not_dispatched", "dispatching", "verified", "unknown", "failed"])("l
   expect(badges[1].className).toContain(`state-${state === "not_dispatched" ? "neutral" : state}`);
 });
 
-test("request type filter counts kinds and hides other types until All is chosen", async () => {
+test("request type chips count kinds within the status and toggle off to show every type", async () => {
   const client = fixture("engineer");
   client.requests[0].kind = "report_breakdown";
   client.requests.push({ ...client.requests[0], id: 9, kind: "request_part" });
   await client.init();
-  const chips = client.element("board-request-filter").children;
-  expect(chips.map(chip => chip.textContent)).toEqual(["All2", "Maintenance1", "Parts1", "Lockout0"]);
+  const chips = () => client.element("board-request-filter").children;
+  expect(chips().map(chip => chip.textContent)).toEqual(["Maintenance1", "Parts1"]);
   const [maintenance, parts] = client.element("board-request-list").children;
   expect(maintenance.textContent).toContain("Request 8 · Maintenance");
-  await chips.find(chip => chip.textContent.startsWith("Parts"))!.onclick?.();
+  await chips().find(chip => chip.textContent.startsWith("Parts"))!.onclick?.();
   expect([maintenance.hidden, parts.hidden]).toEqual([true, false]);
-  await client.element("board-request-filter").children[0].onclick?.();
+  await chips().find(chip => chip.textContent.startsWith("Parts"))!.onclick?.();
   expect([maintenance.hidden, parts.hidden]).toEqual([false, false]);
 });
 
@@ -595,25 +595,27 @@ test("Enterprise errors and late logout results cannot retain or reveal a stale 
   expect(client.element("enterprise-status").textContent).toBe("");
 });
 
-test("engineer review shows all requests with Active and Closed status filters", async () => {
+test("engineer review switches between Active and Closed requests", async () => {
   const client = fixture("engineer");
   client.requests.push({ ...client.requests[0], id: 9, status: "approved", reason: "Checked on site", decided_by: "engineer-b", decided_at: 1700000020 },
     { ...client.requests[0], id: 10, status: "rejected", reason: "More evidence required", decided_by: "engineer-c", decided_at: 1700000030 });
   await client.init();
   const status = () => client.element("board-status-filter").children;
-  expect(status().map(chip => chip.textContent)).toEqual(["All3", "Active1", "Closed2"]);
+  expect(status().map(chip => chip.textContent)).toEqual(["Active1", "Closed2"]);
   const [active] = client.element("board-request-list").children;
   const closed = client.element("board-reviewed-list").children;
   expect(active.textContent).toContain("Request 8");
   expect(client.element("board-reviewed-list").textContent).toContain("Checked on site");
-  expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([false, false, false]);
+  expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([false, true, true]);
   await status().find(chip => chip.textContent.startsWith("Closed"))!.onclick?.();
   expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([true, false, false]);
   await status().find(chip => chip.textContent.startsWith("Active"))!.onclick?.();
   expect([active.hidden, ...closed.map(row => row.hidden)]).toEqual([false, true, true]);
   expect(client.element("board-filter-empty").hidden).toBe(true);
-  await client.element("board-request-filter").children.find(chip => chip.textContent.startsWith("Parts"))!.onclick?.();
+  client.requests.splice(0, 1);
+  await client.element("board-requests-refresh").onclick?.();
   expect(client.element("board-filter-empty").hidden).toBe(false);
+  expect(client.element("board-filter-empty").textContent).toBe("No active requests.");
   client.run("stopForLogout()");
   for (const id of ["workspace-plant", "workspace-role", "board-request-list", "board-reviewed-list"]) {
     expect(client.element(id).textContent).toBe("");

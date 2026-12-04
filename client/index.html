@@ -374,12 +374,12 @@
   .request-card[hidden] { display: none; }
   #board-requests .requests-card { margin: 0; }
   .rc-filters { display: flex; flex-wrap: wrap; gap: 10px; }
-  #board-request-list, #board-reviewed-list { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,440px),1fr)); gap: 16px; align-items: start; margin-top: 16px; }
+  #board-request-list, #board-reviewed-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,440px),1fr)); gap: 16px; align-items: start; margin-top: 16px; }
   #board-request-list > .request-card, #board-reviewed-list > .request-card { margin: 0; }
   #board-reviewed-list:empty, #board-reviewed[hidden] { display: none; }
   .rc-empty { margin: 18px 0 4px; color: #b9b8bb; }
   .rc-empty[hidden] { display: none; }
-  #board-requests #workspace-review-aside { display: block; margin-top: 16px; padding: 0; }
+  #board-requests #workspace-review-aside { display: block; margin: 0 0 16px; padding: 0; }
   #board-requests #workspace-review-aside[hidden] { display: none; }
   #workspace-review-aside > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 20px 24px; cursor: pointer; list-style: none; }
   #workspace-review-aside > summary::-webkit-details-marker { display: none; }
@@ -409,16 +409,26 @@
   #enterprise-prepare { width: 100%; min-height: 48px; padding: 14px 20px; }
   .er-foot { padding-top: 16px; border-top: 1px solid var(--line); color: #b9b8bb; font-size: 12.5px; line-height: 1.65; }
   #enterprise-draft:empty { display: none; }
-  .rc-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 6px; }
-  .rc-toolbar > button { margin: 0; }
-  .rc-filter { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.025); }
+  .rq-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .rq-head h2 { margin: 0; }
+  .rc-refresh { width: auto; min-height: 38px; margin: 0; padding: 0 16px; font-size: 13px; }
+  .rq-note { margin: 6px 0 0; font-size: 13px; }
+  .rc-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin: 20px 0 4px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+  .rc-seg { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: rgba(0,0,0,.25); }
+  .rc-seg .rc-chip { justify-content: center; min-width: 120px; min-height: 36px; border-radius: 10px; }
+  .rc-types { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .rc-types[hidden] { display: none; }
+  .rc-types-label { color: #8f8e94; font: 500 11px/1 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; }
+  .rc-filter { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; }
+  .rc-filter .rc-chip { border: 1px solid var(--line); }
+  .rc-filter .rc-chip[aria-pressed="true"] { border-color: transparent; }
   .rc-filter::-webkit-scrollbar { display: none; }
   .rc-chip { display: inline-flex; align-items: center; gap: 8px; flex: none; min-height: 38px; margin: 0; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: #b9b8bb; font: 500 13px/1 "Inter",sans-serif; transition: background .25s ease, color .25s ease; }
   .rc-chip:hover { color: #fff; background: rgba(255,255,255,.05); }
   .rc-chip[aria-pressed="true"] { background: linear-gradient(110deg,#4d19b1,#6f5adc); color: #fff; box-shadow: 0 6px 20px rgba(111,90,220,.3); }
   .rc-count { min-width: 20px; padding: 3px 6px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 11px; text-align: center; }
   .rc-chip[aria-pressed="true"] .rc-count { background: rgba(255,255,255,.2); }
-  @media (max-width: 520px) { .rc-toolbar { flex-direction: column; align-items: stretch; } .rc-filter { border-radius: 16px; } }
+  @media (max-width: 520px) { .rc-toolbar { flex-direction: column; align-items: stretch; } .rc-seg { display: grid; } .rc-seg .rc-chip { min-width: 0; } }
   .request-card > pre { padding: 12px; border-radius: 12px; background: rgba(0,0,0,.3); border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; }
   .request-card > .request-feedback:empty, .request-card > pre:empty, .request-card > div:empty { display: none; }
   .rc-reason { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); color: #b9b8bb; font: 500 11px/1.4 "Inter",sans-serif; letter-spacing: .12em; text-transform: uppercase; }
@@ -560,8 +570,8 @@
     <div class="board-alert"><p id="board-status" role="status" aria-live="polite"></p><button id="board-status-dismiss" type="button" aria-label="Dismiss message">×</button></div>
     <p id="board-demo-self-review" class="plant-note" hidden></p>
     <p id="board-prototype-self-approval" class="plant-note" hidden></p>
-    <section id="board-requests" data-enterprise="off" hidden><article class="card requests-card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. A request is not a MaintainX ticket or permission to work.</p><div class="rc-toolbar"><div class="rc-filters"><div id="board-status-filter" class="rc-filter" role="group" aria-label="Filter requests by status"></div><div id="board-request-filter" class="rc-filter" role="group" aria-label="Filter requests by type"></div></div><button id="board-requests-refresh" class="secondary">Refresh requests</button></div><div id="board-request-list"></div><section id="board-reviewed" hidden><div id="board-reviewed-list"></div></section><p id="board-filter-empty" class="rc-empty" hidden>No requests match these filters.</p></article>
-      <details id="workspace-review-aside" class="card" hidden><summary><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="er-pill">Not configured</span><span class="er-sub">Optional AI draft for a pending request. It can't approve anything.</span></summary><div class="er-body"><p class="er-lede">Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><div class="er-form"><label class="er-field"><span>Pending request for synthetic qualification</span><select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button></div><p id="enterprise-status" class="er-status" role="status"></p><div id="enterprise-draft"></div><p class="er-foot">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p></div></details>
+    <section id="board-requests" data-enterprise="off" hidden><details id="workspace-review-aside" class="card" hidden><summary><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="er-pill">Not configured</span><span class="er-sub">Optional AI draft for a pending request. It can't approve anything.</span></summary><div class="er-body"><p class="er-lede">Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><div class="er-form"><label class="er-field"><span>Pending request for synthetic qualification</span><select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button></div><p id="enterprise-status" class="er-status" role="status"></p><div id="enterprise-draft"></div><p class="er-foot">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p></div></details>
+      <article class="card requests-card"><div class="rq-head"><h2 id="board-requests-heading">Requests</h2><button id="board-requests-refresh" class="secondary rc-refresh" aria-label="Refresh requests">↻ Refresh</button></div><p class="muted rq-note">Reported conditions are not independently verified. A request is not a MaintainX ticket or permission to work.</p><div class="rc-toolbar"><div id="board-status-filter" class="rc-seg" role="group" aria-label="Request status"></div><div id="board-type-filter" class="rc-types"><span class="rc-types-label">Type</span><div id="board-request-filter" class="rc-filter" role="group" aria-label="Filter requests by type"></div></div></div><div id="board-request-list"></div><section id="board-reviewed" hidden><div id="board-reviewed-list"></div></section><p id="board-filter-empty" class="rc-empty" hidden></p></article>
     </section>
     <section id="board-cmms" class="card" hidden><h2>CMMS · live records</h2><p class="muted">Scoped live MaintainX reads. The read controls never change a ticket or stock.</p>
       <div class="plant-grid"><label>Equipment<select id="board-cmms-asset"></select></label><label>Part<select id="board-cmms-part"></select></label>
@@ -1192,7 +1202,7 @@ function clearPlantBoard() {
   boardWritesEnabled = boardDispatchEnabled = false; boardWritePreview = undefined; boardWriteSequence++; boardOperationSequence++;
   $("board-demo-self-review").hidden = true;
   $("board-prototype-self-approval").hidden = true;
-  $("board-reviewed").hidden = true; boardStatusFilter = "all";
+  $("board-reviewed").hidden = true; boardStatusFilter = null; boardRequestFilter = null;
   $("board-cmms-writes").hidden = true; $("board-write-result").textContent = $("board-write-operations").textContent = "";
   for (const id of ["board-write-id", "board-write-value", "board-write-parts"]) $(id).value = "";
   $("board-write-operation").textContent = "";
@@ -1433,38 +1443,41 @@ function boardStateBadge(label, state) {
 }
 const boardLanguages = { hi: "Hindi", en: "English", mr: "Marathi", gu: "Gujarati", ta: "Tamil", te: "Telugu", kn: "Kannada", bn: "Bengali", pa: "Punjabi", ml: "Malayalam" };
 const boardKinds = { report_breakdown: "Maintenance", request_part: "Parts", request_lockout: "Lockout" };
-let boardRequestFilter = "all", boardStatusFilter = "all", boardFilterRows = [];
-const boardStatusGroups = { all: "All", active: "Active", closed: "Closed" };
+let boardRequestFilter = null, boardStatusFilter = null, boardFilterRows = [];
+const boardStatusGroups = { active: "Active", closed: "Closed" };
 function boardStatusGroup(status) { return status === "pending" ? "active" : "closed"; }
 function boardKindLabel(kind) { return Object.hasOwn(boardKinds, kind) ? boardKinds[kind] : boardLabel(kind); }
 function renderBoardFilter(requests) {
-  const kinds = ["all", ...new Set([...Object.keys(boardKinds), ...requests.map(request => request.kind)])];
-  if (!kinds.includes(boardRequestFilter)) boardRequestFilter = "all";
-  const kindMatch = request => boardRequestFilter === "all" || request.kind === boardRequestFilter;
-  const statusMatch = request => boardStatusFilter === "all" || boardStatusGroup(request.status) === boardStatusFilter;
-  const chips = (barId, keys, label, count, selected, select) => {
-    const bar = $(barId); bar.textContent = "";
-    for (const key of keys) {
-      const chip = boardNode("button", undefined, "rc-chip"); chip.type = "button";
-      chip.append(boardNode("span", label(key)), boardNode("span", String(count(key)), "rc-count"));
-      chip.setAttribute("aria-pressed", String(key === selected));
-      chip.onclick = () => { select(key); renderBoardFilter(requests); };
-      bar.append(chip);
-    }
+  const kinds = [...new Set([...Object.keys(boardKinds), ...requests.map(request => request.kind)])];
+  if (boardStatusFilter === null) boardStatusFilter = requests.some(request => boardStatusGroup(request.status) === "active") || !requests.length ? "active" : "closed";
+  if (boardRequestFilter !== null && !kinds.includes(boardRequestFilter)) boardRequestFilter = null;
+  const chip = (key, label, count, selected, select) => {
+    const button = boardNode("button", undefined, "rc-chip"); button.type = "button";
+    button.append(boardNode("span", label), boardNode("span", String(count), "rc-count"));
+    button.setAttribute("aria-pressed", String(selected));
+    button.onclick = () => { select(key); renderBoardFilter(requests); };
+    return button;
   };
-  chips("board-status-filter", Object.keys(boardStatusGroups), key => boardStatusGroups[key],
-    key => requests.filter(request => kindMatch(request) && (key === "all" || boardStatusGroup(request.status) === key)).length,
-    boardStatusFilter, key => { boardStatusFilter = key; });
-  chips("board-request-filter", kinds, kind => kind === "all" ? "All" : boardKindLabel(kind),
-    kind => requests.filter(request => statusMatch(request) && (kind === "all" || request.kind === kind)).length,
-    boardRequestFilter, kind => { boardRequestFilter = kind; });
+  const statusBar = $("board-status-filter"); statusBar.textContent = "";
+  for (const key of Object.keys(boardStatusGroups)) {
+    const count = requests.filter(request => (boardRequestFilter === null || request.kind === boardRequestFilter) && boardStatusGroup(request.status) === key).length;
+    statusBar.append(chip(key, boardStatusGroups[key], count, key === boardStatusFilter, value => { boardStatusFilter = value; }));
+  }
+  const typeBar = $("board-request-filter"); typeBar.textContent = "";
+  for (const kind of kinds) {
+    const count = requests.filter(request => request.kind === kind && boardStatusGroup(request.status) === boardStatusFilter).length;
+    if (!count && kind !== boardRequestFilter) continue;
+    typeBar.append(chip(kind, boardKindLabel(kind), count, kind === boardRequestFilter, value => { boardRequestFilter = boardRequestFilter === value ? null : value; }));
+  }
+  $("board-type-filter").hidden = !typeBar.children.length;
   let shown = 0;
   for (const row of boardFilterRows) {
-    row.hidden = !((boardRequestFilter === "all" || row.dataset.kind === boardRequestFilter)
-      && (boardStatusFilter === "all" || row.dataset.statusGroup === boardStatusFilter));
+    row.hidden = !((boardRequestFilter === null || row.dataset.kind === boardRequestFilter) && row.dataset.statusGroup === boardStatusFilter);
     if (!row.hidden) shown++;
   }
-  $("board-filter-empty").hidden = !requests.length || shown > 0;
+  const empty = $("board-filter-empty");
+  empty.textContent = `No ${boardStatusFilter} ${boardRequestFilter === null ? "" : boardKindLabel(boardRequestFilter).toLowerCase() + " "}requests.`;
+  empty.hidden = !requests.length || shown > 0;
 }
 function boardLabel(key) { return String(key).replace(/[_-]+/g, " ").replace(/^./, letter => letter.toUpperCase()); }
 function boardTimeAgo(seconds) {
