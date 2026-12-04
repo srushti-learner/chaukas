@@ -8,128 +8,218 @@
 <meta name="description" content="Chaukas is a voice assistant for plant teams: ask in your language, get answers from approved plant documents, and report issues for engineer review.">
 <style>
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   body {
-    --line: rgba(255,255,255,.16);
-    --muted: #d3d3d7;
-    margin: 0;
-    min-height: 100vh;
-    min-height: 100svh;
-    color: #fff;
-    background-color: #080a1c;
-    background-image: linear-gradient(rgba(255,255,255,.027) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.027) 1px,transparent 1px);
-    background-size: 64px 64px;
-    font: 400 16px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    -webkit-font-smoothing: antialiased;
+    --line: rgba(255,255,255,.14); --muted: #c9cad3; --navy: #1f2a8f; --blue: #3a48c9; --orange: #ee4f26; --glow: #ff7a4d; --peach: #ffb595;
+    --ease: cubic-bezier(.16,1,.3,1); --gutter: max(20px, min(6vw, 80px));
+    margin: 0; color: #fff; background: #080a1c; overflow-x: hidden;
+    font: 400 16px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased;
   }
-  .page { min-height: 100vh; min-height: 100svh; display: grid; grid-template-rows: auto 1fr auto; padding: max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left)); }
-  header, footer { width: min(100%,1280px); margin-inline: auto; }
-  .brand { display: inline-flex; align-items: center; gap: 12px; color: #bdbdc1; text-decoration: none; font-size: 24px; font-weight: 600; letter-spacing: -.05em; }
-  .brand-mark img { width: 68%; height: 68%; object-fit: contain; display: block; }
-  .brand-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: linear-gradient(140deg,#151d6d,#26339f); color: #fff; font-size: 29px; font-weight: 700; line-height: 1; }
-  main { align-self: center; justify-self: center; width: min(100%,560px); padding: clamp(28px,6vw,56px); border: 1px solid var(--line); background: rgba(255,255,255,.025); backdrop-filter: blur(8px) brightness(1.15) saturate(.8); }
-  .eyebrow { margin: 0 0 18px; color: #ffb595; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
-  h1 { margin: 0; font-size: clamp(32px,7vw,46px); font-weight: 400; line-height: 1.12; letter-spacing: -.04em; }
-  p { color: var(--muted); line-height: 1.7; }
-  #sign-in { width: 100%; min-height: 52px; margin: 14px 0 8px; padding: 14px 22px; border: 1px solid rgba(255,255,255,.18); border-radius: 999px; background: linear-gradient(110deg,#1f2a8f,#3a48c9); color: #fff; font: 550 14px/1.4 Inter, sans-serif; cursor: pointer; }
-  #sign-in:hover:not(:disabled) { filter: brightness(1.12); }
-  #sign-in:disabled { opacity: .65; cursor: wait; }
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(60vmax 50vmax at 85% -10%, rgba(58,72,201,.28), transparent 60%), radial-gradient(50vmax 40vmax at -10% 70%, rgba(238,79,38,.10), transparent 60%),
+      linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px) 0 0/64px 64px, linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px) 0 0/64px 64px; }
   a { color: #fff; text-underline-offset: 4px; }
-  a:hover { color: #ffb595; }
-  :is(a,button):focus-visible { outline: 2px solid #ff7a4d; outline-offset: 4px; }
-  #status { min-height: 1.6em; }
-  footer { padding-top: 20px; border-top: 1px solid var(--line); color: #d3d3d7; font-size: 13px; }
-  footer p { margin: 14px 0 0; }
-  @media (max-width:520px) {
-    .page { padding-inline: 20px; }
-    .brand { font-size: 20px; }
-    .brand-mark { width: 38px; height: 38px; font-size: 24px; }
-    main { padding: 26px 22px; }
-  }
-  .page { gap: 0; }
-  main.home { align-self: stretch; justify-self: stretch; width: min(100%,1280px); margin-inline: auto; padding: 0; border: 0; background: none; backdrop-filter: none; }
-  .home-hero { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(320px,.85fr); align-items: center; gap: clamp(32px,6vw,96px); padding: clamp(36px,8vh,96px) 0 clamp(40px,8vh,88px); }
-  .home-hero h1 { font-size: clamp(40px,6vw,76px); line-height: 1.04; letter-spacing: -.05em; }
-  .home-hero h1 em { font-style: normal; color: #ff7a4d; }
-  .lede { max-width: 52ch; margin: 22px 0 0; font-size: clamp(16px,1.3vw,19px); }
-  .home-orb { position: relative; width: clamp(150px,18vw,220px); aspect-ratio: 1; margin: 34px 0 0; }
-  .home-orb span { position: absolute; inset: 0; border-radius: 50%; mix-blend-mode: screen; filter: blur(12px); }
-  .home-orb span:nth-child(1) { inset: -20%; background: radial-gradient(circle,rgba(58,72,201,.5),transparent 66%); filter: blur(26px); animation: breathe 5s ease-in-out infinite; }
-  .home-orb span:nth-child(2) { background: radial-gradient(circle at 35% 35%,#5b6aff,#2a36b8 45%,transparent 72%); animation: morph 9s ease-in-out infinite, spin 18s linear infinite; }
-  .home-orb span:nth-child(3) { background: radial-gradient(circle at 65% 60%,#ff7a4d,#ee4f26 30%,transparent 66%); animation: morph 11s ease-in-out infinite reverse, spin 24s linear infinite reverse; }
+  a:hover { color: var(--peach); }
+  :is(a,button,summary):focus-visible { outline: 2px solid var(--glow); outline-offset: 4px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .wrap { width: min(100%, 1240px); margin-inline: auto; padding-inline: var(--gutter); }
+
+  /* Nav: brand + one action */
+  .nav { position: sticky; top: 0; z-index: 20; padding-top: env(safe-area-inset-top);
+    background: linear-gradient(rgba(8,10,28,.86), rgba(8,10,28,.6)); backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%); border-bottom: 1px solid rgba(255,255,255,.06); }
+  .nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 68px; }
+  .brand { display: inline-flex; align-items: center; gap: 11px; color: #fff; text-decoration: none; font-size: 21px; font-weight: 600; letter-spacing: -.04em; }
+  .brand-mark { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; background: linear-gradient(140deg,#151d6d,#26339f); box-shadow: 0 6px 20px -8px rgba(58,72,201,.8); }
+  .brand-mark img { width: 68%; height: 68%; object-fit: contain; display: block; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 44px; padding: 0 22px; border: 0; border-radius: 999px; cursor: pointer;
+    font: 600 14.5px/1 Inter, sans-serif; color: #fff; text-decoration: none; background: linear-gradient(120deg, var(--navy), var(--blue)); box-shadow: 0 10px 30px -12px rgba(58,72,201,.9), inset 0 1px 0 rgba(255,255,255,.18);
+    transition: transform .35s var(--ease), filter .25s ease; }
+  .btn:hover:not(:disabled) { color: #fff; transform: translateY(-1px); filter: brightness(1.12); }
+  .btn:disabled { opacity: .65; cursor: wait; }
+  .btn-lg { min-height: 54px; padding: 0 30px; font-size: 16px; }
+  .btn svg { width: 18px; height: 18px; }
+  #status { position: fixed; left: 50%; top: calc(80px + env(safe-area-inset-top)); z-index: 30; translate: -50% 0; width: max-content; max-width: calc(100vw - 40px); margin: 0;
+    padding: 10px 18px; border: 1px solid var(--line); border-radius: 14px; background: rgba(15,18,46,.95); color: #fff; font-size: 14px; text-align: center; }
+  #status:empty { display: none; }
+
+  /* Hero */
+  .hero { display: grid; align-items: center; gap: 28px; padding-block: clamp(28px,7vh,90px) clamp(48px,9vh,110px); text-align: center; }
+  .eyebrow { margin: 0 0 16px; color: var(--peach); font: 600 11.5px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .18em; text-transform: uppercase; }
+  h1 { margin: 0; font-size: clamp(40px, 10.5vw, 84px); font-weight: 400; line-height: 1.02; letter-spacing: -.055em; text-wrap: balance; }
+  h1 em { font-style: normal; background: linear-gradient(100deg, var(--glow), var(--peach)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lede { max-width: 50ch; margin: 22px auto 0; color: var(--muted); font-size: clamp(16px, 1.35vw, 19px); }
+  .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 14px 22px; margin-top: 30px; }
+  .text-link { color: var(--muted); font-size: 15px; text-decoration: none; }
+  .text-link::after { content: " ↓"; color: var(--glow); }
+
+  .stage { position: relative; display: grid; place-items: center; }
+  .orb { position: relative; width: min(74vw, 400px); aspect-ratio: 1; }
+  .orb span { position: absolute; inset: 0; border-radius: 50%; mix-blend-mode: screen; }
+  .orb span:nth-child(1) { inset: -22%; background: radial-gradient(circle, rgba(58,72,201,.55), transparent 64%); filter: blur(34px); animation: breathe 5s ease-in-out infinite; }
+  .orb span:nth-child(2) { background: radial-gradient(circle at 34% 34%, #6a78ff, #2a36b8 46%, transparent 72%); filter: blur(14px); animation: morph 9s ease-in-out infinite, spin 18s linear infinite; }
+  .orb span:nth-child(3) { inset: 8%; background: radial-gradient(circle at 66% 62%, #ff8a5c, var(--orange) 30%, transparent 66%); filter: blur(16px); animation: morph 11s ease-in-out infinite reverse, spin 24s linear infinite reverse; }
+  .orb span:nth-child(4) { inset: 30%; background: radial-gradient(circle, rgba(255,226,210,.75), transparent 70%); filter: blur(18px); animation: breathe 3.2s ease-in-out infinite; }
+  .says { position: relative; height: 92px; width: min(100%, 360px); margin-top: -8px; }
+  .says p { position: absolute; inset: 0 0 auto; margin: 0 auto; width: max-content; max-width: 100%; padding: 12px 18px; border: 1px solid var(--line); border-radius: 18px 18px 18px 6px;
+    background: rgba(15,18,46,.82); backdrop-filter: blur(10px); color: #fff; font-size: 15px; opacity: 0; animation: say 12s var(--ease) infinite; }
+  .says p small { display: block; color: var(--peach); font: 600 10.5px/1.6 ui-monospace, Menlo, monospace; letter-spacing: .14em; text-transform: uppercase; }
+  .says p:nth-child(2) { animation-delay: 4s; } .says p:nth-child(3) { animation-delay: 8s; }
+  @keyframes say { 0% { opacity: 0; transform: translateY(14px) scale(.97); } 4%, 28% { opacity: 1; transform: none; } 33%, 100% { opacity: 0; transform: translateY(-10px); } }
   @keyframes spin { to { rotate: 360deg; } }
   @keyframes morph { 0%,100% { border-radius: 50% 46% 54% 48% / 50% 54% 46% 50%; } 50% { border-radius: 58% 42% 46% 54% / 44% 58% 42% 56%; } }
   @keyframes breathe { 50% { transform: scale(1.08); } }
-  .signin-card { padding: clamp(26px,3.2vw,40px); border: 1px solid var(--line); border-radius: 22px; background: rgba(255,255,255,.03); backdrop-filter: blur(10px); }
-  .signin-card h2 { margin: 0; font-size: 24px; font-weight: 500; letter-spacing: -.03em; }
-  .signin-card p { margin: 10px 0 0; font-size: 14px; }
-  .signin-card details { margin-top: 14px; font-size: 13px; color: var(--muted); }
-  .signin-card summary { cursor: pointer; color: #fff; }
-  .signin-card details p { font-size: 13px; }
-  .home-section { padding: clamp(40px,7vh,80px) 0; border-top: 1px solid var(--line); }
-  .home-section > h2 { margin: 0 0 8px; font-size: clamp(26px,3vw,38px); font-weight: 400; letter-spacing: -.04em; }
-  .home-section > p { margin: 0 0 30px; max-width: 60ch; }
-  .features { display: grid; grid-template-columns: repeat(3,1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; }
-  .features article { padding: clamp(22px,2.4vw,32px); background: #0b0e24; }
-  .features b { display: block; margin-bottom: 14px; color: #ff7a4d; font: 600 12px/1 ui-monospace,Menlo,monospace; letter-spacing: .08em; }
-  .features h3 { margin: 0 0 8px; font-size: 19px; font-weight: 500; letter-spacing: -.02em; }
-  .features p { margin: 0; font-size: 14.5px; }
-  .roles { display: grid; grid-template-columns: repeat(3,1fr); gap: 14px; }
-  .roles article { padding: 22px; border: 1px solid var(--line); border-radius: 16px; }
-  .roles h3 { margin: 0 0 6px; font-size: 17px; font-weight: 500; }
-  .roles p { margin: 0; font-size: 14px; }
-  @media (max-width: 900px) {
-    .home-hero { grid-template-columns: 1fr; padding-top: 28px; }
-    .features, .roles { grid-template-columns: 1fr; }
+
+  /* Sections */
+  section.block { padding-block: clamp(56px, 10vh, 120px); border-top: 1px solid var(--line); }
+  .head { max-width: 640px; margin-bottom: clamp(28px, 5vh, 52px); }
+  h2 { margin: 0; font-size: clamp(30px, 5vw, 48px); font-weight: 400; line-height: 1.08; letter-spacing: -.045em; text-wrap: balance; }
+  .head p { margin: 14px 0 0; color: var(--muted); font-size: 16.5px; }
+  h3 { margin: 0 0 8px; font-size: 19px; font-weight: 550; letter-spacing: -.02em; }
+  .card p, .step p, .role p, .trust p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  .steps { display: grid; gap: 14px; counter-reset: step; list-style: none; margin: 0; padding: 0; }
+  .step { position: relative; padding: 24px 24px 24px 80px; border: 1px solid var(--line); border-radius: 20px; background: rgba(255,255,255,.02); }
+  .step::before { counter-increment: step; content: "0" counter(step); position: absolute; left: 22px; top: 22px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
+    background: linear-gradient(140deg, rgba(58,72,201,.35), rgba(238,79,38,.25)); border: 1px solid rgba(255,255,255,.14); color: var(--peach); font: 600 13px/1 ui-monospace, Menlo, monospace; }
+
+  .cards { display: grid; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; }
+  .card { padding: clamp(24px, 2.6vw, 34px); background: #0a0d25; transition: background .3s ease; }
+  .card:hover { background: #0e1230; }
+  .icon { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 18px; border-radius: 13px; color: var(--glow); background: rgba(238,79,38,.1); border: 1px solid rgba(238,79,38,.28); }
+  .icon svg { width: 22px; height: 22px; }
+
+  .roles { display: grid; gap: 14px; }
+  .role { padding: 26px; border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(160deg, rgba(58,72,201,.12), rgba(255,255,255,.01) 60%); }
+  .role b { display: inline-block; margin-bottom: 14px; padding: 5px 11px; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid var(--line); color: var(--peach); font: 600 11px/1.3 ui-monospace, Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; }
+  .role ul { margin: 14px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; color: #e6e7ee; font-size: 14.5px; }
+  .role li { padding-left: 22px; position: relative; }
+  .role li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 8px; height: 8px; border-radius: 50%; background: linear-gradient(135deg, var(--blue), var(--glow)); }
+
+  .trust { display: grid; gap: 22px; }
+  .trust div { padding-left: 18px; border-left: 2px solid var(--orange); }
+
+  .final { text-align: center; padding-block: clamp(64px, 12vh, 140px); border-top: 1px solid var(--line); }
+  .final p { max-width: 46ch; margin: 16px auto 30px; color: var(--muted); }
+
+  footer { border-top: 1px solid var(--line); padding-block: 26px calc(26px + env(safe-area-inset-bottom)); color: var(--muted); font-size: 13px; }
+  footer .wrap { display: grid; gap: 10px; }
+  footer p { margin: 0; }
+  footer details summary { cursor: pointer; color: #fff; width: max-content; }
+  footer details p { margin-top: 8px; max-width: 70ch; }
+
+  @media (min-width: 720px) {
+    .steps, .roles { grid-template-columns: repeat(3, 1fr); }
+    .step { padding: 84px 26px 28px; }
+    .cards { grid-template-columns: repeat(2, 1fr); }
+    .trust { grid-template-columns: repeat(3, 1fr); }
   }
-  @media (prefers-reduced-motion: reduce) { .home-orb span { animation: none !important; } }
+  @media (min-width: 1000px) {
+    .hero { grid-template-columns: 1.1fr .9fr; text-align: left; min-height: calc(100svh - 68px); padding-block: 40px 80px; }
+    .lede { margin-inline: 0; }
+    .hero-actions { justify-content: flex-start; }
+    .cards { grid-template-columns: repeat(3, 1fr); }
+  }
+  @supports (animation-timeline: view()) {
+    .reveal { animation: rise linear both; animation-timeline: view(); animation-range: entry 0% entry 40%; }
+    @keyframes rise { from { opacity: 0; transform: translateY(28px); } }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .orb span, .reveal { animation: none !important; }
+    .says p { animation: none; } .says p:first-child { opacity: 1; }
+  }
 </style></head>
-<body><div class="page">
-<header><a class="brand" href="/" aria-label="Chaukas home"><span class="brand-mark" aria-hidden="true"><img src="data:image/png;base64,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" alt="" width="30" height="30"></span><span>Chaukas</span></a></header>
-<main class="home" aria-labelledby="home-title">
-<section class="home-hero">
-  <div>
-    <p class="eyebrow">Voice assistant for plant teams</p>
-    <h1 id="home-title">Your plant, <em>connected by voice.</em></h1>
-    <p class="lede">Ask about equipment, procedures and work orders in your own language. Chaukas answers from approved plant documents and sends what you report to an engineer for review.</p>
-    <div class="home-orb" aria-hidden="true"><span></span><span></span><span></span></div>
-  </div>
-  <div class="signin-card" id="sign-in-card">
-    <p class="eyebrow">Plant workspace</p>
-    <h2 id="page-title">Signed out of Chaukas</h2>
-    <p>Sign in to open the workspace your plant role allows. Previous conversations and pending confirmations will not resume.</p>
-    <button id="sign-in">Sign in</button><p id="status" role="status" aria-live="polite"></p>
-    <details><summary>About sign-in</summary>
-      <p>This does not sign you out of Google or other applications. Sign in may reuse your existing Google/IAP sign-in.</p>
-      <p><a href="/?gcp-iap-mode=CLEAR_LOGIN_COOKIE">Reset only the IAP sign-in cookie</a>. Google may immediately sign you back into IAP; Chaukas remains signed out until you select Sign in. This does not force an account chooser.</p>
-    </details>
-  </div>
-</section>
-<section class="home-section" aria-labelledby="what-title">
-  <h2 id="what-title">What Chaukas does</h2>
-  <p>Hands-free help on the plant floor, with people in charge of every decision.</p>
-  <div class="features">
-    <article><b>01</b><h3>Just speak</h3><p>Tap once and talk. Chaukas follows your language and replies by voice, so your hands stay free.</p></article>
-    <article><b>02</b><h3>Answers with sources</h3><p>Answers come from approved plant documents, with the document and page they came from.</p></article>
-    <article><b>03</b><h3>Report and request</h3><p>Report a problem or ask for parts. An engineer reviews it before anything reaches the maintenance system.</p></article>
-  </div>
-</section>
-<section class="home-section" aria-labelledby="roles-title">
-  <h2 id="roles-title">One workspace, three roles</h2>
-  <p>Access comes from your plant and role.</p>
-  <div class="roles">
-    <article><h3>Worker</h3><p>Talks to Chaukas and follows the status of their requests.</p></article>
-    <article><h3>Engineer</h3><p>Reviews requests, looks up work orders and confirms maintenance changes.</p></article>
-    <article><h3>Admin</h3><p>Manages people, plant documents and access.</p></article>
-  </div>
-</section>
-</main><footer><p>Chaukas keeps application access separate from your Google sign-in.</p></footer></div><script>
+<body>
+<header class="nav"><div class="wrap">
+  <a class="brand" href="/" aria-label="Chaukas home"><span class="brand-mark" aria-hidden="true"><img src="data:image/png;base64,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" alt="" width="26" height="26"></span><span>Chaukas</span></a>
+  <button id="sign-in" class="btn">Sign in</button>
+</div></header>
+<p id="status" role="status" aria-live="polite"></p>
+
+<main aria-labelledby="home-title">
+  <h2 id="page-title" class="sr-only">Signed out of Chaukas</h2>
+  <section class="hero wrap">
+    <div>
+      <p class="eyebrow">Voice assistant for plant teams</p>
+      <h1 id="home-title">Your plant, <em>connected by voice.</em></h1>
+      <p class="lede">Ask about equipment, procedures and work orders in your own language. Chaukas answers from approved plant documents and sends what you report to an engineer for review.</p>
+      <div class="hero-actions">
+        <button id="sign-in-hero" class="btn btn-lg" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>Start talking</button>
+        <a class="text-link" href="#how">See how it works</a>
+      </div>
+    </div>
+    <div class="stage" aria-hidden="true">
+      <div class="orb"><span></span><span></span><span></span><span></span></div>
+      <div class="says">
+        <p><small>Worker · English</small>Pump 3 is vibrating more than usual.</p>
+        <p><small>Worker · हिन्दी</small>कंप्रेसर 2 का फ़िल्टर कब बदलना है?</p>
+        <p><small>Engineer · English</small>Any open work orders on Line 4?</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="block wrap" id="how" aria-labelledby="how-title">
+    <div class="head reveal"><p class="eyebrow">How it works</p><h2 id="how-title">Three steps. No forms.</h2></div>
+    <ol class="steps">
+      <li class="step reveal"><h3>Sign in</h3><p>Use your work account. Chaukas opens the workspace your plant and role allow.</p></li>
+      <li class="step reveal"><h3>Tap and speak</h3><p>Ask a question or describe a problem in your language. Chaukas replies by voice. Can't speak? Type instead.</p></li>
+      <li class="step reveal"><h3>An engineer confirms</h3><p>Reports and part requests go to an engineer first. Only approved changes reach the maintenance system.</p></li>
+    </ol>
+  </section>
+
+  <section class="block wrap" aria-labelledby="what-title">
+    <div class="head reveal"><p class="eyebrow">What Chaukas does</p><h2 id="what-title">Hands-free help on the plant floor.</h2><p>People stay in charge of every decision.</p></div>
+    <div class="cards reveal">
+      <article class="card"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><h3>Speaks your language</h3><p>Talk naturally. Chaukas follows the language you use and answers out loud, so your hands stay on the job.</p></article>
+      <article class="card"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span><h3>Answers with sources</h3><p>Answers come from approved plant manuals and procedures, with the document and page they came from.</p></article>
+      <article class="card"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg></span><h3>Report problems</h3><p>Describe a fault or ask for parts by voice. Chaukas writes it up and sends it for engineer review.</p></article>
+      <article class="card"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span><h3>Engineer review</h3><p>Engineers see every request in one place, open the details, and approve or reject with a tap.</p></article>
+      <article class="card"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/></svg></span><h3>Maintenance records</h3><p>Engineers can look up work orders and assets from the maintenance system without leaving the conversation.</p></article>
+      <article class="card"><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></span><h3>Plant documents</h3><p>Admins upload manuals once. Chaukas reads them so every shift gets the same approved answer.</p></article>
+    </div>
+  </section>
+
+  <section class="block wrap" aria-labelledby="roles-title">
+    <div class="head reveal"><p class="eyebrow">Built for your team</p><h2 id="roles-title">One workspace, three roles.</h2><p>What you see depends on your plant and role.</p></div>
+    <div class="roles">
+      <article class="role reveal"><b>Worker</b><h3>On the floor</h3><p>Talks to Chaukas and follows their own requests.</p><ul><li>Ask questions by voice</li><li>Report faults and request parts</li><li>See request status</li></ul></article>
+      <article class="role reveal"><b>Engineer</b><h3>In charge of changes</h3><p>Reviews requests and confirms maintenance work.</p><ul><li>Approve or reject requests</li><li>Look up work orders and assets</li><li>Hand over between shifts</li></ul></article>
+      <article class="role reveal"><b>Admin</b><h3>Keeps it running</h3><p>Manages people, documents and access.</p><ul><li>Upload plant documents</li><li>Manage who can access the plant</li><li>Assign roles</li></ul></article>
+    </div>
+  </section>
+
+  <section class="block wrap" aria-labelledby="trust-title">
+    <div class="head reveal"><p class="eyebrow">Safe by design</p><h2 id="trust-title">Voice is fast. Decisions stay human.</h2></div>
+    <div class="trust reveal">
+      <div><h3>Nothing changes on its own</h3><p>Every report and request waits for an engineer before it reaches the maintenance system.</p></div>
+      <div><h3>Only approved knowledge</h3><p>Chaukas answers from documents your plant has approved, and shows where each answer came from.</p></div>
+      <div><h3>Access by plant and role</h3><p>People only see the plant and tools their role allows.</p></div>
+    </div>
+  </section>
+
+  <section class="final wrap" aria-labelledby="final-title">
+    <h2 id="final-title" class="reveal">Ready when your shift is.</h2>
+    <p>Sign in with your work account to open your plant workspace.</p>
+    <button id="sign-in-again" class="btn btn-lg" type="button">Sign in to Chaukas</button>
+  </section>
+</main>
+
+<footer><div class="wrap">
+  <p>© Chaukas · Voice assistant for plant teams</p>
+  <details><summary>About sign-in</summary>
+    <p>Signing in or out of Chaukas does not sign you out of Google or other applications. Sign in may reuse your existing Google/IAP sign-in.</p>
+    <p><a href="/?gcp-iap-mode=CLEAR_LOGIN_COOKIE">Reset only the IAP sign-in cookie</a>. Google may immediately sign you back into IAP; Chaukas remains signed out until you select Sign in. This does not force an account chooser.</p>
+  </details>
+</div></footer>
+<script>
 document.getElementById("sign-in").onclick = async () => {
   const button = document.getElementById("sign-in"), status = document.getElementById("status");
-  button.disabled = true; status.textContent = "Starting a fresh session...";
+  button.disabled = true; status.textContent = "Signing you in...";
   try {
     const response = await fetch("/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     if (!response.ok) throw new Error("Sign-in could not be completed. Refresh to renew Google/IAP access, then try again.");
     location.replace("/");
   } catch (error) { status.textContent = error.message; button.disabled = false; }
 };
+document.getElementById("sign-in-hero").onclick = document.getElementById("sign-in-again").onclick = () => document.getElementById("sign-in").click();
 </script></body></html>

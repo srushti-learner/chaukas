@@ -35,17 +35,27 @@
     .preview-roles b { font-weight: 550; font-size: 16px; }
     .preview-roles small { grid-column: 1; color: #d3d3d7; font-size: 13px; line-height: 1.5; }
     .preview-roles i { grid-row: 1 / span 2; grid-column: 2; font-style: normal; color: #ff7a4d; font-size: 20px; }
-    @media (prefers-reduced-motion: reduce) { .preview-roles a { transition: none; } }`;
+    .preview-sheet { position: fixed; inset: 0; z-index: 60; display: grid; place-items: end center; padding: 16px; background: rgba(4,5,16,.62); backdrop-filter: blur(10px); animation: sheet-fade .3s ease; }
+    .preview-sheet[hidden] { display: none; }
+    .preview-panel { position: relative; width: min(100%, 460px); padding: 28px 22px calc(22px + env(safe-area-inset-bottom)); border: 1px solid rgba(255,255,255,.16); border-radius: 24px;
+      background: #0d1030; box-shadow: 0 30px 80px -20px rgba(0,0,0,.8); animation: sheet-up .5s cubic-bezier(.16,1,.3,1); }
+    .preview-panel h2 { margin: 0; font-size: 26px; font-weight: 500; letter-spacing: -.03em; }
+    .preview-panel > p { margin: 10px 0 0; color: #c9cad3; font-size: 14.5px; }
+    .preview-panel .preview-sheet-note { font-size: 13px; }
+    .preview-close { position: absolute; top: 14px; right: 14px; width: 40px; height: 40px; border: 1px solid rgba(255,255,255,.16); border-radius: 50%; background: transparent; color: #fff; font-size: 22px; line-height: 1; cursor: pointer; }
+    @media (min-width: 640px) { .preview-sheet { place-items: center; } .preview-panel { padding: 34px 30px 28px; } }
+    @keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } }
+    @keyframes sheet-fade { from { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .preview-roles a { transition: none; } .preview-sheet, .preview-panel { animation: none; } }`;
   document.head.append(style);
 
   if (location.pathname === "/preview/workspace") {
-    const main = document.getElementById("sign-in-card");
-    if (!main) return;
-    main.querySelector(".eyebrow").textContent = "Sample preview";
-    main.querySelector("h2").textContent = "Sign in to your plant";
-    for (const node of Array.from(main.children).slice(2)) node.remove();
-    const intro = document.createElement("p");
-    intro.textContent = "In the cloud, Google sign-in confirms who you are and Chaukas opens the workspace your plant role allows. Choose a role to preview it with sample data.";
+    const sheet = document.createElement("div"); sheet.className = "preview-sheet"; sheet.hidden = true;
+    sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); sheet.setAttribute("aria-labelledby", "preview-sheet-title");
+    const panel = document.createElement("div"); panel.className = "preview-panel";
+    const eyebrow = document.createElement("p"); eyebrow.className = "eyebrow"; eyebrow.textContent = "Sample preview";
+    const title = document.createElement("h2"); title.id = "preview-sheet-title"; title.textContent = "Choose a role";
+    const intro = document.createElement("p"); intro.textContent = "In the cloud, your work account decides this. Here you can preview each role with sample data.";
     const roles = document.createElement("nav"); roles.className = "preview-roles"; roles.setAttribute("aria-label", "Preview role");
     for (const [id, role] of Object.entries(ROLES)) {
       const link = document.createElement("a"); link.href = `/?preview=${id}`;
@@ -54,15 +64,23 @@
       const arrow = document.createElement("i"); arrow.setAttribute("aria-hidden", "true"); arrow.textContent = "→";
       link.append(name, arrow, blurb); roles.append(link);
     }
-    const note = document.createElement("p");
-    note.textContent = "Nothing in this preview is saved or sent to MaintainX, Google or Gemini. Real sign-in is available only on the deployed cloud workspace.";
-    main.append(intro, roles, note);
+    const note = document.createElement("p"); note.className = "preview-sheet-note"; note.textContent = "Nothing in this preview is saved or sent.";
+    const close = document.createElement("button"); close.type = "button"; close.className = "preview-close"; close.setAttribute("aria-label", "Close"); close.textContent = "×";
+    panel.append(close, eyebrow, title, intro, roles, note); sheet.append(panel); document.body.append(sheet);
+    const open = () => { sheet.hidden = false; roles.querySelector("a").focus(); };
+    const shut = () => { sheet.hidden = true; document.getElementById("sign-in")?.focus(); };
+    close.onclick = shut;
+    sheet.onclick = (event) => { if (event.target === sheet) shut(); };
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && !sheet.hidden) shut(); });
+    for (const id of ["sign-in", "sign-in-hero", "sign-in-again"]) { const button = document.getElementById(id); if (button) button.onclick = open; }
     document.title = "Chaukas — Home (sample preview)";
     return;
   }
 
   const roleId = new URLSearchParams(location.search).get("preview");
   if (!Object.hasOwn(ROLES, roleId)) {
+    // Signed-out visitors land on the home page; developers can still open the raw local console with /?console.
+    if (location.pathname === "/" && !new URLSearchParams(location.search).has("console")) { location.replace("/preview/workspace"); return; }
     for (const id of ["nav-preview", "mobile-preview"]) { const link = document.getElementById(id); if (link) link.hidden = false; }
     return;
   }
