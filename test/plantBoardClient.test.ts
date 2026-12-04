@@ -655,7 +655,7 @@ test("admission notice is prominent without inventing OAuth testing or publicati
   client.person.admission = "granted";
   await client.init();
   expect(client.element("board-admission-notice").textContent).toBe(client.plant.admissionNotice);
-  expect(client.element("board-people-list").textContent).toContain("pending_admission");
+  expect(client.element("board-people-list").textContent).toContain("Waiting for Google access");
   expect(client.element("board-people-list").textContent).toContain("first verified Google entry with matching email/subject");
   expect(client.element("board-people-list").textContent).not.toContain("active ·");
   expect(html).not.toMatch(/PLANT_GOOGLE_ADMISSION_READY|test-user|External\/Testing|publish the OAuth/i);
@@ -676,7 +676,7 @@ test("admission retry sends only the exact person endpoint and empty JSON, surfa
   expect(call.init.method).toBe("POST");
   expect(client.element("board-status").textContent).toContain("admission_job_unavailable");
   expect(client.element("board-status").textContent).toContain("not confirmed");
-  expect(client.element("board-people-list").textContent).toContain("pending_admission");
+  expect(client.element("board-people-list").textContent).toContain("Waiting for Google access");
   expect(retry.disabled).toBe(false);
 });
 

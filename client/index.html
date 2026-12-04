@@ -338,10 +338,10 @@
   #stop:not(:disabled):hover { border-color: rgba(238,79,38,.7) !important; background: rgba(238,79,38,.12) !important; }
   .voice-orb[data-state="paused"], .voice-orb[data-state="error"] { cursor: pointer; }
   /* Signed-in top bar: brand + plant, section tabs, account avatar. Role lives in the account menu only. */
-  body:has(#board-tabs:not(:empty)) header { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; grid-template-areas: "brand plant tabs actions";
+  body:has(#board-tabs:not(:empty)) #site-header { display: grid; grid-template-columns: auto auto minmax(0,1fr) auto; grid-template-areas: "brand plant tabs actions";
     align-items: center; column-gap: 18px; row-gap: 12px; max-width: none; padding: max(14px,env(safe-area-inset-top)) var(--gutter) 14px;
     position: sticky; top: 0; background: rgba(8,10,28,.78); backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%); border-bottom: 1px solid rgba(255,255,255,.07); }
-  body:has(#board-tabs:not(:empty)) header .brand { grid-area: brand; font-size: 21px; color: #fff; }
+  body:has(#board-tabs:not(:empty)) #site-header .brand { grid-area: brand; font-size: 21px; color: #fff; }
   body:has(#board-tabs:not(:empty)) .brand-mark { width: 38px; height: 38px; }
   #workspace-sidebar { display: contents; }
   #workspace-sidebar[hidden] { display: none; }
@@ -375,14 +375,85 @@
   .account-menu #logout { width: 100%; min-height: 44px; margin-top: 14px; padding: 0 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); color: #fff; font-size: 14px; }
   .account-menu #logout:hover { border-color: rgba(238,79,38,.6); background: rgba(238,79,38,.12); }
   @media (max-width: 860px) {
-    body:has(#board-tabs:not(:empty)) header { grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "brand plant actions" "tabs tabs tabs"; column-gap: 10px; padding-inline: 16px; }
-    body:has(#board-tabs:not(:empty)) header .brand { font-size: 19px; gap: 9px; }
+    body:has(#board-tabs:not(:empty)) #site-header { grid-template-columns: auto minmax(0,1fr) auto; grid-template-areas: "brand plant actions" "tabs tabs tabs"; column-gap: 10px; padding-inline: 16px; }
+    body:has(#board-tabs:not(:empty)) #site-header .brand { font-size: 19px; gap: 9px; }
     body:has(#board-tabs:not(:empty)) .brand-mark { width: 34px; height: 34px; }
     #workspace-plant { max-width: 100%; padding: 5px 10px; font-size: 12px; }
     #workspace-sidebar .plant-tabs { justify-self: stretch; }
     #workspace-sidebar .plant-tabs button { flex: 1 0 auto; padding: 0 14px; font-size: 13.5px; }
     .account-menu { inset-block-start: calc(64px + env(safe-area-inset-top)); }
   }
+  /* One calm CMMS form: Show + target + Look up on one row; writes folded away. */
+  .cm-card .cm-section { padding: clamp(20px,3vw,28px); margin: 0; }
+  .cm-kinds { display: none !important; }
+  .cm-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 14px; align-items: end; }
+  .cm-row label, .cm-write .doc-grid label { display: grid; gap: 8px; margin: 0; color: #b9b8bb; font: 500 13px/1.4 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .cm-card input:not([type="checkbox"]), .cm-card select { width: 100%; min-height: 48px; margin: 0; padding: 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.28); color: #fff; font: 400 15px/1.4 "Inter",sans-serif; box-sizing: border-box; box-shadow: none; }
+  .cm-card select { padding-right: 40px; appearance: none; -webkit-appearance: none; background: rgba(0,0,0,.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; }
+  .cm-card input:focus, .cm-card select:focus { border-color: #ff7a4d; outline: none; box-shadow: 0 0 0 3px rgba(255,122,77,.12); }
+  .cm-row .doc-submit { min-height: 48px; }
+  .cm-write { border: 1px solid var(--line); border-radius: 16px; background: rgba(255,255,255,.02); }
+  .cm-write > summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; min-height: 0; cursor: pointer; list-style: none; }
+  .cm-write > summary::-webkit-details-marker { display: none; }
+  .cm-write > summary > span { display: grid; gap: 4px; }
+  .cm-write > summary strong { color: #fff; font: 600 16px/1.3 "Inter",sans-serif; }
+  .cm-write > summary small { color: #9b9aa3; font: 400 13px/1.45 "Inter",sans-serif; }
+  .cm-write > summary::after { content: ""; flex: none; width: 8px; height: 8px; margin-right: 6px; border-right: 1.5px solid #d3d3d7; border-bottom: 1.5px solid #d3d3d7; transform: rotate(45deg); transition: transform .3s var(--ease-premium, ease); }
+  .cm-write[open] > summary::after { transform: rotate(-135deg); }
+  .cm-write-body { display: grid; gap: 16px; padding: 4px 18px 18px; }
+  .cm-write-body .doc-submit { justify-self: start; }
+  #board-cmms-writes { padding-top: 0; }
+  #board-cmms-writes, .cm-section + .cm-section { border-top: 0; }
+  @media (max-width: 720px) { .cm-row { grid-template-columns: minmax(0,1fr); } .cm-row .doc-submit, .cm-write-body .doc-submit { justify-self: stretch; width: 100%; } }
+  @media (min-width: 1240px) { body:has(#board-tabs:not(:empty)) #site-header { grid-template-columns: auto auto minmax(0,1fr) auto; } #workspace-sidebar .plant-tabs { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); } }
+  @media (max-width: 860px) {
+    #workspace-sidebar .plant-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); overflow: visible; }
+    #workspace-sidebar .plant-tabs button { padding: 0 6px; font-size: 0; }
+    #workspace-sidebar .plant-tabs button::after { content: attr(data-short); font-size: 13.5px; }
+  }
+  /* People: one person per card, form below. */
+  .pp { display: grid; gap: 16px; }
+  .pp-card { display: grid; gap: 14px; margin: 0; }
+  .pp-card h2 { margin: 0; }
+  .pp-card .rq-note, #board-person-plant { margin: 0; }
+  .pp-notice:empty { display: none; }
+  .pp-notice { margin: 0; padding: 12px 14px; border: 1px solid rgba(255,213,138,.3); border-radius: 12px; background: rgba(255,213,138,.06); color: #ffe0a2; font-size: 13px; }
+  .pp-list { display: grid; gap: 12px; }
+  .pp-person { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 16px 18px; border: 1px solid rgba(255,255,255,.1); border-radius: 16px; background: rgba(255,255,255,.025); }
+  .pp-person > p { flex: 1 1 100%; margin: 0; color: #9b9aa3; font-size: 13px; line-height: 1.5; }
+  .pp-person > button { flex: 0 0 auto; min-height: 38px; padding: 0 16px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); color: #fff; font-size: 13px; }
+  .pp-person > button:hover { background: rgba(255,255,255,.09); }
+  .pp-head { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .pp-avatar { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: linear-gradient(140deg,#1f2a8f,#3a48c9); color: #fff; font-weight: 600; }
+  .pp-who { display: grid; gap: 2px; min-width: 0; flex: 1; }
+  .pp-who strong { color: #fff; font-size: 15px; font-weight: 600; }
+  .pp-mail { color: #9b9aa3; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pp-tags { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+  .pp-role, .pp-status { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 550; white-space: nowrap; }
+  .pp-role { border: 1px solid rgba(255,122,77,.35); background: rgba(255,122,77,.1); color: #ffb595; text-transform: capitalize; }
+  .pp-status { border: 1px solid rgba(95,217,154,.35); background: rgba(95,217,154,.1); color: #8ef0bb; }
+  .pp-pending_admission .pp-status { border-color: rgba(255,213,138,.35); background: rgba(255,213,138,.08); color: #ffe0a2; }
+  .pp-suspended .pp-status { border-color: rgba(255,107,116,.4); background: rgba(255,107,116,.1); color: #ff9aa1; }
+  .pp-grid { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap: 14px; }
+  .pp-grid label { display: grid; gap: 8px; margin: 0; color: #b9b8bb; font: 500 13px/1.4 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .pp-form input:not([type="checkbox"]), .pp-form select { width: 100%; min-height: 48px; margin: 0; padding: 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.28); color: #fff; font: 400 15px/1.4 "Inter",sans-serif; box-sizing: border-box; box-shadow: none; }
+  .pp-form select { padding-right: 40px; appearance: none; -webkit-appearance: none; background: rgba(0,0,0,.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; }
+  .pp-form input:focus, .pp-form select:focus { border-color: #ff7a4d; outline: none; box-shadow: 0 0 0 3px rgba(255,122,77,.12); }
+  .pp-form input:disabled { color: #9b9aa3; border-style: dashed; }
+  .pp-form #board-engineer-option[hidden] { display: none !important; }
+  .pp-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .pp-actions .secondary { min-height: 48px; padding: 0 20px; }
+  #board-person-status:empty { display: none; }
+  #board-person-status { margin: 0; font-size: 13px; color: #d3d3d7; }
+  .account-mail { color: #9b9aa3; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 640px) { .pp-grid { grid-template-columns: minmax(0,1fr); } .pp-tags { flex: 1 1 100%; justify-content: flex-start; padding-left: 54px; } .pp-actions > button { flex: 1 1 100%; } }
+  .request-card > .rc-head > * { margin: 0; }
+  .request-card > .rc-head .rc-meta { margin-top: 2px; }
+  #board-cmms.cm-card { padding: 0; }
+  .cm-row .doc-submit { align-self: end; justify-self: stretch; }
+  .pp, .pp-card, .pp-list, .pp-person { min-width: 0; }
+  .pp-head { flex-wrap: wrap; }
+  .pp-who { min-width: 12ch; }
   #application, #logout-panel { grid-row: 2; }
   #logout-panel { align-self: center; justify-self: center; max-width: 600px; padding: 24px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
@@ -444,15 +515,16 @@
   .request-card.status-approved { --rc-accent: #5fd99a; }
   .request-card.status-rejected { --rc-accent: #ff6b74; }
   .request-card > * { flex: 1 1 100%; min-width: 0; margin: 0; }
-  .request-card h3 { margin: 0; font: 500 clamp(20px,1.8vw,24px)/1.25 "DM Sans",sans-serif; letter-spacing: -.02em; }
-  .rc-head { display: grid; gap: 4px; max-width: none; padding: 0; margin: 0 0 2px; }
-  .rc-kicker { color: #ffb595; font: 500 11px/1.4 "Inter",sans-serif; letter-spacing: .14em; text-transform: uppercase; }
+  .request-card h3 { margin: 0; font: 600 17px/1.35 "Inter",sans-serif; letter-spacing: -.01em; }
+  .rc-head { display: flex; flex-direction: column; gap: 2px; max-width: none; padding: 0; margin: 0 0 2px; }
+  .rc-kicker { order: 2; color: #9b9aa3; font: 500 13px/1.5 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .rc-head h3 { order: 1; } .rc-head .rc-meta { order: 3; }
   .rc-meta, .rc-time, .rc-hint { color: #b9b8bb; font-size: 13px; line-height: 1.5; }
   .rc-time { font-size: 12px; }
   .request-card > .state-badge { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 5px 12px 5px 10px; border-color: rgba(255,255,255,.1); font-size: 12px; font-weight: 550; line-height: 1.4; }
   .request-card > .state-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
   .request-card > .state-pending::before, .request-card > .state-dispatching::before { animation: rc-pulse 1.6s ease-in-out infinite; }
-  .rc-quote { position: relative; padding: 16px 18px 16px 44px; border-radius: 14px; background: rgba(255,122,77,.045); border: 1px solid rgba(255,122,77,.14); color: #fff; font: 400 clamp(17px,1.5vw,20px)/1.45 "DM Sans",sans-serif; }
+  .rc-quote { position: relative; padding: 16px 18px 16px 44px; border-radius: 14px; background: rgba(255,122,77,.045); border: 1px solid rgba(255,122,77,.14); color: #fff; font: 400 16px/1.55 "Inter",sans-serif; }
   .rc-quote::before { content: "\201C"; position: absolute; left: 14px; top: 6px; color: #ff7a4d; font: 400 40px/1 "DM Sans",sans-serif; }
   .rc-facts { display: flex; flex-wrap: wrap; gap: 8px; }
   .rc-facts div { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.035); }
@@ -464,7 +536,7 @@
   .rc-note { display: flex; gap: 8px; align-items: baseline; color: #b9b8bb; font-size: 12.5px; line-height: 1.5; }
   .rc-note::before { content: "!"; flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,213,138,.5); color: #ffd58a; font: 700 10px/1 "Inter",sans-serif; }
   .request-card[hidden] { display: none; }
-  .request-card > .rc-head { position: relative; padding-right: 48px; cursor: pointer; }
+  .request-card > .rc-head { position: relative; z-index: auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; max-width: none; width: auto; margin: 0; padding: 0 48px 0 0; text-align: left; background: none; border: 0; backdrop-filter: none; cursor: pointer; }
   .rc-toggle { position: absolute; top: -4px; right: -6px; display: grid; place-items: center; width: 40px; height: 40px; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: rgba(255,255,255,.04); color: #d3d3d7; }
   .rc-toggle::before { content: ""; width: 8px; height: 8px; margin-top: -4px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .3s var(--ease-premium, ease), margin .3s ease; }
   .request-card[data-open="true"] .rc-toggle::before { margin-top: 4px; transform: rotate(-135deg); }
@@ -647,7 +719,7 @@
      FIRST VIEWPORT: One centred voice orb; signed-in users skip the product pitch.
      FORM: User-pinned Strata-inspired hero, adapted to Chaukas's real workflow. -->
 <div class="hero">
-<header>
+<header id="site-header">
   <a class="brand" href="#application" aria-label="Chaukas home" data-entrance><span class="brand-mark" aria-hidden="true"><img src="data:image/png;base64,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" alt="" width="30" height="30"></span><span class="brand-name">Chaukas<small id="plant-brand" class="sr-only" hidden> / Plant workspace</small></span></a>
   <aside id="workspace-sidebar" hidden aria-label="Plant workspace navigation">
     <div class="workspace-meta"><span id="workspace-plant"></span><span id="workspace-location" hidden>Workspace / <strong id="workspace-view"></strong></span></div>
@@ -664,7 +736,7 @@
     <button id="account-button" class="account-button" type="button" popovertarget="account-menu" aria-label="Account and sign out"><span id="account-initial" aria-hidden="true">?</span></button>
     <div id="account-menu" class="account-menu" popover>
       <div class="account-head"><span class="account-avatar" id="account-avatar" aria-hidden="true">?</span>
-        <div class="account-who"><strong id="account-email">Signed in</strong><span id="workspace-role" hidden></span></div></div>
+        <div class="account-who"><strong id="account-name">Signed in</strong><span id="account-email" class="account-mail"></span><span id="workspace-role" hidden></span></div></div>
       <p class="account-plant" id="account-plant"></p>
       <button id="logout" type="button" hidden>Log out</button>
     </div>
@@ -742,23 +814,19 @@
     <section id="board-cmms" class="card cm-card" hidden>
       <div class="cm-section">
         <h2>Look up</h2>
-        <p class="muted">Live from MaintainX. Looking never changes anything.</p>
         <div id="board-cmms-kinds" class="cm-kinds" role="group" aria-label="What to look up">
           <button type="button" class="rc-chip" data-op="asset_details">Equipment</button><button type="button" class="rc-chip" data-op="asset_history">History</button><button type="button" class="rc-chip" data-op="find_tickets">Open work orders</button><button type="button" class="rc-chip" data-op="pm_schedules">PM schedules</button><button type="button" class="rc-chip" data-op="part_storage">Part stock</button><button type="button" class="rc-chip" data-op="ticket_details">Work order</button><button type="button" class="rc-chip" data-op="checklist">Checklist</button>
         </div>
-        <select id="board-cmms-operation" hidden><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Work order details</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Work order checklist</option></select>
-        <div class="doc-grid cm-fields">
+        <div class="cm-row"><label>Show<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Work order details</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Work order checklist</option></select></label>
           <label id="board-cmms-asset-field">Equipment<select id="board-cmms-asset"></select></label>
           <label id="board-cmms-part-field" hidden>Part<select id="board-cmms-part"></select></label>
           <label id="board-cmms-ticket-field" hidden>Work order number<input id="board-cmms-ticket" inputmode="numeric" placeholder="e.g. 1042"></label>
-        </div>
-        <button id="board-cmms-read" class="doc-submit">Look up</button>
+        <button id="board-cmms-read" class="doc-submit">Look up</button></div>
         <p id="board-cmms-state" role="status"></p><pre id="board-cmms-result" class="cm-result"></pre>
       </div>
       <section id="board-cmms-writes" class="cm-section" hidden>
-        <h2>Change a work order</h2>
-        <p class="muted">You see exactly what will change before anything is sent. New work orders come from approved requests.</p>
-        <div class="doc-grid">
+        <details class="cm-write"><summary><span><strong>Change a work order</strong><small>Add a note, change status or log parts. You confirm a preview first.</small></span></summary>
+        <div class="cm-write-body"><div class="doc-grid">
           <label>What to change<select id="board-write-operation"></select></label>
           <label><span id="board-write-id-label">Work order number</span><input id="board-write-id" inputmode="numeric" placeholder="e.g. 1042"></label>
           <label id="board-write-value-field" class="doc-wide"><span id="board-write-value-label">Note</span><select id="board-write-choice" hidden></select><input id="board-write-value" maxlength="1000"><small id="board-write-value-hint" class="doc-hint"></small></label>
@@ -769,6 +837,7 @@
         <pre id="board-write-result" class="cm-result"></pre>
         <div id="board-write-confirm" class="cm-confirm" hidden><label class="cm-check"><input id="board-write-confirmed" type="checkbox"><span>I checked the preview. Make this change.</span></label><button id="board-write-submit" class="doc-submit" disabled>Confirm change</button></div>
         <details class="cm-history"><summary>Recent changes</summary><div class="cm-history-body"><button id="board-write-refresh" class="secondary rc-refresh"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button><div id="board-write-operations"></div></div></details>
+        </div></details>
       </section>
     </section>
     <section id="board-documents" class="card docs-card" hidden>
@@ -792,15 +861,21 @@
       <label>Decision reason<input id="board-doc-reason" maxlength="2000" placeholder="What you checked"></label>
       <div id="board-document-decisions" class="doc-decisions"><button id="board-document-approve" class="rc-approve">Approve and index</button><button id="board-document-reject" class="rc-reject">Reject</button><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button></div></section>
     </section>
-    <section id="board-people" class="card" hidden><h2>People / Plant access</h2><p id="board-admission-notice" class="plant-note"></p>
-      <p class="muted">Pending admission requires separate Google/IAP operator admission. Creating a row does not grant IAP access. An IAM grant alone is not active membership: the person's first verified Google entry with matching email/subject must be recorded. Assignments are always limited to this authenticated plant.</p>
-      <button id="board-people-refresh" class="secondary">Refresh people</button><div id="board-people-list"></div>
-      <h3 id="board-person-heading">Add plant assignment</h3><p id="board-person-plant"></p>
-      <p class="muted">Equipment and part access follows plant membership and role, within the operator-approved plant boundary. No individual equipment or part grants are needed.</p>
-      <div class="plant-grid"><label>Email<input id="board-person-email" type="email" maxlength="500"></label>
-      <label>Role<select id="board-person-role"><option value="worker">Worker</option><option value="engineer">Engineer</option><option value="admin">Admin</option></select></label>
-      <label id="board-engineer-option" hidden><span>Additional engineer authority (admin only)</span><input id="board-person-engineer" type="checkbox"></label></div>
-      <button id="board-person-save">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button><p id="board-person-status" role="status" aria-live="polite"></p>
+    <section id="board-people" class="pp" hidden>
+      <article class="card pp-card">
+        <div class="rq-head"><h2>People</h2><button id="board-people-refresh" class="secondary rc-refresh" aria-label="Refresh people"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button></div>
+        <p class="muted rq-note">Access follows each person's role across this plant. Google access is granted separately by the plant operator.</p>
+        <p id="board-admission-notice" class="pp-notice"></p>
+        <div id="board-people-list" class="pp-list"></div>
+      </article>
+      <article class="card pp-card pp-form">
+        <h2 id="board-person-heading">Add plant assignment</h2><p id="board-person-plant" class="muted"></p>
+        <div class="pp-grid"><label>Email<input id="board-person-email" type="email" maxlength="500" placeholder="name@company.com"></label>
+        <label>Role<select id="board-person-role"><option value="worker">Worker</option><option value="engineer">Engineer</option><option value="admin">Admin</option></select></label></div>
+        <label id="board-engineer-option" class="cm-check" hidden><input id="board-person-engineer" type="checkbox"><span>Also give engineer authority</span></label>
+        <div class="pp-actions"><button id="board-person-save" class="doc-submit">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button></div>
+        <p id="board-person-status" role="status" aria-live="polite"></p>
+      </article>
     </section>
   </section>
     <details class="card" id="knowledge-admin"><summary>Plant documents</summary>
@@ -1556,7 +1631,7 @@ function boardTab(name) {
     ? "A second pair of eyes. Not a second decision-maker." : active.textContent;
   $("workspace-description").textContent = ({
     requests: "Keep reported conditions, evidence and unknowns separate. A different authorised engineer makes the decision.",
-    cmms: "Fresh authorised records, read separately from document search. Engineer writes are separately gated and require an exact preview and confirmation.",
+    cmms: "Live MaintainX records for your equipment. Looking changes nothing. Engineer writes are separately gated.",
     documents: "Review approved plant knowledge, applicability and exact source revisions.",
     people: "Plant membership and role, without individual equipment or part grants.",
   })[name] || "";
@@ -1571,7 +1646,8 @@ async function initPlantBoard(config) {
   $("workspace-sidebar").hidden = $("workspace-location").hidden = $("workspace-role").hidden = false;
   $("workspace-plant").textContent = `${context.tenant} / ${context.site}`;
   $("account-plant").textContent = `${context.tenant} / ${context.site}`;
-  $("account-email").textContent = context.email || "Signed in";
+  $("account-name").textContent = context.email ? personName(context.email) : "Signed in";
+  $("account-email").textContent = context.email || "";
   $("account-initial").textContent = $("account-avatar").textContent = String(context.email || context.role || "?").charAt(0).toUpperCase();
   $("workspace-role").textContent = `${context.role}${context.role === "admin" && context.engineer ? " + engineer" : ""}`;
   $("plant-brand").hidden = false; $("upload-link").hidden = true; $("plant-board").hidden = false;
@@ -1593,7 +1669,8 @@ async function initPlantBoard(config) {
   if (context.role === "admin" && context.permissions.peopleManage) tabs.push(["people", "People / Plant access"]);
   for (const [panel, label] of tabs) {
     const button = boardButton(label, () => boardTab(panel), $("board-tabs"));
-    button.dataset.panel = panel; button.setAttribute("role", "tab"); button.setAttribute("aria-controls", panel === "conversation" ? "assistant-panel" : "board-" + panel);
+    button.dataset.panel = panel; button.dataset.short = { conversation: "Talk", requests: boardEngineer() ? "Review" : "Requests", documents: "Docs", people: "People" }[panel] || label;
+    button.setAttribute("aria-label", label); button.setAttribute("role", "tab"); button.setAttribute("aria-controls", panel === "conversation" ? "assistant-panel" : "board-" + panel);
     button.onkeydown = event => {
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
@@ -1705,6 +1782,11 @@ function boardRequestReport(payload) {
   }
   if (facts.children.length) nodes.push(facts);
   return nodes;
+}
+function personName(email) {
+  const local = String(email || "").split("@")[0].replace(/[0-9]+$/, "");
+  const words = local.split(/[._+-]+/).filter(Boolean);
+  return words.length ? words.map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ") : String(email || "");
 }
 function boardRequestRecord(request) {
   const row = boardNode("article", undefined, `plant-record request-card status-${request.status}`), message = boardRequestMessages.get(request.id);
@@ -1912,6 +1994,7 @@ function cmmsKind(operation) {
   $("board-cmms-state").textContent = $("board-cmms-result").textContent = "";
 }
 for (const chip of Array.from($("board-cmms-kinds").children || [])) chip.onclick = () => cmmsKind(chip.dataset.op);
+$("board-cmms-operation").onchange = () => cmmsKind($("board-cmms-operation").value);
 cmmsKind("asset_details");
 function cmmsWriteFields() {
   const operation = $("board-write-operation").value, parts = ["reserve_parts", "consume_parts"].includes(operation), choices = CMMS_WRITE_CHOICES[operation];
@@ -2065,10 +2148,13 @@ async function refreshBoardPeople() {
     }
     $("board-admission-notice").textContent = result.admissionNotice; $("board-people-list").textContent = "";
     for (const person of result.people) {
-      const row = boardNode("article", undefined, "plant-record");
-      row.append(boardNode("h3", `${person.email} · ${person.role}${person.role === "admin" && person.engineer ? " + engineer" : ""}`),
-        boardNode("p", `${person.status} · ${person.enabled ? "Assignment enabled" : "Assignment suspended"} · Plant-wide access according to role`),
-        boardNode("p", `Google/IAP admission: ${person.admission || "not reported"}`));
+      const row = boardNode("article", undefined, `plant-record pp-person pp-${person.status}`);
+      const head = boardNode("div", undefined, "pp-head"), who = boardNode("div", undefined, "pp-who"), tags = boardNode("div", undefined, "pp-tags");
+      who.append(boardNode("strong", personName(person.email)), boardNode("span", person.email, "pp-mail"));
+      const statusLabel = { active: "Active", pending_admission: "Waiting for Google access", suspended: "Suspended" }[person.status] || person.status;
+      tags.append(boardNode("span", `${person.role}${person.role === "admin" && person.engineer ? " + engineer" : ""}`, "pp-role"), boardNode("span", statusLabel, "pp-status"));
+      head.append(boardNode("span", personName(person.email).charAt(0).toUpperCase(), "pp-avatar"), who, tags);
+      row.append(head, boardNode("p", `${person.enabled ? "Assignment enabled" : "Assignment suspended"} · Plant-wide access according to role · Google access: ${person.admission || "not reported"}`, "pp-meta"));
       if (person.status === "pending_admission") row.append(boardNode("p", person.admission === "granted"
         ? "Backend reports an IAP grant, not active membership. Waiting for the first verified Google entry with matching email/subject; account/Workspace restrictions are not verified here."
         : "Separate Google/IAP operator admission required. This assignment does not grant IAP access. An IAP grant is not active membership; waiting for the actual grant and first verified Google entry with matching email/subject."));
