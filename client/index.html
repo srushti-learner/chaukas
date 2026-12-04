@@ -6,7 +6,6 @@
 <meta name="theme-color" content="#080a1c">
 <meta name="description" content="Chaukas. Your plant, connected by voice. Speak naturally, get grounded answers, and confirm actions before they happen.">
 <title>Chaukas — Your plant, connected by voice</title>
-<link rel="preconnect" href="https://d2ol7oe51mr4n9.cloudfront.net">
 <link rel="preload" href="/fonts/dm-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
@@ -30,8 +29,6 @@
   body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font-display); font-weight: 300; -webkit-font-smoothing: antialiased; }
   body.menu-open { overflow: hidden; }
   .hero { position: relative; width: 100%; height: 100vh; height: 100svh; min-height: 640px; overflow: hidden; display: grid; grid-template-rows: auto minmax(0,1fr) auto; isolation: isolate; }
-  .hero__media { position: absolute; inset: 0; z-index: -2; background: #000 url("https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260806_132328_5f9029c8-218f-4489-82b6-29ff2849920e.png") center / cover no-repeat; }
-  .hero__media video { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
   .hero__scrim { position: absolute; inset: 0; z-index: -1; background: linear-gradient(to right,transparent 0%,transparent 45%,rgba(0,0,0,.45) 72%,rgba(0,0,0,.72) 100%),linear-gradient(to bottom,rgba(0,0,0,.55) 0%,transparent 22%,transparent 78%,rgba(0,0,0,.65) 100%); pointer-events: none; }
   a { color: var(--text); text-underline-offset: 4px; transition: color .25s ease; }
   a:hover { color: var(--text-dim); }
@@ -63,22 +60,11 @@
   .mobile-menu .nav-cta { padding: 16px 40px; font-size: 12px; letter-spacing: .22em; }
   main { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; padding: 20px max(var(--gutter),env(safe-area-inset-right)) 20px max(var(--gutter),env(safe-area-inset-left)); display: flex; flex-direction: column; align-items: flex-end; scroll-behavior: smooth; }
   .panel { width: min(36vw,620px); min-width: 380px; margin-block: auto; flex-shrink: 0; padding-block: 12px; }
-  .voice-chip { display: inline-block; font: 400 clamp(11px,.72vw,14px)/1 var(--font-mono); letter-spacing: .2em; text-transform: uppercase; padding: clamp(9px,.8vw,14px) clamp(14px,1.1vw,20px); background: rgba(255,255,255,.09); }
   h1, h2, h3 { line-height: 1.2; }
   #welcome-heading { font-size: clamp(54px,6.2vw,118px); font-weight: 200; line-height: .95; letter-spacing: .03em; text-transform: uppercase; margin: clamp(28px,3vw,52px) 0 0; }
   #assignment-context { font: 300 clamp(11px,.94vw,17px)/1.6 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; margin: clamp(14px,1.4vw,24px) 0 0; }
   .muted { color: var(--text-dim); font-size: 13px; line-height: 1.7; }
   .voice-stage { padding: clamp(24px,2.4vw,36px) 0 24px; }
-  .voice-orb { --level: 0; display: flex; align-items: center; justify-content: flex-start; gap: 5px; height: 60px; width: 100%; margin-bottom: 22px; }
-  .voice-orb span { width: 3px; height: var(--bar); background: #fff; opacity: .8; transform: scaleY(.12); transform-origin: center; transition: transform .15s ease,opacity .4s ease; }
-  .voice-orb[data-state="listening"] span { animation: wave-listen 3s ease-in-out infinite; animation-delay: calc(var(--i) * -110ms); }
-  .voice-orb[data-state="hearing"] span { transform: scaleY(calc(.25 + var(--level) * .75)); }
-  .voice-orb:is([data-state="thinking"],[data-state="connecting"],[data-state="permission"]) span { animation: wave-think 1.4s var(--ease-premium) infinite; animation-delay: calc(var(--i) * 55ms); }
-  .voice-orb[data-state="speaking"] span { animation: wave-speak .85s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -90ms); }
-  .voice-orb:is([data-state="paused"],[data-state="blocked"],[data-state="error"]) span { opacity: .35; }
-  @keyframes wave-listen { 50% { transform: scaleY(.35); opacity: .45; } }
-  @keyframes wave-think { 0%,100% { transform: scaleY(.15); opacity: .2; } 40% { transform: scaleY(.65); opacity: 1; } }
-  @keyframes wave-speak { from { transform: scaleY(.2); opacity: .5; } to { transform: scaleY(1); opacity: 1; } }
   #status { display: block; font-size: clamp(17px,1.3vw,21px); font-weight: 300; line-height: 1.5; overflow-wrap: anywhere; }
   #voice-help { margin: 10px 0 0; max-width: 48ch; }
   #voice-caption { font-size: clamp(17px,1.3vw,21px); line-height: 1.7; overflow-wrap: anywhere; max-height: 30svh; overflow-y: auto; }
@@ -138,8 +124,6 @@
   #knowledge-sources iframe { max-width: 100%; background: #fff; }
   footer { text-align: center; border-top: 1px solid var(--line); padding: clamp(18px,1.7vw,30px) max(var(--gutter),env(safe-area-inset-right)) max(clamp(18px,1.7vw,30px),env(safe-area-inset-bottom)) max(var(--gutter),env(safe-area-inset-left)); color: var(--text-dim); font-size: clamp(11px,.82vw,16px); line-height: 1.6; }
   footer p { margin: 0; }
-  #film-toggle { background: transparent; padding: 8px 12px; min-height: 44px; margin-block: -8px; margin-left: 12px; color: var(--text-dim); font-size: 10px; }
-  #film-toggle:disabled { display: none; }
   @media (max-width: 1100px) { .panel { width: min(70vw,520px); min-width: 0; } }
   @media (max-width: 900px) { .desktop-links, .nav-cluster > .nav-cta { display: none; } .menu-toggle { display: block; } }
   @media (max-width: 720px) {
@@ -162,7 +146,6 @@
     #welcome-heading { font-size: clamp(36px,7vw,64px); margin-top: 20px; }
     #assignment-context { margin-top: 12px; }
     .voice-stage { padding-block: 18px; }
-    .voice-orb { height: 36px; margin-bottom: 12px; }
     .voice-controls { margin-top: 16px; }
     .voice-controls button { padding-block: 12px; }
     footer { padding-block: 12px max(12px,env(safe-area-inset-bottom)); font-size: 11px; }
@@ -171,8 +154,6 @@
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
-    .hero__media video { display: none; }
-    .voice-orb span { transform: scaleY(.35) !important; }
   }
   @font-face { font-family: "DM Sans"; src: url("/fonts/dm-sans-latin.woff2") format("woff2"); font-style: normal; font-weight: 300 700; font-display: swap; }
   @font-face { font-family: "Inter"; src: url("/fonts/inter-latin.woff2") format("woff2"); font-style: normal; font-weight: 300 700; font-display: swap; }
@@ -208,14 +189,10 @@
   .hero-content { position: relative; width: 100%; max-width: 1470px; min-height: 100%; margin: 0 auto; }
   .panel, .workspace { position: relative; z-index: 2; width: min(52%,680px); min-width: 0; }
   .panel { padding: clamp(32px,5vh,58px) 0 0; }
-  .voice-chip { font: 500 11px/1.2 "Inter",sans-serif; text-transform: uppercase; letter-spacing: .16em; background: transparent; padding: 0; color: #ffb595; }
-  .voice-chip::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 9px; border-radius: 50%; vertical-align: 1px; background: #ff7a4d; }
   #welcome-heading { margin: 22px 0 0; font: 400 clamp(50px,5.1vw,76px)/1.08 "DM Sans",sans-serif; letter-spacing: -.055em; text-transform: none; }
   #welcome-heading span { display: block; }
   #assignment-context { max-width: 515px; margin: 22px 0 0; color: #d3d3d7; font: 400 clamp(15px,1.15vw,18px)/1.65 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
   .voice-stage { padding: 26px 0 24px; }
-  .voice-orb { width: fit-content; height: 32px; gap: 4px; margin-bottom: 12px; }
-  .voice-orb span { width: 3px; max-height: 32px; border-radius: 4px; background: #ff7a4d; }
   #status { font-size: 15px; line-height: 1.5; font-weight: 550; }
   #voice-help { margin-top: 5px; font-size: 13px; color: #b9b8bb; }
   #voice-caption { max-height: 25svh; font-size: 16px; }
@@ -226,31 +203,15 @@
   .keyboard-cta { display: inline-flex; justify-content: center; align-items: center; min-height: 48px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.03); text-decoration: none; font-size: 13px; font-weight: 550; }
   .keyboard-cta:hover { color: #fff; background: rgba(255,255,255,.1); }
   #conversation-language-status { text-align: left; color: #b9b8bb; font: 400 11px/1.6 "Inter",sans-serif; }
-  .trust-steps { display: flex; gap: 0; margin: 0 0 26px; }
-  .trust-steps span { padding: 0 22px; color: #b9b8bb; font-size: 12px; line-height: 1.4; border-left: 1px solid var(--line); }
-  .trust-steps span:first-child { padding-left: 0; border: 0; }
-  .trust-steps strong { display: block; color: #fff; font: 500 16px/1.4 "DM Sans",sans-serif; }
   .card { border-color: var(--line); }
   summary { font: 500 13px/1.5 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
   #order, #work-status, #receipts, #cmms-reads, #knowledge { border-radius: 12px; background: #15141d; border: 1px solid var(--line-strong); }
   #order { border-color: #ffb595; }
   input[type="checkbox"] { accent-color: #a28bff; }
   input[type="file"]::file-selector-button { border-radius: 8px; }
-  .artwork { position: absolute; z-index: 3; width: min(68%,880px); aspect-ratio: 1; top: min(50%,calc((100svh - 150px) / 2)); right: -12%; transform: translateY(-50%); pointer-events: none; }
-  .hero__media { inset: 0; background: transparent url("https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/782a4a52-4c1e-4471-bb0c-aa232927f4a6.webp") center / cover no-repeat; -webkit-mask-image: radial-gradient(ellipse,black 43%,transparent 73%); mask-image: radial-gradient(ellipse,black 43%,transparent 73%); }
-  .hero__media video { object-fit: cover; }
-  .feature-card { position: absolute; pointer-events: auto; display: flex; align-items: center; gap: 14px; width: min(285px,42%); padding: 15px; border: 1px solid rgba(255,255,255,.16); border-radius: 14px; color: white; text-decoration: none; background: rgba(14,17,36,.58); backdrop-filter: blur(8px) brightness(1.15) saturate(.8); box-shadow: inset 0 1px rgba(255,255,255,.09),0 12px 35px rgba(0,0,0,.15); }
-  .feature-card:hover { color: white; border-color: rgba(255,181,149,.5); background: rgba(22,26,52,.78); }
-  .feature-card--knowledge { top: 24%; left: 14%; }
-  .feature-card--confirm { bottom: 21%; right: 3%; }
-  .feature-icon { display: grid; flex: 0 0 42px; width: 42px; height: 42px; place-items: center; border-radius: 10px; background: rgba(255,122,77,.08); color: #ffb595; }
-  .feature-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-  .feature-card small { display: block; margin-bottom: 5px; color: #ffb595; font-size: 10px; font-weight: 600; }
-  .feature-card strong { display: block; font-size: 12px; line-height: 1.4; font-weight: 500; }
   footer { position: relative; max-width: 1680px; width: 100%; margin: 0 auto; border: 0; padding: 14px var(--gutter) max(20px,env(safe-area-inset-bottom)); color: #b9b8bb; }
   .footer-content { display: flex; justify-content: center; align-items: center; gap: clamp(18px,3vw,48px); flex-wrap: wrap; font-size: 12px; }
   .footer-content span { color: #bcbcbf; font-family: "DM Sans",sans-serif; font-weight: 600; }
-  #film-toggle { margin: -8px 0; letter-spacing: 0; text-transform: none; }
   @media (max-width: 900px) {
     .hero { height: 100vh; height: 100svh; min-height: 0; }
     header { padding: max(18px,env(safe-area-inset-top)) var(--gutter) 12px; }
@@ -262,7 +223,6 @@
     .hero-content { display: flex; flex-direction: column; min-height: 0; }
     .panel, .workspace { width: 100%; max-width: 600px; margin: 0; }
     .panel { padding: 38px 0 10px; }
-    .artwork { position: relative; width: min(100%,650px); right: auto; top: auto; transform: none; flex: 0 0 auto; margin: -10px auto 0; }
     footer { padding-block: 12px max(16px,env(safe-area-inset-bottom)); }
     .footer-content { gap: 8px 20px; font-size: 11px; }
   }
@@ -272,13 +232,6 @@
     #welcome-heading { font-size: clamp(42px,11vw,56px); }
     #assignment-context { font-size: 15px; }
     .voice-controls button, .keyboard-cta { min-width: 0; flex: 1; }
-    .trust-steps span { padding-inline: 14px; font-size: 11px; }
-    .trust-steps strong { font-size: 14px; }
-    .feature-card { width: 59%; padding: 10px; gap: 9px; }
-    .feature-card--knowledge { top: 19%; left: 0; }
-    .feature-card--confirm { bottom: 17%; right: 0; }
-    .feature-card strong { font-size: 11px; }
-    .feature-icon { width: 36px; height: 36px; flex-basis: 36px; }
     .composer { flex-wrap: wrap; }
     .composer label { flex-basis: 100%; }
     .composer button { width: 100%; }
@@ -290,9 +243,48 @@
     .voice-stage { padding: 18px 0; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .hero__media video { display: none; }
-    .voice-orb span { transform: scaleY(.35) !important; }
   }
+  /* Conversation: one centred, voice-reactive orb (Gemini Live style). --level is driven by the microphone. */
+  .panel { width: 100%; max-width: 720px; margin: 0 auto; padding: clamp(20px,4vh,48px) 0 8px; text-align: center; }
+  #welcome-heading { margin: 0; font: 400 clamp(30px,3vw,42px)/1.15 "DM Sans",sans-serif; letter-spacing: -.035em; text-transform: none; }
+  #welcome-heading span { display: inline; }
+  #assignment-context { max-width: 42ch; margin: 10px auto 0; color: #b9b8bb; font: 400 15px/1.6 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
+  .voice-stage { display: flex; flex-direction: column; align-items: center; padding: 8px 0 20px; }
+  .voice-orb { --level: 0; --size: clamp(200px,34vh,300px); position: relative; width: var(--size); height: var(--size); margin: clamp(18px,4vh,40px) auto clamp(18px,3vh,30px);
+    display: block; transform: scale(calc(1 + var(--level) * .16)); transition: transform .12s linear, filter .6s ease, opacity .6s ease; }
+  .voice-orb span { position: absolute; inset: 0; border-radius: 50%; }
+  .orb-glow { inset: -22% !important; background: radial-gradient(circle,rgba(58,72,201,.55) 0%,rgba(238,79,38,.18) 42%,transparent 68%); filter: blur(28px); opacity: .7; animation: orb-breathe 5s ease-in-out infinite; }
+  .orb-blob { mix-blend-mode: screen; filter: blur(14px); opacity: .9; }
+  .orb-blob--a { background: radial-gradient(circle at 35% 35%,#5b6aff 0%,#2a36b8 45%,transparent 72%); animation: orb-morph-a 9s ease-in-out infinite, orb-spin 18s linear infinite; }
+  .orb-blob--b { background: radial-gradient(circle at 65% 60%,#ff7a4d 0%,#ee4f26 30%,transparent 66%); animation: orb-morph-b 11s ease-in-out infinite, orb-spin 24s linear infinite reverse; }
+  .orb-blob--c { background: radial-gradient(circle at 50% 80%,#ffb595 0%,rgba(238,79,38,.4) 30%,transparent 60%); opacity: .55; animation: orb-morph-a 13s ease-in-out infinite reverse, orb-spin 30s linear infinite; }
+  .orb-core { inset: 18% !important; background: radial-gradient(circle at 40% 35%,rgba(255,255,255,.55),rgba(255,255,255,.06) 45%,transparent 70%); filter: blur(6px); mix-blend-mode: screen; opacity: .5; }
+  .voice-orb:is([data-state="paused"],[data-state="blocked"],[data-state="error"]) { filter: saturate(.45) brightness(.7); opacity: .75; }
+  .voice-orb:is([data-state="paused"],[data-state="blocked"],[data-state="error"]) .orb-blob { animation-duration: 18s, 40s; }
+  .voice-orb[data-state="listening"] { animation: orb-listen 3.2s ease-in-out infinite; }
+  .voice-orb[data-state="hearing"] .orb-blob { animation-duration: 3s, 6s; }
+  .voice-orb[data-state="hearing"] .orb-glow { opacity: calc(.6 + var(--level) * .4); }
+  .voice-orb:is([data-state="thinking"],[data-state="connecting"],[data-state="permission"]) .orb-blob { animation-duration: 2.4s, 2.2s; }
+  .voice-orb:is([data-state="thinking"],[data-state="connecting"],[data-state="permission"]) { animation: orb-think 1.6s ease-in-out infinite; }
+  .voice-orb[data-state="speaking"] { animation: orb-speak .9s ease-in-out infinite alternate; }
+  .voice-orb[data-state="speaking"] .orb-blob { animation-duration: 2.6s, 5s; }
+  .voice-orb[data-state="speaking"] .orb-glow { animation-duration: 1.2s; opacity: 1; }
+  @keyframes orb-spin { to { rotate: 360deg; } }
+  @keyframes orb-morph-a { 0%,100% { border-radius: 50% 46% 54% 48% / 50% 54% 46% 50%; } 33% { border-radius: 58% 42% 46% 54% / 44% 58% 42% 56%; } 66% { border-radius: 44% 56% 52% 48% / 56% 44% 56% 44%; } }
+  @keyframes orb-morph-b { 0%,100% { border-radius: 46% 54% 50% 50% / 54% 46% 54% 46%; } 50% { border-radius: 56% 44% 58% 42% / 42% 58% 44% 56%; } }
+  @keyframes orb-breathe { 50% { transform: scale(1.08); opacity: .9; } }
+  @keyframes orb-listen { 50% { transform: scale(1.04); } }
+  @keyframes orb-think { 50% { transform: scale(.94); filter: brightness(1.2); } }
+  @keyframes orb-speak { from { transform: scale(1); } to { transform: scale(1.1); } }
+  #status { font-size: 17px; font-weight: 500; }
+  #voice-help { max-width: 44ch; margin: 6px auto 0; }
+  #voice-caption { width: 100%; max-width: 620px; margin-inline: auto; font-size: 17px; }
+  .voice-controls { justify-content: center; margin: 22px 0 10px; }
+  #conversation-language-status, #delay-audio-status { text-align: center !important; }
+  #application:not([data-board-view="true"]) .workspace { width: 100%; max-width: 720px; margin: 0 auto; }
+  @media (max-width: 520px) { .voice-orb { --size: min(62vw,240px); } #welcome-heading { font-size: 28px; } .voice-controls { flex-wrap: nowrap; } }
+  @media (max-height: 640px) { .voice-orb { --size: 150px; margin-block: 12px; } }
+  @media (prefers-reduced-motion: reduce) { .voice-orb, .voice-orb span { animation: none !important; } }
   #application, #logout-panel { grid-row: 2; }
   #logout-panel { align-self: center; justify-self: center; max-width: 600px; padding: 24px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
@@ -302,7 +294,7 @@
   .plant-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
   .plant-tabs button { min-height: 42px; padding: 10px 16px; border: 1px solid var(--line); background: rgba(255,255,255,.03); color: var(--text-dim); }
   .plant-tabs button[aria-selected="true"] { border-color: #ff7a4d; background: rgba(255,122,77,.1); color: #fff; }
-  #application[data-board-view="true"] .panel, #application[data-board-view="true"] .artwork,
+  #application[data-board-view="true"] .panel,
   #application[data-board-view="true"] .workspace > :not(#plant-board) { display: none; }
   #application[data-board-view="true"] .workspace { width: 100%; max-width: none; padding: 24px 0 40px; }
   #plant-board { min-width: 0; line-height: 1.6; }
@@ -554,7 +546,7 @@
 <!-- THESIS: Grounded voice assistance with the worker in control.
      OWN-WORLD: Near-black grid, violet glass, teal light, Inter and DM Sans.
      STORY: Speak naturally, consult approved sources, and confirm before actions.
-     FIRST VIEWPORT: Left voice workspace, right masked data artwork and two access points.
+     FIRST VIEWPORT: One centred voice orb; signed-in users skip the product pitch.
      FORM: User-pinned Strata-inspired hero, adapted to Chaukas's real workflow. -->
 <div class="hero">
 <header>
@@ -590,28 +582,22 @@
  <div class="hero-content">
  <div class="panel">
   <section id="assistant-panel">
-  <span class="voice-chip" data-entrance>Voice assistance for your plant</span>
-  <h1 id="welcome-heading"><span data-entrance>Speak naturally.</span><span data-entrance>Work with</span><span data-entrance>confidence.</span></h1>
-  <p class="muted" id="assignment-context" data-entrance>Ask about your plant, find answers in approved documents, and confirm actions before they happen.</p>
+  <h1 id="welcome-heading">How can I help?</h1>
+  <p class="muted" id="assignment-context">Speak naturally. Chaukas follows your language.</p>
   <div class="voice-stage">
     <div class="voice-orb" id="voice-orb" data-state="paused" aria-hidden="true">
-      <span style="--i:0;--bar:12px"></span><span style="--i:1;--bar:20px"></span><span style="--i:2;--bar:32px"></span><span style="--i:3;--bar:46px"></span><span style="--i:4;--bar:28px"></span><span style="--i:5;--bar:40px"></span><span style="--i:6;--bar:58px"></span><span style="--i:7;--bar:44px"></span><span style="--i:8;--bar:30px"></span><span style="--i:9;--bar:48px"></span><span style="--i:10;--bar:36px"></span><span style="--i:11;--bar:24px"></span><span style="--i:12;--bar:42px"></span><span style="--i:13;--bar:54px"></span><span style="--i:14;--bar:34px"></span><span style="--i:15;--bar:22px"></span><span style="--i:16;--bar:38px"></span><span style="--i:17;--bar:48px"></span><span style="--i:18;--bar:30px"></span><span style="--i:19;--bar:18px"></span><span style="--i:20;--bar:10px"></span>
+      <span class="orb-glow"></span><span class="orb-blob orb-blob--a"></span><span class="orb-blob orb-blob--b"></span><span class="orb-blob orb-blob--c"></span><span class="orb-core"></span>
     </div>
     <span id="status" role="status" aria-live="polite">Loading local application...</span>
     <p id="voice-help" class="muted">Once voice is enabled, just speak. No Send button is needed.</p>
     <div id="voice-caption" aria-live="polite"></div>
-    <div class="row voice-controls" data-entrance>
+    <div class="row voice-controls">
       <button id="start" disabled>Enable voice</button>
       <button id="stop" class="secondary" disabled hidden>Pause voice</button>
       <a class="keyboard-cta" href="#keyboard-fallback">Use keyboard</a>
     </div>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
     <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
-  </div>
-  <div class="trust-steps" aria-label="Chaukas workflow">
-    <span data-entrance><strong>Listen</strong>Speak naturally</span>
-    <span data-entrance><strong>Verify</strong>Check the details</span>
-    <span data-entrance><strong>Confirm</strong>Stay in control</span>
   </div>
   <div class="card" id="order" aria-live="polite"></div>
   <div class="card" id="work-status" hidden>
@@ -626,21 +612,6 @@
     <div class="source-panel"><div id="knowledge-answer" class="muted" role="status">Plant answers use approved sources. Answers do not authorise maintenance.</div><div id="knowledge-sources"></div></div>
   </div>
   </section>
- </div>
- <div class="artwork" aria-label="Explore Chaukas features">
-   <div class="hero__media" aria-hidden="true">
-     <video autoplay muted loop playsinline preload="auto" poster="https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/782a4a52-4c1e-4471-bb0c-aa232927f4a6.webp" tabindex="-1">
-       <source src="https://d2ol7oe51mr4n9.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/435a4fe7-e43b-4e7c-af78-0be083e73569.mp4" type="video/mp4">
-     </video>
-   </div>
-   <a class="feature-card feature-card--knowledge" id="feature-documents" href="#knowledge-admin" data-plant-tab="documents" data-entrance>
-     <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 3.5h9l5 5V20H5zM14 3.5V9h5M8 13h8M8 16h6"/></svg></span>
-     <span><small>Plant knowledge</small><strong>Answers grounded in<br>approved documents.</strong></span>
-   </a>
-   <a class="feature-card feature-card--confirm" id="feature-conversation" href="#transcript-panel" data-plant-tab="conversation" data-entrance>
-     <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.5-2.8 7.4-7 10-4.2-2.6-7-5.5-7-10V6zM9 12l2 2 4-4"/></svg></span>
-     <span><small>Built for trust</small><strong>Review the conversation<br>behind every request.</strong></span>
-   </a>
  </div>
  <div class="workspace">
   <details class="card" id="transcript-panel"><summary>Conversation transcript</summary><div id="chat" role="log" aria-label="Conversation" aria-live="polite"></div></details>
@@ -787,7 +758,7 @@
  </div>
  </div>
 </main>
-<footer id="safety-note"><div class="footer-content"><span data-entrance>Voice-first</span><span data-entrance>Grounded answers</span><span data-entrance>Human confirmation</span><button id="film-toggle" aria-label="Pause background film">Pause film</button></div></footer>
+<footer id="safety-note"><div class="footer-content"><span data-entrance>Voice-first</span><span data-entrance>Grounded answers</span><span data-entrance>Human confirmation</span></div></footer>
 </div>
 <script src="/interface.js"></script>
 <script>
@@ -1235,10 +1206,10 @@ async function loadPlantContext() {
 function updateNavigationAccess(panels) {
   const conversation = !plantDemoEnabled || panels.includes("conversation");
   const documents = !cloudMode || panels.includes("documents");
-  for (const id of ["nav-transcript", "nav-conversation", "mobile-conversation", "mobile-transcript", "mobile-keyboard", "feature-conversation"]) {
+  for (const id of ["nav-transcript", "nav-conversation", "mobile-conversation", "mobile-transcript", "mobile-keyboard"]) {
     $(id).hidden = !conversation;
   }
-  for (const id of ["upload-link", "mobile-documents", "feature-documents"]) $(id).hidden = !documents;
+  for (const id of ["upload-link", "mobile-documents"]) $(id).hidden = !documents;
   for (const id of ["nav-advanced", "mobile-advanced"]) $(id).hidden = cloudMode;
 }
 async function initLocalApp() {
@@ -1501,8 +1472,8 @@ async function initPlantBoard(config) {
   $("board-requests").className = boardEngineer() ? "" : "workspace-worker-requests";
   $("board-reviewed").hidden = !boardEngineer();
   $("transcript-panel").open = true;
-  $("welcome-heading").textContent = "Ask naturally. See the evidence.";
-  $("assignment-context").textContent = "Speak in your language. Approved sources and confirmation gates stay in place.";
+  $("welcome-heading").textContent = "How can I help?";
+  $("assignment-context").textContent = "Speak naturally. Chaukas follows your language.";
   $("board-identity").textContent = `${context.role}${context.role === "admin" && context.engineer === true ? " + engineer" : ""} workspace`;
   $("board-scope").textContent = `${context.assets.length} equipment in scope`;
   $("board-requests-heading").textContent = context.role === "worker" ? "Your request updates" : "Requests";

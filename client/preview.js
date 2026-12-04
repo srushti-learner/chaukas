@@ -39,10 +39,10 @@
   document.head.append(style);
 
   if (location.pathname === "/preview/workspace") {
-    const main = document.querySelector("main");
+    const main = document.getElementById("sign-in-card");
     if (!main) return;
     main.querySelector(".eyebrow").textContent = "Sample preview";
-    main.querySelector("h1").textContent = "Sign in to your plant";
+    main.querySelector("h2").textContent = "Sign in to your plant";
     for (const node of Array.from(main.children).slice(2)) node.remove();
     const intro = document.createElement("p");
     intro.textContent = "In the cloud, Google sign-in confirms who you are and Chaukas opens the workspace your plant role allows. Choose a role to preview it with sample data.";
@@ -56,9 +56,8 @@
     }
     const note = document.createElement("p");
     note.textContent = "Nothing in this preview is saved or sent to MaintainX, Google or Gemini. Real sign-in is available only on the deployed cloud workspace.";
-    const back = document.createElement("p"); back.innerHTML = '<a href="/">Back to Chaukas</a>';
-    main.append(intro, roles, note, back);
-    document.title = "Chaukas — Sign in (sample preview)";
+    main.append(intro, roles, note);
+    document.title = "Chaukas — Home (sample preview)";
     return;
   }
 

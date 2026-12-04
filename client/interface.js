@@ -93,27 +93,29 @@
     });
   });
 
-  function updateFilmControl() {
-    filmToggle.textContent = video.paused ? "Play film" : "Pause film";
-    filmToggle.setAttribute("aria-label", video.paused ? "Play background film" : "Pause background film");
-    filmToggle.disabled = reducedMotion.matches || video.error !== null;
-  }
-  function syncFilm() {
-    if (filmPaused || reducedMotion.matches || document.hidden) video.pause();
-    else video.play().catch(updateFilmControl);
-    updateFilmControl();
-  }
-  filmToggle.addEventListener("click", () => {
-    filmPaused = !video.paused;
+  if (video && filmToggle) {
+    function updateFilmControl() {
+      filmToggle.textContent = video.paused ? "Play film" : "Pause film";
+      filmToggle.setAttribute("aria-label", video.paused ? "Play background film" : "Pause background film");
+      filmToggle.disabled = reducedMotion.matches || video.error !== null;
+    }
+    function syncFilm() {
+      if (filmPaused || reducedMotion.matches || document.hidden) video.pause();
+      else video.play().catch(updateFilmControl);
+      updateFilmControl();
+    }
+    filmToggle.addEventListener("click", () => {
+      filmPaused = !video.paused;
+      syncFilm();
+    });
+    video.addEventListener("play", updateFilmControl);
+    video.addEventListener("pause", updateFilmControl);
+    video.addEventListener("error", () => {
+      filmToggle.textContent = "Still image";
+      filmToggle.disabled = true;
+    });
+    reducedMotion.addEventListener("change", syncFilm);
+    document.addEventListener("visibilitychange", syncFilm);
     syncFilm();
-  });
-  video.addEventListener("play", updateFilmControl);
-  video.addEventListener("pause", updateFilmControl);
-  video.addEventListener("error", () => {
-    filmToggle.textContent = "Still image";
-    filmToggle.disabled = true;
-  });
-  reducedMotion.addEventListener("change", syncFilm);
-  document.addEventListener("visibilitychange", syncFilm);
-  syncFilm();
+  }
 })();
