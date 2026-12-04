@@ -85,6 +85,70 @@
   };
   if (document.body) addBar(); else document.addEventListener("DOMContentLoaded", addBar);
 
+  // Simulated hands-free session: no microphone, network or Gemini call is made.
+  const exchanges = [
+    { you: "What should I check before replacing the seal on pump P-101?",
+      reply: "Isolate and lock out P-101, then drain the casing. The approved manual, revision C page 14, says never run the pump dry after fitting the new seal." },
+    { you: "Is there an open work order for compressor C-201?",
+      reply: "Yes. WO-5296, inspect discharge temperature, is open and assigned to maintenance crew A. The last panel reading was 92 °C." },
+    { you: "Do we have a mechanical seal kit M12 in stock?",
+      reply: "The record shows 4 on hand and 1 reserved, in Store B, rack 2. That is the recorded stock, not a physical count." },
+  ];
+  let sim = { on: false, timers: [], ticker: 0, turn: 0 };
+  const el = id => document.getElementById(id);
+  const later = (ms, fn) => sim.timers.push(setTimeout(fn, ms));
+  const setState = (state, status, help) => {
+    el("voice-orb").dataset.state = state;
+    el("status").textContent = status;
+    if (help) el("voice-help").textContent = help;
+  };
+  const typeOut = (text, ms, done) => {
+    const words = text.split(" "); let i = 0;
+    const step = () => { if (!sim.on) return; el("voice-caption").textContent = words.slice(0, ++i).join(" ");
+      if (i < words.length) later(ms, step); else if (done) done(); };
+    step();
+  };
+  const addMessage = (who, text) => {
+    if (typeof say === "function") { say(who, text); if (who === "chaukas") lastMessage = undefined; }
+  };
+  const runTurn = () => {
+    if (!sim.on) return;
+    const { you, reply } = exchanges[sim.turn++ % exchanges.length];
+    setState("listening", "Listening", "Microphone active. Just speak; Chaukas responds automatically. Pause voice to stop listening.");
+    el("voice-caption").textContent = "";
+    later(1600, () => {
+      setState("hearing", "I hear you");
+      sim.ticker = setInterval(() => el("voice-orb").style.setProperty("--level", (0.25 + Math.random() * 0.75).toFixed(2)), 110);
+      typeOut(you, 170, () => {
+        clearInterval(sim.ticker); el("voice-orb").style.setProperty("--level", 0);
+        addMessage("you", you);
+        setState("thinking", "Thinking");
+        later(1300, () => {
+          setState("speaking", "Speaking");
+          typeOut(reply, 150, () => { addMessage("chaukas", reply); later(2600, runTurn); });
+        });
+      });
+    });
+  };
+  const stopSim = () => {
+    sim.on = false; sim.timers.forEach(clearTimeout); sim.timers = []; clearInterval(sim.ticker);
+    el("voice-orb").style.setProperty("--level", 0);
+    setState("paused", "Voice paused", "Enable voice once, then speak naturally. No machine field or Send button is needed.");
+    el("start").hidden = false; el("start").disabled = false; el("stop").hidden = true; el("stop").disabled = true;
+  };
+  document.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target.closest("#start, #stop") : null;
+    if (!target) return;
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (target.id === "stop") { stopSim(); return; }
+    if (sim.on) return;
+    sim.on = true;
+    el("start").hidden = true; el("stop").hidden = false; el("stop").disabled = false;
+    setState("connecting", "Connecting", "Opening a fresh voice connection. Previous actions are not replayed.");
+    later(900, runTurn);
+  }, true);
+  document.addEventListener("visibilitychange", () => { if (document.hidden && sim.on) stopSim(); });
+
   const now = Math.floor(Date.now() / 1000), hours = h => now - h * 3600;
   const plant = { tenant: "Sample Plant", site: "Unit 1" };
   const assets = [
@@ -251,7 +315,7 @@
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
     if (url.origin === location.origin && url.pathname === "/config") {
       const config = await (await realFetch(input, init)).json();
-      return respond({ ...config, mode: "cloud-run", role: roleId, plantDemoEnabled: true, documentsEnabled: true,
+      return respond({ ...config, mode: "cloud-run", role: roleId, plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true,
         plant: plant, weatherLocationEnabled: false });
     }
     if (url.origin === location.origin && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/"))) return handle(url, init);
