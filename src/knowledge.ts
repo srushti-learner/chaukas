@@ -321,6 +321,17 @@ export class Knowledge {
     return doc;
   }
 
+  /** Registered manufacturer models for the caller's assigned equipment, so upload forms need not ask again. */
+  async assetModels(identity: PlantIdentity): Promise<Record<string, string>> {
+    if (identity.role !== "engineer") return {};
+    const models: Record<string, string> = {};
+    for (const asset of identity.assets) {
+      const row = await this.repository.model(identity, asset);
+      if (row) models[asset] = row.model;
+    }
+    return models;
+  }
+
   async list(identity: PlantIdentity): Promise<{ document_id: string; manifest: Manifest; checksum: string;
     status: StoredDocument["status"]; error: string | null; pages: number }[]> {
     this.engineer(identity);

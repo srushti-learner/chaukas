@@ -754,7 +754,7 @@ test("documents require explicit extracted text/checksum review and reason; inde
 test("cloud uploads derive tenant/site/groups from authenticated context and never auto-approve", async () => {
   const client = fixture("engineer");
   await client.init();
-  const fields: Record<string, string> = { asset: "MCH-1", model: "PRESS-1", id: "manual", title: "Safe <manual>",
+  const fields: Record<string, string> = { asset: "MCH-1", model: "PRESS-1", title: "Safe <manual>",
     revision: "2", language: "en", effective: "2026-01-01T10:00" };
   for (const [field, value] of Object.entries(fields)) client.element("board-doc-" + field).value = value;
   client.element("board-doc-pdf").files = [new File(["%PDF-1.4 synthetic text"], "manual.pdf")];
@@ -765,7 +765,8 @@ test("cloud uploads derive tenant/site/groups from authenticated context and nev
   const writes = client.calls.filter(call => call.init.method === "POST");
   expect(writes.map(call => call.url)).toEqual(["/api/v1/knowledge/assets", "/api/v1/knowledge/documents"]);
   expect(writes[0].body).toEqual({ asset: "MCH-1", model: "PRESS-1" });
-  expect(writes[1].body?.manifest).toMatchObject({ tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] });
+  expect(writes[1].body?.manifest).toMatchObject({ tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"],
+    documentId: "mch-1-safe-manual", revision: "2", language: "en" });
   expect(client.element("board-status").textContent).toContain("not approved");
   expect(client.element("board-doc-reviewed").checked).toBe(false);
   client.element("board-doc-pdf").files = [new File([new Uint8Array(4 * 1024 * 1024 + 1)], "large.pdf")];

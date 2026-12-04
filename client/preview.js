@@ -224,7 +224,8 @@
         status: body.enabled ? person.status === "suspended" ? "active" : person.status : "suspended" });
       return respond({ admissionJob: "requested" });
     }
-    if (path === "/api/v1/knowledge/context") return respond({ ...plant, groups: ["maintenance", "operations"], assets: assets.map(a => a.id) });
+    if (path === "/api/v1/knowledge/context") return respond({ ...plant, groups: ["maintenance", "operations"], assets: assets.map(a => a.id),
+      assetModels: { "pump-p101": "Grundfos CR 32-4" } });
     if (path === "/api/v1/knowledge/assets") return respond({ ok: true });
     if (path === "/api/v1/knowledge/documents" && method === "GET") return respond({ documents });
     if (path === "/api/v1/knowledge/documents" && method === "POST") {

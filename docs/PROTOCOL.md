@@ -682,7 +682,8 @@ Origin, but still require a loopback peer/Host. HTTP rejection is 403 with
 There are no login endpoints, account cookies or session-expiry gates.
 Backend Gemini credentials remain required for voice, not for document uploads.
 Disabling RAG and synthetic test servers requires explicit development mode.
-`GET /api/v1/knowledge/context` returns `tenant,site,groups,assets`.
+`GET /api/v1/knowledge/context` returns `tenant,site,groups,assets` plus engineer-only
+`assetModels` (`{asset: registered model}`) so the upload form can prefill the locked model.
 The server supplies a local-operator identity; `?user=` does not establish identity.
 `PLANT_TENANT` and `PLANT_SITE` bind the database to one plant; changed/foreign
 metadata fails startup rather than exposing another plant.

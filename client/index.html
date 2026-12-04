@@ -453,6 +453,70 @@
   .request-card > .rc-reject { border-color: transparent; background: linear-gradient(110deg,#a8232f,#e04652); color: #fff; box-shadow: 0 8px 24px rgba(224,70,82,.2); }
   .request-card > .rc-reject:hover:not(:disabled) { background: linear-gradient(110deg,#bf2a37,#ef5763); }
   @keyframes rc-in { from { opacity: 0; transform: translateY(12px); } }
+  .docs-card { display: flex; flex-direction: column; gap: 22px; }
+  .docs-card > * { margin: 0; }
+  .doc-upload { display: flex; flex-direction: column; gap: 18px; margin: 0; padding: 22px; border: 1px solid rgba(159,240,236,.16); border-radius: 20px; background: linear-gradient(160deg,rgba(111,90,220,.08),rgba(159,240,236,.03)); min-width: 0; }
+  .doc-upload[hidden] { display: none; }
+  .doc-upload > legend { float: left; width: 100%; padding: 0; margin: 0; color: #fff; font: 500 clamp(20px,1.8vw,24px)/1.2 "DM Sans",sans-serif; letter-spacing: -.02em; }
+  .doc-upload > legend + * { clear: both; }
+  .doc-upload > * { margin: 0; }
+  .doc-lede { font-size: 14px; line-height: 1.6; }
+  .doc-drop { position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; gap: 2px 14px; padding: 16px 18px; border: 1px dashed rgba(159,240,236,.35); border-radius: 16px; background: rgba(0,0,0,.22); cursor: pointer; transition: border-color .25s ease, background .25s ease; }
+  .doc-drop:hover, .doc-drop:focus-within { border-color: #9ff0ec; background: rgba(159,240,236,.05); }
+  .doc-drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .doc-drop-icon { grid-row: 1 / span 2; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: rgba(159,240,236,.1); color: #9ff0ec; }
+  .doc-drop-text { color: #fff; font-weight: 550; overflow-wrap: anywhere; }
+  .doc-drop small, .doc-hint { color: #8f8e94; font-size: 12px; line-height: 1.45; letter-spacing: 0; text-transform: none; }
+  .doc-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px 18px; }
+  .doc-grid > label, .doc-groups-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; color: #b9b8bb; font-size: 13px; }
+  .doc-wide { grid-column: 1 / -1; }
+  .docs-card .doc-grid input, .docs-card .doc-grid select, .doc-review input[type="text"], .doc-review label > input:not([type]) { width: 100%; min-height: 48px; margin: 0; padding: 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.28); color: #fff; font-size: 15px; box-sizing: border-box; }
+  .docs-card .doc-grid select { padding-right: 40px; appearance: none; -webkit-appearance: none; background: rgba(0,0,0,.28) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; }
+  .docs-card .doc-grid input:focus, .docs-card .doc-grid select:focus, .doc-review label > input:not([type]):focus { border-color: #9ff0ec; outline: none; box-shadow: 0 0 0 3px rgba(159,240,236,.12); }
+  .docs-card .doc-grid input[readonly] { border-style: dashed; color: #d3d3d7; background: rgba(255,255,255,.03); }
+  .doc-label { color: #b9b8bb; font-size: 13px; }
+  .doc-groups { display: flex; flex-wrap: wrap; gap: 8px; }
+  .doc-group { position: relative; display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px 0 12px; border: 1px solid var(--line); border-radius: 999px; color: #d3d3d7; cursor: pointer; text-transform: capitalize; transition: background .25s ease, border-color .25s ease, color .25s ease; }
+  #board-doc-groups .doc-group input { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: #6f5adc; }
+  .doc-group span { white-space: nowrap; }
+  .doc-group:has(input:checked) { border-color: rgba(159,240,236,.45); background: rgba(111,90,220,.16); color: #fff; }
+  .doc-more { border-top: 1px solid var(--line); padding-top: 14px; }
+  .doc-more > summary { justify-content: flex-start; gap: 8px; min-height: 40px; padding: 4px 0; color: #d3d3d7; }
+  .doc-more > summary::after { margin-left: auto; color: #9ff0ec; }
+  .doc-more > .doc-grid { margin-top: 14px; }
+  .doc-submit { align-self: flex-start; min-height: 48px; margin: 0; padding: 0 26px; border-color: transparent; background: linear-gradient(110deg,#4d19b1,#6f5adc); color: #fff; box-shadow: 0 8px 24px rgba(111,90,220,.3); }
+  .doc-list-head { margin-top: 6px; }
+  .doc-list-head + .rq-note:empty { display: none; }
+  .doc-list { display: grid; gap: 10px; }
+  .doc-card { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 4px 16px; padding: 16px 18px; border: 1px solid rgba(255,255,255,.1); border-radius: 16px; background: rgba(255,255,255,.025); animation: rc-in .5s var(--ease-premium, ease) both; }
+  .doc-card, .doc-card > * { margin: 0; }
+  .doc-card-icon { grid-row: 1 / span 2; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: rgba(111,90,220,.16); color: #c9bdff; font: 600 11px/1 "Inter",sans-serif; letter-spacing: .06em; }
+  .doc-card h3 { font: 500 17px/1.3 "DM Sans",sans-serif; overflow-wrap: anywhere; }
+  .doc-card .doc-card-meta { grid-column: 2; color: #b9b8bb; font-size: 13px; }
+  .doc-card .state-badge { grid-column: 3; grid-row: 1; justify-self: end; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 5px 12px 5px 10px; border-color: rgba(255,255,255,.1); font-size: 12px; font-weight: 550; white-space: nowrap; }
+  .doc-card .state-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .doc-card > button { grid-column: 3; grid-row: 2; justify-self: end; width: auto; min-height: 36px; margin: 0; padding: 0 14px; font-size: 13px; }
+  .doc-review { display: flex; flex-direction: column; gap: 14px; padding: 20px; border: 1px solid rgba(159,240,236,.2); border-radius: 18px; background: rgba(0,0,0,.25); }
+  .doc-review[hidden] { display: none; }
+  .doc-review > * { margin: 0; }
+  .doc-review pre { max-height: 320px; overflow: auto; padding: 14px; border-radius: 12px; border: 1px solid var(--line); background: rgba(0,0,0,.35); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; }
+  .doc-review > label:not(.doc-check) { display: flex; flex-direction: column; gap: 8px; color: #b9b8bb; font-size: 13px; }
+  .doc-check { display: flex; align-items: center; gap: 10px; color: #d3d3d7; }
+  .doc-check input { width: 18px; height: 18px; margin: 0; accent-color: #2cc27f; }
+  .doc-decisions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .doc-decisions[hidden] { display: none; }
+  .doc-decisions > button { flex: 1 1 140px; min-height: 46px; margin: 0; }
+  .doc-decisions > .rc-approve { border-color: transparent; background: linear-gradient(110deg,#0f8a58,#2cc27f); color: #fff; }
+  .doc-decisions > .rc-reject { border-color: transparent; background: linear-gradient(110deg,#a8232f,#e04652); color: #fff; }
+  @media (max-width: 620px) {
+    .doc-upload { padding: 18px 16px; border-radius: 18px; }
+    .doc-grid { grid-template-columns: 1fr; }
+    .doc-submit { align-self: stretch; }
+    .doc-card { grid-template-columns: auto minmax(0,1fr); padding: 14px; }
+    .doc-card .state-badge, .doc-card > button { grid-column: 1 / -1; grid-row: auto; justify-self: start; }
+    .doc-card > button { justify-self: stretch; }
+    .doc-card .doc-card-meta { grid-column: 1 / -1; }
+  }
   @keyframes rc-pulse { 50% { opacity: .3; transform: scale(.7); } }
   @media (max-width: 520px) {
     .request-card { padding: 18px 16px 18px 18px; border-radius: 16px; }
@@ -608,22 +672,31 @@
         <button id="board-write-refresh" class="secondary">Refresh recorded CMMS outcomes</button><div id="board-write-operations"></div>
       </section>
     </section>
-    <section id="board-documents" class="card" hidden><h2>Plant documents · RAG</h2>
-      <p class="muted">Upload a text PDF, review its extracted text and checksum, then explicitly decide. Only backend-ready approved revisions can support plant answers.</p>
-      <p id="board-document-scope" class="muted"></p>
-      <fieldset id="board-document-upload-fields"><legend>Upload for review</legend><div class="plant-grid">
-      <label>Authorised equipment<select id="board-doc-asset"></select></label><label>Manufacturer model<input id="board-doc-model" maxlength="500"></label>
-      <label>Document ID<input id="board-doc-id" maxlength="500"></label><label>Title<input id="board-doc-title" maxlength="500"></label>
-      <label>Revision<input id="board-doc-revision" maxlength="500"></label><label>Language<input id="board-doc-language" placeholder="en" maxlength="100"></label>
-      <label>Effective from<input id="board-doc-effective" type="datetime-local"></label><label>Expires at (optional)<input id="board-doc-expires" type="datetime-local"></label>
-      <label>Authorised group scope<select id="board-doc-groups" multiple></select></label>
-      <label>PDF (maximum 4 MiB)<input id="board-doc-pdf" type="file" accept=".pdf,application/pdf"></label></div>
-      <button id="board-document-upload">Upload PDF for review</button></fieldset>
-      <button id="board-documents-refresh" class="secondary">Refresh document status</button><div id="board-document-list"></div>
-      <section id="board-document-review" hidden><h3>Extracted revision review</h3><p id="board-reviewed-meta"></p><pre id="board-extracted-text"></pre>
-      <label><input id="board-doc-reviewed" type="checkbox"> I reviewed this extracted text and checksum</label>
-      <label>Decision reason<input id="board-doc-reason" maxlength="2000"></label>
-      <div id="board-document-decisions"><button id="board-document-approve">Approve and index</button><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button><button id="board-document-reject" class="secondary">Reject</button></div></section>
+    <section id="board-documents" class="card docs-card" hidden>
+      <fieldset id="board-document-upload-fields" class="doc-upload"><legend>Upload a document</legend>
+        <p class="muted doc-lede">Add a manual or procedure as a text PDF. Chaukas answers from it only after an engineer checks the extracted text and approves it.</p>
+        <label class="doc-drop"><input id="board-doc-pdf" type="file" accept=".pdf,application/pdf"><span class="doc-drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" focusable="false"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span id="board-doc-file" class="doc-drop-text">Choose a PDF</span><small>Text PDF, up to 4 MiB</small></label>
+        <div class="doc-grid">
+          <label>Equipment<select id="board-doc-asset"></select></label>
+          <label>Manufacturer model<input id="board-doc-model" maxlength="500" placeholder="As on the nameplate"><small id="board-doc-model-hint" class="doc-hint">Entered once per equipment, then filled in for you.</small></label>
+          <label class="doc-wide">Title<input id="board-doc-title" maxlength="500" placeholder="e.g. P-101 operation and maintenance manual"></label>
+          <label>Revision<input id="board-doc-revision" maxlength="500" value="1"><small id="board-doc-revision-hint" class="doc-hint">New title starts at 1.</small></label>
+          <label>Language<select id="board-doc-language"><option value="en" selected>English</option><option value="hi">Hindi</option><option value="mr">Marathi</option><option value="bn">Bengali</option><option value="ta">Tamil</option><option value="te">Telugu</option></select></label>
+          <div class="doc-wide doc-groups-field"><span class="doc-label">Who can get answers from it</span><div id="board-doc-groups" class="doc-groups" role="group" aria-label="Who can get answers from it"></div><small class="doc-hint">Only people in the checked plant groups get answers from this document.</small></div>
+        </div>
+        <details class="doc-more"><summary>Validity dates <span class="muted">· optional</span></summary><div class="doc-grid">
+          <label>Use from<input id="board-doc-effective" type="datetime-local"><small class="doc-hint">Blank means right after approval.</small></label>
+          <label>Stop using after<input id="board-doc-expires" type="datetime-local"><small class="doc-hint">Blank means no expiry.</small></label>
+        </div></details>
+        <button id="board-document-upload" class="doc-submit">Upload for review</button>
+      </fieldset>
+      <div class="rq-head doc-list-head"><h2>Documents</h2><button id="board-documents-refresh" class="secondary rc-refresh" aria-label="Refresh documents"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Refresh</span></button></div>
+      <p id="board-document-scope" class="muted rq-note"></p>
+      <div id="board-document-list" class="doc-list"></div>
+      <section id="board-document-review" class="doc-review" hidden><h3>Check the extracted text</h3><p id="board-reviewed-meta" class="muted"></p><pre id="board-extracted-text"></pre>
+      <label class="doc-check"><input id="board-doc-reviewed" type="checkbox"> I read the extracted text and checksum</label>
+      <label>Decision reason<input id="board-doc-reason" maxlength="2000" placeholder="What you checked"></label>
+      <div id="board-document-decisions" class="doc-decisions"><button id="board-document-approve" class="rc-approve">Approve and index</button><button id="board-document-reject" class="rc-reject">Reject</button><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button></div></section>
     </section>
     <section id="board-people" class="card" hidden><h2>People / Plant access</h2><p id="board-admission-notice" class="plant-note"></p>
       <p class="muted">Pending admission requires separate Google/IAP operator admission. Creating a row does not grant IAP access. An IAM grant alone is not active membership: the person's first verified Google entry with matching email/subject must be recorded. Assignments are always limited to this authenticated plant.</p>
@@ -1206,8 +1279,7 @@ const boardTextIds = ["board-identity", "board-scope", "board-tabs", "board-stat
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
   "workspace-heading", "workspace-description", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
   "board-demo-self-review", "board-prototype-self-approval"];
-const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
-  "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
+const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-title", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
 const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
 function clearPlantBoard() {
   boardRequestMessages.clear(); enterpriseEligibility.clear(); boardOpenRequests.clear();
@@ -1230,6 +1302,9 @@ function clearPlantBoard() {
   for (const id of boardInputIds) $(id).value = "";
   for (const id of boardSelectIds) $(id).textContent = "";
   $("board-person-role").value = "worker";
+  $("board-doc-language").value = "en"; $("board-doc-revision").value = "1";
+  $("board-doc-model").readOnly = false; $("board-doc-file").textContent = "Choose a PDF";
+  boardDocGroupInputs = []; boardDocumentManifests = [];
   $("board-person-engineer").checked = $("board-doc-reviewed").checked = false;
   $("board-cmms-operation").value = "asset_details";
   $("board-person-heading").textContent = "Add plant assignment";
@@ -1268,6 +1343,33 @@ function boardOptions(id, choices, selected = []) {
 const boardSelected = id => Array.from($(id).selectedOptions || []).map(option => option.value);
 let enterpriseReady = false, enterpriseSequence = 0;
 const enterpriseEligibility = new Map(), boardRequestMessages = new Map(), boardOpenRequests = new Set();
+let boardDocGroupInputs = [], boardDocumentManifests = [];
+function boardSlug(text) { return String(text).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60); }
+function boardDocumentId() {
+  const asset = boardSlug($("board-doc-asset").value), title = boardSlug($("board-doc-title").value);
+  return asset && title ? `${asset}-${title}` : "";
+}
+function suggestBoardRevision() {
+  const id = boardDocumentId();
+  const revisions = boardDocumentManifests.filter(manifest => manifest.documentId === id).map(manifest => Number.parseInt(manifest.revision, 10)).filter(Number.isFinite);
+  $("board-doc-revision").value = String(revisions.length ? Math.max(...revisions) + 1 : 1);
+  $("board-doc-revision-hint").textContent = revisions.length ? "Next revision of an existing document." : "New title starts at 1.";
+}
+function fillBoardDocModel() {
+  const model = boardKnowledge?.assetModels?.[$("board-doc-asset").value];
+  $("board-doc-model").readOnly = Boolean(model);
+  if (model) $("board-doc-model").value = model;
+  $("board-doc-model-hint").textContent = model ? "Registered for this equipment." : "Entered once per equipment, then filled in for you.";
+}
+function renderBoardDocGroups(groups) {
+  $("board-doc-groups").textContent = ""; boardDocGroupInputs = [];
+  for (const group of groups) {
+    const label = boardNode("label", undefined, "doc-group"), input = document.createElement("input");
+    input.type = "checkbox"; input.value = group; input.checked = true;
+    label.append(input, boardNode("span", boardLabel(group)));
+    boardDocGroupInputs.push(input); $("board-doc-groups").append(label);
+  }
+}
 function enterpriseSelectionEligible() {
   return enterpriseReady && enterpriseEligibility.get($("enterprise-request").value)?.eligible === true;
 }
@@ -1432,8 +1534,9 @@ async function initPlantBoard(config) {
       boardKnowledge = knowledge;
       const allowed = new Set(knowledge.assets.map(asset => typeof asset === "string" ? asset : asset.id || asset.asset));
       boardOptions("board-doc-asset", context.assets.filter(asset => allowed.has(asset.id)));
-      boardOptions("board-doc-groups", knowledge.groups.map(group => ({ id: group })), knowledge.groups);
-      $("board-document-scope").textContent = `Authenticated plant: ${knowledge.tenant} / ${knowledge.site}. Group choices come from your authenticated access.`;
+      renderBoardDocGroups(knowledge.groups);
+      fillBoardDocModel(); suggestBoardRevision();
+      $("board-document-scope").textContent = "";
       $("board-document-upload-fields").hidden = !context.permissions.documentsUpload;
       $("board-document-decisions").hidden = !context.permissions.documentsApprove;
       await refreshBoardDocuments();
@@ -1926,15 +2029,20 @@ async function refreshBoardDocuments() {
     const result = await requestJson("/api/v1/knowledge/documents");
     if (!boardActive(generation) || sequence !== boardDocumentRefresh) return;
     $("board-document-list").textContent = "";
+    boardDocumentManifests = result.documents.map(entry => entry.manifest);
+    const docStates = { ready: ["Ready for answers", "approved"], indexing: ["Preparing", "dispatching"], awaiting_approval: ["Waiting for review", "pending"],
+      rejected: ["Rejected", "rejected"], revoked: ["Withdrawn", "neutral"], superseded: ["Replaced by newer revision", "neutral"], failed: ["Failed", "failed"] };
     for (const entry of result.documents) {
-      const row = boardNode("article", undefined, "plant-record");
-      row.append(boardNode("h3", `${entry.manifest.title} · revision ${entry.manifest.revision}`),
-        boardNode("p", `Status: ${entry.status}${entry.error ? " · " + entry.error : ""}`),
-        boardNode("p", entry.status === "ready" ? "Backend reports ready. Retrieval still applies scope and source checks." : "Not ready for answers. Refresh to check indexing progress."));
-      boardButton("Review extracted revision", () => reviewBoardDocument(entry.document_id || entry.id), row);
+      const row = boardNode("article", undefined, "plant-record doc-card");
+      const state = Object.hasOwn(docStates, entry.status) ? docStates[entry.status] : [boardLabel(entry.status), "unknown"];
+      row.append(boardNode("span", "PDF", "doc-card-icon"), boardNode("h3", entry.manifest.title),
+        boardNode("span", state[0], `state-badge state-${state[1]}`),
+        boardNode("p", [(entry.manifest.assets || []).join(", "), `Revision ${entry.manifest.revision}`, entry.status === "ready" ? "Backend reports ready" : "Not ready for answers", entry.error].filter(Boolean).join(" · "), "doc-card-meta"));
+      boardButton("Review", () => reviewBoardDocument(entry.document_id || entry.id), row);
       $("board-document-list").append(row);
     }
-    if (!result.documents.length) $("board-document-list").textContent = "No documents in your authorised scope.";
+    if (!result.documents.length) $("board-document-list").textContent = "No documents yet. Upload one above.";
+    suggestBoardRevision();
     const indexing = result.documents.filter(entry => entry.status === "indexing").map(entry => entry.document_id || entry.id);
     if (indexing.length && boardTabName === "documents" && document.visibilityState !== "hidden" && boardPollRemaining > 0) {
       boardDocumentPoll = setTimeout(async () => {
@@ -1971,21 +2079,27 @@ async function reviewBoardDocument(id) {
   } catch (error) { boardError(error, generation); }
 }
 $("board-documents-refresh").onclick = () => { boardPollRemaining = 20; return refreshBoardDocuments(); };
+$("board-doc-asset").onchange = () => { fillBoardDocModel(); suggestBoardRevision(); };
+$("board-doc-title").onchange = () => suggestBoardRevision();
+$("board-doc-pdf").onchange = () => { $("board-doc-file").textContent = $("board-doc-pdf").files[0]?.name || "Choose a PDF"; };
 $("board-document-upload").onclick = async () => {
   const generation = boardGeneration;
   if (!boardActive(generation) || !boardKnowledge || !boardContext.permissions.documentsUpload) return;
   try {
-    const asset = $("board-doc-asset").value, model = $("board-doc-model").value.trim(), groups = boardSelected("board-doc-groups");
+    const asset = $("board-doc-asset").value, model = $("board-doc-model").value.trim();
+    const groups = boardDocGroupInputs.filter(input => input.checked).map(input => input.value);
     if (!asset || !boardContext.assets.some(entry => entry.id === asset) || !model || !groups.length
-      || groups.some(group => !boardKnowledge.groups.includes(group))) throw new Error("Choose authorised equipment, model and group scope.");
-    const manifest = { documentId: $("board-doc-id").value.trim(), title: $("board-doc-title").value.trim(),
-      revision: $("board-doc-revision").value.trim(), language: $("board-doc-language").value.trim(),
+      || groups.some(group => !boardKnowledge.groups.includes(group))) throw new Error("Choose equipment, model and at least one group.");
+    const effective = $("board-doc-effective").value;
+    const manifest = { documentId: boardDocumentId(), title: $("board-doc-title").value.trim(),
+      revision: $("board-doc-revision").value.trim() || "1", language: $("board-doc-language").value || "en",
       tenant: boardKnowledge.tenant, site: boardKnowledge.site, assets: [asset], model, groups,
-      effectiveAt: new Date($("board-doc-effective").value).getTime(), source: "Engineer uploaded plant PDF" };
-    if (!manifest.documentId || !manifest.title || !manifest.revision || !manifest.language || !Number.isFinite(manifest.effectiveAt)) throw new Error("Complete document ID, title, revision, language and effective date.");
+      effectiveAt: effective ? new Date(effective).getTime() : Date.now(), source: "Engineer uploaded plant PDF" };
+    if (!manifest.title || !manifest.documentId) throw new Error("Enter a document title.");
+    if (!Number.isFinite(manifest.effectiveAt)) throw new Error("Enter a valid start date or leave it blank.");
     if ($("board-doc-expires").value) {
       manifest.expiresAt = new Date($("board-doc-expires").value).getTime();
-      if (!Number.isFinite(manifest.expiresAt) || manifest.expiresAt <= manifest.effectiveAt) throw new Error("Expiry must be after the effective date.");
+      if (!Number.isFinite(manifest.expiresAt) || manifest.expiresAt <= manifest.effectiveAt) throw new Error("Stop date must be after the start date.");
     }
     const file = $("board-doc-pdf").files[0];
     if (!file || !/\.pdf$/i.test(file.name) || file.size > 4 * 1024 * 1024 || !file.size) throw new Error("Select a text PDF of at most 4 MiB.");
@@ -1994,7 +2108,8 @@ $("board-document-upload").onclick = async () => {
     if (!boardActive(generation)) return;
     const uploaded = await uploadDocument(file, manifest, 4 * 1024 * 1024);
     if (!boardActive(generation)) return;
-    $("board-doc-pdf").value = "";
+    $("board-doc-pdf").value = ""; $("board-doc-file").textContent = "Choose a PDF";
+    boardKnowledge.assetModels = { ...boardKnowledge.assetModels, [asset]: model }; fillBoardDocModel();
     $("board-status").textContent = "Uploaded for review, not approved. Review the extracted revision and checksum before deciding.";
     await refreshBoardDocuments();
     if (boardActive(generation)) await reviewBoardDocument(uploaded.document_id || uploaded.id);
