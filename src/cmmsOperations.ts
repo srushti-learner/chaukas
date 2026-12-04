@@ -87,7 +87,7 @@ export function effectText(effect: CmmsEffect, spoken = false, numbers: Readonly
     const plan = row(JSON.parse(effect.snapshot));
     const horizon = typeof plan.planningHorizon === "number" ? quantity(nonnegative(plan.planningHorizon))
       : `${quantity(nonnegative(row(plan.planningHorizon).value))} ${text(row(plan.planningHorizon).unit).toLowerCase()}`;
-    return `Synthetic schedule ${id(effect.id)}, ${text(plan.name)}, at location ${id(effect.locationId)}. All affected assets: ${effect.assets.map(a =>
+    return `Schedule ${id(effect.id)}, ${text(plan.name)}, at location ${id(effect.locationId)}. All affected assets: ${effect.assets.map(a =>
       `${spoken ? spokenEquipment(a.name, "en", false, numbers) : a.name}, ID ${id(a.id)}`).join("; ")}. `
       + `First due date from ${scheduleDate(effect.before, spoken, numbers)} to ${scheduleDate(effect.after, spoken, numbers)}. `
       + `Every ${quantity(positive(row(plan.recurrence).interval))} year; planning horizon ${horizon}. `
@@ -99,7 +99,7 @@ export function effectText(effect: CmmsEffect, spoken = false, numbers: Readonly
     + `. Entire order part status from ${effect.before} to ${effect.after}. `
     + (effect.after === "RESERVED" ? "This commits all listed quantities and reduces available stock."
       : "This issues all listed quantities and reduces physical in-stock records; it does not prove installation or physical work.")
-    + " Synthetic demo only; not engineer approval.";
+    + " Not engineer approval or physical-work verification.";
 }
 export function effectReceiptText(effect: CmmsEffect, numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
   const id = (value: number) => spokenDigits(String(value), numbers.identifierLanguage);
@@ -111,7 +111,7 @@ export function effectReceiptText(effect: CmmsEffect, numbers: Readonly<NumberSp
       + `in stock ${quantity(p.inStock - (effect.after === "ISSUED" ? p.quantity : 0))}, `
       + `reserved ${quantity(p.reserved + (effect.after === "RESERVED" ? p.quantity : effect.before === "RESERVED" ? -p.quantity : 0))}`
       + (p.stock ? `, kitted ${quantity(p.stock.kitted)}, staged ${quantity(p.stock.staged)}` : "") + ".").join(" ");
-  return `${effect.operation === "update_pm_schedule" ? "Synthetic schedule" : "Full-order inventory change on ticket"} ${id(effect.id)} verified. ${summary} Not physical-work verification or engineer approval.`;
+  return `${effect.operation === "update_pm_schedule" ? "Schedule" : "Full-order inventory change on ticket"} ${id(effect.id)} verified. ${summary} Not physical-work verification or engineer approval.`;
 }
 export function effectHeard(effect: CmmsEffect, transcript: string, parts: [string, number | null][]): boolean {
   const heard = recordSpeech(transcript), ids: string[] = heard.match(/\d+/g) ?? [];
@@ -190,7 +190,8 @@ export function cmmsMutationBlock(operation: CmmsWriteName): string | null {
 export class CmmsOperations {
   private writeQueue: Promise<void> = Promise.resolve();
   private db: Storage;
-  constructor(db: Db | Storage, private client: MaintainXClient, private organizationId: number, private locationId: number) {
+  constructor(db: Db | Storage, private client: MaintainXClient, private organizationId: number, private locationId: number,
+    private syntheticOnly = true) {
     this.db = asStorage(db);
     if (!("dialect" in db)) {
       db.exec(`CREATE TABLE IF NOT EXISTS cmms_resource_claims(resource TEXT PRIMARY KEY,owner TEXT NOT NULL)`);
@@ -421,8 +422,8 @@ export class CmmsOperations {
       }
       const plan = row((await this.client.request(`/maintenanceplans/${request.id}`)).maintenancePlan);
       if (plan.id !== request.id || plan.organizationId !== this.organizationId || plan.archivedAt !== null
-        || !synthetic(text(plan.name)) || row(plan.recurrence).type !== "YEARLY" || plan.triggerType !== "CALENDAR") {
-        throw new CmmsError("only_active_synthetic_annual_time_plan_supported");
+        || (this.syntheticOnly && !synthetic(text(plan.name))) || row(plan.recurrence).type !== "YEARLY" || plan.triggerType !== "CALENDAR") {
+        throw new CmmsError("only_active_scoped_annual_time_plan_supported");
       }
       const assets: { id: number; name: string }[] = [];
       for (const a of list(plan.assets)) {
@@ -439,8 +440,8 @@ export class CmmsOperations {
       if (!["reserve_parts", "consume_parts"].includes(request.operation) || request.allParts !== true) throw new CmmsError("explicit_all_parts_required");
       const { ticket, localId: machineId } = await this.ticket(request.id, true);
       localId = machineId;
-      if (!synthetic(text(ticket.title)) || !["OPEN", "IN_PROGRESS", "ON_HOLD"].includes(String(ticket.status))) {
-        throw new CmmsError("only_active_synthetic_inventory_ticket_supported");
+      if ((this.syntheticOnly && !synthetic(text(ticket.title))) || !["OPEN", "IN_PROGRESS", "ON_HOLD"].includes(String(ticket.status))) {
+        throw new CmmsError("only_active_scoped_inventory_ticket_supported");
       }
       const before = ticket.partStatus;
       if (before !== "ASSIGNED" && !(request.operation === "consume_parts" && before === "RESERVED")) throw new CmmsError("unsupported_part_stage_transition");
@@ -458,7 +459,7 @@ export class CmmsOperations {
         const local = await this.db.get({ sqlite: "SELECT spec FROM parts WHERE id=?", postgres: "SELECT spec FROM parts WHERE id=$1" }, [localPart]);
         const classification = JSON.stringify([part.name, withoutDemoDisclaimer(part.description),
           part.partTypes, part.extraFields, withoutDemoDisclaimer(local?.spec)]);
-        if (part.id !== id || part.name !== mapped.name || line.name !== mapped.name || !synthetic(mapped.name)
+        if (part.id !== id || part.name !== mapped.name || line.name !== mapped.name || (this.syntheticOnly && !synthetic(mapped.name))
           || /critical|safety|lockout|hazard|सुरक्षा|गंभीर/iu.test(classification)) throw new CmmsError("critical_or_non_demo_part_blocked");
         const locations = list(part.locations);
         if (locations.length !== 1 || locations[0].locationId !== this.locationId) throw new CmmsError("single_scoped_stock_location_required");

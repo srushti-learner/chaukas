@@ -293,12 +293,12 @@ export class MaintainXExecutor implements OperationalExecutor {
   private conn: Storage;
   private initialization: Promise<void>;
   constructor(conn: Db | Storage, readonly client: MaintainXClient, readonly organizationId: number,
-    readonly locationId: number, private writesEnabled = false, options: { prebound?: boolean } = {}) {
+    readonly locationId: number, private writesEnabled = false, private options: { prebound?: boolean; syntheticOnly?: boolean } = {}) {
     if (client.organizationId !== organizationId) throw new CmmsError("client_scope_mismatch");
     this.conn = asStorage(conn);
     this.initialization = client.readOnly || options.prebound ? requireMaintainXScope(this.conn, organizationId, locationId)
       : Promise.resolve(bindMaintainX(conn, organizationId, locationId));
-    this.operations = new CmmsOperations(conn, client, organizationId, locationId);
+    this.operations = new CmmsOperations(conn, client, organizationId, locationId, options.syntheticOnly ?? true);
   }
   ready(): Promise<void> { return this.initialization; }
 
@@ -476,8 +476,10 @@ export class MaintainXExecutor implements OperationalExecutor {
         || (await this.mapping("machine", action.machineId!)).name !== action.machineLabel) throw new CmmsError("asset_changed_sync_and_reconfirm");
       opts.onStage?.("submit");
       dispatched = true;
+      const title = action.name === "create_work_order"
+        ? `${this.options.syntheticOnly === false ? "" : "[SYNTHETIC DEMO] "}Maintenance request` : "Breakdown";
       response = await this.client.request("/workorders", "POST", {
-        title: `${action.name === "create_work_order" ? "[SYNTHETIC DEMO] Maintenance request" : "Breakdown"}: ${action.machineLabel}`, description: action.issue,
+        title: `${title}: ${action.machineLabel}`, description: action.issue,
         assetId, locationId: this.locationId, type: "REACTIVE", externalId: requestId,
         externalData: { chaukasRequestId: requestId, chaukasWorker: opts.user },
       });

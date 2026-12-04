@@ -56,7 +56,7 @@ export class PlantCmmsWrites {
   }
   async status(current: () => Promise<PlantIdentity>) {
     const actor = await this.authorize(current);
-    return { enabled: true, syntheticOnly: true, internalRequestsRequireIndependentApproval: true,
+    return { enabled: true, mode: this.policy.syntheticOnly ? "synthetic" : "normal", syntheticOnly: this.policy.syntheticOnly, internalRequestsRequireIndependentApproval: true,
       singleAccountSyntheticDemo: this.policy.demoSelfReviewSubject === actor.subject, operations: this.policy.operations };
   }
   async prepare(current: () => Promise<PlantIdentity>, input: unknown) {
@@ -146,11 +146,11 @@ export class PlantCmmsWrites {
         || !Number.isSafeInteger(part[1]) || part[1] < 1 || part[1] > 1_000_000)) throw writeDenied();
     const asset = await db.get<{ name: string }>(statement("SELECT name FROM machines WHERE id=?", "SELECT name FROM machines WHERE id=$1"), [row.asset]);
     if (!asset) throw writeDenied();
-    if (!/\b(?:synthetic|demo|fictional|software-only)\b/i.test(value.issue)) {
+    if (this.policy.syntheticOnly && !/\b(?:synthetic|demo|fictional|software-only)\b/i.test(value.issue)) {
       throw writeDenied("Initial work-order creation requires an explicitly synthetic request, not a real maintenance report.");
     }
     const action = newAction("create_work_order", { machineId: row.asset, machineLabel: asset.name,
-      issue: `[SYNTHETIC DEMO] Internal request ${row.id} (${row.kind}). Reported issue: ${value.issue}\n`
+      issue: `${this.policy.syntheticOnly ? "[SYNTHETIC DEMO] " : ""}Internal request ${row.id} (${row.kind}). Reported issue: ${value.issue}\n`
         + `Requested parts (not reserved or issued): ${JSON.stringify(value.parts)}.\n`
         + "Internal approval authorizes this record only, not physical clearance, work completion or lockout execution." });
     await this.authorize(current, action.name);

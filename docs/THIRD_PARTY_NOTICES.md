@@ -1,10 +1,10 @@
-# Optional RNNoise capture candidate
+# Optional RNNoise capture and speech detection
 
 `@jitsi/rnnoise-wasm` is pinned to 0.2.1. Only its synchronous
-`dist/rnnoise-sync.js` (RNNoise 0.2 suppression) is served. The asynchronous
+`dist/rnnoise-sync.js` (RNNoise 0.2 suppression and its frame speech probability) is served. The asynchronous
 RNNoise 0.1 detection artifact is not used. The wrapper is Apache-2.0:
 retain the complete installed package `LICENSE`, served at
-`/audio/rnnoise-license` when the optional candidate is enabled.
+`/audio/rnnoise-license` when optional noise reduction or automatic progress interruption is enabled.
 Source: <https://github.com/jitsi/rnnoise-wasm>.
 
 The embedded RNNoise 0.2 engine is BSD-3-Clause. Its upstream notice

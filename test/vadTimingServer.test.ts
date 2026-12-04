@@ -183,6 +183,9 @@ test.each([false, true])("RNNoise assets and aligned original evidence are expli
   ws.send(Buffer.from([1]));
   expect(JSON.parse(String((await next()).data)).type).toBe("error");
   expect(FakeBridge.last.received).toHaveLength(before);
+  ws.send(Buffer.from([9, 10]));
+  expect([...(await next()).data]).toEqual([10, 9]);
+  expect(FakeBridge.last.received.at(-1)).toEqual({ pcm: Buffer.from([9, 10]), raw: undefined });
   ws.close();
 });
 

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import { runInNewContext } from "node:vm";
 
-interface Frame { selected: Float32Array; processing_ms: number }
+interface Frame { selected: Float32Array; raw: Float32Array; speech_probability: number; processing_ms: number }
 interface CaptureProcessor {
   process(inputs: Float32Array[][]): boolean;
   port: { onmessage(event: { data: string }): void };
@@ -18,7 +18,7 @@ export async function denoiseFixture(pcm: Buffer) {
   const frames: Frame[] = [];
   let Processor: (new () => CaptureProcessor) | undefined;
   class AudioWorkletProcessor {
-    port = { postMessage(frame: Frame) { frames.push(frame); } };
+    port = { postMessage(frame: Frame | { type: string }) { if ("selected" in frame) frames.push(frame); } };
   }
   runInNewContext(source.replace('import createRNNWasmModuleSync from "/audio/rnnoise-sync.js";', ""), {
     createRNNWasmModuleSync: factory, sampleRate: 48000, AudioWorkletProcessor, Float32Array, performance,
@@ -33,16 +33,18 @@ export async function denoiseFixture(pcm: Buffer) {
   }
   try {
     for (let offset = 0; offset < upsampled.length; offset += 128) capture.process([[upsampled.subarray(offset, offset + 128)]]);
-    const selected = Buffer.alloc(pcm.length);
+    const selected = Buffer.alloc(pcm.length), raw = Buffer.alloc(pcm.length);
     let cursor = 0;
     for (const frame of frames) for (let i = 0; i < frame.selected.length && cursor < samples; i += 3) {
       const value = frame.selected[i];
       if (!Number.isFinite(value)) throw new Error("RNNoise produced nonfinite audio.");
       selected.writeInt16LE(Math.trunc(Math.max(-32768, Math.min(32767, value * 32768))), cursor++ * 2);
+      raw.writeInt16LE(Math.trunc(Math.max(-32768, Math.min(32767, frame.raw[i] * 32768))), (cursor - 1) * 2);
     }
     if (cursor !== samples) throw new Error("RNNoise output length mismatch.");
     const processing = frames.map(frame => frame.processing_ms).sort((a, b) => a - b);
-    return { selected, frames: frames.length, frame_buffering_ms: 10,
+    return { selected, raw, speechProbabilities: frames.map(frame => frame.speech_probability),
+      frames: frames.length, frame_buffering_ms: 10, algorithmic_delay_ms: 10,
       processing_p50_ms: processing[Math.floor(processing.length / 2)] ?? null,
       processing_p95_ms: processing[Math.floor(processing.length * .95)] ?? null,
       limitation: "Actual shipped WASM in a simulated worklet; browser scheduling, resampling quality and hardware latency are unverified." };

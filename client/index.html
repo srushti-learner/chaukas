@@ -145,7 +145,7 @@
   <div><div class="workspace-logo">chaukas<span>.</span></div><p class="workspace-tagline">Plant intelligence, in your language.</p></div>
   <div class="workspace-plant"><div class="workspace-eyebrow">Current plant</div><p id="workspace-plant"></p></div>
   <div><p class="workspace-eyebrow">Your workspace</p><nav class="plant-tabs" id="board-tabs" aria-label="Plant workspace sections" role="tablist" aria-orientation="vertical"></nav></div>
-  <div class="workspace-foot"><p>Plant + role access.<br>No person-level equipment grants.</p><p>Knowledge informs review. Only authorised people decide.</p></div>
+  <div class="workspace-foot"><p>Knowledge informs. People decide.</p></div>
 </aside>
 <header><span class="brand">Chaukas <small id="plant-brand" hidden> / Plant workspace</small></span><span id="workspace-location" hidden>Workspace / <strong id="workspace-view"></strong></span><span id="workspace-role" hidden></span><a id="upload-link" href="#knowledge-admin" style="color:white">Upload documents</a><button id="logout" hidden>Logout</button></header>
 <section id="logout-panel" hidden aria-live="polite"><h1>Chaukas session stopped</h1><p id="logout-status"></p><button id="logout-retry" hidden>Retry logout</button></section>
@@ -162,6 +162,10 @@
       <button id="start" disabled>Enable voice</button>
       <button id="stop" class="secondary" disabled hidden>Pause voice</button>
     </div>
+    <span id="audio-capture-status" class="muted" role="status">Voice paused</span>
+    <details id="capture-diagnostics" hidden><summary>Audio details</summary>
+      <p class="muted" id="capture-settings">Capture details appear after voice is enabled.</p>
+    </details>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
     <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
   </div>
@@ -191,31 +195,31 @@
   </details>
   </section>
   <section id="plant-board" hidden aria-label="Plant workspace">
-    <div class="workspace-page-header"><div class="workspace-eyebrow" id="board-identity"></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p><p id="board-scope"></p></div>
-    <details><summary>Google / plant admission status</summary><p id="board-google-admission" class="plant-note" role="status"></p></details>
+    <div class="workspace-page-header"><div class="workspace-eyebrow" id="board-identity"></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p><span id="board-review-mode" class="state-badge"></span></div>
+    <details id="board-diagnostics"><summary>Access &amp; workflow details</summary><p id="board-scope"></p><h3>Google / plant admission status</h3><p id="board-google-admission" role="status"></p>
+    <p class="muted" id="board-state-legend">Amber: pending / unknown. Blue: internal approval / in progress. Green: verified receipt / recorded done. Red: rejected / failed / cancelled. Grey: not dispatched / open. All states have text labels; none proves physical clearance.</p>
+    <p id="board-demo-self-review" hidden></p>
+    <p id="board-prototype-self-approval" hidden></p></details>
     <div id="board-status" role="status" aria-live="polite"></div>
-    <p class="muted" id="board-state-legend">Workflow colour key: amber = pending / unknown; blue = approved / in progress; green = verified vendor receipt / recorded done; red = rejected / failed / cancelled; grey = not dispatched / open. Every state is labelled. Colours do not represent priority, ticket type or physical-work clearance.</p>
-    <p id="board-demo-self-review" class="plant-note" hidden></p>
-    <p id="board-prototype-self-approval" class="plant-note" hidden></p>
-    <section id="board-requests" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. An internal request is not a MaintainX ticket or permission to work.</p><button id="board-requests-refresh" class="secondary">Refresh requests</button><h3>Awaiting internal review</h3><div id="board-request-list"></div><section id="board-reviewed" hidden><h3>Approved and rejected requests · CMMS next steps</h3><p>Approval alone never submits a vendor record. If enabled and authorised, use the request's preview below, read the exact change, then explicitly confirm once. Unknown outcomes must be reconciled, not resubmitted.</p><div id="board-reviewed-list"></div></section></article>
-      <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="muted">Not configured</span></div><p>Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><p id="enterprise-status" class="muted" role="status"></p><label>Pending request for synthetic qualification<select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button><p class="muted">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><div id="enterprise-draft"></div></article>
-      <article class="card"><h2>Evidence desk</h2><p class="muted">Real citations appear in your conversation after a document question. A related exact quote is not proof that the question was answered.</p><button id="workspace-open-conversation" class="secondary">Open conversation and citations</button><p class="plant-note">Verify applicability and unresolved facts. No brief, quote or internal approval provides physical-work clearance.</p></article></aside>
+    <section id="board-requests" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Internal review only. No vendor dispatch or physical clearance.</p><button id="board-requests-refresh" class="secondary">Refresh requests</button><h3>Awaiting review</h3><div id="board-request-list"></div><section id="board-reviewed" hidden><h3>Reviewed · CMMS next steps</h3><div id="board-reviewed-list"></div></section></article>
+      <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="muted">Not configured</span></div><p id="enterprise-status" class="muted" role="status"></p><label>Pending request<select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Preview AI draft transfer</button><div id="enterprise-transfer" hidden><pre id="enterprise-preview"></pre><label><input id="enterprise-confirmed" type="checkbox">I approve sending these exact request details and source excerpts to Gemini Enterprise.</label><button id="enterprise-send" disabled>Send evidence for draft</button></div><details><summary>Review limits</summary><p>Only operator-pinned request/source context can be sent. Stock is not fetched. AI output is a draft, not evidence, approval or permission to work. Sources and citations remain available with the draft.</p><p id="enterprise-policy-status"></p></details><div id="enterprise-draft"></div></article>
+      <article class="card"><h2>Evidence</h2><button id="workspace-open-conversation" class="secondary">Open conversation and citations</button></article></aside>
     </div></section>
-    <section id="board-history" hidden><p class="muted">A bounded request-history snapshot for engineer handover, not an Enterprise-generated brief or a verified shift report. Counts cover only the loaded requests (up to 200), not all plant work.</p>
+    <section id="board-history" hidden><details><summary>Snapshot limits</summary><p>Loaded requests only (up to 200), not all plant work or a verified shift report.</p></details>
       <div class="workspace-metrics"><div class="workspace-metric">Loaded requests<strong id="board-handover-total">Not loaded</strong></div><div class="workspace-metric">Loaded pending<strong id="board-handover-open">Not loaded</strong></div><div class="workspace-metric">Loaded reviewed<strong id="board-handover-reviewed">Not loaded</strong></div></div>
-      <button id="board-history-refresh" class="secondary">Refresh handover snapshot</button><p id="board-handover-loaded" class="muted"></p><div class="workspace-review-grid"><article class="card"><h2>Carry forward unresolved requests</h2><p class="muted">Worker reports, not verified findings. Pending requests still need another authorised engineer's review.</p><div id="board-handover-pending"></div></article><article class="card"><h2>Internal decision history</h2><p class="muted">Approval or rejection is not job completion, a CMMS change or proof a human heard an update.</p><div id="board-history-list"></div></article></div>
+      <button id="board-history-refresh" class="secondary">Refresh snapshot</button><p id="board-handover-loaded" class="muted"></p><div class="workspace-review-grid"><article class="card"><h2>Unresolved requests</h2><div id="board-handover-pending"></div></article><article class="card"><h2>Decision history</h2><div id="board-history-list"></div></article></div>
     </section>
     <section id="board-cmms" class="card" hidden><h2>CMMS · live records</h2><p class="muted">Scoped live MaintainX reads. The read controls never change a ticket or stock.</p>
       <div class="plant-grid"><label>Equipment<select id="board-cmms-asset"></select></label><label>Part<select id="board-cmms-part"></select></label>
       <label>Read operation<select id="board-cmms-operation"><option value="asset_details">Equipment details</option><option value="asset_history">Equipment history</option><option value="find_tickets">Open work orders</option><option value="part_storage">Part stock and storage</option><option value="ticket_details">Exact ticket details / comments</option><option value="pm_schedules">Preventive maintenance schedules</option><option value="checklist">Exact ticket checklist</option></select></label>
       <label>Exact ticket ID (ticket reads only)<input id="board-cmms-ticket" inputmode="numeric" placeholder="Explicit ticket ID"></label></div>
       <button id="board-cmms-read">Read live CMMS</button><p id="board-cmms-state" role="status"></p><pre id="board-cmms-result"></pre>
-      <section id="board-cmms-writes" hidden><h3>Engineer-authorised synthetic CMMS changes</h3>
-        <p>Reads above never write. An authorised engineer can preview and explicitly confirm an exact vendor edit here
+      <section id="board-cmms-writes" hidden><h3>Engineer CMMS changes</h3><span id="board-write-mode" class="state-badge"></span>
+        <details><summary>Write policy</summary><p>Reads above never write. An authorised engineer can preview and explicitly confirm an exact vendor edit here
           or through the same voice conversation. Worker/internal requests normally require a different engineer's review
           followed by explicit vendor submission in request history. Approval alone never dispatches.
           Only an operator-pinned single-account synthetic demo can exempt an individually eligible self-request.
-          No completion, cancellation, checklist completion, physical clearance or cross-organisation transfer.</p>
+          No completion, cancellation, checklist completion, physical clearance or cross-organisation transfer.</p></details>
         <div class="plant-grid"><label>Change<select id="board-write-operation"></select></label>
           <label>Exact ticket or schedule ID<input id="board-write-id" inputmode="numeric"></label>
           <label>Exact note, status, priority, technician ID or future UTC date/time (YYYY-MM-DD for midnight; YYYY-MM-DDTHH:mm:ss.SSSZ for exact time)<input id="board-write-value" maxlength="1000"></label>
@@ -244,8 +248,8 @@
       <label>Decision reason<input id="board-doc-reason" maxlength="2000"></label>
       <div id="board-document-decisions"><button id="board-document-approve">Approve and index</button><button id="board-document-reindex" class="secondary">Re-index</button><button id="board-document-revoke" class="secondary">Revoke</button><button id="board-document-reject" class="secondary">Reject</button></div></section>
     </section>
-    <section id="board-people" class="card" hidden><h2>People / Plant access</h2><p id="board-admission-notice" class="plant-note"></p>
-      <p class="muted">Pending admission requires separate Google/IAP operator admission. Creating a row does not grant IAP access. An IAM grant alone is not active membership: the person's first verified Google entry with matching email/subject must be recorded. Assignments are always limited to this authenticated plant.</p>
+    <section id="board-people" class="card" hidden><h2>People / Plant access</h2><details><summary>Admission policy</summary><p id="board-admission-notice"></p>
+      <p class="muted">Pending admission requires separate Google/IAP operator admission. Creating a row does not grant IAP access. An IAM grant alone is not active membership: the person's first verified Google entry with matching email/subject must be recorded. Assignments are always limited to this authenticated plant.</p></details>
       <button id="board-people-refresh" class="secondary">Refresh people</button><div id="board-people-list"></div>
       <h3 id="board-person-heading">Add plant assignment</h3><p id="board-person-plant"></p>
       <p class="muted">Equipment and part access follows plant membership and role, within the operator-approved plant boundary. No individual equipment or part grants are needed.</p>
@@ -254,9 +258,8 @@
       <label id="board-engineer-option" hidden><span>Additional engineer authority (admin only)</span><input id="board-person-engineer" type="checkbox"></label></div>
       <button id="board-person-save">Save plant assignment</button><button id="board-person-cancel" class="secondary">New assignment</button><p id="board-person-status" role="status" aria-live="polite"></p>
     </section>
-    <p class="muted">Gemini Enterprise review, when explicitly configured, is limited to synthetic qualification context. It is not native indexed enterprise search or delegated per-person Google document access and does not replace existing plant gates.</p>
   </section>
-    <details class="card" id="knowledge-admin" open><summary>Plant documents</summary>
+    <details class="card" id="knowledge-admin"><summary>Plant documents</summary>
       <p class="muted" id="plant-context">Loading local plant settings...</p>
       <p class="muted">Upload an authorised document folder with matching PDF/manifest pairs and an assets.csv, or use the single-PDF controls below. Review and approve documents before they are used in answers.</p>
       <fieldset>
@@ -302,9 +305,7 @@
     <label><input type="checkbox" id="aec" checked> echo cancel</label>
     <label><input type="checkbox" id="ns" checked> noise suppression</label>
     <label><input type="checkbox" id="agc" checked> auto gain</label>
-    <label><input type="checkbox" id="rnnoise" disabled> RNNoise 0.2 candidate (off by default)</label>
   </div>
-  <p class="muted" id="capture-settings">Capture settings are available after microphone permission. Automatic interruption during updates remains off; use Interrupt update and speak, then repeat.</p>
   <div class="card">
     <div class="muted">Speech end &rarr; first audio from Chaukas (what the worker feels)</div>
     <div class="big" id="lat">-</div>
@@ -314,10 +315,15 @@
   <div class="card"><div class="muted">Trace (per turn, milliseconds)</div><div class="ev" id="trace"></div></div>
   </details>
 </main>
+<script src="/audio/progress-speech.js"></script>
 <script>
 const TARGET_RATE = 16000, OUT_RATE = 24000;
 let ws, micCtx, playCtx, stream, node, nextTime = 0, lastVoice = 0, turnDone = false;
 let voiceEnabled = false;
+let denoisingAvailable = false, automaticProgressAvailable = false, progressDetection = false, progressDetector;
+let progressPlaybackId, progressStartedAt = 0, pendingProgressInterrupt, interruptedProgressId;
+let captureCancel;
+let suppressedPrimary = false, suppressedPrimaryEnded = false;
 let useGeminiAnswers = false, liveReady = false, connecting;
 let weatherLocationEnabled = false, weatherLocation, weatherLocationTimer, weatherLocationRequest = 0;
 let automaticWeatherLocation = true, pendingWeatherLocationId;
@@ -381,6 +387,7 @@ async function activateHandsFree(retry = false) {
       return;
     }
     stop();
+    $("audio-capture-status").textContent = "Audio unavailable: " + error.message;
     setVoiceState("blocked", permission
       ? "Microphone or audio permission blocked. Allow it in your browser, then tap Enable voice."
       : error.name === "NotFoundError" ? "No microphone found. Connect one, then enable voice."
@@ -414,7 +421,7 @@ function recoverVoice(message) {
   }, Math.min(5000, 1000 * voiceRetries) * (0.75 + Math.random() * 0.5));
 }
 function updateWeatherLocationControls() {
-  $("weather-location-controls").hidden = plantDemoEnabled || !weatherLocationEnabled;
+  $("weather-location-controls").hidden = !weatherLocationEnabled;
 }
 function clearWeatherLocation(message = automaticWeatherLocation
   ? "Location is requested only when weather needs it. You can also name a city."
@@ -425,7 +432,7 @@ function clearWeatherLocation(message = automaticWeatherLocation
   weatherLocation = undefined;
   clearTimeout(weatherLocationTimer);
   weatherLocationTimer = undefined;
-  if (notify && !plantDemoEnabled && liveReady && ws?.readyState === WebSocket.OPEN) {
+  if (notify && weatherLocationEnabled && liveReady && ws?.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({ type: "weather_location", location: null, ...(pending ? { request_id: pending } : {}) }));
   }
   $("clear-weather-location").disabled = true;
@@ -433,7 +440,7 @@ function clearWeatherLocation(message = automaticWeatherLocation
   updateWeatherLocationControls();
 }
 function sendWeatherLocation(requestId) {
-  if (plantDemoEnabled || !weatherLocationEnabled || !weatherLocation || !liveReady || ws?.readyState !== WebSocket.OPEN) return false;
+  if (!weatherLocationEnabled || !weatherLocation || !liveReady || ws?.readyState !== WebSocket.OPEN) return false;
   if (Date.now() - weatherLocation.observedAt > 5 * 60000) {
     clearWeatherLocation("Location expired; it will be refreshed automatically for weather.", false);
     return false;
@@ -442,7 +449,7 @@ function sendWeatherLocation(requestId) {
   return true;
 }
 async function requestWeatherLocation(requestId) {
-  if (plantDemoEnabled) { log("ERROR Weather and browser location are disabled in this plant workspace."); return; }
+  if (!weatherLocationEnabled) { log("ERROR Weather and browser location are disabled in this workspace."); return; }
   if (typeof requestId !== "string" || !/^[a-z0-9-]{1,128}$/i.test(requestId)) { log("ERROR Invalid weather location request."); return; }
   if (!liveReady || ws?.readyState !== WebSocket.OPEN) return;
   const socket = ws;
@@ -459,7 +466,7 @@ async function requestWeatherLocation(requestId) {
     $("clear-weather-location").disabled = false;
     const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject,
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
-    if (plantDemoEnabled || request !== weatherLocationRequest || socket !== ws) return;
+    if (!weatherLocationEnabled || request !== weatherLocationRequest || socket !== ws) return;
     const { latitude, longitude, accuracy } = position.coords;
     if (![latitude, longitude, accuracy, position.timestamp].every(value => typeof value === "number" && Number.isFinite(value))
       || Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0 || accuracy > 10000
@@ -766,11 +773,13 @@ async function initLocalApp() {
       if (event.data === "signed_out") { stopForLogout(); location.replace("/"); }
     };
   }
-  weatherLocationEnabled = !plantDemoEnabled && config.weatherLocationEnabled === true;
-  if (plantDemoEnabled) clearWeatherLocation("Weather and browser location are disabled in this plant workspace.", false);
+  weatherLocationEnabled = config.weatherLocationEnabled === true;
+  if (!weatherLocationEnabled) clearWeatherLocation("Weather and browser location are disabled in this workspace.", false);
   $("developer-tools").hidden = cloudMode;
   voiceEnabled = config.voiceEnabled === true;
-  $("rnnoise").disabled = config.denoisingCandidateEnabled !== true;
+  denoisingAvailable = config.denoisingCandidateEnabled === true;
+  automaticProgressAvailable = config.automaticProgressInterruption === true;
+  $("capture-diagnostics").hidden = !denoisingAvailable && !automaticProgressAvailable;
   for (const choice of config.voiceChoices || []) {
     const option = document.createElement("option"); option.value = choice.name; option.textContent = choice.label; $("live-voice").append(option);
   }
@@ -810,7 +819,7 @@ const boardTextIds = ["board-identity", "board-scope", "board-google-admission",
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
   "workspace-heading", "workspace-description", "board-handover-total", "board-handover-open", "board-handover-reviewed",
   "board-handover-loaded", "board-handover-pending", "enterprise-integration-status", "enterprise-status", "enterprise-draft", "enterprise-request",
-  "board-demo-self-review", "board-prototype-self-approval"];
+  "board-demo-self-review", "board-prototype-self-approval", "board-review-mode", "board-write-mode", "enterprise-policy-status"];
 const boardInputIds = ["board-cmms-ticket", "board-doc-model", "board-doc-id", "board-doc-title", "board-doc-revision",
   "board-doc-language", "board-doc-effective", "board-doc-expires", "board-doc-pdf", "board-doc-reason", "board-person-email"];
 const boardSelectIds = ["board-cmms-asset", "board-cmms-part", "board-doc-asset", "board-doc-groups"];
@@ -854,6 +863,11 @@ function boardNode(tag, text, className) {
   const node = document.createElement(tag); if (text !== undefined) node.textContent = text;
   if (className) node.className = className; return node;
 }
+function boardDetails(summary, ...content) {
+  const details = boardNode("details");
+  details.append(boardNode("summary", summary), ...content);
+  return details;
+}
 function boardButton(text, handler, parent) {
   const button = boardNode("button", text, "secondary"); button.onclick = handler; parent.append(button); return button;
 }
@@ -865,19 +879,27 @@ function boardOptions(id, choices, selected = []) {
   }
 }
 const boardSelected = id => Array.from($(id).selectedOptions || []).map(option => option.value);
-let enterpriseReady = false, enterpriseSequence = 0;
+let enterpriseReady = false, enterpriseSequence = 0, enterpriseScope, enterpriseTransferPreview;
 const enterpriseEligibility = new Map(), boardRequestMessages = new Map();
 function enterpriseSelectionEligible() {
   return enterpriseReady && enterpriseEligibility.get($("enterprise-request").value)?.eligible === true;
 }
 function clearEnterpriseReview() {
   enterpriseSequence++; enterpriseReady = false;
+  enterpriseScope = undefined;
+  clearEnterpriseTransfer();
   $("enterprise-prepare").disabled = true;
   $("enterprise-request").disabled = false;
   $("enterprise-draft").textContent = "";
 }
+function clearEnterpriseTransfer() {
+  enterpriseTransferPreview = undefined;
+  $("enterprise-transfer").hidden = true; $("enterprise-preview").textContent = "";
+  $("enterprise-confirmed").checked = false; $("enterprise-send").disabled = true;
+}
 $("enterprise-request").onchange = () => {
   enterpriseSequence++;
+  clearEnterpriseTransfer();
   $("enterprise-draft").textContent = "";
   $("enterprise-status").textContent = enterpriseEligibility.get($("enterprise-request").value)?.message || "No eligible synthetic request selected.";
   $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
@@ -888,12 +910,16 @@ async function refreshEnterpriseStatus() {
   try {
     const status = await requestJson("/api/v1/plant/enterprise/status");
     if (!boardActive(generation) || !boardEngineer()) return;
-    enterpriseReady = status.status === "synthetic_qualification" && status.syntheticOnly === true && status.draftOnly === true;
-    $("enterprise-integration-status").textContent = enterpriseReady ? "Synthetic qualification only - checks required per call" : "Not configured";
-    $("enterprise-status").textContent = status.message || "Enterprise integration status could not be verified.";
+    enterpriseScope = status.status;
+    enterpriseReady = status.draftOnly === true && (status.status === "synthetic_qualification" && status.syntheticOnly === true
+      || status.status === "normal_pinned" && status.syntheticOnly === false);
+    $("enterprise-integration-status").textContent = enterpriseReady
+      ? status.syntheticOnly ? "Synthetic · draft only" : "Plant evidence · draft only" : "Not configured";
+    $("enterprise-policy-status").textContent = status.message || "Enterprise integration status could not be verified.";
+    $("enterprise-status").textContent = enterpriseReady ? "" : status.message || "Not configured.";
     $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
     if (enterpriseReady && !Array.from(enterpriseEligibility.values()).some(value => value.eligible)) {
-      $("enterprise-status").textContent = "No loaded pending request is eligible for the current synthetic qualification. Human review remains separate; general plant transfer is not enabled.";
+      $("enterprise-status").textContent = "No eligible request. Operator request/source pins required.";
     }
   } catch (error) {
     if (boardActive(generation)) {
@@ -903,21 +929,47 @@ async function refreshEnterpriseStatus() {
   }
 }
 $("enterprise-prepare").onclick = async () => {
+  if (enterpriseScope !== "normal_pinned") return runEnterpriseReview();
+  if (!boardActive(boardGeneration) || !boardEngineer() || !enterpriseSelectionEligible()) return;
+  const generation = boardGeneration, sequence = ++enterpriseSequence, id = $("enterprise-request").value;
+  clearEnterpriseTransfer();
+  $("enterprise-prepare").disabled = true;
+  try {
+    const preview = await requestJson(`/api/v1/plant/requests/${encodeURIComponent(id)}/review/preview`);
+    if (!boardActive(generation) || sequence !== enterpriseSequence) return;
+    if (preview.requestId !== Number(id) || typeof preview.digest !== "string" || !preview.context) throw new Error("Invalid transfer preview.");
+    enterpriseTransferPreview = preview;
+    $("enterprise-preview").textContent = JSON.stringify(preview.context, null, 2) + "\n" + preview.message;
+    $("enterprise-transfer").hidden = false;
+    $("enterprise-status").textContent = "Review the exact evidence before sending.";
+  } catch (error) {
+    if (boardActive(generation) && sequence === enterpriseSequence) $("enterprise-status").textContent = `Error: ${error.message}`;
+  } finally {
+    if (boardActive(generation) && sequence === enterpriseSequence) $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
+  }
+};
+$("enterprise-confirmed").onchange = () => { $("enterprise-send").disabled = !enterpriseTransferPreview || !$("enterprise-confirmed").checked; };
+$("enterprise-send").onclick = () => {
+  if (!$("enterprise-confirmed").checked || !enterpriseTransferPreview) return;
+  return runEnterpriseReview({ digest: enterpriseTransferPreview.digest, confirmed: true });
+};
+async function runEnterpriseReview(confirmation = {}) {
   if (!boardActive(boardGeneration) || !boardEngineer() || !enterpriseSelectionEligible()) return;
   const id = $("enterprise-request").value;
   if (!/^[1-9]\d*$/.test(id)) { $("enterprise-status").textContent = "Select a pending synthetic qualification request."; return; }
   const generation = boardGeneration, sequence = ++enterpriseSequence;
   $("enterprise-draft").textContent = "";
-  $("enterprise-status").textContent = "Preparing a synthetic-only draft. No decision or maintenance action is being taken.";
+  clearEnterpriseTransfer();
+  $("enterprise-status").textContent = "Preparing draft. No decision or maintenance action.";
   $("enterprise-prepare").disabled = true;
   $("enterprise-request").disabled = true;
   try {
-    const result = await requestJson(`/api/v1/plant/requests/${encodeURIComponent(id)}/review`, {});
+    const result = await requestJson(`/api/v1/plant/requests/${encodeURIComponent(id)}/review`, confirmation);
     if (!boardActive(generation) || sequence !== enterpriseSequence || !boardEngineer()) return;
-    if (result.draftOnly !== true || result.scope !== "synthetic_qualification" || result.requestId !== Number(id)) throw new Error("Unexpected review response.");
+    if (result.draftOnly !== true || result.scope !== enterpriseScope || result.requestId !== Number(id)) throw new Error("Unexpected review response.");
     const target = $("enterprise-draft");
     target.append(boardNode("h3", `AI DRAFT - request ${result.requestId} - ${result.draft.status}`),
-      boardNode("p", "Synthetic qualification only. Not evidence, a decision, physical verification or authorisation."),
+      boardNode("p", "AI draft only · not approval or physical verification."),
       boardNode("p", result.draft.summary));
     for (const [heading, values] of [["Reported, not verified", result.draft.reportedFacts],
       ["Missing evidence", result.draft.missingEvidence], ["Conflicts", result.draft.conflicts], ["Cautions", result.draft.cautions]]) {
@@ -944,7 +996,7 @@ $("enterprise-prepare").onclick = async () => {
       $("enterprise-request").disabled = false;
     }
   }
-};
+}
 function boardTab(name) {
   if (!boardActive(boardGeneration)) return;
   const active = Array.from($("board-tabs").children).find(tab => tab.dataset.panel === name);
@@ -960,14 +1012,13 @@ function boardTab(name) {
   $("developer-tools").hidden = cloudMode || name !== "conversation";
   $("plant-board").hidden = name === "conversation";
   $("workspace-view").textContent = active.textContent;
-  $("workspace-heading").textContent = name === "requests" && boardEngineer()
-    ? "A second pair of eyes. Not a second decision-maker." : active.textContent;
+  $("workspace-heading").textContent = active.textContent;
   $("workspace-description").textContent = ({
-    requests: "Keep reported conditions, evidence and unknowns separate. A different authorised engineer makes the internal decision.",
-    history: "Start the next shift with context. Carry forward unresolved requests, not inferred outcomes.",
-    cmms: "Fresh authorised records, read separately from document search. Engineer writes are separately gated and require an exact preview and confirmation.",
-    documents: "Review approved plant knowledge, applicability and exact source revisions.",
-    people: "Plant membership and role, without individual equipment or part grants.",
+    requests: "",
+    history: "Unresolved work and internal decisions.",
+    cmms: "Live records. Engineer writes are separately gated by exact preview and confirmation.",
+    documents: "Approved sources and revisions.",
+    people: "Plant membership and roles.",
   })[name] || "";
   if (name === "documents" && boardKnowledge) void refreshBoardDocuments();
 }
@@ -991,6 +1042,7 @@ async function initPlantBoard(config) {
   $("assignment-context").textContent = "Speak in your language. Approved sources and confirmation gates stay in place.";
   $("board-identity").textContent = `${context.role}${context.role === "admin" && context.engineer === true ? " + engineer" : ""} workspace`;
   $("board-scope").textContent = `${context.tenant} / ${context.site} · ${context.assets.length} authorised equipment`;
+  $("board-review-mode").textContent = "Internal review";
   $("board-google-admission").textContent = context.admissionNotice;
   $("board-requests-heading").textContent = context.role === "worker" ? "Your internal request updates" : "Internal requests";
   const tabs = [];
@@ -1058,29 +1110,40 @@ function boardRequestRecord(request) {
   feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite");
   row.append(boardNode("h3", `Request ${request.id} · Type: ${request.kind}`),
     boardStateBadge("Internal request", request.status), boardStateBadge("CMMS dispatch", request.cmms?.state || "not_dispatched"),
-    boardNode("p", `${request.asset} · Requested by ${request.requester}`),
+    boardNode("p", `${request.asset} · ${request.payload.issue || request.kind}`),
+    boardDetails("Request & audit details", boardNode("p", `Requested by ${request.requester}`),
     boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`),
     boardNode("pre", JSON.stringify(request.payload, null, 2)),
-    boardNode("p", `${request.reason || "No decision yet."}${request.decided_by ? " · Reviewer: " + request.decided_by : ""}`),
+    boardNode("p", `Reviewer: ${request.decided_by || "No decision yet."}`),
     boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal approval is not vendor submission or physical clearance.`),
     boardNode("p", request.cmms ? `${request.cmms.receipt?.say || "No verified receipt yet; reconcile only."}`
-      : "No CMMS dispatch recorded. MaintainX was not changed by this request."), feedback);
+      : "No CMMS dispatch recorded. MaintainX was not changed by this request.")), feedback);
+  if (request.reason) row.append(boardNode("p", request.reason));
+  if (Array.isArray(request.payload.parts) && request.payload.parts.length) {
+    row.append(boardNode("p", "Requested parts: " + request.payload.parts.map(([id, quantity]) => `${id} × ${quantity}`).join(", ")));
+  }
+  if (request.cmms && request.cmms.state !== "verified") {
+    row.append(boardNode("p", request.cmms.receipt?.say || "No verified receipt yet; reconcile only."));
+  }
   if (request.prototypeSelfApprovalEligible === true || request.reviewMode === "prototype-self-approval") {
-    row.append(boardNode("p", "Prototype self-approval: not independent review. No physical clearance or work completion. CMMS and Enterprise permissions are unchanged."));
+    row.append(boardNode("span", "Prototype self-approval: not independent review", "state-badge state-pending"));
   } else if (request.demoSelfReviewEligible === true || request.reviewMode === "single-account-synthetic-demo") {
-    row.append(boardNode("p", "Single-account synthetic demo: not independent review. No physical clearance or work completion."));
+    row.append(boardNode("span", "Single-account synthetic demo: not independent review", "state-badge state-pending"));
   }
   return { row, feedback };
 }
 async function refreshBoardRequests() {
   const generation = boardGeneration, sequence = ++boardRefresh;
   enterpriseSequence++; enterpriseEligibility.clear(); $("enterprise-prepare").disabled = true; $("enterprise-draft").textContent = "";
+  clearEnterpriseTransfer();
   try {
     const result = await requestJson("/api/v1/plant/requests?status=all");
     if (!boardActive(generation) || sequence !== boardRefresh) return;
     $("board-prototype-self-approval").hidden = !boardEngineer() || result.prototypeSelfApprovalEnabled !== true;
     $("board-prototype-self-approval").textContent = $("board-prototype-self-approval").hidden ? ""
       : "Prototype self-approval enabled for current authorised engineers in this plant scope; not independent review. Self-rejection still requires a different engineer. This does not enable CMMS dispatch or Enterprise transfer.";
+    $("board-review-mode").textContent = result.prototypeSelfApprovalEnabled === true && boardEngineer()
+      ? "Prototype · self-approval allowed, not independent review" : "Internal review";
     $("enterprise-request").disabled = false;
     $("enterprise-status").textContent = "";
     const pending = boardEngineer() ? result.requests.filter(request => request.status === "pending") : [];
@@ -1104,7 +1167,7 @@ async function refreshBoardRequests() {
         feedback.textContent = text; feedback.className = `request-feedback state-${tone}`;
         $("board-status").textContent = text;
       };
-      if (boardEngineer() && request.status === "pending") {
+      if (boardEngineer() && request.status === "pending" && request.enterpriseReview?.eligible !== true) {
         row.append(boardNode("p", request.enterpriseReview?.message || "Enterprise eligibility unavailable; no synthetic transfer is enabled for this request."));
       }
       if (request.status === "approved" && boardEngineer() && !boardDispatchEnabled) {
@@ -1173,9 +1236,7 @@ async function refreshBoardRequests() {
               { decision, reason: reason.value.trim(), version: request.version });
             if (active()) {
               saved = true;
-              report(`Request ${request.id} ${result.status} internally. ${result.message || ""} ${result.status === "approved"
-                ? "CMMS is separate: use the approved request's preview below if authorised; approval never dispatches automatically."
-                : "Rejected requests cannot be dispatched to CMMS."}`, result.status === "approved" ? "approved" : "rejected");
+              report(`Request ${request.id} ${result.status} internally · no vendor dispatch.`, result.status === "approved" ? "approved" : "rejected");
               const refreshed = await refreshBoardRequests();
               if (refreshed && boardActive(generation) && boardTabName === "requests") {
                 const current = $(`board-request-${request.id}`);
@@ -1239,7 +1300,9 @@ async function refreshCmmsWriteStatus() {
   try {
     const status = await requestJson("/api/v1/plant/cmms/write/status");
     if (!boardActive(generation)) return;
-    boardWritesEnabled = boardEngineer() && status.enabled === true && status.syntheticOnly === true;
+    boardWritesEnabled = boardEngineer() && status.enabled === true && (status.syntheticOnly === true
+      || status.syntheticOnly === false && status.mode === "normal");
+    $("board-write-mode").textContent = boardWritesEnabled ? status.syntheticOnly ? "Synthetic only" : "Normal · operator-pinned scope" : "Disabled";
     boardDispatchEnabled = boardWritesEnabled && Array.isArray(status.operations) && status.operations.includes("create_work_order");
     $("board-demo-self-review").hidden = !boardWritesEnabled || status.singleAccountSyntheticDemo !== true;
     $("board-demo-self-review").textContent = $("board-demo-self-review").hidden ? ""
@@ -1682,6 +1745,11 @@ async function start(retry = false) {
   if (!voiceEnabled) throw new Error("Voice is unavailable in this environment.");
   if (submissionBusy) throw new Error("Wait for the current CMMS submission result before restarting voice.");
   if (document.visibilityState === "hidden") throw new Error("Return to the Chaukas page before enabling voice.");
+  const denoising = denoisingAvailable;
+  const automatic = automaticProgressAvailable;
+  const worklet = denoising || automatic;
+  if (automatic && typeof ProgressSpeechDetector !== "function")
+    throw new Error("Update speech detector could not load. Refresh the page and retry.");
   const generation = ++voiceGeneration;
   voiceWanted = true;
   updateVoiceControls();
@@ -1695,35 +1763,82 @@ async function start(retry = false) {
       channelCount: 1, echoCancellation: $("aec").checked, noiseSuppression: $("ns").checked, autoGainControl: $("agc").checked } });
     if (generation !== voiceGeneration || !voiceWanted) { capture.getTracks().forEach(t => t.stop()); return; }
     stream = capture;
-    const denoising = $("rnnoise").checked && !$("rnnoise").disabled;
-    const input = new AudioContext({ sampleRate: denoising ? 48000 : TARGET_RATE });
+    const input = new AudioContext({ sampleRate: worklet ? 48000 : TARGET_RATE });
     micCtx = input;
-    if (denoising && input.sampleRate !== 48000) throw new Error("RNNoise candidate requires an actual 48 kHz AudioContext. Pause voice and disable the candidate.");
+    if (worklet && input.sampleRate !== 48000) throw new Error("Audio processing requires 48 kHz. Use a supported browser or audio device and retry.");
     const captureSettings = capture.getAudioTracks()[0]?.getSettings() || {};
-    $("capture-settings").textContent = `Actual capture: ${JSON.stringify(captureSettings)}; audio context: ${input.sampleRate} Hz; RNNoise: ${denoising ? "candidate" : "off"}. Browser echo cancellation is not speaker authentication.`;
+    if (automatic && captureSettings.echoCancellation !== true)
+      throw new Error("Update interruption requires browser echo cancellation. Check browser/device audio support and retry.");
+    $("capture-settings").textContent = `Actual capture: ${JSON.stringify(captureSettings)}; context: ${input.sampleRate} Hz. `
+      + (worklet ? "RNNoise 0.2.1: 480-sample frames; 10 ms buffering plus 10 ms algorithmic delay. " : "")
+      + "Browser echo cancellation is not speaker authentication. Physical-device speech quality is unverified.";
     await resumeAudio(input);
     if (generation !== voiceGeneration) return;
     await connectLive();
     if (generation !== voiceGeneration) return;
     receiptOnly = false;
+    const socket = ws;
     const src = input.createMediaStreamSource(capture);
     const code = `class P extends AudioWorkletProcessor { process(inputs){ const c = inputs[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } }
                   registerProcessor("pcm-tap", P);`;
-    const moduleUrl = denoising ? "/audio/rnnoise-worklet.js" : URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
+    const moduleUrl = worklet ? "/audio/rnnoise-worklet.js" : URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
     try { await input.audioWorklet.addModule(moduleUrl); }
-    finally { if (!denoising) URL.revokeObjectURL(moduleUrl); }
+    finally { if (!worklet) URL.revokeObjectURL(moduleUrl); }
     if (generation !== voiceGeneration) return;
-    const tap = new AudioWorkletNode(input, denoising ? "rnnoise-capture" : "pcm-tap");
+    const tap = new AudioWorkletNode(input, worklet ? "rnnoise-capture" : "pcm-tap");
     node = tap;
-    tap.onprocessorerror = () => { stop(); setVoiceState("error", "Microphone processor failed. Voice is paused; disable the candidate before retrying."); };
-    let buf = [], rawBuf = [], buffered = 0, processedFrames = 0;
+    let buf = [], rawBuf = [], buffered = 0, captureReady = !worklet, resolveReady, rejectReady, readyTimer;
+    const ready = worklet ? new Promise((resolve, reject) => {
+      resolveReady = resolve; rejectReady = reject;
+      readyTimer = setTimeout(() => reject(new Error("Audio processor did not initialise. Voice is paused.")), 3000);
+    }) : Promise.resolve();
+    const cancelCapture = () => rejectReady?.(new Error("Audio capture stopped."));
+    captureCancel = cancelCapture;
+    const captureFailure = message => {
+      if (generation !== voiceGeneration || ws !== socket) return;
+      if (!captureReady) { rejectReady?.(new Error(message)); return; }
+      stop(); $("audio-capture-status").textContent = message; setVoiceState("error", message);
+    };
+    tap.onprocessorerror = () => captureFailure("Audio processor failed. Enable voice to retry.");
+    const forward = (f, raw) => {
+      if (generation !== voiceGeneration || !voiceWanted || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+      buf.push(f); rawBuf.push(raw); buffered += f.length;
+      if (buffered < 320) return;
+      const all = new Float32Array(buffered), original = new Float32Array(buffered);
+      let offset = 0; for (let i = 0; i < buf.length; i++) { all.set(buf[i], offset); original.set(rawBuf[i], offset); offset += buf[i].length; }
+      buf = []; rawBuf = []; buffered = 0;
+      if (worklet) {
+        const encode = value => { let binary = ""; for (const byte of new Uint8Array(toInt16(value).buffer)) binary += String.fromCharCode(byte); return btoa(binary); };
+        socket.send(JSON.stringify({ type: "audio_frame", selected: encode(all), raw: encode(original) }));
+      } else socket.send(toInt16(all).buffer);
+    };
     tap.port.onmessage = e => {
-      if (generation !== voiceGeneration || !voiceWanted || !liveReady || ws?.readyState !== WebSocket.OPEN) return;
-      if (progressSources.size || performance.now() < progressQuietUntil) { buf = []; rawBuf = []; buffered = 0; return; }
-      const f = downsample(denoising ? e.data.selected : e.data, input.sampleRate);
-      const raw = denoising ? downsample(e.data.raw, input.sampleRate) : f;
-      if (denoising && ++processedFrames % 50 === 0) $("capture-settings").textContent =
-        `Actual capture: ${JSON.stringify(captureSettings)}; RNNoise candidate: 48 kHz / 480 samples, 10 ms frame buffering + ${e.data.processing_ms} ms processing (coarse clock). Physical echo/barge-in unverified; explicit interrupt and repeat required.`;
+      if (generation !== voiceGeneration || !voiceWanted || !liveReady || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+      if (worklet && e.data?.type === "ready") {
+        if (e.data.sample_rate !== 48000) { rejectReady(new Error("Audio processor rate mismatch.")); return; }
+        resolveReady(); return;
+      }
+      if (!captureReady) return;
+      if (worklet && (e.data?.selected?.length !== 480 || e.data?.raw?.length !== 480
+        || !Number.isFinite(e.data.speech_probability) || e.data.speech_probability < 0 || e.data.speech_probability > 1
+        || !e.data.raw.every(Number.isFinite) || !e.data.selected.every(Number.isFinite))) {
+        captureFailure("Invalid audio processor frame. Voice is paused."); return;
+      }
+      const raw = downsample(worklet ? e.data.raw : e.data, input.sampleRate);
+      const f = denoising ? downsample(e.data.selected, input.sampleRate) : raw;
+      if (pendingProgressInterrupt) {
+        const pending = pendingProgressInterrupt;
+        if (pending.frames.length >= 250) { failProgressInterruption(pending); return; }
+        pending.frames.push({ selected: f, raw }); return;
+      }
+      if (progressSources.size || performance.now() < progressQuietUntil) {
+        buf = []; rawBuf = []; buffered = 0;
+        if (progressSources.size && progressDetection && progressDetector) {
+          const retained = progressDetector.feed(f, raw, e.data.speech_probability, playCtx.currentTime - progressStartedAt);
+          if (retained) beginProgressInterruption(retained, forward, generation, socket);
+        }
+        return;
+      }
       let sum = 0; for (let i = 0; i < raw.length; i++) sum += raw[i] * raw[i];
       const level = Math.sqrt(sum / raw.length), time = performance.now();
       $("voice-orb").style.transform = `scale(${1 + Math.min(level * 8, 1) * .18})`;
@@ -1732,19 +1847,15 @@ async function start(retry = false) {
         if (["listening", "thinking"].includes(voiceState)) setVoiceState("hearing");
       } else if (voiceState === "hearing" && time - lastSpeechAt > 650) setVoiceState("thinking");
       // Send silence as well as speech: Gemini's activity detection owns turn boundaries.
-      buf.push(f); rawBuf.push(raw); buffered += f.length;
-      if (buffered >= 320) {
-        const all = new Float32Array(buffered), original = new Float32Array(buffered);
-        let o = 0; for (let i = 0; i < buf.length; i++) { all.set(buf[i], o); original.set(rawBuf[i], o); o += buf[i].length; }
-        buf = []; rawBuf = []; buffered = 0;
-        if (denoising) {
-          const encode = value => { let binary = ""; for (const byte of new Uint8Array(toInt16(value).buffer)) binary += String.fromCharCode(byte); return btoa(binary); };
-          ws.send(JSON.stringify({ type: "audio_frame", selected: encode(all), raw: encode(original) }));
-        } else ws.send(toInt16(all).buffer);
-      }
+      forward(f, raw);
     };
     const silent = input.createGain(); silent.gain.value = 0;
     src.connect(tap); tap.connect(silent); silent.connect(input.destination);
+    try { await ready; }
+    finally { clearTimeout(readyTimer); if (captureCancel === cancelCapture) captureCancel = undefined; }
+    if (generation !== voiceGeneration || ws !== socket) return;
+    captureReady = true; progressDetection = automatic;
+    $("audio-capture-status").textContent = `Noise reduction ${denoising ? "on" : "off"} · Update interruption ${automatic ? "ready" : "manual"}`;
     setVoiceState("listening");
     voiceStableTimer = setTimeout(() => { if (generation === voiceGeneration) voiceRetries = 0; }, 30000);
   })();
@@ -1759,12 +1870,15 @@ function stop() {
     $("work-stage").textContent = "Voice disconnected; no new result confirmed";
   }
   voiceGeneration++; voiceWanted = false; startingVoice = undefined;
+  captureCancel?.(); captureCancel = undefined;
+  clearProgressInterruption(); progressDetection = false; interruptedProgressId = undefined;
+  suppressedPrimary = suppressedPrimaryEnded = false;
   clearTimeout(voiceRetryTimer); clearTimeout(voiceStableTimer);
   clearWeatherLocation(undefined, false);
   turnDone = false;
   stopPlayback();
   showOrder(null);
-  if (node) { node.port.postMessage("close"); node.port.onmessage = null; }
+  if (node) { node.port.postMessage("close"); node.port.onmessage = null; node.onprocessorerror = null; node.disconnect?.(); }
   if (stream) stream.getTracks().forEach(t => t.stop());
   const socket = ws;
   if (!keepReceipt) { ws = undefined; if (socket) socket.close(); }
@@ -1781,6 +1895,7 @@ function stop() {
   setVoiceState("paused");
   if (!keepReceipt) connectionVoiceKey = undefined;
   updateVoiceControls();
+  $("audio-capture-status").textContent = "Voice paused";
 }
 
 function playPcm(ab, progress = false) {
@@ -1792,6 +1907,7 @@ function playPcm(ab, progress = false) {
   const now = playCtx.currentTime; nextTime = Math.max(now + 0.01, nextTime);
   s.start(nextTime); nextTime += b.duration;
   if (progress) {
+    progressStartedAt = nextTime - b.duration;
     const id = progressRequest;
     progressSources.add(s);
     s.onended = () => {
@@ -1810,22 +1926,50 @@ function playPcm(ab, progress = false) {
     if (ws.readyState === 1) ws.send(JSON.stringify({ type: "client_latency", ms }));
   }
 }
-function stopProgress() {
-  const id = progressRequest; progressRequest = undefined;
-  for (const s of progressSources) { try { s.stop(); } catch (e) { log("ERROR stopping progress audio: " + e.message); } }
+function clearProgressInterruption() {
+  if (pendingProgressInterrupt) clearTimeout(pendingProgressInterrupt.timer);
+  pendingProgressInterrupt = undefined;
+}
+function failProgressInterruption(pending) {
+  if (pendingProgressInterrupt !== pending) return;
+  clearProgressInterruption(); progressQuietUntil = performance.now() + 500;
+  if (suppressedPrimaryEnded) suppressedPrimary = suppressedPrimaryEnded = false;
+  if (ws === pending.socket && ws.readyState === WebSocket.OPEN)
+    ws.send(JSON.stringify({ type: "progress_done", request_id: pending.requestId, playback_id: pending.playbackId }));
+  $("progress-caption").textContent = "Could not resume retained speech. Please repeat; no request was confirmed.";
+  if (voiceWanted) setVoiceState("listening");
+}
+function beginProgressInterruption(frames, forward, generation, socket) {
+  const pending = { requestId: progressRequest, playbackId: progressPlaybackId, frames: frames.slice(), forward, generation, socket };
+  interruptedProgressId = progressPlaybackId;
+  stopProgress(false); progressQuietUntil = 0; turnDone = false;
+  pendingProgressInterrupt = pending;
+  pending.timer = setTimeout(() => failProgressInterruption(pending), 1500);
+  socket.send(JSON.stringify({ type: "progress_interrupt", request_id: pending.requestId, playback_id: pending.playbackId }));
+  $("progress-caption").textContent = "Update stopped. Resuming your speech…";
+}
+function stopProgress(notify = true) {
+  const id = progressRequest, playbackId = progressPlaybackId;
+  progressRequest = progressPlaybackId = progressDetector = undefined;
+  for (const s of progressSources) { s.onended = null; try { s.stop(); } catch (e) { log("ERROR stopping progress audio: " + e.message); } }
   progressSources.clear();
   if (!sources.size) nextTime = 0;
   $("progress-caption").textContent = "";
   $("progress-interrupt").hidden = true;
   if (id) progressQuietUntil = performance.now() + 500;
-  if (id && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: id }));
+  if (notify && id && ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: id, playback_id: playbackId }));
 }
 $("progress-interrupt").onclick = () => {
+  clearProgressInterruption();
   stopProgress();
   $("progress-caption").textContent = "Update stopped. Wait a moment, then repeat your correction or cancellation. This does not cancel a submitted request.";
   if (voiceWanted) setVoiceState("listening");
 };
-function stopPlayback() { stopProgress(); for (const s of sources) { try { s.stop(); } catch (e) {} } sources.clear(); nextTime = 0; }
+function stopPlayback(clearPending = true) {
+  turnDone = false; if (clearPending) clearProgressInterruption(); stopProgress();
+  for (const s of sources) { s.onended = null; try { s.stop(); } catch (e) { log("ERROR stopping reply audio: " + e.message); } }
+  sources.clear(); nextTime = 0;
+}
 function checkDrain() {   // the read-back counts as played only when the audio has really finished
   if (turnDone && sources.size === 0) {
     turnDone = false; if (ws.readyState === 1) ws.send(JSON.stringify({ type: "playback_done" }));
@@ -1859,7 +2003,10 @@ function showOrder(c) {
 
 function onServer(e) {
   if (loggingOut) return;
-  if (e.data instanceof ArrayBuffer) { stopProgress(); playPcm(e.data); return; }
+  if (e.data instanceof ArrayBuffer) {
+    if (pendingProgressInterrupt || suppressedPrimary) { suppressedPrimary = true; turnDone = false; return; }
+    stopProgress(); playPcm(e.data); return;
+  }
   const m = JSON.parse(e.data);
   if (m.type === "progress_availability") {
     progressAvailability.set(m.language, m.status);
@@ -1867,6 +2014,9 @@ function onServer(e) {
   }
   else if (m.type === "work_status") {
     if (!Number.isSafeInteger(m.sequence) || m.sequence <= workSequence) return;
+    if (pendingProgressInterrupt && m.request_id !== pendingProgressInterrupt.requestId) {
+      failProgressInterruption(pendingProgressInterrupt); suppressedPrimary = suppressedPrimaryEnded = false;
+    }
     workSequence = m.sequence; currentWork = m;
     const labels = { processing: "Processing your request", resolving: "Matching registered identities",
       verifying_speech: "Verifying speech and intent", fetching_live_data: "Fetching current plant records",
@@ -1881,18 +2031,33 @@ function onServer(e) {
     $("work-detail").textContent = `${m.request_id} · ${Math.floor(m.elapsed_ms / 1000)}s elapsed`;
   }
   else if (m.type === "progress_audio") {
-    if (m.request_id !== currentWork?.request_id || sources.size || receiptOnly || !playCtx || playCtx.state !== "running") {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: m.request_id }));
+    if (m.request_id !== currentWork?.request_id || (m.playback_id && m.playback_id === interruptedProgressId)
+      || sources.size || receiptOnly || !playCtx || playCtx.state !== "running") {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "progress_done", request_id: m.request_id, playback_id: m.playback_id }));
       return;
     }
-    stopProgress(); progressRequest = m.request_id;
+    clearProgressInterruption(); stopProgress(); progressRequest = m.request_id; progressPlaybackId = m.playback_id;
     $("progress-caption").textContent = "Spoken progress update (not a readback): " + m.text
-      + " Microphone forwarding is paused. Interrupt the update, then repeat your correction or cancellation.";
+      + (progressDetection ? " Speak to interrupt, or use the button." : " Microphone forwarding is paused. Interrupt the update, then repeat your correction or cancellation.");
     $("progress-interrupt").hidden = false;
     const bytes = Uint8Array.from(atob(m.data), c => c.charCodeAt(0));
+    if (progressDetection && typeof m.playback_id === "string")
+      progressDetector = new ProgressSpeechDetector(downsample(Float32Array.from(new Int16Array(bytes.buffer), value => value / 32768), OUT_RATE));
     playPcm(bytes.buffer, true);
   }
-  else if (m.type === "progress_cancel" && m.request_id === progressRequest) stopProgress();
+  else if (m.type === "progress_cancel" && m.request_id === progressRequest
+    && (!m.playback_id || m.playback_id === progressPlaybackId)) stopProgress();
+  else if (m.type === "progress_interrupted") {
+    const pending = pendingProgressInterrupt;
+    if (!pending || m.request_id !== pending.requestId || m.playback_id !== pending.playbackId) return;
+    if (!m.accepted || pending.generation !== voiceGeneration || pending.socket !== ws || !voiceWanted
+      || currentWork?.request_id !== pending.requestId) { failProgressInterruption(pending); return; }
+    clearProgressInterruption(); progressQuietUntil = 0;
+    suppressedPrimary = suppressedPrimaryEnded = false;
+    for (const frame of pending.frames) pending.forward(frame.selected, frame.raw);
+    $("progress-caption").textContent = "Update interrupted. Listening; no action confirmed.";
+    setVoiceState("hearing");
+  }
   else if (m.type === "progress_error") {
     if (m.request_id === currentWork?.request_id) $("progress-caption").textContent = m.message;
   }
@@ -1908,7 +2073,7 @@ function onServer(e) {
       : m.kind === "ticket_update" && m.state === "confirmed"
       ? `Verified ${m.provider} metadata change on ticket ${m.ticket_id}. Not physical-work verification or engineer approval.`
       : m.kind === "schedule_update" && m.state === "confirmed"
-      ? `Verified ${m.provider} synthetic schedule ${m.record_id} metadata change. Not inspection completion or engineer approval.`
+      ? `Verified ${m.provider} schedule ${m.record_id} metadata change. Not inspection completion or engineer approval.`
       : m.kind === "inventory_update" && m.state === "confirmed"
       ? `Verified ${m.provider} full-order inventory update on ticket ${m.ticket_id}. Not proof of installation or engineer approval.`
       : m.kind === "work_order" && m.state === "confirmed"
@@ -1956,8 +2121,15 @@ function onServer(e) {
     if (m.status === "enabled" && weatherLocation) $("weather-location-status").textContent = "Location enabled for weather in this conversation.";
     else if (m.status === "error" || m.status === "expired") clearWeatherLocation(m.message || "Location expired; it will be refreshed automatically for weather.", false);
   }
-  else if (m.type === "interrupted") { stopPlayback(); turnDone = false; setVoiceState(voiceWanted ? "hearing" : "thinking"); log("interrupted"); }
-  else if (m.type === "turn_complete") { turnDone = true; checkDrain(); }
+  else if (m.type === "interrupted") { stopPlayback(false); suppressedPrimary = suppressedPrimaryEnded = false; setVoiceState(voiceWanted ? "hearing" : "thinking"); log("interrupted"); }
+  else if (m.type === "turn_complete") {
+    if (pendingProgressInterrupt || suppressedPrimary) {
+      suppressedPrimaryEnded = true;
+      if (!pendingProgressInterrupt) suppressedPrimary = suppressedPrimaryEnded = false;
+      turnDone = false; return;
+    }
+    turnDone = true; checkDrain();
+  }
   else if (m.type === "user_text") {
     stopProgress();
     if (lastSpeaker !== "worker") { spokenCaption = ""; replyCaption = ""; $("knowledge-sources").textContent = ""; }

@@ -51,7 +51,8 @@ test("normal launch uses an unseeded persistent MVP database without account set
   const { base, conn } = await serve({ cfg });
   const page = await (await fetch(base)).text();
   expect(page).toContain('href="#knowledge-admin"');
-  expect(page).toContain('id="knowledge-admin" open');
+  expect(page).toContain('id="knowledge-admin"');
+  expect(page).not.toContain('id="knowledge-admin" open');
   expect(page).not.toMatch(/signin|sign-in|accounts\.google\.com/);
   const config = await fetch(base + "/config");
   expect(config.headers.get("set-cookie")).toBeNull();

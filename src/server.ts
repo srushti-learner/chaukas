@@ -290,6 +290,10 @@ export function createApp(opts: AppOptions = {}): App {
       json(res, { mode: cloud ? "cloud-run" : "local", role: principal?.identity.role ?? "engineer",
         plantDemoEnabled: !!memberships,
         capabilities: principal?.capabilities, onboardingEnabled: !cloud,
+        onboardingRestriction: cloud ? "operator_bootstrap_and_admission_required" : null,
+        equipmentRegistrationEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
+        plantCmmsWritesEnabled: !!memberships && cfg.maintainxWritesEnabled && !!opts.cloudRuntime?.maintainx?.writer
+          && hasPlantPermission(principal!.identity, "cmms:write"),
         uploadsEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
         decisionsEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:approve"),
         plant: await requestPlant.context(), documentsEnabled: !!knowledge,
@@ -297,7 +301,7 @@ export function createApp(opts: AppOptions = {}): App {
         voiceEnabled: hasCredentials(cfg) && (!cloud || principal!.capabilities.includes("voice")) && (!opts.localDemo || !!opts.localDemoLive),
         geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
           && (!opts.localDemo || !!opts.localDemoLive),
-        weatherLocationEnabled: !memberships && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
+        weatherLocationEnabled: (!memberships || cfg.plantWeatherEnabled) && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         generalAnswersEnabled: hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         webAnswersEnabled: cfg.webAnswersEnabled && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
         documentVoiceSharingApproved: cfg.ragTransferApproved,
@@ -306,7 +310,10 @@ export function createApp(opts: AppOptions = {}): App {
         turnDetection: { startSensitivity: cfg.vadStartSensitivity, endSensitivity: cfg.vadEndSensitivity,
           silenceMs: cfg.vadSilenceMs, prefixMs: cfg.vadPrefixMs },
         liveCustomVocabularyEnabled: cfg.liveVocabularyEnabled, audioReplyEvidenceRequired: true,
-        denoisingCandidateEnabled: cfg.denoisingCandidateEnabled, automaticProgressInterruption: false });
+        denoisingCandidateEnabled: cfg.denoisingCandidateEnabled,
+        automaticProgressInterruption: cfg.automaticProgressInterruptionEnabled,
+        audioCapture: { sampleRate: 48000, frameSamples: 480, pairedRate: 16000,
+          automaticInterruptionRequiresEchoCancellation: true, physicalDeviceQualified: false } });
       return;
     }
     if (memberships && workflow && url.pathname.startsWith("/api/v1/plant/")) {
@@ -346,7 +353,14 @@ export function createApp(opts: AppOptions = {}): App {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
       return;
     }
-    if (cfg.denoisingCandidateEnabled && ["/audio/rnnoise-worklet.js", "/audio/rnnoise-sync.js", "/audio/rnnoise-license"].includes(url.pathname)) {
+    if (url.pathname === "/audio/progress-speech.js") {
+      const data = await readFile(path.join(CLIENT_DIR, "progress-speech.js"));
+      if (cloud) await identities!.authorise(principal!);
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }).end(data);
+      return;
+    }
+    if ((cfg.denoisingCandidateEnabled || cfg.automaticProgressInterruptionEnabled)
+      && ["/audio/rnnoise-worklet.js", "/audio/rnnoise-sync.js", "/audio/rnnoise-license"].includes(url.pathname)) {
       const file = url.pathname === "/audio/rnnoise-worklet.js" ? path.join(CLIENT_DIR, "rnnoise-worklet.js")
         : path.join(CLIENT_DIR, "../node_modules/@jitsi/rnnoise-wasm",
           url.pathname === "/audio/rnnoise-license" ? "LICENSE" : "dist/rnnoise-sync.js");
@@ -600,7 +614,7 @@ export function createApp(opts: AppOptions = {}): App {
         return;
       }
       let ctrl: { type?: string; ms?: number; text?: unknown; location?: unknown; request_id?: unknown; language?: unknown;
-        selected?: unknown; raw?: unknown };
+        selected?: unknown; raw?: unknown; playback_id?: unknown };
       try {
         ctrl = JSON.parse(String(data));
         if (!ctrl || typeof ctrl !== "object" || Array.isArray(ctrl)) throw new Error("Expected a control object.");
@@ -609,7 +623,7 @@ export function createApp(opts: AppOptions = {}): App {
         return;
       }
       if (ctrl.type === "audio_frame") {
-        if (!cfg.denoisingCandidateEnabled || voiceCfg.voiceAudition) {
+        if ((!cfg.denoisingCandidateEnabled && !cfg.automaticProgressInterruptionEnabled) || voiceCfg.voiceAudition) {
           toClient("event", { type: "error", message: "Paired denoised microphone audio is not enabled for this session." });
           return;
         }
@@ -642,12 +656,20 @@ export function createApp(opts: AppOptions = {}): App {
           toClient("event", { type: "error", message: error instanceof Error ? error.message : "Voice sample failed." });
         }
       }
-      else if (ctrl.type === "progress_done" && typeof ctrl.request_id === "string") bridge.onProgressDone?.(ctrl.request_id);
+      else if (ctrl.type === "progress_done" && typeof ctrl.request_id === "string")
+        bridge.onProgressDone?.(ctrl.request_id, typeof ctrl.playback_id === "string" ? ctrl.playback_id : undefined);
+      else if (ctrl.type === "progress_interrupt" && typeof ctrl.request_id === "string" && ctrl.request_id.length <= 128
+        && typeof ctrl.playback_id === "string" && /^[0-9]{1,12}$/.test(ctrl.playback_id)) {
+        if (cfg.automaticProgressInterruptionEnabled && !voiceCfg.voiceAudition && bridge.onProgressInterrupt)
+          bridge.onProgressInterrupt(ctrl.request_id, ctrl.playback_id);
+        else toClient("event", { type: "progress_interrupted", request_id: ctrl.request_id,
+          playback_id: ctrl.playback_id, accepted: false });
+      }
       else if (ctrl.type === "playback_done") bridge.onPlaybackDone?.();
       else if (ctrl.type === "client_latency") stats.record("client_speech_end_to_first_audio", Number(ctrl.ms ?? 0));
       else if (ctrl.type === "weather_location") {
         try {
-          if (memberships) throw new Error("Weather and browser location are disabled in this plant workspace.");
+          if (memberships && !cfg.plantWeatherEnabled) throw new Error("Weather and browser location are disabled in this plant workspace.");
           if (!bridge.setWeatherLocation) throw new Error("This voice bridge does not support browser weather location.");
           if ((ctrl.location !== null || ctrl.request_id !== undefined)
             && (typeof ctrl.request_id !== "string" || !/^[a-z0-9-]{1,128}$/i.test(ctrl.request_id))) {

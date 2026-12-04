@@ -579,6 +579,59 @@ test("the final HTTP fence rejects revocation after config context has already b
   expect(response.body).not.toContain("plant-a");
 });
 
+test.each([
+  { denoisingCandidateEnabled: false, automaticProgressInterruptionEnabled: false },
+  { denoisingCandidateEnabled: true, automaticProgressInterruptionEnabled: false },
+  { denoisingCandidateEnabled: false, automaticProgressInterruptionEnabled: true },
+])("cloud audio flags gate actual assets and paired frames, retaining ordinary PCM: %j", async flags => {
+  const sendAudio = vi.fn(), interrupt = vi.fn();
+  const { base, login, get } = await serve(config(flags),
+    (_cfg, _processor, _session, send) => ({
+      start: async () => { send("event", { type: "ready" }); }, sendAudio, close() {},
+      onProgressInterrupt: (request_id, playback_id) => {
+        interrupt(request_id, playback_id);
+        send("event", { type: "progress_interrupted", request_id, playback_id, accepted: true });
+      },
+    }));
+  const signed = await token();
+  const cookie = await login(signed);
+  const paired = flags.denoisingCandidateEnabled || flags.automaticProgressInterruptionEnabled;
+  expect(JSON.parse((await get("/config", signed)).body)).toMatchObject({
+    denoisingCandidateEnabled: flags.denoisingCandidateEnabled,
+    automaticProgressInterruption: flags.automaticProgressInterruptionEnabled,
+  });
+  for (const asset of ["rnnoise-worklet.js", "rnnoise-sync.js", "rnnoise-license"]) {
+    const response = await get(`/audio/${asset}`, signed);
+    expect(response.status).toBe(paired ? 200 : 404);
+    if (paired && asset === "rnnoise-worklet.js") expect(response.body).toContain('from "/audio/rnnoise-sync.js"');
+  }
+  const ws = new WebSocket(base.replace("http:", "ws:") + "/ws", {
+    headers: { host: "pilot.example", origin, cookie, "x-goog-iap-jwt-assertion": signed },
+  });
+  await new Promise<void>((resolve, reject) => { ws.once("message", () => resolve()); ws.once("error", reject); });
+  const rejected = paired ? undefined : new Promise<string>(resolve => ws.once("message", data => resolve(String(data))));
+  ws.send(JSON.stringify({ type: "audio_frame", selected: "AQIDBA==", raw: "BQYHCA==" }));
+  if (rejected) expect(JSON.parse(await rejected)).toMatchObject({
+    type: "error", message: "Paired denoised microphone audio is not enabled for this session.",
+  });
+  if (paired) {
+    await vi.waitFor(() => expect(sendAudio).toHaveBeenCalledExactlyOnceWith(Buffer.from([1, 2, 3, 4]), Buffer.from([5, 6, 7, 8])));
+    sendAudio.mockClear();
+  } else expect(sendAudio).not.toHaveBeenCalled();
+  const interrupted = new Promise<string>(resolve => ws.once("message", data => resolve(String(data))));
+  ws.send(JSON.stringify({ type: "progress_interrupt", request_id: "CH-audio", playback_id: "1" }));
+  expect(JSON.parse(await interrupted)).toMatchObject({
+    type: "progress_interrupted", accepted: flags.automaticProgressInterruptionEnabled,
+  });
+  expect(interrupt).toHaveBeenCalledTimes(flags.automaticProgressInterruptionEnabled ? 1 : 0);
+  const pcm = Buffer.from([1, 2, 3, 4]);
+  ws.send(pcm);
+  await vi.waitFor(() => expect(sendAudio).toHaveBeenCalledExactlyOnceWith(pcm));
+  const closed = new Promise<void>(resolve => ws.once("close", () => resolve()));
+  ws.close();
+  await closed;
+});
+
 test("WebSocket auth precedes bridge construction and expiry invalidates output/session", async () => {
   const diagnostic = vi.spyOn(console, "warn").mockImplementation(() => {});
   const close = vi.fn(), sendAudio = vi.fn();
