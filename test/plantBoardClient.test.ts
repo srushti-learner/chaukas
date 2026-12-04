@@ -47,9 +47,9 @@ function fixture(role: "worker" | "engineer" | "admin" = "worker", engineer = ro
     permissions: { requestsCreate: role === "worker", requestsReview: engineer, documentsUpload: engineer,
       documentsApprove: engineer, peopleManage: role === "admin", cmmsRead: engineer },
     admissionNotice: "Separate operator admission required." };
-  const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true, weatherLocationEnabled: true };
+  const config = { mode: "cloud-run", plantDemoEnabled: true, documentsEnabled: true, voiceEnabled: true, weatherLocationEnabled: false };
   const enterpriseStatus = { status: "unconfigured", syntheticOnly: true, draftOnly: true, message: "Enterprise review not configured." };
-  const writeStatus = { enabled: false, syntheticOnly: true, singleAccountSyntheticDemo: false, operations: ["set_ticket_priority"] };
+  const writeStatus = { enabled: false, mode: "synthetic", syntheticOnly: true, singleAccountSyntheticDemo: false, operations: ["set_ticket_priority"] };
   const requestStatus = { prototypeSelfApprovalEnabled: false };
   const knowledge = { tenant: "plant-a", site: "site-a", groups: ["engineers"], assets: ["MCH-1"] };
   const requests = [{ id: 8, kind: "maintenance", asset: "MCH-1", requester: "worker@example.test",
@@ -440,13 +440,66 @@ test("ineligible Enterprise choices are labelled/disabled and cannot POST even i
   await client.init();
   expect(client.element("enterprise-request").children[1].disabled).toBe(true);
   expect(client.element("enterprise-request").children[1].textContent).toContain("not eligible");
-  expect(client.element("enterprise-status").textContent).toContain("No loaded pending request is eligible");
+  expect(client.element("enterprise-status").textContent).toContain("No eligible request");
   expect(client.element("board-request-list").textContent).toContain("Not eligible for the current synthetic qualification");
   client.element("enterprise-request").value = "8";
   client.element("enterprise-request").onchange?.();
   await client.element("enterprise-prepare").onclick?.();
   expect(client.element("enterprise-prepare").disabled).toBe(true);
   expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(0);
+});
+
+test("compact engineer review keeps request details collapsed, raw payloads hidden, and prototype wording honest", async () => {
+  const client = fixture("engineer");
+  client.requestStatus.prototypeSelfApprovalEnabled = true;
+  await client.init();
+  expect(client.element("workspace-heading").textContent).toBe("Engineer review");
+  expect(client.element("board-review-mode").textContent).toContain("not independent review");
+  const row = client.element("board-request-list").children[0];
+  expect(row.dataset.open).toBe("false");
+  expect(row.textContent).toContain("Reported by");
+  expect(row.textContent).not.toContain('"issue"');
+  expect(html.match(/<details[^>]*id="knowledge-admin"[^>]*>/)?.[0]).not.toMatch(/\sopen(?:[=>\s])/);
+  client.requests[0].status = "rejected"; client.requests[0].reason = "Need the exact inspection result";
+  await client.run("refreshBoardRequests()");
+  const reviewed = client.element("board-reviewed-list").children[0];
+  expect(reviewed.textContent).toContain(client.requests[0].reason);
+});
+
+test("normal CMMS and Enterprise modes expose real controls without skipping exact transfer consent", async () => {
+  const client = fixture("engineer");
+  Object.assign(client.writeStatus, { enabled: true, mode: "normal", syntheticOnly: false });
+  Object.assign(client.enterpriseStatus, { status: "normal_pinned", syntheticOnly: false });
+  client.requests[0].enterpriseReview.eligible = true;
+  await client.init();
+  expect(client.element("board-cmms-writes").hidden).toBe(false);
+  expect(client.element("board-write-mode").textContent).toContain("Normal");
+  expect(client.element("enterprise-integration-status").textContent).toBe("Plant evidence · draft only");
+  client.route(url => url.endsWith("/review/preview") ? { body: { requestId: 8, digest: "exact-input",
+    context: { request: { reportedIssue: "Private inspection report" }, evidence: [{ quote: "Approved source text" }] }, message: "Exact transfer" } }
+    : url.endsWith("/review") ? { status: 503, body: { message: "Provider unavailable; no draft." } } : undefined);
+  await client.element("enterprise-prepare").onclick?.();
+  expect(client.element("enterprise-transfer").hidden).toBe(false);
+  expect(client.element("enterprise-preview").textContent).toContain("Private inspection report");
+  expect(client.element("enterprise-preview").textContent).toContain("Approved source text");
+  await client.element("enterprise-send").onclick?.();
+  expect(client.calls.filter(call => call.init.method === "POST")).toHaveLength(0);
+  client.element("enterprise-confirmed").checked = true;
+  client.element("enterprise-confirmed").onchange?.();
+  await client.element("enterprise-send").onclick?.();
+  expect(client.calls.find(call => call.url.endsWith("/review"))?.body).toEqual({ digest: "exact-input", confirmed: true });
+  expect(client.element("enterprise-status").textContent).toContain("Provider unavailable");
+  expect(client.element("enterprise-preview").textContent).toBe("");
+  expect(client.element("enterprise-transfer").hidden).toBe(true);
+});
+
+test("plant weather controls follow explicit server capability and clear location sharing on logout", async () => {
+  const client = fixture("engineer"); client.config.weatherLocationEnabled = true;
+  await client.run("initLocalApp()");
+  expect(client.run("weatherLocationEnabled")).toBe(true);
+  expect(client.element("weather-location-controls").hidden).toBe(false);
+  client.run("stopForLogout()");
+  expect(client.run("weatherLocation")).toBeUndefined();
 });
 
 test("successful assignment creation resets the form and keeps pending-admission feedback instead of a formatter exception or duplicate save", async () => {
@@ -854,6 +907,7 @@ test("websocket access denial tears down sensitive board state without allowing 
 test("feature disabled keeps legacy local document controls and does not request plant board APIs", async () => {
   const client = fixture();
   client.config.mode = "local"; client.config.plantDemoEnabled = false;
+  client.config.weatherLocationEnabled = true;
   await client.run("initLocalApp()");
   expect(client.calls.some(call => call.url.startsWith("/api/v1/plant/"))).toBe(false);
   expect(client.element("knowledge-admin").hidden).toBe(false);

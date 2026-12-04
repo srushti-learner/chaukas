@@ -186,9 +186,11 @@ and transport reject mutation attempts, including forged READ tiers. This remain
 the default read interface even when the separately gated synthetic writer below
 is configured. Existing local env-key behavior and local write gates are unchanged.
 
-#### Separately gated synthetic CMMS writes
+#### Separately gated CMMS writes
 
 Source support is not live qualification or permission to change vendor records.
+Version 1 below retains the synthetic-only behavior. For explicitly scoped normal
+records, see [normal-use integration configuration](#normal-use-integration-configuration).
 By default `MAINTAINX_WRITES_ENABLED=false`, `PLANT_CMMS_WRITE_POLICY` is empty,
 and cloud mutation/voice-execution fences remain closed. Keep
 `MAINTAINX_READ_ONLY=true`: this continues to govern the existing read interface.
@@ -1369,17 +1371,19 @@ heard. Request-list refresh still supplies current review/dispatch status.
 No record replay, dispatch, persisted confirmation authority or schema change
 is introduced.
 
-The authenticated plant workspace hides the prototype Weather location privacy
-and Advanced / Developer tools panels, including during Conversation navigation.
+By default the authenticated plant workspace hides Weather location privacy;
+the explicit `PLANT_WEATHER_ENABLED` normal-use opt-in below restores its guarded
+weather path. Advanced / Developer tools remain hidden in cloud mode, including
+during Conversation navigation.
 Technical DOM controls remain for existing voice wiring but the developer panel
 is hidden in cloud mode; separate local/developer demos retain their controls.
-Plant `/config` disables weather location, the Live declarations omit
+With that opt-in off, plant `/config` disables weather location, the Live declarations omit
 `get_weather`, and the gateway blocks legacy weather calls (including named-city
 calls) and location WebSocket frames before any weather source or bridge location
 handler runs. Browser acquisition/cached-location sends are disabled there, and
 late GPS callbacks cannot restore a fix after context change. Weather handling
 in separate local demos is unchanged. Normal voice, citations, request gates and
-synthetic-only Enterprise review remain separate and available by role.
+Enterprise review remain separate and available by role.
 
 Handover is a bounded snapshot of the existing authorized internal-request API
 (up to 200 loaded records), with pending reports separate from internal decisions.
@@ -1388,7 +1392,7 @@ an agent-generated brief. Existing sources/citations and read-only CMMS remain
 separate. No synthetic prototype claims, records, sources or brief are served.
 No Enterprise handover synthesis or auto-published shift notes are included.
 
-### Context-only synthetic review activation
+### Context-only synthetic review activation (version 1)
 
 The operator-qualified app is the exact resource below, using
 `assistants/default_assistant`:
@@ -1502,10 +1506,11 @@ answerability limitation remains unchanged.
 ### Review APIs and qualification
 
 Engineer-only `GET /api/v1/plant/enterprise/status` returns explicit
-`unconfigured` or `synthetic_qualification`, always `syntheticOnly:true`,
+`unconfigured`, `synthetic_qualification`, or `normal_pinned`. Version 1 is
+`syntheticOnly:true`; version 2 is `syntheticOnly:false`. All return
 `draftOnly:true`, `liveVerified:false`. The latter means configured for guarded
 qualification, not a claim that deployment IAM/product access succeeded. It
-does not call Google. `POST /api/v1/plant/requests/:id/review` accepts only `{}`;
+does not call Google. In version 1, `POST /api/v1/plant/requests/:id/review` accepts `{}`;
 the browser cannot supply tenant, evidence, snapshot, question, provider URL or
 session. The UI explicitly labels this synthetic-only scope, requires a manual
 review action, renders drafts/quotes as text, and keeps decision controls
@@ -1528,3 +1533,163 @@ existing HTTP/IAP/CSRF gates and safe UI teardown. Actual attached-identity
 Engine/Assistant access, synthetic provider invocation, private-source denial
 and browser qualification remain operator rollout gates. No build, deployment,
 license purchase or broader data-transfer approval is implied.
+
+### Normal-use integration configuration
+
+This source supports **normal authenticated plant records**, not just labelled
+synthetic fixtures. Nothing in this change updates the live service, enables a
+deployed flag, grants access, installs policy, qualifies a provider, or changes
+stored plant/vendor records. All existing off/version-1 defaults remain compatible.
+Activation is an operator task after separate rollout/qualification approval.
+Do not use the example IDs, invent approved sources or replace missing credentials
+or consent with a browser checkbox.
+
+| Capability | Operator input and effective behavior |
+|---|---|
+| Normal MaintainX writes | Keep `MAINTAINX_READ_ONLY=true` for the default reader; set `MAINTAINX_WRITES_ENABLED=true` **and** supply `PLANT_CMMS_WRITE_POLICY` version 2, `syntheticOnly:false`. All other required fields and bounded exact resource/operation pins are the same as version 1. `demoSelfReviewSubject` is forbidden in version 2. |
+| Normal Gemini Enterprise evidence transfer | Set `ENTERPRISE_REVIEW_ENABLED=true`, `RAG_TRANSFER_APPROVED=true`, and supply the version-2 transfer manifest described below. `ENTERPRISE_REVIEW_ASSISTANT` must exactly match its `assistant`. The assistant, runtime identity, instruction hash, request payload and immutable approved sources remain operator-pinned. |
+| Google-assisted retrieval questions | `RAG_QUERY_ASSISTANCE=google` with `RAG_ENABLED=true` and the existing explicit Google credentials/project/model. This sends the bounded question for retrieval assistance, not document excerpts; see [question-only assistance](RAG.md#optional-question-only-retrieval-assistance). It does not bypass local evidence/citation checks or approve Enterprise transfers. |
+| Plant weather/location | `PLANT_WEATHER_ENABLED=true` enables the existing public outdoor-weather tool and browser privacy controls in plant mode. Location is acquired only for a weather question without a city, with browser permission; fixes expire and are cleared on stop/logout. Approximate coordinates go to Chaukas/Open-Meteo, not Gemini or storage. No plant/equipment sensor reading is inferred. Default remains off. |
+| Live custom vocabulary | Existing `LIVE_CUSTOM_VOCABULARY=true` sends only bounded approved equipment/part vocabulary through the actual Live setup path. Confirm the selected Live model accepts it; `setupComplete` is not accuracy/noisy-floor qualification. Default remains off. |
+| RNNoise | `RNNOISE_CANDIDATE_ENABLED=true` automatically applies noise reduction with voice in authenticated cloud and local mode, using the pinned same-origin worklet/WASM and aligned original/selected transport. No end-user checkbox. Actual 48 kHz AudioWorklet support is required; failures stop explicitly. Physical-device/noisy-floor quality remains unqualified. |
+| Progress interruption | `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` exposes hands-free speech interruption of announcements, using neural VAD, progress-echo rejection, bounded pre-roll and an exact server resume handshake. Default off; manual interruption and native primary-reply interruption remain available. See the audio section below for device requirements and limits. |
+| Onboarding/admission | Current-plant engineer document upload/model registration and admin membership management remain available. `/config.equipmentRegistrationEnabled` describes the former. Cross-tenant self-service onboarding remains off; operator bootstrap, scope ceilings and Google/IAP admission must not be bypassed. |
+
+Version-2 CMMS still supports exactly these eight operations:
+`create_work_order`, `add_ticket_note`, `set_ticket_status`,
+`set_ticket_priority`, `assign_technician`, `update_pm_schedule`,
+`reserve_parts`, `consume_parts`. Synthetic-name checks are removed **only** by
+the explicit version-2 manifest, never merely by `MAINTAINX_WRITES_ENABLED`.
+Created orders are labelled ordinary maintenance requests, not synthetic demos.
+Operation/resource allowlists, tenant/site/asset/part scope, current admitted
+engineer authority, exact previews, human confirmation, audit, optimistic
+concurrency, durable dispatch receipts and no-replay reconciliation still apply.
+Internal requests need a **different current engineer's approval**, even if
+prototype self-approval is separately available for internal-only review.
+Approval never dispatches automatically. Own-request rejection remains forbidden.
+Direct legacy writes remain off in cloud mode: `/config.cmmsWritesEnabled` is
+not the guarded path; `/config.plantCmmsWritesEnabled` identifies its configured
+engineer availability, while `/api/v1/plant/cmms/write/status` rechecks live policy
+and reports `mode`, `syntheticOnly` and permitted operations.
+
+Normal mode does not expand supported effects: no terminal completion/cancellation,
+checklist completion, safety clearance, cross-organisation transfer, adding part
+lines or arbitrary stock corrections. Schedule changes remain active annual
+calendar plans with 1-3 fully scoped assets and an exact future UTC date.
+Inventory changes remain the complete attached set of 1-3 non-critical parts,
+each quantity at most 20, at one verified location with supported stage transitions
+and exact stock readback. Unsupported vendor schemas and safety-critical stock
+continue to fail closed. These limits are visible errors, not reported success.
+
+For Enterprise, start from the version-1 JSON shape above and explicitly change:
+`version` to `2`, `syntheticOnly` to `false`; add `transferApproved:true` and
+`assistant:"projects/<project>/locations/global/collections/default_collection/engines/<engine>/assistants/default_assistant"`.
+Pin the actual attached `runtimeServiceAccount` and reviewed context-only
+`instructionSha256`, not the historical synthetic runtime/instruction merely
+because they appear in this document. Keep exact current root/plant versions,
+1-20 request ID/payload SHA256 pairs and 1-3 document row/document ID/revision/PDF
+SHA256 pins. These pins are the operator's bounded transfer allowlist, not
+automatic consent for every future request, revision or user. A new request,
+revised report, document revision or changed plant/root policy requires refreshed
+operator approval. No transfer-policy editing endpoint is exposed.
+
+`GET /api/v1/plant/requests/:id/review/preview` performs **local-only** membership,
+payload, source approval/group/equipment/model/revision/expiry/conflict checks and
+returns the exact context plus a fingerprint. The engineer reads that preview
+and explicitly confirms sending it. Version-2 `POST .../:id/review` accepts only
+`{"digest":"<preview fingerprint>","confirmed":true}`. Missing/stale confirmation
+fails before contacting Google. No client evidence, target URL, identity or
+instruction is accepted. The fingerprint binds the actor/membership, request
+version/content, root/plant policy, transfer manifest and source context.
+The same context is rechecked after provider-policy GETs, immediately before
+transfer and after response. Assistant web grounding, datastores, actions and
+tools must still be disabled/empty with the exact pinned instruction; the runtime
+identity must match. Provider target is fixed by server configuration. Audit
+records a transfer attempt before submission and draft receipt only after checked
+success; an attempt is not proof of receipt or zero billing on failure.
+
+Output remains a citation-validated **advisory draft**, not evidence, an internal
+decision, vendor dispatch or physical truth. `normal_pinned` means configured,
+not live-qualified: `liveVerified:false` remains truthful. Stock is not fetched,
+and part compatibility is unverified. Missing source/credential/assistant pins,
+IAM/product entitlement, operator transfer approval or provider/worklet/model
+qualification are explicit remaining prerequisites, not fabricated by this PR.
+
+The UI shows concise headings, text-labelled state badges and one-line internal
+decision receipts. Access, admission, colour semantics and prototype policy are
+inside closed **Access & workflow details**; each request retains exact payload,
+requester/timestamps, notices and full vendor receipt in closed audit details.
+Original decision reasons and blocked/unknown/error messages stay visible.
+Exact action/transfer previews and confirmation controls are never collapsed
+away. Prototype self-approval is labelled **not independent review**.
+
+## Audio capture and progress interruption
+
+These are independent operator-controlled capabilities:
+
+```dotenv
+RNNOISE_CANDIDATE_ENABLED=true
+AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true
+```
+
+When a flag is enabled, its processing starts automatically with **Enable voice**,
+including in cloud mode. There are no end-user noise-reduction or automatic-interruption
+options. Capture still requires the user's voice action and microphone permission;
+loading the page does not start microphone capture or a voice socket.
+Set either environment flag to `false` to disable its capability; both operator flags
+default off. Normal PCM voice remains supported when both flags are off.
+Disabling noise reduction at the server does not disable neural speech
+detection when automatic interruption is enabled: original audio is then sent
+on both selected/raw channels. Neither flag changes the output model, voice,
+delivery, pitch, playback rate or authorization.
+
+Use a secure-context browser with AudioWorklet/WebAssembly and an actual 48,000 Hz
+AudioContext (the request alone is insufficient). Same-origin authenticated
+`/audio/rnnoise-worklet.js`, `/audio/rnnoise-sync.js` and `/audio/rnnoise-license`
+are served when either flag is on. The pinned 0.2.1 synchronous module embeds its
+WASM: no CDN or remote asset download is needed. The worklet must explicitly
+report ready; module/rate/allocation/processor errors and startup timeout pause
+voice visibly, not silently revert or report successful denoising.
+
+The engine processes 480-sample/10 ms input frames. Its initial overlap-add output
+is discarded and subsequent output is paired with the preceding original frame
+to account for its 10 ms algorithmic delay. Both channels are resampled together
+to mono 16 kHz, buffered into approximately 20 ms frames, and sent through the
+existing authenticated/scoped voice socket. The independent hearing/acoustic
+veto paths still receive the aligned selected/original evidence. Audio stays
+local/in-memory until this already-authorised transport; there is no persistence.
+Stop/logout/reconnect/voice replacement frees processor state, microphone tracks,
+contexts, event handlers, timers and retained onset audio.
+
+Automatic progress interruption additionally requires the actual microphone
+settings to report browser echo cancellation enabled. It uses RNNoise's neural
+speech probability, an adaptive noise floor, sustained-speech debounce and a
+bounded correlation/gain check against the actual progress PCM over up to 650 ms
+of echo delay. It is not an arbitrary-energy trigger or speaker authentication.
+Up to one second of onset pairs is retained. Detected speech stops queued
+progress sources and requests an exact request/playback-ID handshake; retained
+and arriving speech waits at most another 1.5 seconds (2.5 seconds total) before
+an explicit discard/repeat. Only a matching current-session acceptance resumes
+the buffered speech, on the same socket. Old primary bytes/turn completion during
+that handshake cannot silently discard the onset or acknowledge an undelivered
+reply. A short same-generation recently-ended progress lease handles the
+progress-to-primary race; a superseded/rejected/expired lease asks for repetition.
+
+Progress completion/interruption never calls readback `playback_done`.
+Old non-executing confirmation authority is invalidated; submitted writes are
+never replayed or cancelled by an audio acknowledgement. With the automatic flag
+on, page delivery also waits for actual browser playback completion, not merely
+native generation completion, so an interrupted page cannot be skipped.
+The existing manual interrupt button remains a fallback; ordinary native reply
+interruption remains separate.
+
+Offline checks exercise the actual shipped WASM/worklet, aligned frames, cloud
+flag-on/off routes, startup failures/cleanup, bounded onset and exact/stale
+handshakes, competing primary output, manual/native interruption, protected
+readback and pagination. Controlled local synthetic speech over delayed digital
+progress echo retains its first phoneme while silence/noise/output-only controls
+do not trigger. These are implementation checks, **not** physical-device/AEC,
+mobile scheduling, ASR accuracy, noisy-floor false-trigger or latency/quality
+qualification. Real room echoes beyond the tested delay/gain assumptions and
+other people's speech can still require the manual fallback; neither feature
+establishes speaker identity or plant-action authority.

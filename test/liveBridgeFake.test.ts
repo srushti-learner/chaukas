@@ -17,6 +17,8 @@ import { AliasIndex } from "../src/resolve.js";
 import { hasLanguageScript } from "../src/language.js";
 import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
+import { assetFocus } from "../src/assetQuery.js";
+import { reportBody } from "../src/faultConversation.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -65,6 +67,21 @@ test("plant voice omits weather tools and blocks legacy weather/location without
     expect(live.toolResponses.every(response => response.response.status === "blocked"
       && String(response.response.say).includes("disabled"))).toBe(true);
     expect(sent.some(([, event]) => (event as { type?: string }).type === "weather_location_request")).toBe(false);
+  } finally { b.close(); conn.close(); }
+});
+
+test("explicit plant weather opt-in exposes the existing permissioned weather path, not equipment readings", async () => {
+  const { b, c, sent, conn } = makeBridge();
+  c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = c.cfg.plantWeatherEnabled = true;
+  try {
+    const config = b.liveConfig();
+    const names = (config.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map(tool => tool.name);
+    expect(names).toContain("get_weather");
+    expect(config.systemInstruction).toContain("automatically requests browser-permissioned location");
+    b.setWeatherLocation({ latitude: 18.52, longitude: 73.857, accuracy: 20, observedAt: Date.now() });
+    expect(sent.some(([, event]) => (event as { type?: string; status?: string }).type === "weather_location"
+      && (event as { status?: string }).status === "enabled")).toBe(true);
+    b.setWeatherLocation(null);
   } finally { b.close(); conn.close(); }
 });
 
@@ -167,7 +184,7 @@ test("known assistant questions misrouted to general are local, while substantiv
   } finally { b.close(); conn.close(); }
 });
 
-test("only current enabled engineer capabilities describe synthetic CMMS changes, and failures stay explicit", async () => {
+test("only current enabled engineer capabilities describe CMMS changes, and failures stay explicit", async () => {
   const { b, c, s, live, conn, sent } = makeBridge();
   c.cfg.deploymentMode = "cloud-run"; c.cfg.plantDemoEnabled = true;
   let allowed = true;
@@ -176,7 +193,7 @@ test("only current enabled engineer capabilities describe synthetic CMMS changes
     for (const expected of [true, false]) {
       allowed = expected; b.sendText("What can you do?");
       await b.onMessage(call(String(expected), "converse", { topic: "capabilities", reply_language: "en" })); await settle(b);
-      expect(String(live.toolResponses.at(-1)?.response.say).includes("enabled synthetic CMMS changes")).toBe(expected);
+      expect(String(live.toolResponses.at(-1)?.response.say).includes("enabled CMMS changes")).toBe(expected);
     }
     s.helpCapabilities = async () => { throw new Error("Current membership could not be read"); };
     await b.onMessage(call("failed", "converse", { topic: "capabilities", reply_language: "en" })); await settle(b);
@@ -374,6 +391,104 @@ test("the actual Hindi human turns keep bare noise read-only across scoped list 
     expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });
+
+test.each([
+  ["प्लांटमध्ये आता कुठली उपकरणं आहेत?", { kind: "all", count: false }],
+  ["कोणत्या श्रेणी आहेत?", { kind: "categories" }],
+  ["मोटर्स की लिस्ट सुनाइए।", { kind: "category", category: "motor" }],
+])("the reported equipment navigation is recognised without selecting a machine: %s", async (text, focus) => {
+  expect(assetFocus(text, true)).toEqual(focus);
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText(text);
+    await b.onMessage(call("navigation", "query_assets", {})); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+    expect(s.symptom).toBeUndefined();
+    expect(s.pending).toBeNull();
+    expect(s.clarification).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([
+  "कोणती मोटर गरम झाली?",
+  "प्लांटमध्ये कुठली मोटर आवाज करते?",
+])("Marathi fault questions are not turned into equipment lists: %s", text => {
+  expect(assetFocus(text, true)).toBeUndefined();
+});
+
+test.each([
+  "अभी मोटर 13 से आवाज आ रही है। उसकी एक रिपोर्ट दर्ज करो। और रिक्वेस्ट भेज दो।",
+  "Drive Motor thirteen का रिकॉर्ड दर्ज करो। उसमें से आवाज आ रही है 5 मिनट से।",
+])("report intent is recognised after the fault or machine, not only at the start: %s", text => {
+  expect(reportBody(text)).toBe(text);
+});
+
+test.each([
+  "रिपोर्ट दर्ज मत करो।",
+  "मत रिपोर्ट दर्ज करो।",
+  "रिपोर्ट दर्ज करो मत।",
+  "Drive Motor thirteen की रिपोर्ट कैसे दर्ज करो?",
+  "अगर मोटर से आवाज आए तो रिपोर्ट दर्ज करो।",
+  "Do not report Drive Motor thirteen.",
+])("negated or explanatory report wording does not authorise a report: %s", text => {
+  expect(reportBody(text)).toBeUndefined();
+});
+
+test.each([
+  ["report_breakdown", "Drive Motor thirteen का रिकॉर्ड दर्ज करो। उसमें से आवाज आ रही है 5 मिनट से।"],
+  ["discuss_fault", "Drive Motor thirteen का रिकॉर्ड दर्ज करो। उसमें से आवाज आ रही है 5 मिनट से।"],
+  ["report_breakdown", "अभी मोटर 13 से आवाज आ रही है। उसकी एक रिपोर्ट दर्ज करो। और रिक्वेस्ट भेज दो।"],
+  ["discuss_fault", "अभी मोटर 13 से आवाज आ रही है। उसकी एक रिपोर्ट दर्ज करो। और रिक्वेस्ट भेज दो।"],
+  ["query_assets", "Drive Motor thirteen का रिकॉर्ड दर्ज करो। उसमें से आवाज आ रही है 5 मिनट से।"],
+  ["browse_machines", "अभी मोटर 13 से आवाज आ रही है। उसकी एक रिपोर्ट दर्ज करो। और रिक्वेस्ट भेज दो।"],
+  ["read_cmms", "Drive Motor thirteen का रिकॉर्ड दर्ज करो। उसमें से आवाज आ रही है 5 मिनट से।"],
+  ["converse", "अभी मोटर 13 से आवाज आ रही है। उसकी एक रिपोर्ट दर्ज करो। और रिक्वेस्ट भेज दो।"],
+] as const)(
+  "a complete Hindi report after diagnosis starts a gated report even when Live chooses %s: %s", async (tool, text) => {
+    const issue = text.startsWith("Drive") ? "आवाज आ रही है 5 मिनट से।" : "आवाज आ रही है।";
+    const listener = new MockSecondListener({ fn: hint => result({ intent: "report_breakdown",
+      machineId: hint.machineId, issue, transcript: text, confidence: .99 }) });
+    const { b, s, live, conn } = makeBridge(listener);
+    conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run("MOTOR-013", "Drive Motor 13", "motor");
+    conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run("MOTOR-013", "Drive Motor 13");
+    conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run("MOTOR-013", "मोटर 13");
+    bumpDataVersion(conn);
+    const turn = async (spoken: string, name = "discuss_fault", args: Record<string, unknown> = {}) => {
+      b.sendText(spoken);
+      await b.onMessage(call(spoken, name, { ...args, text: spoken, reply_language: "hi" }, spoken));
+      await settle(b);
+      const out = live.toolResponses.at(-1)!.response;
+      await b.onMessage(content({ turnComplete: true }));
+      return out;
+    };
+    try {
+      await turn("मोटर से आवाज आ रही है।");
+      await turn("खड़खड़ाहट");
+      await turn("5 मिनट पहले।");
+      const before = s.symptom;
+      expect(before?.phase).toBe("machine");
+      const motors = await turn("मोटर्स की लिस्ट सुनाइए।", "browse_machines", { action: "list" });
+      expect(motors.status).toBe("answer");
+      expect(s.symptom).toBe(before);
+      expect(s.symptom?.unresolvedMachine).toBeUndefined();
+      await turn("Drive Motor thirteen", "discuss_fault", { machine: "Drive Motor thirteen" });
+      expect(s.symptom?.machine).toBe("Drive Motor 13");
+      expect(s.symptom?.phase).toBe("history");
+      s.addUtterance(pcm(.5, .2));
+      const report = await turn(text, tool, { machine: "Drive Motor thirteen का रिकॉर्ड दर्ज करो। उसमें",
+        ...(tool === "report_breakdown" ? { issue } : {}) });
+      expect(report.status).toBe("readback");
+      expect(s.symptom).toBeUndefined();
+      expect(s.clarification).toBeNull();
+      expect(s.pending?.action).toMatchObject({ name: "report_breakdown", machineId: "MOTOR-013" });
+      expect(s.pending?.action.issue).toContain(issue);
+      expect(s.pending?.action.issue).not.toMatch(/खड़खड़ाहट|Drive Motor|मोटर 13/);
+      expect(s.readbackPlayed).toBe(false);
+      await turn("हां", "user_reply");
+      expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
 
 test("read-only noise discussion asks sound/onset/identity, survives discovery and uses approved evidence without inventing checks", async () => {
   const { b: unused, c, s, conn, live } = makeBridge();
@@ -710,6 +825,13 @@ test("registered synthetic/demo equipment aliases do not qualify the issue, and 
     await settle(b);
     expect(s.pending?.action.issue).toBe("noise");
     c.resetSession(s, "test_new_request"); await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("registered-alias-fallback", "report_breakdown",
+      { machine: "Synthetic Demo Pump 14", issue: "" },
+      "Synthetic Demo Pump 14 का रिकॉर्ड दर्ज करो। उसमें से आवाज आ रही है।"));
+    await settle(b);
+    expect(s.pending?.action.issue).toContain("आवाज आ रही है");
+    expect(s.pending?.action.issue).not.toMatch(/Synthetic|Demo|Pump 14/);
+    c.resetSession(s, "test_new_request"); await b.onMessage(content({ turnComplete: true }));
     await b.onMessage(call("invented-qualifiers", "report_breakdown",
       { machine: "press 14", issue: "synthetic demo microphone test noise" }, "Report press 14, noise."));
     await settle(b);
@@ -756,6 +878,30 @@ test("interrupted registry clarification stays incomplete without claiming a suc
     expect(sent.some(([, event]) => (event as { type?: string }).type === "turn_complete")).toBe(false);
     const audit = conn.prepare("SELECT payload FROM audit WHERE kind='voice_read_speech' ORDER BY rowid DESC LIMIT 1").get()!;
     expect(JSON.parse(String(audit.payload))).toMatchObject({ outcome: "incomplete" });
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([false, true])("automatic-update mode defers page delivery to actual playback and cannot advance an interrupted list: interrupted=%s", async interrupted => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.automaticProgressInterruptionEnabled = true;
+  try {
+    const audio = Buffer.concat([pcm(.2, 0), pcm(.6, .3), pcm(.6, 0)]);
+    for (let i = 0; i < audio.length; i += 640) b.sendAudio(audio.subarray(i, i + 640));
+    await b.onMessage(content({ inputTranscription: { text: "list all machines with IDs", finished: true } }));
+    await b.onMessage(call("list", "query_assets", { question: "list all machines with IDs", reply_language: "en" }));
+    await settle(b);
+    const page = s.machineBrowse!;
+    expect(page.delivered).toBe(false);
+    await b.onMessage(content({
+      modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+      outputTranscription: { text: String(live.toolResponses.at(-1)!.response.say) }, turnComplete: true,
+    }));
+    expect(page.delivered).toBe(false);
+    if (interrupted) await b.onMessage(content({ interrupted: true }));
+    b.onPlaybackDone();
+    expect(page.delivered).toBe(!interrupted);
+    expect(s.readbackPlayed).toBe(false);
     expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });

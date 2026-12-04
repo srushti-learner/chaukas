@@ -62,16 +62,22 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
       } else await send({ code: "not_found" }, 404);
     } else if (route === "/enterprise/status" && req.method === "GET" && options.review) {
       await send(await options.review.status(await options.identity()));
+    } else if (/^\/requests\/[1-9]\d*\/review\/preview$/.test(route) && req.method === "GET" && options.review) {
+      await send(await options.review.preview(await options.identity(), Number(route.split("/")[2])));
     } else if (/^\/requests\/[1-9]\d*\/review$/.test(route) && req.method === "POST" && options.review) {
       await options.members.require(await options.identity(), "requests:review");
       const body = await readJson(req);
-      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length) {
-        throw new KnowledgeError("invalid_request", "Only the request ID in the route is accepted; no caller evidence or provider settings.");
+      if (!body || typeof body !== "object" || Array.isArray(body)
+        || Object.keys(body).some(key => !["digest", "confirmed"].includes(key))
+        || Object.keys(body).length && (!("digest" in body) || typeof body.digest !== "string" || !("confirmed" in body) || body.confirmed !== true)) {
+        throw new KnowledgeError("invalid_request", "Supply only the server preview digest and explicit confirmation; no caller evidence or provider settings.");
       }
       const controller = new AbortController(), abort = () => controller.abort();
       res.once("close", abort);
       try {
-        await send(await options.review.review(options.identity, Number(route.split("/")[2]), controller.signal));
+        await send(await options.review.review(options.identity, Number(route.split("/")[2]), controller.signal,
+          "confirmed" in body && body.confirmed === true && "digest" in body && typeof body.digest === "string"
+            ? { digest: body.digest, confirmed: true } : undefined));
       } finally { res.removeListener("close", abort); }
     } else if (/^\/requests\/[1-9]\d*\/decision$/.test(route) && req.method === "POST") {
       await send(await options.workflow.decide(await options.identity(), Number(route.split("/")[2]), await readJson(req)));

@@ -357,14 +357,14 @@ export class Knowledge {
     for (const pin of pins) {
       const doc = eligible.find(doc => doc.id === pin.id && doc.manifest.documentId === pin.documentId
         && doc.manifest.revision === pin.revision && doc.checksum === pin.sha256);
-      if (!doc) throw new KnowledgeError("enterprise_transfer_not_approved", "An exact synthetic source is missing, unapproved or no longer applicable.", 403);
+      if (!doc) throw new KnowledgeError("enterprise_transfer_not_approved", "An exact pinned source is missing, unapproved or no longer applicable.", 403);
       for (const chunk of doc.chunks) evidence.push({ id: chunk.id, kind: "approved_document",
         documentId: doc.manifest.documentId, revision: doc.manifest.revision, sha256: doc.checksum,
         chunkId: chunk.id, page: chunk.page, model: model.model, quote: chunk.text });
     }
     if (!evidence.length || evidence.length > 16 || evidence.reduce((size, item) => size + item.quote.length, 0) > 24000
       || new Set(evidence.map(item => item.id)).size !== evidence.length) {
-      throw new KnowledgeError("enterprise_source_limit", "Synthetic review requires 1-16 exact source chunks, totalling at most 24000 characters.", 409);
+      throw new KnowledgeError("enterprise_source_limit", "Review requires 1-16 exact source chunks, totalling at most 24000 characters.", 409);
     }
     return { model: model.model, evidence };
   }

@@ -37,6 +37,21 @@ missing machine/fault fields. The gateway retains that action and asks one missi
 field at a time in the worker's language; `converse` and free model clarification
 are not substitutes. Required tool fields do not require inventing their values.
 
+During read-only fault discussion, a current explicit report command takes precedence
+over continued diagnosis, even if Live chooses a discussion, clarification,
+browsing or read-only question tool. Hindi commands after the machine or symptom, including "रिकॉर्ड दर्ज
+करो", enter the existing report workflow rather than becoming an onset or machine
+name. Recovery uses only an exact registered alias in the current statement;
+missing facts still require clarification. If no issue field was supplied, the current
+fault statement is retained in its own words, minus the separately resolved machine
+name, not reconstructed from earlier discussion.
+Negated and explanatory commands do not initiate this transition. Active pending
+or executing actions, independent hearing, complete readback, confirmation and
+engineer/vendor approval gates remain unchanged.
+
+Scoped equipment browsing also recognises Hindi "लिस्ट" and Marathi equipment and
+category questions. Browsing does not select a machine or authorise a report.
+
 Reviewed Marathi operational templates cover clarification, fresh reads, complete readback,
 confirmation/cancellation, errors and receipts without a translation-provider call. Verified fault
 words stay unchanged; different-script faults are labelled as original wording, not guessed translations.
@@ -226,13 +241,14 @@ are refused. Samples have their own language setting; normal conversation langua
 | Frame | Meaning |
 |-------|---------|
 | binary | PCM16, mono, 16 kHz, little-endian. Send as it is captured, roughly 20 ms per frame |
-| `{"type":"audio_frame","selected":"<base64 PCM16>","raw":"<base64 PCM16>"}` | Optional RNNoise candidate: selected and original PCM16 mono16kHz, aligned equal lengths. Requires `RNNOISE_CANDIDATE_ENABLED=true`; never accepted by audition sessions. Both forms are bounded to 6400 bytes and require whole samples. Invalid/disabled frames emit an error, never fall back silently |
+| `{"type":"audio_frame","selected":"<base64 PCM16>","raw":"<base64 PCM16>"}` | Selected and original PCM16 mono16kHz, aligned equal lengths. Requires `RNNOISE_CANDIDATE_ENABLED=true` or `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true`, local or authenticated cloud; never accepted by audition sessions. Noise reduction off sends original audio on both channels. Both forms are bounded to 6400 bytes and require whole samples. Invalid/disabled frames emit an error, never fall back silently |
 | `{"type":"text_input","text":"..."}` | A typed user turn to the connected Gemini Live session, without microphone capture. Nonempty text, at most 3000 characters. Uses the same tools and action gates; invalid/unsupported input emits `error` |
 | `{"type":"weather_location","request_id":"...","location":{"latitude":0,"longitude":0,"accuracy":100,"observedAt":0}}` | Illustrative shape only: respond to an active location request with a browser-permissioned fix and actual epoch-ms timestamp. Matching request ID is required; late/unknown IDs are rejected. Finite coordinates, accuracy 0-10000 m, age at most five minutes and clock skew at most one minute; rounded to three decimals. Gateway/weather-only context, never a Gemini tool argument |
 | `{"type":"weather_location","request_id":"...","location":null}` | Acquisition denied, unavailable, timed out or disabled; resume the same weather call with honest city clarification |
 | `{"type":"weather_location","location":null}` | Clear the connection's fix and cancel in-flight coordinate-based weather lookup/translation |
 | `{"type":"playback_done"}` | The audio queue drained. **Required.** A confirm is ignored until the read-back has actually finished playing |
-| `{"type":"progress_done","request_id":"CH-..."}` | Separate progress audio finished or was interrupted. Releases only its microphone/audio lease; never confirms or completes a readback |
+| `{"type":"progress_done","request_id":"CH-...","playback_id":"1"}` | Separate progress audio finished or was manually stopped. Releases only its microphone/audio lease; never confirms or completes a readback. Playback ID prevents a stale completion from releasing a newer announcement; omitted ID remains compatible with older clients |
+| `{"type":"progress_interrupt","request_id":"CH-...","playback_id":"1"}` | Opt-in speech-triggered interruption of the exact active announcement. Wait for a matching accepted `progress_interrupted` before forwarding bounded onset audio. Does not acknowledge playback, cancel/replay a submitted operation or grant action confirmation |
 | `{"type":"client_latency","ms":812}` | Measured end of speech to first audio back. Optional, feeds `/stats` |
 | `{"type":"voice_sample","language":"hi"}` | Request reviewed sample text in an audition-only connection. No microphone or plant action |
 | `{"type":"prepare_voice_change"}` | Request permission to replace the connection. Rejected during dispatch; otherwise clears pending action/clarification and closes the old connection. Never replay its confirmation |
@@ -264,8 +280,9 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"receipt","request_id":"CH-...","turn_id":"...","kind":"query","state":"answered","provider":"Chaukas","operation":"check_stock","timestamp":"..."}` | Query/request trace proof, not a CMMS ticket. Verified MaintainX work orders instead include `kind:"work_order"`, `state:"confirmed"`, `record_id`, `vendor_status`, `machine` and `correlation_id` |
 | `{"type":"cmms_read","provider":"maintainx","turn_id":"...","observed_at":"...","result":{"kind":"stock","label":"Bearing 6205","recordId":"21004210","quantity":0}}` | Verified read-result panel, separate from spoken completion. Stock identifies the found record even when quantity is zero. `kind:"orders"` carries machine and every returned order ID/issue/status; concise speech offers voiced drilldown, while requested details are read in bounded sections. The panel is optional, not a prerequisite |
 | `{"type":"progress_availability","language":"hi","status":"warming"}` | Fixed native audio warmup is `warming`, `ready` or `error`; not plant work or an operation outcome |
-| `{"type":"progress_audio","request_id":"CH-...","stage":"fetching_live_data","text":"...","data":"..."}` | Base64 PCM16 mono24kHz approved progress, separate from normal binary/readback audio. Does not contribute to answer latency or playback completion |
-| `{"type":"progress_cancel","request_id":"CH-..."}` | Stop only this request's progress playback immediately |
+| `{"type":"progress_audio","request_id":"CH-...","playback_id":"1","stage":"fetching_live_data","text":"...","data":"..."}` | Base64 PCM16 mono24kHz approved progress, separate from normal binary/readback audio. Does not contribute to answer latency or playback completion |
+| `{"type":"progress_cancel","request_id":"CH-...","playback_id":"1"}` | Stop only this announcement immediately |
+| `{"type":"progress_interrupted","request_id":"CH-...","playback_id":"1","accepted":true}` | Exact interruption accepted and progress microphone lease released. A stale/disabled request returns `accepted:false`, not an authentication failure. Only matching current-generation client audio may resume |
 | `{"type":"progress_error","request_id":"CH-...","message":"..."}` | Spoken progress failed; keep showing actual request status, never substitute client TTS or claim success |
 | `{"type":"submission_state","in_flight":true}` | Disable voice replacement/new actions until the final submission result. Pause may stop microphone capture while retaining this receipt connection |
 | `{"type":"voice_change_ready"}` | Pending confirmation is cleared; open a fresh connection with the selected voice |
@@ -371,15 +388,38 @@ Explicit numbered cancellation cancels rather than treating the equipment number
 phrases, each at most 120 characters and 5000 aggregate characters. Vocabulary is a connection
 snapshot, not a live stock cache. Setup acceptance does not establish ASR improvement.
 
-`RNNOISE_CANDIDATE_ENABLED` also defaults off. It only exposes an explicit capture checkbox;
-the actual synchronous RNNoise 0.2 worklet processes 480 samples at 48 kHz, then the client
+`RNNOISE_CANDIDATE_ENABLED` also defaults off at the server. When enabled, noise reduction starts
+automatically with voice in local and cloud mode, without an end-user option. The actual synchronous RNNoise 0.2 worklet processes 480 samples at 48 kHz, then the client
 resamples both selected/original frames to 16 kHz. Live and second listen receive the same selected
 PCM. Acoustic vetoes are computed on original browser-captured PCM before RNNoise (after whichever
 AEC/noise-suppression/AGC the browser applied), so the candidate cannot erase clipping/quiet/short
-evidence. Actual browser settings and processing observations are visible in Advanced. Unsupported
+evidence. The initial overlap-add output is dropped; each subsequent selected frame is paired with
+its actual preceding raw frame, retaining the engine's 10 ms algorithmic alignment.
+Actual browser settings are in collapsed Audio details, not a cloud-hidden developer panel. Unsupported
 rates/processor failures stop capture explicitly, without silently reverting to another stream.
-Progress still pauses both channels and discards partial buffers; use the explicit interrupt control,
-wait for echo-tail suppression, then repeat. Automatic progress interruption remains off.
+With automatic interruption off, progress pauses both channels and discards partial buffers; use
+the explicit interrupt control, wait for echo-tail suppression, then repeat.
+`AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` starts automatic progress interruption with voice;
+there is no end-user option. The server flag is its independent off switch. It independently loads the
+same neural worklet for speech probability (without forcing noise suppression). At least 150 ms
+of sustained high-probability speech, an adaptive noise floor and a delay-tolerant progress-PCM echo
+check are required, not arbitrary audio energy. The echo check searches up to 650 ms of delay and
+rejects strongly correlated output; this is not physical-room or speaker authentication.
+The client retains up to one second of selected/raw onset in memory, stops queued progress sources,
+and requests the exact playback handshake. Audio is held for at most 1.5 additional seconds,
+2.5 seconds total, before explicit discard/repeat. Only a current accepted response releases it,
+in ordinary bounded frames. Stop/logout/reconnect/voice replacement, supersession,
+overflow or timeout discard retained speech explicitly. Intervening old-result primary bytes
+cannot silently clear the pending onset: they are suppressed until its handshake resolves,
+without acknowledging playback. Stale responses cannot replay retained speech. No audio is persisted.
+The handshake invalidates any non-executing pending action's old readback authority; it never
+calls `playback_done`, advances an undelivered page or replays an in-flight write.
+With the flag on, verified page generation alone no longer marks delivery: its callback
+waits for the actual browser playback acknowledgement and is discarded on interruption.
+Manual interruption and ordinary native reply interruption remain separate supported paths.
+Browser echo cancellation must actually report enabled; unsupported capture fails explicitly,
+with no silent downgrade. Physical-device/AEC, noisy-floor false-trigger rates, ASR accuracy and
+end-to-end latency still require separate qualification.
 See [third-party notices](THIRD_PARTY_NOTICES.md) before redistributing the WASM candidate.
 
 `/stats.model_usage` tracks bounded recent model calls plus process-lifetime counts by purpose,

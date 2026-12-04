@@ -112,7 +112,7 @@ export const TOOLS: [string, string, Record<string, unknown>][] = [
     obj({ action: { type: "string", enum: ["list", "next", "repeat"] } }, ["action"])],
   ["query_assets", "READ ONLY equipment count/list or exact equipment lookup using the worker's actual words. Use for how many motors are there in the plant, list pumps, or finding a named equipment record. Counts are explicitly name-based scoped registry matches, NOT comprehensive physical plant inventory. Do not replace an unknown/category question with an unfiltered machine list. Next/repeat pages use browse_machines, retaining its current category. Never fill a write ID/machine from this result.",
     obj({ question: S }, ["question"])],
-  ["manage_cmms", "Request a CMMS change after independent hearing and complete readback plus exact record-ID confirmation. add_ticket_note preserves original note. set_ticket_status permits OPEN/IN_PROGRESS/ON_HOLD; terminal changes blocked. set_ticket_priority permits NONE/LOW/MEDIUM/HIGH. assign_technician adds one explicit eligible user, preserving the roster. update_pm_schedule changes ONLY an active synthetic annual time schedule's FIRST due/startDate to value YYYY-MM-DD at explicitly requested midnight UTC, or exact YYYY-MM-DDTHH:mm:ss.SSSZ for a non-midnight UTC time, with explicit schedule_id and location_id. Non-midnight voice requests require an explicit date and at HH:mm[:ss[.SSS]] UTC clock; do not silently change the time to midnight. reserve_parts/consume_parts affect ALL EXISTING attached parts on a synthetic ticket: require all_parts=true, exact ticket_id, location_id, and complete parts array with each explicit vendor part_id/quantity. Never infer all-parts consent, dates, times, locations, IDs or quantities; no partial-item substitution or attachment. Other operations return capability limits.",
+  ["manage_cmms", "Request an operator-enabled CMMS change after independent hearing and complete readback plus exact record-ID confirmation. The backend enforces normal versus synthetic-only scope; never infer or broaden it. add_ticket_note preserves original note. set_ticket_status permits OPEN/IN_PROGRESS/ON_HOLD; terminal changes blocked. set_ticket_priority permits NONE/LOW/MEDIUM/HIGH. assign_technician adds one explicit eligible user, preserving the roster. update_pm_schedule changes ONLY an active scoped annual time schedule's FIRST due/startDate to value YYYY-MM-DD at explicitly requested midnight UTC, or exact YYYY-MM-DDTHH:mm:ss.SSSZ for a non-midnight UTC time, with explicit schedule_id and location_id. Non-midnight voice requests require an explicit date and at HH:mm[:ss[.SSS]] UTC clock; do not silently change the time to midnight. reserve_parts/consume_parts affect ALL EXISTING attached parts on an operator-scoped ticket: require all_parts=true, exact ticket_id, location_id, and complete parts array with each explicit vendor part_id/quantity. Never infer all-parts consent, dates, times, locations, IDs or quantities; no partial-item substitution or attachment. Other operations return capability limits.",
     obj({ operation: { type: "string", enum: CMMS_WRITES }, ticket_id: S, note: S, machine: S, part: S,
       quantity: { type: "integer" }, location_id: S, technician_id: S, schedule_id: S, value: S,
       all_parts: { type: "boolean" }, parts: { type: "array", items: obj({ part_id: S, quantity: { type: "integer" } }, ["part_id", "quantity"]) } }, ["operation"])],
@@ -157,7 +157,8 @@ export interface Bridge {
   setWeatherLocation?(value: unknown, requestId?: string): void;
   onPlaybackDone?(): void;
   playVoiceSample?(language: Language): void;
-  onProgressDone?(requestId: string): void;
+  onProgressDone?(requestId: string, playbackId?: string): void;
+  onProgressInterrupt?(requestId: string, playbackId: string): void;
   close(): void;
 }
 
@@ -207,6 +208,11 @@ export class LiveBridge implements Bridge {
   private progressTimer?: ReturnType<typeof setTimeout>;
   private progressAbort?: AbortController;
   private progressPlayback?: string;
+  private progressPlaybackId?: string;
+  private progressSequence = 0;
+  private recentProgress?: { requestId: string; playbackId: string; generation: number; ended: number };
+  private progressReplyInterrupted = false;
+  private pendingReadDelivery?: () => void;
   private progressDrainTimer?: ReturnType<typeof setTimeout>;
   private lastProgressAt = -Infinity;
   private progressSpeaker?: (text: string, signal: AbortSignal) => Promise<Buffer>;
@@ -258,15 +264,47 @@ export class LiveBridge implements Bridge {
     this.progressAbort?.abort();
     this.progressAbort = undefined;
     if (this.progressPlayback) {
-      this.toClient("event", { type: "progress_cancel", request_id: this.progressPlayback });
+      if (this.progressPlaybackId) this.recentProgress = { requestId: this.progressPlayback, playbackId: this.progressPlaybackId,
+        generation: this.session.requestGeneration, ended: Date.now() };
+      this.toClient("event", { type: "progress_cancel", request_id: this.progressPlayback, playback_id: this.progressPlaybackId });
       this.vad = new UtteranceBuffer(this.cfg);
       if (this.nativeInput?.clipSeq === undefined) this.nativeInput = undefined;
     }
     this.progressPlayback = undefined;
+    this.progressPlaybackId = undefined;
   }
 
-  onProgressDone(requestId: string): void {
-    if (requestId === this.progressPlayback) this.cancelProgress();
+  onProgressDone(requestId: string, playbackId?: string): void {
+    if (requestId === this.progressPlayback && (playbackId === undefined || playbackId === this.progressPlaybackId)) this.cancelProgress();
+    if (requestId === this.recentProgress?.requestId && (playbackId === undefined || playbackId === this.recentProgress.playbackId))
+      this.recentProgress = undefined;
+  }
+
+  onProgressInterrupt(requestId: string, playbackId: string): void {
+    const active = requestId === this.progressPlayback && playbackId === this.progressPlaybackId;
+    const recent = !this.progressPlayback && requestId === this.recentProgress?.requestId
+      && playbackId === this.recentProgress.playbackId && this.recentProgress.generation === this.session.requestGeneration
+      && Date.now() - this.recentProgress.ended <= 1500;
+    const accepted = this.cfg.automaticProgressInterruptionEnabled && !this.cfg.voiceAudition && !this.closed
+      && (active || recent);
+    if (accepted) {
+      this.cancelProgress();
+      this.recentProgress = undefined;
+      this.progressReplyInterrupted = true;
+      this.pendingReadDelivery = undefined;
+      this.finishReadSpeech("incomplete");
+      this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
+      this.awaitingReadbackAudio = this.readbackAudioStarted = false;
+      this.vad = new UtteranceBuffer(this.cfg);
+      this.nativeInput = undefined; this.userText = "";
+      // Retained onset audio is new speech, never consent to a previously played action.
+      if (this.session.pending && !this.session.executing) {
+        this.session.readbackPlayed = false;
+        this.chaukas.invalidate(this.session, "progress_interrupted");
+        this.sendCard();
+      }
+    }
+    this.toClient("event", { type: "progress_interrupted", request_id: requestId, playback_id: playbackId, accepted });
   }
 
   private progressKey(language: Language): string {
@@ -320,7 +358,9 @@ export class LiveBridge implements Bridge {
           || this.replySourceReady || this.awaitingReadbackAudio || this.readbackAudioStarted) return;
         this.progressCache.set(key, audio);
         this.progressPlayback = item.requestId;
+        this.progressPlaybackId = String(++this.progressSequence);
         this.toClient("event", { type: "progress_audio", request_id: item.requestId, text,
+          playback_id: this.progressPlaybackId,
           stage: item.stage, data: audio.toString("base64"), elapsed_ms: Date.now() - item.started, generation_source: generationSource });
         this.progressDrainTimer = setTimeout(() => this.onProgressDone(item.requestId), audio.length / 48 + 1500);
       }).catch(() => {
@@ -335,7 +375,7 @@ export class LiveBridge implements Bridge {
 
   // ------------------------------------------------------------------ config
   private get weatherEnabled(): boolean {
-    return this.cfg.deploymentMode !== "cloud-run" || !this.cfg.plantDemoEnabled;
+    return this.cfg.deploymentMode !== "cloud-run" || !this.cfg.plantDemoEnabled || this.cfg.plantWeatherEnabled;
   }
 
   liveConfig(): LiveConnectConfig {
@@ -450,6 +490,8 @@ export class LiveBridge implements Bridge {
     this.typedTurn++;
     this.cancelWeatherCalls();
     this.cancelProgress();
+    this.recentProgress = undefined; this.progressReplyInterrupted = false;
+    this.pendingReadDelivery = undefined;
     this.sourceRetryAttempted = false;
     this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
     this.live.sendClientContent({ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true });
@@ -531,7 +573,10 @@ export class LiveBridge implements Bridge {
       approved_words_match: !read.truncated && (read.matches ? read.matches(read.heard) : normalize(read.heard) === normalize(read.expected)),
       source_ready: this.replySourceReady, transcript_ready: this.replyTranscriptReady });
     this.readSpeech = undefined;
-    if (outcome === "complete") read.complete?.();
+    if (outcome === "complete") {
+      if (this.cfg.automaticProgressInterruptionEnabled) this.pendingReadDelivery = read.complete;
+      else read.complete?.();
+    }
   }
 
   private failReadSpeech(): void {
@@ -557,6 +602,7 @@ export class LiveBridge implements Bridge {
 
   close(): void {
     this.finishReadSpeech("incomplete");
+    this.pendingReadDelivery = undefined;
     this.closed = true;
     this.cancelProgress();
     for (const warm of this.progressWarm.values()) warm.abort.abort();
@@ -595,6 +641,8 @@ export class LiveBridge implements Bridge {
     if (sc) {
       if (sc.interrupted) {
         this.cancelProgress();
+        this.recentProgress = undefined; this.progressReplyInterrupted = false;
+        this.pendingReadDelivery = undefined;
         this.work.cancel();
         this.cancelWeatherCalls();
         this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
@@ -628,7 +676,7 @@ export class LiveBridge implements Bridge {
         this.toClient("event", { type: "user_text", text: sc.inputTranscription.text });
       }
       callTranscript = this.userText;
-      if (sc.outputTranscription?.text) {
+      if (sc.outputTranscription?.text && !this.progressReplyInterrupted) {
         if (this.readSpeech) {
           this.readSpeech.rawText++;
           this.readSpeech.truncated ||= this.readSpeech.heard.length + sc.outputTranscription.text.length > 8192;
@@ -641,7 +689,7 @@ export class LiveBridge implements Bridge {
         }
         else this.unverifiedOutput = true;
       }
-      if (sc.turnComplete) {
+      if (sc.turnComplete && !this.progressReplyInterrupted) {
         // Live can finish the tool-call turn before it starts speaking the tool response.
         const readStarted = this.readSpeech && (this.readSpeech.rawAudio > 0 || this.readSpeech.rawText > 0);
         if (readStarted && this.readSpeech && (!this.replyAudioStarted || !this.replyTranscriptReady || this.readSpeech.truncated
@@ -688,6 +736,7 @@ export class LiveBridge implements Bridge {
   }
 
   private onAudio(data: Buffer): void {
+    if (this.progressReplyInterrupted) return;
     if (!this.replySourceReady) {
       this.replyTranscriptReady = false;
       this.unverifiedOutput = true;
@@ -712,6 +761,8 @@ export class LiveBridge implements Bridge {
     for (const call of this.calls.values()) if (call.name === "answer_with_sources" || call.name === "ask_plant_knowledge") call.abort.abort();
     this.finishReadSpeech("superseded");
     this.cancelProgress();
+    this.recentProgress = undefined; this.progressReplyInterrupted = false;
+    this.pendingReadDelivery = undefined;
     this.pendingWeatherLocation?.finish(undefined, true);
     const abort = new AbortController();
     const input = this.nativeInput;
@@ -805,6 +856,12 @@ export class LiveBridge implements Bridge {
           : { status: "blocked", say: "Pause voice and use Listen sample to compare voices." };
       } else if (name === "get_weather" && !this.weatherEnabled) {
         out = { status: "blocked", say: "Weather and browser location are disabled in this plant workspace." };
+      } else if (this.session.symptom && explicitReport !== undefined && !this.session.pending && !this.session.executing
+        && ["report_breakdown", "discuss_fault", "clarify_request", "user_reply", "browse_machines", "query_assets",
+          "read_cmms", "read_record", "ask_plant_knowledge", "ask_general_question", "converse"].includes(name)) {
+        out = /^(?:it|this|that|इसकी|इसे)?[.!?।]*$/iu.test(explicitReport)
+          ? this.faultPrompt("report")
+          : await this.chaukas.propose(this.session, "report_breakdown", this.reportDraft(args, workerText), trace, parentSignal);
       } else if (name === "converse" || name === "ask_general_question" && helpTopic) {
         const topic = helpTopic ?? args.topic;
         if (this.session.pending || this.session.executing) out = { status: "conversation", say: "" };
@@ -834,9 +891,6 @@ export class LiveBridge implements Bridge {
           || this.session.symptom && ["clarify_request", "user_reply"].includes(name)
           || ["ask_general_question", "ask_plant_knowledge", "converse"].includes(name) && symptomObservation(workerText))) {
         out = await this.handleFaultDiscussion(workerText, args, language, trace, parentSignal);
-      } else if (name === "report_breakdown" && this.session.symptom && explicitReport !== undefined
-        && /^(?:it|this|that|इसकी|इसे)?[.!?।]*$/iu.test(explicitReport)) {
-        out = this.faultPrompt("report");
       } else if (name === "check_stock" && inventoryQuestion(workerText)) {
         out = await this.chaukas.readInventoryQuestion(this.session, workerText, trace, parentSignal, args.include_record_id === true);
       } else if (name === "answer_with_sources") {
@@ -1096,11 +1150,24 @@ export class LiveBridge implements Bridge {
     delete draft.report_source;
     const body = reportBody(workerText);
     if (body !== undefined) {
-      const machine = typeof draft.machine === "string" ? draft.machine : "";
-      const known = this.chaukas.index.resolve("machine", machine).status === "resolved";
+      let machine = typeof draft.machine === "string" ? draft.machine : "";
+      let match = this.chaukas.index.resolve("machine", machine);
+      const mentions = this.chaukas.index.exactMentions("machine", workerText);
+      if (mentions.length === 1) {
+        const spokenName = faultMachineName(workerText);
+        const mentioned = this.chaukas.index.resolve("machine", spokenName ?? "");
+        if (mentioned.status === "resolved" && mentioned.candidates[0].score === 1
+          && spokenName && mentioned.candidates[0].alias === normalize(spokenName)
+          && (match.status !== "resolved" || match.candidates[0].id === mentioned.candidates[0].id)) {
+          draft.machine = machine = spokenName;
+          match = mentioned;
+        }
+      }
+      const known = match.status === "resolved";
       const machinePrefix = known && machine && normalize(body).startsWith(normalize(machine));
       const machineOffset = known && machine ? body.toLowerCase().indexOf(machine.toLowerCase()) : -1;
       draft.report_source = machineOffset < 0 ? body : body.slice(0, machineOffset) + body.slice(machineOffset + machine.length);
+      if (!draft.issue && symptomObservation(workerText)) draft.issue = String(draft.report_source).trim();
       if (!machinePrefix && /^(?:synthetic\b|सिंथेटिक|कृत्रिम)/iu.test(body)) {
         draft.issue = qualifiedReportIssue(workerText, typeof draft.issue === "string" ? draft.issue : "") ?? draft.issue;
         if (!known && /^(?:(?:synthetic|demo|microphone|test|सिंथेटिक|कृत्रिम|डेमो|माइक्रोफोन|टेस्ट|परीक्षण)\s*)+$/iu.test(machine.trim())) draft.machine = "";
@@ -1402,6 +1469,9 @@ export class LiveBridge implements Bridge {
   // ------------------------------------------------------------------ from the browser
   /** Browser says its audio queue drained after a model turn. Counts only if read-back audio actually played. */
   onPlaybackDone(): void {
+    const delivered = this.pendingReadDelivery;
+    this.pendingReadDelivery = undefined;
+    delivered?.();
     if (this.readbackAudioStarted) {
       this.readbackAudioStarted = false;
       this.chaukas.onPlaybackDone(this.session);

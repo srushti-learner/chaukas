@@ -7,8 +7,8 @@ export const PLANT_CMMS_WRITES = ["create_work_order", "add_ticket_note", "set_t
   "assign_technician", "update_pm_schedule", "reserve_parts", "consume_parts"] as const;
 export type PlantCmmsWrite = typeof PLANT_CMMS_WRITES[number];
 export interface CmmsWritePolicy {
-  version: 1;
-  syntheticOnly: true;
+  version: 1 | 2;
+  syntheticOnly: boolean;
   tenant: string;
   site: string;
   rootPolicySha256: string;
@@ -24,7 +24,7 @@ export interface CmmsWritePolicy {
   createdTickets: boolean;
   demoSelfReviewSubject?: string;
 }
-export const writeDenied = (message = "CMMS writes are disabled or outside the operator-approved synthetic scope.") =>
+export const writeDenied = (message = "CMMS writes are disabled or outside the operator-approved scope.") =>
   new KnowledgeError("cmms_write_forbidden", message, 403);
 export function parseCmmsWritePolicy(raw: string): CmmsWritePolicy {
   try {
@@ -36,7 +36,8 @@ export function parseCmmsWritePolicy(raw: string): CmmsWritePolicy {
       || Object.keys(value).some(key => !keys.includes(key) && key !== "demoSelfReviewSubject")
       || Object.hasOwn(value, "demoSelfReviewSubject") && (typeof value.demoSelfReviewSubject !== "string"
         || !/^accounts\.google\.com:[^\s:]{1,400}$/.test(value.demoSelfReviewSubject))
-      || value.version !== 1 || value.syntheticOnly !== true
+      || !(value.version === 1 && value.syntheticOnly === true || value.version === 2 && value.syntheticOnly === false)
+      || value.version === 2 && Object.hasOwn(value, "demoSelfReviewSubject")
       || ![value.tenant, value.site].every(text => typeof text === "string" && !!text && text === text.trim() && text.length <= 500)
       || !/^[a-f0-9]{64}$/.test(value.rootPolicySha256) || typeof value.createdTickets !== "boolean"
       || ![value.plantVersion, value.organizationId, value.locationId].every(id => Number.isSafeInteger(id) && id > 0 && id <= 2147483647)
@@ -47,7 +48,7 @@ export function parseCmmsWritePolicy(raw: string): CmmsWritePolicy {
         || ids.some(id => !Number.isSafeInteger(id) || id < 1 || id > 2147483647))
       || !value.assets.length) throw new Error();
     return value;
-  } catch { throw writeDenied("Supply an exact, bounded synthetic CMMS write-policy manifest."); }
+  } catch { throw writeDenied("Supply a bounded CMMS manifest: version 1 synthetic-only or version 2 normal plant scope (no self-review exception)."); }
 }
 
 export async function permitsSyntheticSelfReview(cfg: Config | undefined, db: Storage, actor: ManagedIdentity,
@@ -55,7 +56,7 @@ export async function permitsSyntheticSelfReview(cfg: Config | undefined, db: St
   if (!cfg || cfg.deploymentMode !== "cloud-run" || !cfg.plantDemoEnabled || !cfg.maintainxWritesEnabled
     || !cfg.maintainxReadOnly || cfg.cmmsProvider !== "maintainx" || !cfg.plantCmmsWritePolicy || !actor.maintenanceEngineer) return false;
   const policy = parseCmmsWritePolicy(cfg.plantCmmsWritePolicy);
-  if (!policy.demoSelfReviewSubject || policy.demoSelfReviewSubject !== actor.subject || request.requester !== actor.subject
+  if (!policy.syntheticOnly || !policy.demoSelfReviewSubject || policy.demoSelfReviewSubject !== actor.subject || request.requester !== actor.subject
     || !policy.operations.includes("create_work_order") || actor.tenant !== policy.tenant || actor.site !== policy.site
     || request.tenant !== actor.tenant || request.site !== actor.site || actor.plantVersion !== policy.plantVersion
     || cfg.maintainxOrganizationId !== policy.organizationId || cfg.maintainxLocationId !== policy.locationId

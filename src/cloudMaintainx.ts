@@ -131,7 +131,7 @@ function scopedExecutor(cfg: Config, db: Storage, key: string,
       sqlite: "SELECT r.id FROM plant_requests r JOIN plant_cmms_dispatch d ON d.request_id=r.id AND d.state='verified' WHERE r.tenant=? AND r.site=? AND r.status='approved' AND r.vendor_ticket_id=?",
       postgres: "SELECT r.id FROM plant_requests r JOIN plant_cmms_dispatch d ON d.request_id=r.id AND d.state='verified' WHERE r.tenant=$1 AND r.site=$2 AND r.status='approved' AND r.vendor_ticket_id=$3",
     }, [policy.tenant, policy.site, id])) return;
-    throw writeDenied("Ticket is not in the approved synthetic write scope.");
+    throw writeDenied("Ticket is not in the operator-approved write scope.");
   };
   const run = async <T>(query: CmmsQuery | undefined, work: (executor: MaintainXExecutor) => Promise<T>,
     action?: Action, operation?: string): Promise<T> => {
@@ -193,7 +193,7 @@ function scopedExecutor(cfg: Config, db: Storage, key: string,
           const part = record(value.part); assertOrg(part); allowed(caller, "part", part.id);
         } else if (url.pathname === "/workorders" || /^\/workorders\/(?:\d+|external\/chaukas-[a-f0-9]{64})$/.test(url.pathname)) {
           for (const ticket of url.pathname === "/workorders" ? records(value.workOrders) : [record(value.workOrder)]) {
-            if (policy && !/\b(?:synthetic|demo|fictional|software-only)\b/i.test(String(ticket.title))) throw writeDenied("Only explicitly synthetic tickets are enabled.");
+            if (policy?.syntheticOnly && !/\b(?:synthetic|demo|fictional|software-only)\b/i.test(String(ticket.title))) throw writeDenied("Only explicitly synthetic tickets are enabled.");
             if (ticket.organizationId !== cfg.maintainxOrganizationId || ticket.locationId !== cfg.maintainxLocationId) throw new CmmsError("ticket_scope_mismatch");
             const asset = ticket.assetId ?? record(ticket.asset).id;
             allowed(caller, "machine", asset);
@@ -223,7 +223,8 @@ function scopedExecutor(cfg: Config, db: Storage, key: string,
         }
       },
     });
-    const executor = new MaintainXExecutor(db, client, cfg.maintainxOrganizationId, cfg.maintainxLocationId, !!policy, { prebound: true });
+    const executor = new MaintainXExecutor(db, client, cfg.maintainxOrganizationId, cfg.maintainxLocationId, !!policy,
+      { prebound: true, syntheticOnly: policy?.syntheticOnly ?? true });
     await executor.ready();
     const result = await work(executor);
     await current();

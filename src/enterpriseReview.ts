@@ -65,8 +65,10 @@ export interface ReviewDraft {
   cautions: string[];
 }
 export interface ReviewQualification {
-  version: 1;
-  syntheticOnly: true;
+  version: 1 | 2;
+  syntheticOnly: boolean;
+  assistant?: string;
+  transferApproved?: true;
   tenant: string;
   site: string;
   rootPolicySha256: string;
@@ -81,13 +83,20 @@ export function parseReviewQualification(raw: string): ReviewQualification {
     if (Buffer.byteLength(raw) > 16000) throw failure();
     const value = reviewObject(JSON.parse(raw));
     exact(value, ["version", "syntheticOnly", "tenant", "site", "rootPolicySha256", "plantVersion",
-      "runtimeServiceAccount", "instructionSha256", "requests", "documents"]);
+      "runtimeServiceAccount", "instructionSha256", "requests", "documents",
+      ...(value.version === 2 ? ["assistant", "transferApproved"] : [])]);
     const digest = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
-    if (value.version !== 1 || value.syntheticOnly !== true || !digest(value.rootPolicySha256) || !digest(value.instructionSha256)
+    if (!(value.version === 1 && value.syntheticOnly === true || value.version === 2 && value.syntheticOnly === false
+      && value.transferApproved === true && typeof value.assistant === "string"
+      && /^projects\/[a-z0-9-]+\/locations\/global\/collections\/default_collection\/engines\/[a-zA-Z0-9_-]+\/assistants\/default_assistant$/.test(value.assistant))
+      || !digest(value.rootPolicySha256) || !digest(value.instructionSha256)
       || !Number.isSafeInteger(value.plantVersion) || Number(value.plantVersion) < 1
       || !Array.isArray(value.requests) || !value.requests.length || value.requests.length > 20
       || !Array.isArray(value.documents) || !value.documents.length || value.documents.length > 3
-      || value.runtimeServiceAccount !== "chaukas-pilot-runtime@project-9b338242-e38a-43db-820.iam.gserviceaccount.com") throw failure();
+      || (value.version === 1
+        ? value.runtimeServiceAccount !== "chaukas-pilot-runtime@project-9b338242-e38a-43db-820.iam.gserviceaccount.com"
+        : typeof value.runtimeServiceAccount !== "string"
+          || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(value.runtimeServiceAccount))) throw failure();
     text(value.tenant, 100); text(value.site, 100);
     const requests = value.requests.map(request => {
       const pin = reviewObject(request); exact(pin, ["id", "payloadSha256"]);
@@ -100,11 +109,13 @@ export function parseReviewQualification(raw: string): ReviewQualification {
       return { id: text(pin.id, 100), documentId: text(pin.documentId, 500), revision: text(pin.revision, 500), sha256: text(pin.sha256, 64) };
     });
     if (new Set(requests.map(pin => pin.id)).size !== requests.length || new Set(documents.map(pin => pin.id)).size !== documents.length) throw failure();
-    return { version: 1, syntheticOnly: true, tenant: text(value.tenant, 100), site: text(value.site, 100),
+    return { version: value.version as 1 | 2, syntheticOnly: value.syntheticOnly as boolean,
+      ...(value.version === 2 ? { assistant: text(value.assistant, 500), transferApproved: true as const } : {}),
+      tenant: text(value.tenant, 100), site: text(value.site, 100),
       rootPolicySha256: text(value.rootPolicySha256, 64), instructionSha256: text(value.instructionSha256, 64),
       plantVersion: Number(value.plantVersion), runtimeServiceAccount: text(value.runtimeServiceAccount, 254), requests, documents };
   } catch {
-    throw new KnowledgeError("enterprise_configuration", "Supply the explicit server-owned synthetic transfer qualification pins.", 503);
+    throw new KnowledgeError("enterprise_configuration", "Supply server-owned transfer pins: version 1 synthetic-only, or version 2 with explicit transfer approval and assistant.", 503);
   }
 }
 type ReviewRejectionReason = "frames" | "frame_structure" | "activity" | "after_terminal" | "answer_structure"
@@ -260,8 +271,12 @@ export async function withReviewDeadline<T>(work: Promise<T>, signal: AbortSigna
 }
 export class GoogleEnterpriseReviewer implements EnterpriseReviewer {
   private http: ReviewHttp;
+  private assistant: string;
+  private engine: string;
   constructor(private qualification: ReviewQualification, http?: ReviewHttp) {
     this.http = http ?? runtimeHttp(qualification);
+    this.assistant = qualification.assistant ?? REVIEW_ASSISTANT;
+    this.engine = this.assistant.slice(0, this.assistant.lastIndexOf("/assistants/"));
   }
   async review(context: ReviewContext, signal: AbortSignal, beforeSubmit: () => Promise<void>): Promise<ReviewDraft> {
     const call = async (resource: string, method: "GET" | "POST", data?: unknown) => {
@@ -271,18 +286,18 @@ export class GoogleEnterpriseReviewer implements EnterpriseReviewer {
       return response.data;
     };
     try {
-      const engine = reviewObject(await call(REVIEW_ENGINE, "GET"));
-      if (engine.name !== REVIEW_ENGINE || engine.appType !== "APP_TYPE_INTRANET"
+      const engine = reviewObject(await call(this.engine, "GET"));
+      if (engine.name !== this.engine || engine.appType !== "APP_TYPE_INTRANET"
         || engine.dataStoreIds !== undefined && (!Array.isArray(engine.dataStoreIds) || engine.dataStoreIds.length)) throw failure("enterprise_policy_changed");
-      const assistant = reviewObject(await call(REVIEW_ASSISTANT, "GET"));
+      const assistant = reviewObject(await call(this.assistant, "GET"));
       const instruction = reviewObject(reviewObject(assistant.generationConfig).systemInstruction).additionalSystemInstruction;
-      if (assistant.name !== REVIEW_ASSISTANT || assistant.webGroundingType !== "WEB_GROUNDING_TYPE_DISABLED"
+      if (assistant.name !== this.assistant || assistant.webGroundingType !== "WEB_GROUNDING_TYPE_DISABLED"
         || typeof instruction !== "string" || reviewHash(instruction) !== this.qualification.instructionSha256
         || !emptyMap(assistant.enabledActions) || !emptyMap(assistant.enabledTools)) {
         throw failure("enterprise_policy_changed");
       }
       await withReviewDeadline(beforeSubmit(), signal);
-      const response = await call(`${REVIEW_ASSISTANT}:streamAssist`, "POST", {
+      const response = await call(`${this.assistant}:streamAssist`, "POST", {
         query: { text: JSON.stringify(context) }, userMetadata: { timeZone: "Asia/Kolkata", preferredLanguageCode: "en" },
       });
       return parseReviewFrames(response, new Set(context.evidence.map(item => item.id)));

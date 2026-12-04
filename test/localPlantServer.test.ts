@@ -62,6 +62,7 @@ test("normal launch uses an unseeded persistent MVP database without account set
     expect(response.headers.get("content-type")).toContain("font/woff2");
     expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(1000);
   }
+  expect(page).not.toContain('id="knowledge-admin" open');
   expect(page).not.toMatch(/signin|sign-in|accounts\.google\.com/);
   const config = await fetch(base + "/config");
   expect(config.headers.get("set-cookie")).toBeNull();
