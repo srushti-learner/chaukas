@@ -333,6 +333,48 @@
   .state-verified { background: #1b3d31; color: #b7efd1; }
   .state-rejected, .state-failed { background: #48262a; color: #ffc9c9; }
   .request-feedback:not(:empty), #board-status:not(:empty) { padding: 12px; border: 1px solid currentColor; border-radius: 8px; }
+  .request-card { --rc-accent: #9ff0ec; position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 8px; margin: 16px 0; padding: 22px 22px 22px 24px; border: 1px solid rgba(255,255,255,.12); border-radius: 18px; background: linear-gradient(155deg,rgba(255,255,255,.05),rgba(255,255,255,.012) 60%); box-shadow: inset 0 1px rgba(255,255,255,.06); overflow: hidden; animation: rc-in .55s cubic-bezier(.16,1,.3,1) both; }
+  .request-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--rc-accent); box-shadow: 0 0 18px var(--rc-accent); }
+  .request-card.status-pending { --rc-accent: #ffd58a; }
+  .request-card.status-approved { --rc-accent: #8fb8ff; }
+  .request-card.status-rejected { --rc-accent: #ff9b9b; }
+  .request-card > * { flex: 1 1 100%; min-width: 0; margin: 0; }
+  .request-card h3 { margin: 0; font: 500 clamp(20px,1.8vw,24px)/1.25 "DM Sans",sans-serif; letter-spacing: -.02em; }
+  .rc-head { display: grid; gap: 4px; max-width: none; padding: 0; margin: 0 0 2px; }
+  .rc-kicker { color: #bdf7ee; font: 500 11px/1.4 "Inter",sans-serif; letter-spacing: .14em; text-transform: uppercase; }
+  .rc-meta, .rc-time, .rc-hint { color: #b9b8bb; font-size: 13px; line-height: 1.5; }
+  .rc-time { font-size: 12px; }
+  .request-card > .state-badge { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 5px 12px 5px 10px; border-color: rgba(255,255,255,.1); font-size: 12px; font-weight: 550; line-height: 1.4; }
+  .request-card > .state-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+  .request-card > .state-pending::before, .request-card > .state-dispatching::before { animation: rc-pulse 1.6s ease-in-out infinite; }
+  .rc-quote { position: relative; padding: 16px 18px 16px 44px; border-radius: 14px; background: rgba(159,240,236,.045); border: 1px solid rgba(159,240,236,.14); color: #fff; font: 400 clamp(17px,1.5vw,20px)/1.45 "DM Sans",sans-serif; }
+  .rc-quote::before { content: "\201C"; position: absolute; left: 14px; top: 6px; color: #9ff0ec; font: 400 40px/1 "DM Sans",sans-serif; }
+  .rc-facts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .rc-facts div { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.035); }
+  .rc-facts dt { color: #bdf7ee; font: 500 10px/1.2 "Inter",sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+  .rc-facts dd { margin: 4px 0 0; font-size: 14px; font-weight: 550; }
+  .rc-facts [data-key="urgency"] { border-color: rgba(255,213,138,.35); background: rgba(255,213,138,.07); }
+  .rc-facts [data-key="urgency"] dd { color: #ffe0a2; }
+  .rc-decision { font-size: 14px; color: #d3d3d7; }
+  .rc-notes { border-top: 1px solid var(--line); padding-top: 10px; }
+  .rc-notes summary { cursor: pointer; color: #b9b8bb; font-size: 12px; }
+  .rc-notes p { margin: 8px 0 0; color: #b9b8bb; font-size: 13px; line-height: 1.55; }
+  .request-card > pre { padding: 12px; border-radius: 12px; background: rgba(0,0,0,.3); border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; }
+  .request-card > .request-feedback:empty { display: none; }
+  .rc-reason { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); color: #b9b8bb; font: 500 11px/1.4 "Inter",sans-serif; letter-spacing: .12em; text-transform: uppercase; }
+  .request-card .rc-reason input { padding: 13px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: rgba(0,0,0,.28); letter-spacing: 0; text-transform: none; }
+  .request-card .rc-reason input:focus { border-color: #9ff0ec; outline: none; box-shadow: 0 0 0 3px rgba(159,240,236,.12); }
+  .request-card > button { flex: 1 1 150px; min-height: 48px; }
+  .request-card > .rc-approve { background: linear-gradient(110deg,#4d19b1,#6f5adc); color: #fff; }
+  .request-card > .rc-approve:hover:not(:disabled) { background: linear-gradient(110deg,#5a22c8,#806cf0); }
+  .request-card > .rc-reject { background: rgba(255,155,155,.05); border-color: rgba(255,155,155,.32); color: #ffc9c9; }
+  .request-card > .rc-reject:hover:not(:disabled) { background: rgba(255,155,155,.12); }
+  @keyframes rc-in { from { opacity: 0; transform: translateY(12px); } }
+  @keyframes rc-pulse { 50% { opacity: .3; transform: scale(.7); } }
+  @media (max-width: 520px) {
+    .request-card { padding: 18px 16px 18px 18px; border-radius: 16px; }
+    .rc-quote { padding: 14px 14px 14px 38px; }
+  }
   @media (max-width: 900px) {
     .nav-cluster { gap: 8px; }
     .workspace-review-grid { grid-template-columns: 1fr; }
@@ -1336,19 +1378,49 @@ function boardStateBadge(label, state) {
   const entry = Object.hasOwn(states, state) ? states[state] : [`Unrecognised state: ${String(state)}`, "unknown"];
   return boardNode("span", `${label}: ${entry[0]}`, `state-badge state-${entry[1]}`);
 }
+const boardLanguages = { hi: "Hindi", en: "English", mr: "Marathi", gu: "Gujarati", ta: "Tamil", te: "Telugu", kn: "Kannada", bn: "Bengali", pa: "Punjabi", ml: "Malayalam" };
+function boardLabel(key) { return String(key).replace(/[_-]+/g, " ").replace(/^./, letter => letter.toUpperCase()); }
+function boardTimeAgo(seconds) {
+  const diff = Date.now() / 1000 - seconds;
+  if (!Number.isFinite(diff) || diff < 0) return "";
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
+  return `${Math.floor(diff / 86400)} d ago`;
+}
+function boardRequestReport(payload) {
+  const data = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : { details: payload };
+  const quoteKey = ["reported", "issue", "description", "summary", "note"].find(key => typeof data[key] === "string" && data[key].trim());
+  const nodes = quoteKey ? [boardNode("blockquote", data[quoteKey], "rc-quote")] : [];
+  const facts = boardNode("dl", undefined, "rc-facts");
+  for (const [key, value] of Object.entries(data)) {
+    if (key === quoteKey || value === null || value === undefined || value === "") continue;
+    const item = boardNode("div"); item.dataset.key = key;
+    const shown = key === "language" && Object.hasOwn(boardLanguages, value) ? boardLanguages[value]
+      : typeof value === "object" ? JSON.stringify(value) : String(value);
+    item.append(boardNode("dt", boardLabel(key)), boardNode("dd", shown)); facts.append(item);
+  }
+  if (facts.children.length) nodes.push(facts);
+  return nodes;
+}
 function boardRequestRecord(request) {
-  const row = boardNode("article", undefined, "plant-record"), message = boardRequestMessages.get(request.id);
+  const row = boardNode("article", undefined, `plant-record request-card status-${request.status}`), message = boardRequestMessages.get(request.id);
   const feedback = boardNode("p", message?.text || "", `request-feedback state-${message?.tone || "neutral"}`);
   feedback.setAttribute("role", "status"); feedback.setAttribute("aria-live", "polite");
-  row.append(boardNode("h3", `Request ${request.id} · Type: ${request.kind}`),
+  const head = boardNode("header", undefined, "rc-head"), ago = boardTimeAgo(request.created_at);
+  head.append(boardNode("p", `Request ${request.id} · ${boardLabel(request.kind)}`, "rc-kicker"),
+    boardNode("h3", request.asset), boardNode("p", `Reported by ${request.requester}${ago ? " · " + ago : ""}`, "rc-meta"));
+  const notes = boardNode("details", undefined, "rc-notes");
+  notes.append(boardNode("summary", "Safety boundaries"),
+    boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal approval is not vendor submission or physical clearance.`));
+  if (!request.cmms) notes.append(boardNode("p", "No CMMS dispatch recorded. MaintainX was not changed by this request."));
+  row.append(head,
     boardStateBadge("Internal request", request.status), boardStateBadge("CMMS dispatch", request.cmms?.state || "not_dispatched"),
-    boardNode("p", `${request.asset} · Requested by ${request.requester}`),
-    boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`),
-    boardNode("pre", JSON.stringify(request.payload, null, 2)),
-    boardNode("p", `${request.reason || "No decision yet."}${request.decided_by ? " · Reviewer: " + request.decided_by : ""}`),
-    boardNode("p", `Voice notice: ${request.notice_status || "not recorded"}. Internal approval is not vendor submission or physical clearance.`),
-    boardNode("p", request.cmms ? `${request.cmms.receipt?.say || "No verified receipt yet; reconcile only."}`
-      : "No CMMS dispatch recorded. MaintainX was not changed by this request."), feedback);
+    ...boardRequestReport(request.payload),
+    boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`, "rc-time"),
+    boardNode("p", request.reason ? `Decision note: ${request.reason}${request.decided_by ? " · Reviewer: " + request.decided_by : ""}` : "No decision yet.", "rc-decision"));
+  if (request.cmms) row.append(boardNode("p", request.cmms.receipt?.say || "No verified receipt yet; reconcile only.", "rc-decision"));
+  row.append(notes, feedback);
   if (request.prototypeSelfApprovalEligible === true || request.reviewMode === "prototype-self-approval") {
     row.append(boardNode("p", "Prototype self-approval: not independent review. No physical clearance or work completion. CMMS and Enterprise permissions are unchanged."));
   } else if (request.demoSelfReviewEligible === true || request.reviewMode === "single-account-synthetic-demo") {
@@ -1389,7 +1461,7 @@ async function refreshBoardRequests() {
         $("board-status").textContent = text;
       };
       if (boardEngineer() && request.status === "pending") {
-        row.append(boardNode("p", request.enterpriseReview?.message || "Enterprise eligibility unavailable; no synthetic transfer is enabled for this request."));
+        row.append(boardNode("p", request.enterpriseReview?.message || "Enterprise eligibility unavailable; no synthetic transfer is enabled for this request.", "rc-hint"));
       }
       if (request.status === "approved" && boardEngineer() && !boardDispatchEnabled) {
         row.append(boardNode("p", "CMMS submission/reconciliation is unavailable in the current write configuration. Approval did not submit a record; recorded outcomes are retained, never resubmitted."));
@@ -1437,9 +1509,10 @@ async function refreshBoardRequests() {
         }, row);
       }
       if (request.status === "pending" && boardEngineer()) {
-        const label = boardNode("label", "Engineer decision reason");
-        const reason = document.createElement("input"); reason.maxLength = 2000; label.append(reason); row.append(label);
-        row.append(boardNode("p", request.decisionEligibility?.message || "Decision eligibility unavailable. Refresh requests before deciding."));
+        const label = boardNode("label", "Engineer decision reason", "rc-reason");
+        const reason = document.createElement("input"); reason.maxLength = 2000; reason.placeholder = "What you checked, and why";
+        label.append(reason); row.append(label);
+        row.append(boardNode("p", request.decisionEligibility?.message || "Decision eligibility unavailable. Refresh requests before deciding.", "rc-hint"));
         for (const decision of ["approved", "rejected"]) {
           const eligible = request.decisionEligibility?.[decision === "approved" ? "approve" : "reject"] === true;
           const button = boardButton(decision === "approved"
@@ -1474,6 +1547,7 @@ async function refreshBoardRequests() {
           finally { if (boardActive(generation) && !saved) buttons.forEach((button, index) => { button.disabled = disabled[index]; }); }
         }, row);
           button.disabled = !eligible;
+          button.className = decision === "approved" ? "rc-approve" : "rc-reject";
         }
       }
       const target = request.status === "pending" || boardContext.role === "worker" ? "board-request-list" : "board-reviewed-list";
@@ -1487,11 +1561,11 @@ async function refreshBoardRequests() {
         $("board-history-list").append(history);
       }
       if (boardEngineer() && request.status === "pending") {
-        const pending = boardNode("article", undefined, "plant-record");
+        const pending = boardNode("article", undefined, "plant-record request-card status-pending");
         pending.append(boardNode("h3", `Request ${request.id} · ${request.asset}`),
-          boardNode("p", `Reported by ${request.requester} · ${new Date(request.created_at * 1000).toLocaleString()}`),
-          boardNode("pre", JSON.stringify(request.payload, null, 2)),
-          boardNode("p", "Pending internal review. Reported condition and equipment clearance are not verified."));
+          boardNode("p", `Reported by ${request.requester} · ${new Date(request.created_at * 1000).toLocaleString()}`, "rc-meta"),
+          ...boardRequestReport(request.payload),
+          boardNode("p", "Pending internal review. Reported condition and equipment clearance are not verified.", "rc-hint"));
         $("board-handover-pending").append(pending);
       }
     }
