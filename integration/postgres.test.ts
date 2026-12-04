@@ -221,6 +221,11 @@ describe("PostgreSQL storage contract", () => {
       expect(await peer.lookup(webRequest)).toMatchObject({ subject: "synthetic-runtime" });
       await peer.revoke(webRequest, "synthetic-runtime");
       await expect(web.lookup(webRequest)).rejects.toThrow();
+      const prototype = new CloudSessions(runtime, Date.now, "__Host-chaukas-prototype-session");
+      const prototypeCookie = await prototype.create({ headers: {} } as http.IncomingMessage, "prototype:runtime");
+      const prototypeRequest = { headers: { cookie: prototypeCookie.split(";")[0] } } as http.IncomingMessage;
+      expect(await prototype.lookup(prototypeRequest)).toMatchObject({ subject: "prototype:runtime" });
+      await prototype.revoke(prototypeRequest, "prototype:runtime");
       await sessions.revoke(request, "synthetic-runtime");
       await expect(sessions.require(sessions.hash(request), "synthetic-runtime")).rejects.toThrow();
       const conversations = new Conversations(runtime);
@@ -254,6 +259,29 @@ describe("PostgreSQL storage contract", () => {
       expect(await first.all({ sqlite: "", postgres: "SELECT * FROM cloud_policy" })).toEqual(policy);
       expect(await readDataVersion(first)).toBe(version);
     } finally { await first.close(); await second.close(); }
+  });
+
+  test("prototype session capacity is serialized across actual PostgreSQL pools", async () => {
+    const first = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
+    const subject = `prototype:${randomUUID()}:`;
+    const sessions = new CloudSessions(first, Date.now, "__Host-chaukas-prototype-session");
+    const peer = new CloudSessions(second, Date.now, "__Host-chaukas-prototype-session");
+    try {
+      const count = await first.get<{ n: number }>({ sqlite: "", postgres: "SELECT COUNT(*)::integer AS n FROM cloud_sessions WHERE expires_at>$1" }, [Date.now()]);
+      expect(count!.n).toBeLessThan(99);
+      for (let n = count!.n; n < 99; n++) await sessions.create({ headers: {} } as http.IncomingMessage, `${subject}${n}`);
+      const results = await Promise.allSettled([
+        sessions.create({ headers: {} } as http.IncomingMessage, `${subject}first`),
+        peer.create({ headers: {} } as http.IncomingMessage, `${subject}second`),
+      ]);
+      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter(result => result.status === "rejected")).toMatchObject([
+        { reason: { code: "workspace_busy", httpStatus: 429 } },
+      ]);
+    } finally {
+      await first.run({ sqlite: "", postgres: "DELETE FROM cloud_sessions WHERE subject LIKE $1" }, [subject + "%"]);
+      await first.close(); await second.close();
+    }
   });
 
   test("real PostgreSQL vector BYTEA survives provider restart and retains approved-source citations", async () => {

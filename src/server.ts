@@ -15,7 +15,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { handleAdmin } from "./admin/routes.js";
+import { handleAdmin, readJson } from "./admin/routes.js";
 import { type Config, configFromEnv, validateDeploymentConfig, validateVoice, validateVoiceStyle, VOICE_CHOICES } from "./config.js";
 import * as dbm from "./db.js";
 import { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials, makeClient } from "./genai.js";
@@ -45,11 +45,12 @@ import { googleQueryAssistant, type QueryAssistant } from "./queryAssistance.js"
 import { PlantWorkflow } from "./plantWorkflow.js";
 import { PlantCmmsWrites } from "./plantCmmsWrites.js";
 import { handlePlant } from "./plantRoutes.js";
-import { hasPlantPermission, checkPlantDeployment } from "./plantMembership.js";
+import { hasPlantPermission, checkPlantDeployment, initialisePrototypeAliases } from "./plantMembership.js";
 import { triggerAdmissionJob, admissionOptionsFromEnv } from "./plantAdmission.js";
 import { PlantReview } from "./plantReview.js";
 import type { ReviewHttp } from "./enterpriseReview.js";
 import { createPublicLandingHandler } from "./publicLanding.js";
+import { GcsPrototypeBudget, PrototypeLimit, type PrototypeBudget } from "./prototypeBudget.js";
 
 const CLIENT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "client");
 
@@ -68,6 +69,7 @@ export interface AppOptions {
   localDemoLive?: boolean;
   admissionTrigger?: () => Promise<void>;
   enterpriseHttp?: ReviewHttp;
+  prototypeBudget?: PrototypeBudget;
   cloudRuntime?: {
     storage: Storage; index: AliasIndex; knowledge: Knowledge; identities: CloudIdentityService;
     maintainx?: CloudMaintainX;
@@ -95,6 +97,7 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
   try {
     await checkPostgresSchema(storage);
     await checkPlantDeployment(storage, cfg);
+    if (cfg.cloudAuthMode === "prototype") await initialisePrototypeAliases(storage, cfg);
     const identities = new CloudIdentityService(cfg, storage);
     const maintainx = cfg.cmmsProvider === "maintainx" ? await createCloudMaintainX(cfg, storage) : undefined;
     const index = await AliasIndex.fromStorage(storage);
@@ -102,9 +105,14 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
     const knowledge = new Knowledge(storage, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(storage, {
       model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
     }), 15_000, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
-    const publicEntry = cfg.cloudAuthMode === "google"
-      ? await createPublicLandingHandler(cfg.canonicalOrigin, { demoEnabled: true, plantSignIn: true }) : undefined;
-    const app = createApp({ ...opts, cfg, cloudRuntime: { storage, index, knowledge, identities, maintainx, publicEntry } });
+    const publicEntry = cfg.cloudAuthMode === "prototype"
+      ? await createPublicLandingHandler(cfg.canonicalOrigin, { prototypeAliases: true })
+      : cfg.cloudAuthMode === "google"
+        ? await createPublicLandingHandler(cfg.canonicalOrigin, { demoEnabled: true, plantSignIn: true }) : undefined;
+    const prototypeBudget = cfg.cloudAuthMode === "prototype" ? opts.prototypeBudget
+      ?? new GcsPrototypeBudget(process.env.PROTOTYPE_VOICE_BUDGET_BUCKET ?? "", process.env.PROTOTYPE_VOICE_CAMPAIGN ?? "") : undefined;
+    const app = createApp({ ...opts, cfg, prototypeBudget,
+      cloudRuntime: { storage, index, knowledge, identities, maintainx, publicEntry } });
     const close = app.close;
     app.close = async () => { try { await close(); } finally { if (!opts.storage) await storage.close(); } };
     return app;
@@ -173,7 +181,8 @@ export function createApp(opts: AppOptions = {}): App {
   const cloud = cfg.deploymentMode === "cloud-run";
   validateDeploymentConfig(cfg);
   if (cloud && !opts.cloudRuntime) throw new Error("Cloud Run must use the awaited createCloudApp bootstrap.");
-  if (cloud && cfg.cloudAuthMode === "google" && !opts.cloudRuntime?.publicEntry) throw new Error("Google web mode requires the public entry handler.");
+  if (cloud && cfg.cloudAuthMode !== "iap" && !opts.cloudRuntime?.publicEntry) throw new Error("Web sign-in requires the public entry handler.");
+  if (cfg.cloudAuthMode === "prototype" && !opts.prototypeBudget) throw new Error("Full-platform aliases require a persistent prototype usage budget.");
   if (cloud && cfg.cmmsProvider === "maintainx" && !opts.cloudRuntime?.maintainx) throw new Error("Cloud MaintainX bootstrap is required; local fallback is forbidden.");
   if (!cloud && opts.cloudRuntime) throw new Error("Cloud runtime cannot be used in local mode.");
   const protectedEnvironment = cfg.environment !== "development";
@@ -234,6 +243,14 @@ export function createApp(opts: AppOptions = {}): App {
   const principals = new WeakMap<http.IncomingMessage, CloudPrincipal>();
   const scopedIndices = new WeakMap<http.IncomingMessage, AliasIndex>();
   const processors = new Set<Chaukas>([chaukas]);
+  const reservePrototypeUsage = async () => {
+    try { await opts.prototypeBudget?.reserve(); }
+    catch (error) {
+      log("prototype usage admission failed:", error instanceof Error ? error.message : "unknown failure");
+      throw new KnowledgeError("prototype_allowance_unavailable", error instanceof PrototypeLimit ? error.message
+        : "Prototype usage allowance could not be verified. No provider operation was started.", 503);
+    }
+  };
   const browserSessions = new Map<string, Set<() => void>>();
   const server = http.createServer((req, res) => { void serve(req, res).catch(error => {
     if (res.headersSent) { res.destroy(); return; }
@@ -251,6 +268,22 @@ export function createApp(opts: AppOptions = {}): App {
       if (cloud) {
         checkCloudRequest(req, cfg);
         const entry = opts.cloudRuntime!.publicEntry;
+        if (cfg.cloudAuthMode === "prototype" && entry) {
+          if (url.pathname === "/auth/prototype") {
+            if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
+            const body = await readJson(req);
+            if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("alias" in body)) {
+              throw new KnowledgeError("invalid_request", "Choose only a sample alias.", 400);
+            }
+            const signedIn = await identities!.signInWithAlias(body.alias);
+            await identities!.authorise(signedIn);
+            res.setHeader("set-cookie", await identities!.sessions.create(req, signedIn.identity.subject, signedIn.expiresAt));
+            guardCloudResponse(res, identities!, signedIn, () => draining);
+            json(res, { status: "signed_in" });
+            return;
+          }
+          if (url.pathname === "/preview.js" || url.pathname.startsWith("/fonts/")) { entry(req, res); return; }
+        }
         if (cfg.cloudAuthMode === "google" && entry) {
           if (url.pathname === "/auth/plant") {
             if (req.method !== "GET") { res.writeHead(405, { allow: "GET" }).end(); return; }
@@ -290,15 +323,15 @@ export function createApp(opts: AppOptions = {}): App {
         let principal: CloudPrincipal;
         try { principal = await identities!.authenticate(req); }
         catch (error) {
-          if (entry && cfg.cloudAuthMode === "google" && url.pathname === "/"
+          if (entry && cfg.cloudAuthMode !== "iap" && url.pathname === "/"
             && ["GET", "HEAD"].includes(req.method ?? "") && error instanceof KnowledgeError
             && error.code === "app_session_required") { entry(req, res); return; }
           throw error;
         }
         await identities!.authorise(principal);
         if (url.pathname === "/auth/login" || url.pathname === "/auth/logout") {
-          if (cfg.cloudAuthMode === "google" && url.pathname === "/auth/login") {
-            throw new KnowledgeError("authentication_required", "Use a fresh Google sign-in.", 401);
+          if (cfg.cloudAuthMode !== "iap" && url.pathname === "/auth/login") {
+            throw new KnowledgeError("authentication_required", cfg.cloudAuthMode === "prototype" ? "Choose a sample alias." : "Use a fresh Google sign-in.", 401);
           }
           guardCloudResponse(res, identities!, principal, () => draining);
           if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
@@ -332,8 +365,9 @@ export function createApp(opts: AppOptions = {}): App {
       log("local request rejected:", error instanceof Error ? error.message : String(error));
       res.writeHead(cloud ? (error && typeof error === "object" && "httpStatus" in error ? Number(error.httpStatus) : 401) : 403,
         { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({
-        code: cloud ? "authentication_required" : "local_access_denied", message: cloud
-          ? cfg.cloudAuthMode === "google" ? "Authorized plant sign-in required." : "Authorised IAP access required."
+        code: cloud ? cfg.cloudAuthMode === "prototype" && error instanceof KnowledgeError ? error.code : "authentication_required" : "local_access_denied", message: cloud
+          ? cfg.cloudAuthMode === "prototype" ? error instanceof KnowledgeError ? error.message : "Choose a sample alias to sign in."
+            : cfg.cloudAuthMode === "google" ? "Authorized plant sign-in required." : "Authorised IAP access required."
           : error instanceof Error ? error.message : "Local access denied.",
       }));
       return;
@@ -359,6 +393,7 @@ export function createApp(opts: AppOptions = {}): App {
     } : plant!;
     if (url.pathname === "/config" && req.method === "GET") {
       json(res, { mode: cloud ? "cloud-run" : "local", role: principal?.identity.role ?? "engineer", syntheticDemo: !!opts.localDemo,
+        prototypePlatform: cfg.cloudAuthMode === "prototype",
         plantDemoEnabled: !!memberships,
         capabilities: principal?.capabilities, onboardingEnabled: !cloud,
         onboardingRestriction: cloud ? "operator_bootstrap_and_admission_required" : null,
@@ -407,6 +442,10 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     if (memberships && workflow && url.pathname.startsWith("/api/v1/plant/")) {
+      if (opts.prototypeBudget && req.method === "POST" && /^\/api\/v1\/plant\/requests\/[1-9]\d*\/review$/.test(url.pathname)) {
+        await memberships.require(await identities!.authorise(principal!), "requests:review");
+        await reservePrototypeUsage();
+      }
       await handlePlant(req, res, url, {
         members: memberships, workflow, identity: () => identities!.authorise(principal!),
         review: enterpriseReview,
@@ -422,6 +461,9 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     if (knowledge && url.pathname.startsWith("/api/v1/knowledge/")) {
+      if (opts.prototypeBudget && cfg.ragQueryAssistance && req.method === "POST" && url.pathname === "/api/v1/knowledge/query") {
+        await reservePrototypeUsage();
+      }
       await handleKnowledge(req, res, url, requestPlant, knowledge);
       return;
     }
@@ -509,6 +551,7 @@ export function createApp(opts: AppOptions = {}): App {
     res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
   }
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64_000 });
+  let startingPrototypeVoice = 0;
   server.on("upgrade", (req, socket, head) => {
     void (async () => {
       if (draining || new URL(req.url ?? "/", "http://localhost").pathname !== "/ws") throw new Error("Unavailable.");
@@ -523,9 +566,29 @@ export function createApp(opts: AppOptions = {}): App {
         scopedIndices.set(req, index);
         await identities!.authorise(principal, "voice");
       }
-      if (draining || socket.destroyed) throw new Error("Unavailable.");
-      wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req));
-    })().catch(() => { socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); });
+      if (opts.prototypeBudget) {
+        if (wss.clients.size + startingPrototypeVoice >= 2) {
+          throw new KnowledgeError("prototype_voice_busy", "Two voice sessions are already active. Try again shortly.", 429);
+        }
+        startingPrototypeVoice++;
+        try {
+          await reservePrototypeUsage();
+          if (draining || socket.destroyed) throw new Error("Unavailable.");
+          wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req));
+        } finally { startingPrototypeVoice--; }
+      } else {
+        if (draining || socket.destroyed) throw new Error("Unavailable.");
+        wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req));
+      }
+    })().catch(error => {
+      if (socket.destroyed) return;
+      if (opts.prototypeBudget && error instanceof KnowledgeError
+        && ["prototype_allowance_unavailable", "prototype_voice_busy"].includes(error.code)) {
+        wss.handleUpgrade(req, socket, head, ws => {
+          ws.send(JSON.stringify({ type: "error", message: error.message }), () => ws.close(1013, "Voice unavailable"));
+        });
+      } else socket.end("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    });
   });
 
   wss.on("connection", (ws, req) => {
@@ -583,7 +646,8 @@ export function createApp(opts: AppOptions = {}): App {
     type CloseCause = "session_authorisation_failed" | "output_authorisation_failed" | "output_backpressure"
       | "output_send_failed" | "voice_change_ack_failed" | "voice_change_ack_timeout" | "output_queue_limit"
       | "principal_expired" | "signed_out" | "session_poll_failed" | "server_draining" | "inactive_input"
-      | "input_authorisation_failed" | "input_dispatch_failed" | "input_queue_limit";
+      | "input_authorisation_failed" | "input_dispatch_failed" | "input_queue_limit"
+      | "prototype_audio_limit" | "prototype_question_limit";
     const endSession = (reason: string, cause: CloseCause) => {
       if (!active) return;
       if (lease && !bridgeClosed) void checkpoint(true).catch(error => {
@@ -794,8 +858,9 @@ export function createApp(opts: AppOptions = {}): App {
       ws.close();
     });
 
-    const expiry = cloud ? setTimeout(() => endSession("Session expired. Refresh your authorised session.", "principal_expired"),
-      Math.max(1, principal!.expiresAt - Date.now())) : undefined;
+    const expiry = cloud ? setTimeout(() => endSession(opts.prototypeBudget ? "This voice session reached its three-minute limit. Start a new session."
+      : "Session expired. Refresh your authorised session.", "principal_expired"),
+      Math.max(1, Math.min(principal!.expiresAt - Date.now(), opts.prototypeBudget ? 180_000 : Infinity))) : undefined;
     const logout = () => endSession("Signed out. Sign in to start a fresh session.", "signed_out");
     if (cloud) {
       const callbacks = browserSessions.get(principal!.appSession!) ?? new Set<() => void>();
@@ -812,6 +877,11 @@ export function createApp(opts: AppOptions = {}): App {
     const invalidate = () => endSession("Server draining. Start a fresh session.", "server_draining");
     invalidateSessions.add(invalidate);
     expiry?.unref();
+    let prototypeAudioBytes = 0, prototypeQuestions = 0;
+    const admitAudio = (bytes: number) => {
+      if (!opts.prototypeBudget || (prototypeAudioBytes += bytes) <= 180 * 32_000) return true;
+      endSession("This connection reached its microphone audio limit.", "prototype_audio_limit"); return false;
+    };
     const onMessage = (data: import("ws").RawData, isBinary: boolean) => {
       if (!active || draining || (cloud && Date.now() >= principal!.expiresAt)) { endSession("Session is no longer active.", "inactive_input"); return; }
       if (!bridge || bridgeClosed) return;
@@ -825,7 +895,7 @@ export function createApp(opts: AppOptions = {}): App {
           toClient("event", { type: "error", message: "Expected bounded PCM16 microphone frames." });
           return;
         }
-        bridge.sendAudio(pcm);
+        if (admitAudio(pcm.length)) bridge.sendAudio(pcm);
         return;
       }
       let ctrl: { type?: string; ms?: number; text?: unknown; location?: unknown; request_id?: unknown; language?: unknown;
@@ -853,7 +923,7 @@ export function createApp(opts: AppOptions = {}): App {
           toClient("event", { type: "error", message: "Expected bounded, aligned selected/raw PCM16 microphone frames." });
           return;
         }
-        bridge.sendAudio(selected, raw);
+        if (admitAudio(selected.length)) bridge.sendAudio(selected, raw);
       }
       else if (ctrl.type === "prepare_voice_change") {
         if (session.executing) {
@@ -902,6 +972,9 @@ export function createApp(opts: AppOptions = {}): App {
         }
       }
       else if (ctrl.type === "text_input") {
+        if (opts.prototypeBudget && ++prototypeQuestions > 12) {
+          endSession("This voice connection reached its question limit.", "prototype_question_limit"); return;
+        }
         try {
           if (voiceCfg.voiceAudition) throw new Error("Voice samples do not accept plant questions.");
           if (typeof ctrl.text !== "string" || !ctrl.text.trim() || ctrl.text.length > 3000) throw new Error("Supply a text question of at most 3000 characters.");

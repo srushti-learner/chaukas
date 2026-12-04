@@ -94,7 +94,7 @@ function scopedExecutor(cfg: Config, db: Storage, key: string,
     const caller = await identity();
     if (caller.tenant !== cfg.plantTenant || caller.site !== cfg.plantSite) throw new CmmsError("plant_scope_mismatch");
     if (policy) {
-      const actor = await new PlantMemberships(db, cfg.plantTenant, cfg.plantSite).require(caller, "cmms:write");
+      const actor = await new PlantMemberships(db, cfg.plantTenant, cfg.plantSite, cfg.cloudAuthMode === "prototype").require(caller, "cmms:write");
       const root = await db.get<{ version: string }>({ sqlite: "SELECT version FROM cloud_policy WHERE singleton=1",
         postgres: "SELECT version FROM cloud_policy WHERE singleton=1" });
       if (root?.version !== policy.rootPolicySha256 || actor.plantVersion !== policy.plantVersion

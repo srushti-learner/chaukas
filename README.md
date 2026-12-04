@@ -157,7 +157,20 @@ indicator, rather than repeating fixture terminology in each screen or reply.
 Execution results still state when nothing was submitted; exact vendor names,
 quoted evidence and internal scope/audit fields are never relabelled.
 
-For **real voice with public test aliases**, use `src/publicPrototype.ts`, not
+For the **complete application with public sample-alias sign-in**, use the normal
+`npm start` / `src/main.ts` bootstrap with `DEPLOYMENT_MODE=cloud-run` and
+`CLOUD_AUTH_MODE=prototype`. Opening `/` shows the landing page; selecting an alias
+creates a real server session and opens the ordinary application, without Google
+sign-in or browser-preview interception. Voice, shared requests/review, people,
+approved documents/RAG and configured CMMS/Enterprise integrations use their
+existing backend implementations. Role permissions, scope, confirmation, audit
+and provider qualification still apply; Engineer access is not Admin access.
+This mode needs a deliberately provisioned, shared prototype PostgreSQL database,
+private originals, pinned model and approved provider configuration. It does not
+work by switching flags on the voice-only container. See
+[full-platform prototype hosting](docs/CLOUD_RUN.md#full-platform-prototype-with-public-aliases).
+
+For **isolated voice only with public test aliases**, use `src/publicPrototype.ts`, not
 the static landing server. It retains the existing microphone/PCM playback client
 and Gemini Live bridge. Each voice connection has a private loopback backend and
 disposable in-memory records; no plant APIs, credentials, documents or databases
@@ -178,7 +191,7 @@ workspace panels retain browser-local walkthrough data, not live integrations.
 An optional `PROTOTYPE_VOICE_STAGING_ORIGIN` pins the service's `voice-fix` route
 for qualification before changing public traffic.
 
-For a **public sample-only prototype at the existing URL**, run only this
+For a **static sample-only prototype at the existing URL**, run only this
 standalone server with an isolated, unprivileged runtime and no plant credentials,
 database/model mounts or real application bootstrap. Real plant access is
 unavailable at that URL in this mode. Changing IAP/public invocation requires

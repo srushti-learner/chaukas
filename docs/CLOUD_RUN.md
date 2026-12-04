@@ -80,16 +80,81 @@ WebSocket handshakes remain unavailable, and click each sample role in the brows
 Keep CSP `connect-src 'none'` and microphone/camera/geolocation disabled. A normal
 browser check is not an incognito check; record cookie-free HTTP separately.
 
-**Restoring the real backend must fail closed:** remove anonymous invocation and
+**Restoring a protected plant backend must fail closed:** remove anonymous invocation and
 restore/verify IAP protection first. Only then restore the protected runtime
 identity, environment, mounts, application entrypoint and traffic. Never deploy
-the real application directly into the now-public sample service.
+the protected plant application directly into the now-public sample service.
+The separately scoped, explicit prototype-alias application below is a different
+deployment mode, not permission to expose the protected plant database.
 
 Reusing a qualified image for this configuration-only switch does not require
 another Cloud Build. Build, hosting and retained database/storage usage still
 have separate pricing; this mode is not a promise of free hosting. The existing
 `chaukas-pr-ci` trigger runs `cloudbuild.ci.yaml` on PRs to main (20-minute timeout),
 so publishing a PR can itself start a billed build.
+
+### Full-platform prototype with public aliases
+
+Use the existing application bootstrap, **not** `src/publicLanding.ts` or
+`src/publicPrototype.ts`, when sample-alias sign-in must open the complete
+Chaukas application. The two standalone servers above do not wire shared plant
+workflows, document retrieval or vendor integrations into their workspace panels.
+
+Set `DEPLOYMENT_MODE=cloud-run`, `CLOUD_AUTH_MODE=prototype`,
+`CHAUKAS_ENV=production` and `PLANT_DEMO_ENABLED=true`. All ordinary full-backend
+prerequisites below still apply: Cloud SQL IAM connection, current schema, reviewed
+root policy and exact plant scope, selected registry import, immutable BGE-M3
+mount, private originals and server-owned provider targets/qualifications.
+Prototype mode additionally requires `PGDATABASE` beginning with
+`chaukas_prototype`, `PLANT_TENANT` beginning with `prototype-` and the configured
+originals prefix beginning with `prototype/`. A database containing another plant
+or Google-bound/real-email members is rejected. These names are isolation checks,
+not automatic resource provisioning or approval of the database's contents.
+
+The operator must bootstrap that exact prototype plant and its policy first.
+Application startup initializes `worker@plant.example`, `engineer@plant.example`
+and `admin@plant.example` within it. Admin initially has engineer dual capability.
+Their identities use `urn:chaukas:prototype`, not invented Google subjects or
+fabricated granted-admission records. Startup does not reenable suspended aliases
+or reset existing roles. Admin can manage additional `@plant.example` aliases,
+which can sign in through **Another sample alias**. Anyone can select any enabled
+alias; these roles provide workflow separation, **not verified human identity**.
+Only records, documents and provider scopes approved for that public access may
+be connected.
+
+Cookie-free `GET /` serves the intro. Same-origin JSON `POST /auth/prototype`
+accepts only `{ "alias": "engineer@plant.example" }`; the server resolves the
+current member, role and scope, and issues a Secure/HttpOnly/SameSite=Lax
+`__Host-chaukas-prototype-session`. Authenticated `/` serves the actual application
+without `preview.js`, so it does not install mock API or scripted voice handlers.
+Current membership/version, scope, root policy, session expiry and logout fences
+remain enforced. Google/IAP cookie namespaces cannot be replayed as prototype
+sessions. Admission provisioning is not invoked for prototype aliases.
+
+Requests, decisions, conversations and documents use the shared backend.
+MaintainX reads/writes and Enterprise review use their existing configured paths,
+including operation previews, human confirmation, citations, policy pins and
+truthful failure/receipt handling. Approval does not auto-dispatch a vendor write;
+AI review stays advisory. Missing credentials, transfer approval or qualifications
+remain explicit blockers, not successful mock responses. Merely enabling this
+authentication mode does not qualify or enable an unconfigured provider.
+
+Set the separately approved `PROTOTYPE_VOICE_BUDGET_BUCKET` and fixed
+`PROTOTYPE_VOICE_CAMPAIGN`. The existing immutable ten-reservation allowance is
+shared by voice connections, Enterprise review attempts and Google-assisted
+knowledge queries; local retrieval does not consume it. A campaign previously
+used by the voice-only runtime retains its consumed reservations. Exhaustion or
+storage failures deny new AI work without opening a provider. Voice keeps the
+three-minute, twelve-typed-question and two-per-instance connection bounds.
+At most 100 unexpired app sessions are retained across replicas. These are usage
+bounds, not a financial cap or a denial-of-service guarantee.
+
+Deployment requires an explicit infrastructure/access review: the prediction-only
+voice runtime lacks Cloud SQL, model/originals and integration permissions.
+Do not silently reattach the protected plant identity, database or credentials.
+Qualify the complete prototype runtime before directing public traffic to it.
+Build, storage, database and provider usage can be billed; source/PR changes alone
+do not deploy it or authorize another paid build.
 
 ### Same-URL public entry
 

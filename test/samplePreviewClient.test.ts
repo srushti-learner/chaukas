@@ -4,8 +4,8 @@ import { expect, test, vi } from "vitest";
 
 const source = readFileSync(new URL("../client/preview.js", import.meta.url), "utf8");
 
-function preview(role?: string, liveVoice = false) {
-  class Control {
+function preview(role?: string, liveVoice = false, fullPlatform = false) {
+  class Control extends EventTarget {
     id = "";
     textContent = "";
     href = "";
@@ -30,19 +30,43 @@ function preview(role?: string, liveVoice = false) {
   }));
   const document = Object.assign(new EventTarget(), {
     head: new Control(), body: new Control(), title: "", activeElement: undefined as Control | undefined,
-    documentElement: { dataset: { publicDemo: "true", sampleHome: role ? "" : "true", samplePreview: "", prototypeVoice: liveVoice ? "true" : "" } },
+    documentElement: { dataset: { publicDemo: "true", sampleHome: role ? "" : "true", samplePreview: "", prototypeVoice: liveVoice ? "true" : "",
+      prototypePlatform: fullPlatform ? "true" : "" } },
     createElement: () => new Control(), getElementById: (id: string) => elements.get(id),
   });
   const network = vi.fn<typeof fetch>(async () => { throw new Error("No network access permitted"); });
   const microphone = vi.fn(() => { throw new Error("No microphone access permitted"); });
   const socket = vi.fn(() => { throw new Error("No socket access permitted"); });
-  const context = vm.createContext({ document, location: new URL("https://demo.example/" + (role ? "?preview=" + role : "")),
+  const assign = vi.fn();
+  const context = vm.createContext({ document, location: Object.assign(new URL("https://demo.example/" + (role ? "?preview=" + role : "")), { assign }),
     URL, URLSearchParams, Response, Element: Control, fetch: network, navigator: { mediaDevices: { getUserMedia: microphone } },
     WebSocket: socket, setTimeout, clearTimeout, setInterval, clearInterval });
   vm.runInContext(source, context);
-  return { document, elements, network, microphone, socket, fetch: context.fetch as typeof fetch };
+  return { document, elements, network, microphone, socket, assign, fetch: context.fetch as typeof fetch };
 }
 
+test("full-platform role choice creates a real server session instead of opening a browser walkthrough", async () => {
+  const ui = preview(undefined, false, true);
+  ui.network.mockResolvedValue(new Response(JSON.stringify({ status: "signed_in" })));
+  const sheet = ui.document.body.children[0]!, roles = sheet.children[0]!.children.find(child => child.attributes.get("aria-label") === "Preview role")!;
+  const event = new Event("click", { cancelable: true });
+  roles.children[1]!.dispatchEvent(event);
+  await vi.waitFor(() => expect(ui.assign).toHaveBeenCalledWith("/"));
+  expect(event.defaultPrevented).toBe(true);
+  expect(ui.network).toHaveBeenCalledWith("/auth/prototype", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ alias: "engineer@plant.example" }),
+  }));
+  expect(ui.fetch).toBe(ui.network);
+});
+test("full-platform sign-in failure stays on the landing page and reports the server error", async () => {
+  const ui = preview(undefined, false, true);
+  ui.network.mockResolvedValue(new Response(JSON.stringify({ message: "Alias suspended" }), { status: 403 }));
+  const sheet = ui.document.body.children[0]!, panel = sheet.children[0]!;
+  const roles = panel.children.find(child => child.attributes.get("aria-label") === "Preview role")!;
+  roles.children[0]!.dispatchEvent(new Event("click", { cancelable: true }));
+  await vi.waitFor(() => expect(panel.children.find(child => child.className === "preview-sheet-note")!.textContent).toBe("Alias suspended"));
+  expect(ui.assign).not.toHaveBeenCalled();
+});
 test("the public intro prepopulates three aliases and opens the role chooser without authentication", () => {
   const ui = preview();
   const sheet = ui.document.body.children[0]!;

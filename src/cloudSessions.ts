@@ -10,7 +10,7 @@ const digest = (token: string) => createHash("sha256").update(token).digest("hex
 
 export class CloudSessions {
   constructor(private storage: Storage, private now: () => number = Date.now,
-    private cookieName: typeof COOKIE | "__Host-chaukas-web-session" = COOKIE) {}
+    private cookieName: typeof COOKIE | "__Host-chaukas-web-session" | "__Host-chaukas-prototype-session" = COOKIE) {}
   private digest(token: string): string {
     return digest(this.cookieName === COOKIE ? token : this.cookieName + ":" + token);
   }
@@ -77,10 +77,19 @@ export class CloudSessions {
     const expiry = Math.min(now + LIFETIME, maximumExpiry ?? now + LIFETIME);
     if (!Number.isFinite(expiry) || expiry < now + 1000) throw required();
     await this.storage.transaction(async tx => {
+      if (this.cookieName === "__Host-chaukas-prototype-session") {
+        await tx.run({ sqlite: "SELECT 1", postgres: "SET TRANSACTION ISOLATION LEVEL READ COMMITTED" });
+        await tx.run({ sqlite: "SELECT 1", postgres: "SELECT pg_advisory_xact_lock(73420518)" });
+      }
       await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE expires_at<=?", postgres: "DELETE FROM cloud_sessions WHERE expires_at<=$1" }, [now]);
       const previous = req && this.token(req);
       if (previous) await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE id=? AND subject=?",
         postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [this.digest(previous), subject]);
+      if (this.cookieName === "__Host-chaukas-prototype-session") {
+        const count = await tx.get<{ n: number }>({ sqlite: "SELECT COUNT(*) AS n FROM cloud_sessions",
+          postgres: "SELECT COUNT(*)::integer AS n FROM cloud_sessions" });
+        if (Number(count?.n) >= 100) throw new KnowledgeError("workspace_busy", "The prototype workspace is busy. Try again later.", 429);
+      }
       await tx.run({ sqlite: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES(?,?,?)",
         postgres: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES($1,$2,$3)" }, [this.digest(token), subject, expiry]);
     });

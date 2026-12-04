@@ -1,9 +1,10 @@
-// Browser-only sample workspace for localhost or the isolated public demo server.
-// Every Plant/knowledge API call is answered from in-memory sample data: nothing is saved, and nothing reaches MaintainX, Google or Gemini.
+// Shared role chooser and browser-only walkthrough. Full-platform sign-in returns
+// before any walkthrough API or voice handlers are installed.
 (() => {
   "use strict";
   const publicDemo = document.documentElement.dataset.publicDemo === "true";
   const liveVoice = document.documentElement.dataset.prototypeVoice === "true";
+  const fullPlatform = document.documentElement.dataset.prototypePlatform === "true";
   const ROLES = {
     worker: { label: "Worker", email: "worker@plant.example", blurb: "Talk to Chaukas and follow your own requests." },
     engineer: { label: "Engineer", email: "engineer@plant.example", blurb: "Review requests, read CMMS records, hand over shifts, approve documents." },
@@ -59,15 +60,36 @@
     const title = document.createElement("h2"); title.id = "preview-sheet-title"; title.textContent = "Choose a role";
     const intro = document.createElement("p"); intro.textContent = "Choose your role to continue.";
     const roles = document.createElement("nav"); roles.className = "preview-roles"; roles.setAttribute("aria-label", "Preview role");
+    const note = document.createElement("p"); note.className = "preview-sheet-note";
+    const signIn = async (alias) => {
+      try {
+        note.textContent = "Signing in…";
+        const response = await fetch("/auth/prototype", { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ alias }) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || "Sign-in failed. Try again.");
+        location.assign("/");
+      } catch (error) { note.textContent = error instanceof Error ? error.message : "Sign-in failed. Try again."; }
+    };
     for (const [id, role] of Object.entries(ROLES)) {
-      const link = document.createElement("a"); link.href = `/?preview=${id}`;
+      const link = document.createElement("a"); link.href = fullPlatform ? "#" : `/?preview=${id}`;
+      if (fullPlatform) link.addEventListener("click", event => { event.preventDefault(); void signIn(role.email); });
       const name = document.createElement("b"); name.textContent = `Sign in as ${role.label}`;
       const blurb = document.createElement("small"); blurb.textContent = `${role.email} · ${role.blurb}`;
       const arrow = document.createElement("i"); arrow.setAttribute("aria-hidden", "true"); arrow.textContent = "→";
       link.append(name, arrow, blurb); roles.append(link);
     }
-    const note = document.createElement("p"); note.className = "preview-sheet-note";
-    note.textContent = liveVoice ? "Voice sends your audio and questions to Gemini. No real plant systems are connected."
+    if (fullPlatform) {
+      const aliases = document.createElement("details"), label = document.createElement("summary");
+      label.textContent = "Another sample alias";
+      const input = document.createElement("input"); input.type = "email"; input.placeholder = "name@plant.example";
+      input.setAttribute("aria-label", "Sample alias");
+      const button = document.createElement("button"); button.type = "button"; button.textContent = "Sign in";
+      button.addEventListener("click", () => { void signIn(input.value.trim()); });
+      aliases.append(label, input, button); roles.append(aliases);
+    }
+    note.textContent = fullPlatform ? "Open the full workspace. Voice and AI assistance use Google."
+      : liveVoice ? "Voice sends your audio and questions to Gemini. No real plant systems are connected."
       : "Nothing in this preview is saved or sent.";
     const close = document.createElement("button"); close.type = "button"; close.className = "preview-close"; close.setAttribute("aria-label", "Close"); close.textContent = "×";
     panel.append(close, eyebrow, title, intro, roles, note); sheet.append(panel); document.body.append(sheet);

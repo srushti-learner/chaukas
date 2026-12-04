@@ -62,13 +62,27 @@ async function queueAdmission(tx: Storage, email: string): Promise<void> {
   [email, Date.now() / 1000]);
 }
 export class PlantMemberships {
-  constructor(readonly db: Storage, readonly tenant: string, readonly site: string) {}
+  constructor(readonly db: Storage, readonly tenant: string, readonly site: string, readonly prototype = false) {
+    if (prototype && !tenant.startsWith("prototype-")) throw new Error("Aliases cannot authenticate to a non-prototype plant.");
+  }
+  get admissionNotice(): string {
+    return this.prototype ? "Sample aliases access the shared prototype workspace; no Google sign-in is required." : admissionNotice;
+  }
+  async authenticateAlias(alias: unknown): Promise<ManagedIdentity> {
+    if (!this.prototype || typeof alias !== "string" || !alias.endsWith("@plant.example") || plantEmail(alias) !== alias) throw denied();
+    const row = await this.db.get<Member>(statement("SELECT * FROM plant_members WHERE tenant=? AND site=? AND email=?",
+      "SELECT * FROM plant_members WHERE tenant=$1 AND site=$2 AND email=$3"), [this.tenant, this.site, alias]);
+    const ceiling = await this.ceiling();
+    if (!row || !ceiling) throw denied();
+    return this.identity(row, ceiling);
+  }
   async authenticateSession(subject: string): Promise<ManagedIdentity> {
     const row = await this.db.get<{ email: string }>(statement(
       "SELECT email FROM plant_members WHERE tenant=? AND site=? AND issuer=? AND subject=? AND enabled=1",
       "SELECT email FROM plant_members WHERE tenant=$1 AND site=$2 AND issuer=$3 AND subject=$4 AND enabled=1"),
-    [this.tenant, this.site, "https://cloud.google.com/iap", subject]);
+    [this.tenant, this.site, this.prototype ? "urn:chaukas:prototype" : "https://cloud.google.com/iap", subject]);
     if (!row) throw denied();
+    if (this.prototype) return this.authenticateAlias(row.email);
     return this.authenticate("https://cloud.google.com/iap", subject, row.email);
   }
   private ceiling(db = this.db): Promise<Ceiling | undefined> {
@@ -77,7 +91,8 @@ export class PlantMemberships {
   }
   private identity(row: Member, ceiling: Ceiling): ManagedIdentity {
     const assets = storedList(ceiling.assets), parts = storedList(ceiling.parts);
-    if (!row.enabled || !row.subject || row.issuer !== "https://cloud.google.com/iap") throw denied();
+    if (!row.enabled || !row.subject || row.issuer !== (this.prototype ? "urn:chaukas:prototype" : "https://cloud.google.com/iap")
+      || this.prototype && row.subject !== `prototype:${row.id}`) throw denied();
     const engineer = row.role === "engineer" || (row.role === "admin" && row.engineer === 1);
     return { subject: row.subject, user: row.subject, tenant: row.tenant, site: row.site,
       role: engineer ? "engineer" : "reader", groups: storedList(ceiling.groups_json), assets, parts,
@@ -85,6 +100,7 @@ export class PlantMemberships {
       plantRole: row.role, maintenanceEngineer: engineer };
   }
   async authenticate(issuer: string, subject: string, email: unknown): Promise<ManagedIdentity> {
+    if (this.prototype) throw denied();
     if (issuer !== "https://cloud.google.com/iap" || !/^accounts\.google\.com:[^\s:]{1,400}$/.test(subject)) throw denied();
     const normalEmail = plantEmail(email);
     const row = await this.db.get<Member>(statement("SELECT * FROM plant_members WHERE tenant=? AND site=? AND email=?",
@@ -120,7 +136,8 @@ export class PlantMemberships {
       || row.version !== old.membershipVersion || ceiling.version !== old.plantVersion) throw denied();
     const admission = await db.get<Admission>(statement("SELECT * FROM plant_admissions WHERE email=?",
       "SELECT * FROM plant_admissions WHERE email=$1"), [row.email]);
-    if (!admission || admission.mutation_token !== null || admission.state !== "granted" || admission.applied_version !== admission.desired_version) throw denied();
+    if (!this.prototype && (!admission || admission.mutation_token !== null || admission.state !== "granted"
+      || admission.applied_version !== admission.desired_version)) throw denied();
     const current = this.identity(row, ceiling);
     if (JSON.stringify([...old.assets].sort()) !== JSON.stringify([...current.assets].sort())
       || JSON.stringify([...(old.parts ?? [])].sort()) !== JSON.stringify([...(current.parts ?? [])].sort())) throw denied();
@@ -138,7 +155,7 @@ export class PlantMemberships {
       assets: assets.filter(row => current.assets.includes(row.id)), parts: parts.filter(row => current.parts?.includes(row.id)),
       permissions: { requestsCreate: hasPlantPermission(current, "requests:create"), requestsReview: current.maintenanceEngineer,
         documentsUpload: current.maintenanceEngineer, documentsApprove: current.maintenanceEngineer,
-        peopleManage: current.plantRole === "admin", cmmsRead: current.maintenanceEngineer }, admissionNotice };
+        peopleManage: current.plantRole === "admin", cmmsRead: current.maintenanceEngineer }, admissionNotice: this.admissionNotice };
   }
   async people(identity: PlantIdentity) {
     const current = await this.require(identity, "people:manage");
@@ -149,13 +166,13 @@ export class PlantMemberships {
       const admission = await this.db.get<Admission>(statement("SELECT * FROM plant_admissions WHERE email=?", "SELECT * FROM plant_admissions WHERE email=$1"), [row.email]);
       people.push({ id: row.id, email: row.email, role: row.role, engineer: row.engineer === 1,
         enabled: row.enabled === 1, version: row.version, assets: current.assets, parts: current.parts, scopeMode: "plant",
-        status: !row.enabled ? "suspended" : row.subject && admission?.mutation_token === null && admission.state === "granted"
+        status: !row.enabled ? "suspended" : this.prototype ? "active" : row.subject && admission?.mutation_token === null && admission.state === "granted"
           && admission.applied_version === admission.desired_version ? "active" : "pending_admission",
-        admission: admission && admission.applied_version === admission.desired_version ? admission.state : "pending",
-        admissionError: admission?.mutation_token === null && admission.state === "granted" && admission.applied_version === admission.desired_version
+        admission: this.prototype ? "not_required" : admission && admission.applied_version === admission.desired_version ? admission.state : "pending",
+        admissionError: this.prototype || admission?.mutation_token === null && admission.state === "granted" && admission.applied_version === admission.desired_version
           ? null : admission?.dispatch_error ?? admission?.error ?? null });
     }
-    return { people, admissionNotice };
+    return { people, admissionNotice: this.admissionNotice };
   }
   async save(identity: PlantIdentity, input: unknown, id?: string): Promise<{ id: string; admissionPending: boolean }> {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new KnowledgeError("invalid_request", "Expected membership fields.");
@@ -170,6 +187,9 @@ export class PlantMemberships {
       throw new KnowledgeError("invalid_request", "Supply an explicit role, dual capability and current version.");
     }
     const email = id ? undefined : plantEmail(body.email);
+    if (this.prototype && email && !email.endsWith("@plant.example")) {
+      throw new KnowledgeError("invalid_email", "Use a sample alias ending in @plant.example.");
+    }
     return this.db.transaction(async tx => {
       await lockPlant(tx, this.tenant, this.site);
       const actor = await this.require(identity, "people:manage", tx);
@@ -180,7 +200,9 @@ export class PlantMemberships {
       if (existing && existing.version !== body.version) throw new KnowledgeError("conflict", "Membership changed. Refresh before editing.", 409);
       const enabled = id ? body.enabled === true : true;
       if (existing?.role === "admin" && existing.enabled && (!enabled || body.role !== "admin")) {
-        const count = await tx.get<{ n: number }>(statement(
+        const count = await tx.get<{ n: number }>(this.prototype ? statement(
+          "SELECT COUNT(*) AS n FROM plant_members WHERE tenant=? AND site=? AND id<>? AND role='admin' AND enabled=1 AND issuer='urn:chaukas:prototype'",
+          "SELECT COUNT(*)::integer AS n FROM plant_members WHERE tenant=$1 AND site=$2 AND id<>$3 AND role='admin' AND enabled=1 AND issuer='urn:chaukas:prototype'") : statement(
           "SELECT COUNT(*) AS n FROM plant_members m JOIN plant_admissions a ON a.email=m.email WHERE m.tenant=? AND m.site=? AND m.id<>? AND m.role='admin' AND m.enabled=1 AND m.subject IS NOT NULL AND a.mutation_token IS NULL AND a.state='granted' AND a.desired_version=a.applied_version",
           "SELECT COUNT(*)::integer AS n FROM plant_members m JOIN plant_admissions a ON a.email=m.email WHERE m.tenant=$1 AND m.site=$2 AND m.id<>$3 AND m.role='admin' AND m.enabled=1 AND m.subject IS NOT NULL AND a.mutation_token IS NULL AND a.state='granted' AND a.desired_version=a.applied_version"),
         [actor.tenant, actor.site, existing.id]);
@@ -198,8 +220,10 @@ export class PlantMemberships {
           "INSERT INTO plant_members(id,tenant,site,email,role,engineer,enabled,assets,parts,version,created_at) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,1,$9) ON CONFLICT(tenant,site,email) DO NOTHING"),
         [memberId, actor.tenant, actor.site, email!, String(body.role), body.engineer ? 1 : 0, JSON.stringify(assets), JSON.stringify(parts), Date.now() / 1000]);
         if (inserted.changes !== 1) throw new KnowledgeError("conflict", "This email already has a plant membership.", 409);
+        if (this.prototype) await tx.run(statement("UPDATE plant_members SET issuer=?,subject=? WHERE id=?",
+          "UPDATE plant_members SET issuer=$1,subject=$2 WHERE id=$3"), ["urn:chaukas:prototype", `prototype:${memberId}`, memberId]);
       }
-      const admissionPending = !existing || !!existing.enabled !== enabled;
+      const admissionPending = !this.prototype && (!existing || !!existing.enabled !== enabled);
       if (admissionPending) await queueAdmission(tx, existing?.email ?? email!);
       await new Audit(tx).log(randomUUID(), "plant_membership_changed", { actor: actor.subject, member: memberId,
         tenant: actor.tenant, site: actor.site, role: body.role, enabled, assets, parts });
@@ -207,6 +231,7 @@ export class PlantMemberships {
     });
   }
   async retryAdmission(identity: PlantIdentity, id: string): Promise<void> {
+    if (this.prototype) throw new KnowledgeError("admission_not_required", this.admissionNotice, 409);
     await this.db.transaction(async tx => {
       await lockPlant(tx, this.tenant, this.site);
       const actor = await this.require(identity, "people:manage", tx);
@@ -267,4 +292,43 @@ export async function checkPlantDeployment(db: Storage, cfg: Config): Promise<vo
     "SELECT a.tenant FROM plant_access a JOIN cloud_policy p ON p.singleton=1 AND p.version=a.policy_version WHERE a.tenant=? AND a.site=?",
     "SELECT a.tenant FROM plant_access a JOIN cloud_policy p ON p.singleton=1 AND p.version=a.policy_version WHERE a.tenant=$1 AND a.site=$2"),
   [cfg.plantTenant, cfg.plantSite])) throw new Error("Bootstrap this exact plant against the reviewed root policy before enabling the demo.");
+  if (cfg.cloudAuthMode === "prototype") {
+    const foreign = await db.get(statement(
+      "SELECT tenant FROM plant_access WHERE tenant<>? OR site<>? LIMIT 1",
+      "SELECT tenant FROM plant_access WHERE tenant<>$1 OR site<>$2 LIMIT 1"), [cfg.plantTenant, cfg.plantSite]);
+    const realMembers = await db.get(statement(
+      "SELECT id FROM plant_members WHERE tenant<>? OR site<>? OR email NOT LIKE '%@plant.example' OR (issuer IS NOT NULL AND issuer<>'urn:chaukas:prototype') LIMIT 1",
+      "SELECT id FROM plant_members WHERE tenant<>$1 OR site<>$2 OR email NOT LIKE '%@plant.example' OR (issuer IS NOT NULL AND issuer<>'urn:chaukas:prototype') LIMIT 1"),
+    [cfg.plantTenant, cfg.plantSite]);
+    if (foreign || realMembers) throw new Error("Public aliases cannot run against a database containing another plant or real account memberships.");
+  }
+}
+
+export async function initialisePrototypeAliases(db: Storage, cfg: Config): Promise<void> {
+  if (cfg.cloudAuthMode !== "prototype") throw new Error("Prototype alias initialisation requires explicit prototype authentication.");
+  await checkPlantDeployment(db, cfg);
+  await db.transaction(async tx => {
+    await tx.run(statement("SELECT 1", "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"));
+    await lockPlant(tx, cfg.plantTenant, cfg.plantSite);
+    await checkPlantDeployment(tx, cfg);
+    const ceiling = await tx.get<Ceiling>(statement("SELECT * FROM plant_access WHERE tenant=? AND site=?",
+      "SELECT * FROM plant_access WHERE tenant=$1 AND site=$2"), [cfg.plantTenant, cfg.plantSite]);
+    if (!ceiling) throw denied();
+    for (const role of ["worker", "engineer", "admin"] as const) {
+      const id = randomUUID(), email = `${role}@plant.example`;
+      await tx.run(statement(
+        "INSERT INTO plant_members(id,tenant,site,email,role,engineer,enabled,assets,parts,created_at) VALUES(?,?,?,?,?,?,1,?,?,?) ON CONFLICT(tenant,site,email) DO NOTHING",
+        "INSERT INTO plant_members(id,tenant,site,email,role,engineer,enabled,assets,parts,created_at) VALUES($1,$2,$3,$4,$5,$6,1,$7,$8,$9) ON CONFLICT(tenant,site,email) DO NOTHING"),
+      [id, cfg.plantTenant, cfg.plantSite, email, role, role === "admin" ? 1 : 0, ceiling.assets, ceiling.parts, Date.now() / 1000]);
+      const row = await tx.get<Member>(statement("SELECT * FROM plant_members WHERE tenant=? AND site=? AND email=?",
+        "SELECT * FROM plant_members WHERE tenant=$1 AND site=$2 AND email=$3"), [cfg.plantTenant, cfg.plantSite, email]);
+      if (!row) throw denied();
+      if (row.issuer === null && row.subject === null) {
+        await tx.run(statement("UPDATE plant_members SET issuer=?,subject=?,engineer=? WHERE id=?",
+          "UPDATE plant_members SET issuer=$1,subject=$2,engineer=$3 WHERE id=$4"),
+        ["urn:chaukas:prototype", `prototype:${row.id}`, role === "admin" ? 1 : row.engineer, row.id]);
+        await new Audit(tx).log(randomUUID(), "prototype_alias_initialised", { member: row.id, tenant: row.tenant, site: row.site, alias: email });
+      }
+    }
+  });
 }
