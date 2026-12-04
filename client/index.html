@@ -765,6 +765,8 @@
     .workspace-metric { padding: 10px; }
     .workspace-metric strong { font-size: 17px; }
   }
+  .cmx-word { display: inline-block; text-transform: lowercase; }
+  .cmx-word::first-letter { text-transform: uppercase; }
 </style>
 </head>
 <body>
@@ -2147,7 +2149,13 @@ function cmmsTone(value) {
 }
 function cmmsPretty(value) {
   const text = String(value ?? "");
-  return /^[A-Z_]+$/.test(text) ? text.charAt(0) + text.slice(1).toLowerCase().replace(/_/g, " ") : text;
+  return boardNode("span", /^[A-Z_]+$/.test(text) ? text.replace(/_/g, " ") : text, /^[A-Z_]+$/.test(text) ? "cmx-word" : "");
+}
+function cmmsValue(tag, value, tone, plain) {
+  if (!tone) return boardNode(tag, String(value ?? ""), plain);
+  const pill = boardNode(tag, undefined, `${plain === "cmx-v" ? "cmx-v " : ""}cmx-pill tone-${tone}`);
+  pill.append(cmmsPretty(value));
+  return pill;
 }
 function cmmsLoading() {
   const box = $("board-cmms-result"); box.textContent = ""; box.className = "cm-result is-loading";
@@ -2167,7 +2175,7 @@ function cmmsRender(view) {
     for (const field of fields) {
       const tile = boardNode("div", undefined, "cmx-stat"), tone = cmmsTone(field.value);
       tile.append(boardNode("span", String(field.label ?? ""), "cmx-k"), boardNode("span", ": ", "sr-only"),
-        boardNode("strong", tone ? cmmsPretty(field.value) : String(field.value ?? ""), tone ? `cmx-v cmx-pill tone-${tone}` : "cmx-v"));
+        cmmsValue("strong", field.value, tone, "cmx-v"));
       grid.append(tile);
     }
     box.append(grid);
@@ -2178,7 +2186,7 @@ function cmmsRender(view) {
       const tone = cmmsTone(row.value), item = boardNode("li", undefined, `cmx-row${tone ? " tone-" + tone : ""}`), main = boardNode("div", undefined, "cmx-row-main");
       main.append(boardNode("span", String(row.id ?? ""), "cmx-id"), boardNode("span", " · ", "sr-only"), boardNode("strong", String(row.label ?? ""), "cmx-label"));
       const side = boardNode("div", undefined, "cmx-row-side");
-      side.append(boardNode("span", " · ", "sr-only"), boardNode("span", tone ? cmmsPretty(row.value) : String(row.value ?? ""), tone ? `cmx-pill tone-${tone}` : "cmx-val"));
+      side.append(boardNode("span", " · ", "sr-only"), cmmsValue("span", row.value, tone, "cmx-val"));
       if (row.recordedAt) side.append(boardNode("span", " · ", "sr-only"), boardNode("time", String(row.recordedAt), "cmx-time"));
       item.append(main, side); list.append(item);
     }
