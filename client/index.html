@@ -197,11 +197,9 @@
   #voice-help { margin-top: 5px; font-size: 13px; color: #b9b8bb; }
   #voice-caption { max-height: 25svh; font-size: 16px; }
   .voice-controls { justify-content: flex-start; margin: 20px 0 12px; gap: 10px; }
-  .voice-controls button, .keyboard-cta { width: auto; min-width: 170px; padding: 15px 24px; letter-spacing: 0; text-align: center; }
+  .voice-controls button { width: auto; min-width: 170px; padding: 15px 24px; letter-spacing: 0; text-align: center; }
   .voice-controls #start, .voice-controls #stop { background: linear-gradient(110deg,#1f2a8f,#3a48c9); color: white; }
   .voice-controls button:disabled { background: rgba(255,255,255,.08) !important; color: #b9b8bb !important; }
-  .keyboard-cta { display: inline-flex; justify-content: center; align-items: center; min-height: 48px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.03); text-decoration: none; font-size: 13px; font-weight: 550; }
-  .keyboard-cta:hover { color: #fff; background: rgba(255,255,255,.1); }
   #conversation-language-status { text-align: left; color: #b9b8bb; font: 400 11px/1.6 "Inter",sans-serif; }
   .card { border-color: var(--line); }
   summary { font: 500 13px/1.5 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
@@ -231,7 +229,7 @@
     .panel { padding-top: 30px; }
     #welcome-heading { font-size: clamp(42px,11vw,56px); }
     #assignment-context { font-size: 15px; }
-    .voice-controls button, .keyboard-cta { min-width: 0; flex: 1; }
+    .voice-controls button { min-width: 0; flex: 1; }
     .composer { flex-wrap: wrap; }
     .composer label { flex-basis: 100%; }
     .composer button { width: 100%; }
@@ -285,6 +283,46 @@
   @media (max-width: 520px) { .voice-orb { --size: min(62vw,240px); } #welcome-heading { font-size: 28px; } .voice-controls { flex-wrap: nowrap; } }
   @media (max-height: 640px) { .voice-orb { --size: 150px; margin-block: 12px; } }
   @media (prefers-reduced-motion: reduce) { .voice-orb, .voice-orb span { animation: none !important; } }
+  /* Keep the conversation quiet: helper copy stays available to screen readers only. */
+  .sr-only, #voice-help, #conversation-language-status, #delay-audio-status, .voice-orb[data-state="paused"] + #status {
+    position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  #assistant-panel #assignment-context { display: none; }
+  #voice-caption:not(:empty) { border: 0; padding: 4px 0; color: #e7e6ea; }
+  /* "Can't speak?" is a quiet secondary path that opens a chat-style input. */
+  #keyboard-fallback { width: 100%; max-width: 560px; margin: 4px auto 0; text-align: center; }
+  #keyboard-fallback > summary { display: inline-block; list-style: none; cursor: pointer; padding: 10px 14px; border-radius: 999px; color: #9b9aa3; font: 400 13.5px/1.4 "Inter",sans-serif; }
+  #keyboard-fallback > summary::-webkit-details-marker { display: none; }
+  #keyboard-fallback > summary span { color: #ff9a74; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255,154,116,.4); }
+  #keyboard-fallback > summary:hover span { color: #ffb595; }
+  #keyboard-fallback > summary::after { content: none !important; }
+  #keyboard-fallback[open] > summary { display: none; }
+  #keyboard-fallback .composer { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 20px; margin-top: 6px; border-radius: 999px;
+    background: linear-gradient(#0c1030,#0c1030) padding-box, linear-gradient(120deg,rgba(91,106,255,.8),rgba(238,79,38,.7)) border-box; border: 1px solid transparent;
+    box-shadow: 0 10px 40px -12px rgba(58,72,201,.55); animation: composer-in .45s cubic-bezier(.16,1,.3,1); }
+  #keyboard-fallback .composer:focus-within { box-shadow: 0 10px 44px -8px rgba(238,79,38,.45); }
+  #keyboard-fallback .composer input { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; box-shadow: none; outline: none; color: #fff; font: 400 16px/1.4 "Inter",sans-serif; }
+  #knowledge-ask { flex: none; width: 44px; height: 44px; min-width: 0; padding: 0; border: 0; border-radius: 50%; font-size: 0; display: grid; place-items: center;
+    background: linear-gradient(135deg,#3a48c9,#ee4f26); color: #fff; transition: transform .2s ease, opacity .2s ease; }
+  #knowledge-ask::before { content: "↑"; font-size: 20px; line-height: 1; }
+  #knowledge-ask:disabled { opacity: .35; background: rgba(255,255,255,.12); }
+  #knowledge-ask:not(:disabled):hover { transform: scale(1.06); }
+  #keyboard-fallback .machine-context { max-width: none; margin: 8px 0 0; text-align: left; }
+  #keyboard-fallback .machine-context input { width: auto; max-width: 220px; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.03); font-size: 13px; }
+  @keyframes composer-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+  /* Transcript as a chat thread. */
+  #transcript-panel { border: 0; background: none; padding: 0; }
+  #transcript-panel > summary { display: flex; align-items: center; gap: 8px; width: fit-content; margin: 0 auto 12px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; color: #c9c8ce; cursor: pointer; list-style: none; }
+  #transcript-panel > summary::-webkit-details-marker { display: none; }
+  #transcript-panel > summary::after { content: "▾"; font-size: 11px; transition: transform .3s ease; }
+  #transcript-panel[open] > summary::after { transform: rotate(180deg); }
+  #chat { display: flex; flex-direction: column; gap: 10px; max-height: 46svh; overflow-y: auto; padding: 4px 2px 8px; }
+  #chat .message { position: relative; max-width: 82%; padding: 10px 14px 11px; border: 0; border-radius: 18px 18px 18px 6px; background: rgba(255,255,255,.05); font-size: 15px; line-height: 1.55; text-align: left; animation: bubble-in .35s cubic-bezier(.16,1,.3,1); }
+  #chat .message.user { align-self: flex-end; margin: 0; border-radius: 18px 18px 6px 18px; background: linear-gradient(135deg,#2a36b8,#1f2a8f); }
+  #chat .message strong { margin: 0 0 3px; font: 600 11px/1.3 "Inter",sans-serif; letter-spacing: .02em; text-transform: none; color: #ff9a74; }
+  #chat .message.user strong { color: #c5cbff; }
+  #chat:empty::before { content: "Your conversation will appear here."; text-align: center; padding: 8px 0; }
+  @keyframes bubble-in { from { opacity: 0; transform: translateY(6px); } }
+  @media (prefers-reduced-motion: reduce) { #chat .message, #keyboard-fallback .composer { animation: none; } }
   #application, #logout-panel { grid-row: 2; }
   #logout-panel { align-self: center; justify-self: center; max-width: 600px; padding: 24px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
@@ -570,7 +608,7 @@
     <a id="mobile-documents" href="#knowledge-admin" data-plant-tab="documents" style="--i:2">Plant documents</a>
     <a id="mobile-advanced" href="#developer-tools" style="--i:3">Advanced</a>
     <a id="mobile-preview" href="/preview/workspace" style="--i:4" hidden>Sign in</a>
-    <a class="nav-cta" id="mobile-keyboard" href="#keyboard-fallback" data-plant-tab="conversation" style="--i:5">Use keyboard</a>
+    <a class="nav-cta" id="mobile-keyboard" href="#keyboard-fallback" data-plant-tab="conversation" style="--i:5">Type instead</a>
   </nav>
 </div>
 <section id="logout-panel" hidden aria-live="polite"><h1>Chaukas session stopped</h1><p id="logout-status"></p><button id="logout-retry" hidden>Retry logout</button></section>
@@ -594,8 +632,14 @@
     <div class="row voice-controls">
       <button id="start" disabled>Enable voice</button>
       <button id="stop" class="secondary" disabled hidden>Pause voice</button>
-      <a class="keyboard-cta" href="#keyboard-fallback">Use keyboard</a>
     </div>
+    <details id="keyboard-fallback"><summary>Can't speak? <span>Type instead</span></summary>
+      <div class="composer">
+        <label class="sr-only" for="knowledge-query">Type your question</label><input id="knowledge-query" placeholder="Ask Chaukas…" maxlength="2000" autocomplete="off" enterkeyhint="send">
+        <button id="knowledge-ask" aria-label="Send" disabled>Send</button>
+      </div>
+      <div class="machine-context"><label class="sr-only" for="knowledge-machine">Machine (optional)</label><input id="knowledge-machine" placeholder="Machine (optional)"></div>
+    </details>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
     <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
   </div>
@@ -614,12 +658,7 @@
   </section>
  </div>
  <div class="workspace">
-  <details class="card" id="transcript-panel"><summary>Conversation transcript</summary><div id="chat" role="log" aria-label="Conversation" aria-live="polite"></div></details>
-  <details class="card" id="keyboard-fallback"><summary>Accessibility: keyboard alternative</summary>
-    <p class="muted">Optional fallback if you cannot use the microphone. You can say the machine name instead of typing it.</p>
-    <div class="machine-context"><label for="knowledge-machine">Machine context (optional)</label><input id="knowledge-machine" placeholder="Name a machine when your question needs one"></div>
-    <div class="composer"><label for="knowledge-query">Type your question<input id="knowledge-query" placeholder="How can I help?" maxlength="2000"></label><button id="knowledge-ask" disabled>Send</button></div>
-  </details>
+  <details class="card" id="transcript-panel"><summary>Transcript</summary><div id="chat" role="log" aria-label="Conversation" aria-live="polite"></div></details>
   <details class="card" id="weather-location-controls" hidden>
       <summary>Weather location privacy</summary>
       <p class="muted">Weather questions without a city request browser location automatically. Your browser may ask permission. Approximate coordinates go to Chaukas and Open-Meteo, not Gemini or storage. One reading, no tracking; refreshed when needed after five minutes.</p>
@@ -845,7 +884,7 @@ function recoverVoice(message) {
   const wanted = voiceWanted;
   stop();
   if (!wanted) {
-    setVoiceState("error", "Voice connection ended. Tap Enable voice, or use the keyboard alternative.");
+    setVoiceState("error", "Voice connection ended. Tap Enable voice, or type instead.");
     return;
   }
   if (voiceRetries >= 3) {
@@ -2617,6 +2656,7 @@ $("knowledge-ask").onclick = async () => {
   }
   catch (e) { $("knowledge-answer").textContent = `Error: ${e.message}`; }
 };
+$("keyboard-fallback").ontoggle = () => { if ($("keyboard-fallback").open) $("knowledge-query").focus(); };
 $("knowledge-query").onkeydown = e => { if (e.key === "Enter" && !e.isComposing && !$("knowledge-ask").disabled) { e.preventDefault(); $("knowledge-ask").onclick(); } };
 const adminAction = (fn, target = "document-status") => async () => {
   if (loggingOut) return;
