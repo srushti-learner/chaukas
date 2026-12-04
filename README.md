@@ -165,9 +165,10 @@ sign-in or browser-preview interception. Voice, shared requests/review, people,
 approved documents/RAG and configured CMMS/Enterprise integrations use their
 existing backend implementations. Role permissions, scope, confirmation, audit
 and provider qualification still apply; Engineer access is not Admin access.
-This mode needs a deliberately provisioned, shared prototype PostgreSQL database,
-private originals, pinned model and approved provider configuration. It does not
-work by switching flags on the voice-only container. See
+Alias sign-in does not impose extra AI quotas, voice-duration/question/connection
+limits, application-session counts or database/plant/object-prefix naming rules.
+It uses the configured shared backend, private originals, pinned model and approved
+provider configuration. It does not work by switching flags on the voice-only container. See
 [full-platform prototype hosting](docs/CLOUD_RUN.md#full-platform-prototype-with-public-aliases).
 
 For **isolated voice only with public test aliases**, use `src/publicPrototype.ts`, not

@@ -70,7 +70,7 @@ test("legacy IAP sessions cannot be replayed as Google web sessions by renaming 
   } finally { await storage.close(); }
 });
 
-test("prototype sessions have a shared capacity limit, allow rotation at capacity, and cannot enter protected auth namespaces", async () => {
+test("alias sessions have no prototype-only capacity ceiling and cannot enter protected auth namespaces", async () => {
   const raw = connect(), storage = asStorage(raw);
   raw.exec(migrations.find(migration => migration.version === 2)!.sql);
   const first = new CloudSessions(storage, Date.now, "__Host-chaukas-prototype-session");
@@ -78,8 +78,8 @@ test("prototype sessions have a shared capacity limit, allow rotation at capacit
   const req = (cookie = "") => ({ headers: { cookie: cookie.split(";")[0] } }) as http.IncomingMessage;
   try {
     const cookie = await first.create(req(), "prototype:worker");
-    for (let n = 1; n < 100; n++) await first.create(req(), `prototype:${n}`);
-    await expect(second.create(req(), "prototype:overflow")).rejects.toMatchObject({ code: "workspace_busy", httpStatus: 429 });
+    for (let n = 1; n < 101; n++) await first.create(req(), `prototype:${n}`);
+    expect(await second.create(req(), "prototype:next")).toContain("__Host-chaukas-prototype-session=");
     const replacement = await second.create(req(cookie), "prototype:worker");
     await expect(first.lookup(req(cookie))).rejects.toThrow();
     expect(await first.lookup(req(replacement))).toMatchObject({ subject: "prototype:worker" });

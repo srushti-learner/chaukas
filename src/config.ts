@@ -329,10 +329,8 @@ export function validateDeploymentConfig(cfg: Config): void {
     throw new Error("Google web sign-in requires Cloud Run plant membership and a registered GOOGLE_WEB_CLIENT_ID.");
   }
   if (!["iap", "google", "prototype"].includes(cfg.cloudAuthMode)) throw new Error("Unsupported cloud authentication mode.");
-  if (cfg.cloudAuthMode === "prototype" && (cfg.deploymentMode !== "cloud-run" || !cfg.plantDemoEnabled
-    || !cfg.plantTenant.startsWith("prototype-") || !cfg.postgresDatabase.startsWith("chaukas_prototype")
-    || !cfg.originalPrefix.startsWith("prototype/"))) {
-    throw new Error("Public aliases require the full Cloud Run plant application and dedicated prototype database, plant and originals namespace.");
+  if (cfg.cloudAuthMode === "prototype" && (cfg.deploymentMode !== "cloud-run" || !cfg.plantDemoEnabled)) {
+    throw new Error("Alias sign-in requires the full Cloud Run application with plant membership.");
   }
   if (cfg.deploymentMode !== "cloud-run") return;
   if (cfg.environment !== "production") throw new Error("Cloud Run requires CHAUKAS_ENV=production.");

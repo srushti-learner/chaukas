@@ -13,7 +13,6 @@ import { bootstrapPlant, checkPlantDeployment, initialisePrototypeAliases, state
 import { Knowledge } from "../src/knowledge.js";
 import { AliasIndex } from "../src/resolve.js";
 import type { OperationalExecutor } from "../src/executor.js";
-import { PrototypeLimit } from "../src/prototypeBudget.js";
 import { DemoKnowledgeProvider, syntheticPdf } from "../scripts/ragFixtures.js";
 
 const origin = "https://prototype.example";
@@ -29,11 +28,11 @@ afterEach(async () => {
 const config = () => defaultConfig({
   deploymentMode: "cloud-run", environment: "production", cloudAuthMode: "prototype", plantDemoEnabled: true,
   useVertex: true, vertexProject: "project", cloudSqlInstance: "project:us-central1:prototype",
-  postgresDatabase: "chaukas_prototype", postgresUser: "runtime", canonicalOrigin: origin, iapService: "chaukas-prototype",
-  plantTenant: "prototype-plant", plantSite: "site", cmmsProvider: "maintainx", maintainxReadOnly: true,
+  postgresDatabase: "chaukas", postgresUser: "runtime", canonicalOrigin: origin, iapService: "chaukas-prototype",
+  plantTenant: "plant", plantSite: "site", cmmsProvider: "maintainx", maintainxReadOnly: true,
   maintainxOrganizationId: 1, maintainxLocationId: 2, maintainxSecretVersion: "projects/project/secrets/test-cmms/versions/1",
   maintainxSecretProjectNumber: "123", ragEnabled: true, ragTransferApproved: true, ragLocalModelDirectory: "/models",
-  ragArtifactManifestSha256: "a".repeat(64), originalBucket: "private-prototype", originalPrefix: "prototype/originals/",
+  ragArtifactManifestSha256: "a".repeat(64), originalBucket: "private-prototype", originalPrefix: "approved/originals/",
 });
 async function fixture() {
   const sqlite = new DatabaseSync(":memory:");
@@ -51,14 +50,15 @@ async function fixture() {
     kind: "cmms", title: "Asset", subject: "Press 4", headline: "Available", fields: [], rows: [],
   }));
   const execute = vi.fn<OperationalExecutor["execute"]>(async () => { throw new Error("Unconfirmed external writes are forbidden"); });
-  const reserve = vi.fn(async () => {});
   const microphone = vi.fn();
+  const textInput = vi.fn();
   const bridge: BridgeFactory = (_cfg, gateway, session, send) => ({
     start: async () => { send("event", { type: "ready" }); },
     close() {},
     sendAudio: bytes => microphone(bytes),
     onPlaybackDone: () => { gateway.onPlaybackDone(session); },
     sendText: text => {
+      textInput(text);
       void (async () => {
         const result = text === "Report press 4 leaking"
           ? await gateway.propose(session, "report_breakdown", { machine: "press 4", issue: "hydraulic leak" })
@@ -75,7 +75,7 @@ async function fixture() {
     const index = await AliasIndex.fromStorage(db);
     const knowledge = new Knowledge(db, index, provider);
     const identities = new CloudIdentityService(cfg, db);
-    const app = createApp({ cfg, secondListener: null, bridgeFactory: bridge, prototypeBudget: { reserve },
+    const app = createApp({ cfg, secondListener: null, bridgeFactory: bridge,
       cloudRuntime: { storage: db, index, knowledge, identities, maintainx: { executor: () => base },
         publicEntry: await createPublicLandingHandler(origin, { prototypeAliases: true }) } });
     apps.push(app);
@@ -113,7 +113,7 @@ async function fixture() {
     };
     return { call, login, socket, identities };
   };
-  return { ...await portal(), portal, db, cfg, reserve, read, execute, microphone };
+  return { ...await portal(), portal, db, cfg, read, execute, microphone, textInput };
 }
 
 test("sample sign-in opens the real platform; voice reports, engineer decisions and documents share backend state", async () => {
@@ -169,7 +169,6 @@ test("sample sign-in opens the real platform; voice reports, engineer decisions 
   const answer = await second.call("/api/v1/knowledge/query", "POST", { machine: "press 4", query: "Where is the label?" }, worker);
   expect(answer).toMatchObject({ status: 200, body: { status: "success", evidence: [{ quote: "Prototype label is VALVE-4." }] } });
   expect((await f.call("/api/v1/plant/enterprise/status", "GET", undefined, engineer)).status).toBe(200);
-  expect(f.reserve).toHaveBeenCalledOnce();
 });
 
 test("aliases cannot choose another role/scope, cross origins, bypass role permissions, or survive suspension/logout", async () => {
@@ -193,7 +192,6 @@ test("aliases cannot choose another role/scope, cross origins, bypass role permi
   expect((await f.call("/auth/logout", "POST", {}, engineer)).status).toBe(200);
   expect((await f.call("/config", "GET", undefined, engineer)).status).toBe(401);
   expect(f.read).not.toHaveBeenCalled();
-  expect(f.reserve).not.toHaveBeenCalled();
   const protectedIdentity = new CloudIdentityService({ ...f.cfg, cloudAuthMode: "google",
     googleWebClientId: "123456789-testwebclient123.apps.googleusercontent.com" }, f.db);
   expect(protectedIdentity.sessions.hash.bind(protectedIdentity.sessions, { headers: { cookie: admin } } as http.IncomingMessage)).toThrow();
@@ -212,23 +210,31 @@ test("Admin-created sample aliases sign in with their saved role without Google 
     { email: "person@gmail.com", role: "engineer", engineer: false }, admin)).status).toBe(400);
 });
 
-test("full-platform voice retains fail-closed usage admission before creating its real bridge", async () => {
+test("full-platform aliases have no extra connection, duration, question or campaign admission limits", async () => {
   const f = await fixture();
-  f.reserve.mockRejectedValue(new PrototypeLimit("Allowance exhausted"));
-  const { events } = f.socket(await f.login("worker"));
-  await vi.waitFor(() => expect(events).toContainEqual({ type: "error", message: "Allowance exhausted" }));
-  expect(events).not.toContainEqual({ type: "ready" });
-  expect(f.reserve).toHaveBeenCalledOnce();
-  expect(f.microphone).not.toHaveBeenCalled();
+  vi.stubEnv("PROTOTYPE_VOICE_BUDGET_BUCKET", "");
+  vi.stubEnv("PROTOTYPE_VOICE_CAMPAIGN", "");
+  const worker = await f.login("worker");
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const connections = Array.from({ length: 3 }, () => f.socket(worker));
+    for (const connection of connections) await vi.waitFor(() => expect(connection.events).toContainEqual({ type: "ready" }));
+    await vi.advanceTimersByTimeAsync(180_001);
+    for (let n = 0; n < 13; n++) connections[0].ws.send(JSON.stringify({ type: "text_input", text: `Question ${n}` }));
+    await vi.waitFor(() => expect(f.textInput).toHaveBeenCalledTimes(13));
+    connections[0].ws.send(Buffer.from([3, 0, 4, 0]));
+    await vi.waitFor(() => expect(f.microphone).toHaveBeenCalledWith(Buffer.from([3, 0, 4, 0])));
+    expect(connections.every(({ ws }) => ws.readyState === WebSocket.OPEN)).toBe(true);
+  } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
 });
 
-test("public aliases require a dedicated database/namespace and refuse existing Google memberships", async () => {
+test("alias sign-in reuses configured plant/storage namespaces without impersonating existing Google members", async () => {
   const f = await fixture();
-  for (const override of [{ plantTenant: "real-plant" }, { postgresDatabase: "chaukas" }, { originalPrefix: "real/" }]) {
-    expect(() => validateDeploymentConfig({ ...f.cfg, ...override })).toThrow("dedicated prototype");
-  }
+  expect(() => validateDeploymentConfig(f.cfg)).not.toThrow();
   await f.db.run(statement("UPDATE plant_members SET issuer='https://cloud.google.com/iap' WHERE email='worker@plant.example'", ""));
-  await expect(checkPlantDeployment(f.db, f.cfg)).rejects.toThrow("real account memberships");
+  await expect(checkPlantDeployment(f.db, f.cfg)).resolves.toBeUndefined();
+  await initialisePrototypeAliases(f.db, f.cfg);
   const members = new PlantMemberships(f.db, f.cfg.plantTenant, f.cfg.plantSite, true);
   await expect(members.authenticateAlias("worker@plant.example")).rejects.toThrow();
+  expect(await members.authenticateAlias("engineer@plant.example")).toMatchObject({ tenant: "plant", plantRole: "engineer" });
 });

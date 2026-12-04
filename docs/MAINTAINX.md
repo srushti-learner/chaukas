@@ -361,8 +361,8 @@ Requested source fields are retained across bounded speech sections; say continu
 remaining details or next record to move on. Original record prose is quoted, known
 status/priority labels are localized, and all numerical digits remain individual English
 words. Full raw fields and IDs stay in the optional panel. A recorded repair claim or
-DONE status is not independently verified physical work. Context is read-only, five-minute
-inactivity bounded, and invalidated by identity/master-data changes; it cannot supply a
+DONE status is not independently verified physical work. Context is read-only, retained
+through the active voice channel and invalidated by identity/master-data changes; it cannot supply a
 mutation's missing ticket ID. See [tool contracts](PROTOCOL.md#extended-cmms-tools-and-results).
 
 Missing-machine prompts no longer offer arbitrary first-three defaults. Unknown names

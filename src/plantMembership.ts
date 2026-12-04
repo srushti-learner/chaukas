@@ -62,9 +62,7 @@ async function queueAdmission(tx: Storage, email: string): Promise<void> {
   [email, Date.now() / 1000]);
 }
 export class PlantMemberships {
-  constructor(readonly db: Storage, readonly tenant: string, readonly site: string, readonly prototype = false) {
-    if (prototype && !tenant.startsWith("prototype-")) throw new Error("Aliases cannot authenticate to a non-prototype plant.");
-  }
+  constructor(readonly db: Storage, readonly tenant: string, readonly site: string, readonly prototype = false) {}
   get admissionNotice(): string {
     return this.prototype ? "Sample aliases access the shared prototype workspace; no Google sign-in is required." : admissionNotice;
   }
@@ -292,16 +290,6 @@ export async function checkPlantDeployment(db: Storage, cfg: Config): Promise<vo
     "SELECT a.tenant FROM plant_access a JOIN cloud_policy p ON p.singleton=1 AND p.version=a.policy_version WHERE a.tenant=? AND a.site=?",
     "SELECT a.tenant FROM plant_access a JOIN cloud_policy p ON p.singleton=1 AND p.version=a.policy_version WHERE a.tenant=$1 AND a.site=$2"),
   [cfg.plantTenant, cfg.plantSite])) throw new Error("Bootstrap this exact plant against the reviewed root policy before enabling the demo.");
-  if (cfg.cloudAuthMode === "prototype") {
-    const foreign = await db.get(statement(
-      "SELECT tenant FROM plant_access WHERE tenant<>? OR site<>? LIMIT 1",
-      "SELECT tenant FROM plant_access WHERE tenant<>$1 OR site<>$2 LIMIT 1"), [cfg.plantTenant, cfg.plantSite]);
-    const realMembers = await db.get(statement(
-      "SELECT id FROM plant_members WHERE tenant<>? OR site<>? OR email NOT LIKE '%@plant.example' OR (issuer IS NOT NULL AND issuer<>'urn:chaukas:prototype') LIMIT 1",
-      "SELECT id FROM plant_members WHERE tenant<>$1 OR site<>$2 OR email NOT LIKE '%@plant.example' OR (issuer IS NOT NULL AND issuer<>'urn:chaukas:prototype') LIMIT 1"),
-    [cfg.plantTenant, cfg.plantSite]);
-    if (foreign || realMembers) throw new Error("Public aliases cannot run against a database containing another plant or real account memberships.");
-  }
 }
 
 export async function initialisePrototypeAliases(db: Storage, cfg: Config): Promise<void> {

@@ -261,29 +261,6 @@ describe("PostgreSQL storage contract", () => {
     } finally { await first.close(); await second.close(); }
   });
 
-  test("prototype session capacity is serialized across actual PostgreSQL pools", async () => {
-    const first = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
-    const subject = `prototype:${randomUUID()}:`;
-    const sessions = new CloudSessions(first, Date.now, "__Host-chaukas-prototype-session");
-    const peer = new CloudSessions(second, Date.now, "__Host-chaukas-prototype-session");
-    try {
-      const count = await first.get<{ n: number }>({ sqlite: "", postgres: "SELECT COUNT(*)::integer AS n FROM cloud_sessions WHERE expires_at>$1" }, [Date.now()]);
-      expect(count!.n).toBeLessThan(99);
-      for (let n = count!.n; n < 99; n++) await sessions.create({ headers: {} } as http.IncomingMessage, `${subject}${n}`);
-      const results = await Promise.allSettled([
-        sessions.create({ headers: {} } as http.IncomingMessage, `${subject}first`),
-        peer.create({ headers: {} } as http.IncomingMessage, `${subject}second`),
-      ]);
-      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
-      expect(results.filter(result => result.status === "rejected")).toMatchObject([
-        { reason: { code: "workspace_busy", httpStatus: 429 } },
-      ]);
-    } finally {
-      await first.run({ sqlite: "", postgres: "DELETE FROM cloud_sessions WHERE subject LIKE $1" }, [subject + "%"]);
-      await first.close(); await second.close();
-    }
-  });
-
   test("real PostgreSQL vector BYTEA survives provider restart and retains approved-source citations", async () => {
     const db = connectLoopbackPostgres(url), second = connectLoopbackPostgres(url);
     const embedder = { fingerprint: "synthetic-pg-vectors", dimensions: 2,

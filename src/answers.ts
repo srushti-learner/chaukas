@@ -254,7 +254,7 @@ function clockAnswer(question: string, language: Language, timeZone: string, clo
 
 export function answerer(index: AliasIndex, general?: GeneralProvider, weather: WeatherProvider = weatherProvider(), clock: () => number = Date.now,
   webAvailable = false, numberStyle: () => Readonly<NumberSpeech> = () => DEFAULT_NUMBER_SPEECH): Answerer {
-  let previous: { question: string; answer: string; expires: number } | undefined;
+  let previous: { question: string; answer: string } | undefined;
   return async (name, args, language, signal, browserLocation, timeZone = "UTC") => {
     signal.throwIfAborted();
     const question = text(args.question, 2000);
@@ -294,7 +294,7 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
     }
     if (!general) throw new Error("The general Gemini answer service is not configured.");
     const followup = /^(?:please\s+|कृपया\s+)?(?:why|how so|explain (?:that|more)|tell me more|what does (?:that|it) mean|give (?:me )?(?:an? )?example|isi baat|isko|ise|aur samjha|इसी बात|इस बात|इसे|इसको|और समझा|ऐसा क्यों|याचे उदाहरण|याचा अर्थ|आणखी समजाव|এর উদাহরণ|এর মানে|আরও বোঝা|இதற்கு எடுத்துக்காட்டு|இதன் பொருள்|மேலும் விளக்|దీనికి ఉదాహరణ|దీని అర్థం|మరింత వివరి)/iu.test(question);
-    const generated = await general(question, language, signal, followup && previous && previous.expires > Date.now() ? previous : undefined, numberStyle());
+    const generated = await general(question, language, signal, followup ? previous : undefined, numberStyle());
     signal.throwIfAborted();
     if (generated.kind !== "answer") {
       const messages: Record<Exclude<AnswerKind, "answer">, string> = {
@@ -309,7 +309,7 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
     if (plantIdentity(generated.answer, index) || timeSensitive(generated.answer) || unsafeKnowledgeText(generated.answer)) {
       return result("general", "blocked", "The generated answer crossed the general-knowledge boundary. I will not provide unverified plant or current information.");
     }
-    previous = { question, answer: generated.answer, expires: Date.now() + 300000 };
+    previous = { question, answer: generated.answer };
     return { ...result("general", "answer", text(generated.answer, 1600), { provider: "Gemini general knowledge; not verified plant information" }), localized: true };
   };
 }

@@ -69,7 +69,7 @@ test("mixed answers retain source boundaries and explicit missing document evide
   expect(result.sources[2].text).toContain("No applicable approved");
 });
 
-test("repeat refreshes private facts without another paid public lookup; context is scoped, expiring and connection-local", async () => {
+test("repeat refreshes private facts without another paid public lookup; context is scoped and connection-local", async () => {
   const conversation = new SourceConversation();
   let cmmsCalls = 0, webCalls = 0;
   const resolve = async (request: SourceRequest) => {
@@ -99,13 +99,17 @@ test("long source answers preserve all chunks, require complete playback and sto
   await expect(conversation.answer("continue", [], "scope", "en", true, resolve, () => {}, signal())).rejects.toThrow("source changed");
 });
 
-test("expired source context cannot repeat a previously applicable source", async () => {
+test("active source context survives five minutes but still retrieves current applicable evidence", async () => {
   const now = vi.spyOn(Date, "now").mockReturnValue(1000000);
   try {
     const conversation = new SourceConversation();
-    const resolve = async () => piece("documents", "An approved source fact.");
+    let text = "An approved source fact.";
+    const resolve = vi.fn(async () => piece("documents", text));
     await conversation.answer("ask", [{ source: "documents", question: "label" }], "scope", "en", false, resolve, () => {}, signal());
     now.mockReturnValue(1300001);
-    await expect(conversation.answer("repeat", [], "scope", "en", false, resolve, () => {}, signal())).rejects.toThrow("no current");
+    text = "The current approved source fact.";
+    expect(await conversation.answer("repeat", [], "scope", "en", false, resolve, () => {}, signal()))
+      .toMatchObject({ text });
+    expect(resolve).toHaveBeenCalledTimes(2);
   } finally { now.mockRestore(); }
 });

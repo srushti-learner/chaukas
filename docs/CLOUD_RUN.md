@@ -105,13 +105,11 @@ Set `DEPLOYMENT_MODE=cloud-run`, `CLOUD_AUTH_MODE=prototype`,
 prerequisites below still apply: Cloud SQL IAM connection, current schema, reviewed
 root policy and exact plant scope, selected registry import, immutable BGE-M3
 mount, private originals and server-owned provider targets/qualifications.
-Prototype mode additionally requires `PGDATABASE` beginning with
-`chaukas_prototype`, `PLANT_TENANT` beginning with `prototype-` and the configured
-originals prefix beginning with `prototype/`. A database containing another plant
-or Google-bound/real-email members is rejected. These names are isolation checks,
-not automatic resource provisioning or approval of the database's contents.
-
-The operator must bootstrap that exact prototype plant and its policy first.
+There are no prototype-only database, plant or originals-prefix naming rules.
+Use the configured shared backend and its existing reviewed plant scope; alias
+sign-in does not require replacing its data or reapproving it under a new tenant.
+The operator must bootstrap that exact plant and its policy first, if it is not
+already bootstrapped.
 Application startup initializes `worker@plant.example`, `engineer@plant.example`
 and `admin@plant.example` within it. Admin initially has engineer dual capability.
 Their identities use `urn:chaukas:prototype`, not invented Google subjects or
@@ -139,15 +137,30 @@ AI review stays advisory. Missing credentials, transfer approval or qualificatio
 remain explicit blockers, not successful mock responses. Merely enabling this
 authentication mode does not qualify or enable an unconfigured provider.
 
-Set the separately approved `PROTOTYPE_VOICE_BUDGET_BUCKET` and fixed
-`PROTOTYPE_VOICE_CAMPAIGN`. The existing immutable ten-reservation allowance is
-shared by voice connections, Enterprise review attempts and Google-assisted
-knowledge queries; local retrieval does not consume it. A campaign previously
-used by the voice-only runtime retains its consumed reservations. Exhaustion or
-storage failures deny new AI work without opening a provider. Voice keeps the
-three-minute, twelve-typed-question and two-per-instance connection bounds.
-At most 100 unexpired app sessions are retained across replicas. These are usage
-bounds, not a financial cap or a denial-of-service guarantee.
+Alias sign-in adds no shared AI campaign allowance, three-minute voice cutoff,
+typed-question ceiling, two-connection limit or 100-session ceiling.
+`PROTOTYPE_VOICE_BUDGET_BUCKET` / `PROTOTYPE_VOICE_CAMPAIGN` are not consulted by
+the full application; they belong only to the separate legacy voice-only runtime.
+Ordinary transport bounds, session expiry/revocation and provider quotas remain.
+Without an additional application usage cap, sustained AI usage can incur costs.
+
+Retain the normal enabled integration configuration: `RAG_ENABLED=true`,
+`MAINTAINX_WRITES_ENABLED=true`, `ENTERPRISE_REVIEW_ENABLED=true` and the existing
+`PLANT_CMMS_WRITE_POLICY` / `ENTERPRISE_REVIEW_QUALIFICATION` operator pins.
+`MAINTAINX_READ_ONLY=true` keeps the default reader GET-only; the separate scoped
+writer still supports its approved read/write operations. `RAG_TRANSFER_APPROVED=true`
+permits approved excerpts where configured, and `RAG_QUERY_ASSISTANCE=google`
+enables optional Google-assisted question/query planning. These are existing
+integration settings, not special reduced prototype implementations; changing
+authentication alone neither clears them nor invents missing credentials or pins.
+
+Read summaries/results are returned during the live conversation, not withheld
+until it ends. Their follow-up/source/record context has no five-minute expiry
+while that voice channel remains active. CMMS and private-document follow-ups
+still re-read current authorised sources. Explicit End or a closed/idle voice
+channel clears connection-local read-navigation context; Pause/drop retains the
+saved bounded conversation transcript/draft for Resume within the existing
+application-session lifetime. The existing two-minute no-activity pause remains.
 
 Deployment requires an explicit infrastructure/access review: the prediction-only
 voice runtime lacks Cloud SQL, model/originals and integration permissions.
@@ -1380,7 +1393,7 @@ missing-ID aside and polite verb. `कौनसी-कौनसी श्रे�
 groups present in accessible registered names, explicitly **not** verified CMMS
 taxonomy or a complete physical inventory. A group can lead to its existing
 bounded machine pages; repeating the group overview rereads it only with current
-scope/version and unexpired read context. Unknown or qualified categories do
+scope/version and active-channel read context. Unknown or qualified categories do
 not broaden to all machines. Names outside the current scope are never grouped
 or listed.
 

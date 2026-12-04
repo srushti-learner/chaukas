@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { answerer, generalProvider, inventoryQuestion, weatherProvider, validateWeatherLocation, validateTimeZone, type GeneralProvider, type WeatherLocation } from "../src/answers.js";
 import { AliasIndex } from "../src/resolve.js";
 import { freshDb } from "./helpers.js";
@@ -112,19 +112,22 @@ test("general knowledge is separate from approved plant evidence", async () => {
   expect(result).not.toHaveProperty("knowledge");
 });
 
-test("a general follow-up receives only the previous validated general turn, never another connection's context", async () => {
+test("general follow-up context lasts through the active channel, never another connection", async () => {
   const contexts: unknown[] = [];
   const provider: GeneralProvider = async (_question, _language, _signal, previous) => {
     contexts.push(previous); return { kind: "answer", answer: "Plants use light to make sugars." };
   };
-  const route = answerer(index(), provider);
-  await route("ask_general_question", { question: "What is photosynthesis?" }, "en", signal());
-  await route("ask_general_question", { question: "Why is that useful?" }, "en", signal());
-  expect(contexts[1]).toMatchObject({ question: "What is photosynthesis?", answer: "Plants use light to make sugars." });
-  await answerer(index(), provider)("ask_general_question", { question: "Why is that useful?" }, "en", signal());
-  expect(contexts[2]).toBeUndefined();
-  await route("ask_general_question", { question: "इसी बात को एक आसान उदाहरण से समझाइए।" }, "hi", signal());
-  expect(contexts[3]).toMatchObject({ question: "Why is that useful?" });
+  const route = answerer(index(), provider), now = vi.spyOn(Date, "now");
+  try {
+    await route("ask_general_question", { question: "What is photosynthesis?" }, "en", signal());
+    now.mockReturnValue(Date.now() + 300001);
+    await route("ask_general_question", { question: "Why is that useful?" }, "en", signal());
+    expect(contexts[1]).toMatchObject({ question: "What is photosynthesis?", answer: "Plants use light to make sugars." });
+    await answerer(index(), provider)("ask_general_question", { question: "Why is that useful?" }, "en", signal());
+    expect(contexts[2]).toBeUndefined();
+    await route("ask_general_question", { question: "इसी बात को एक आसान उदाहरण से समझाइए।" }, "hi", signal());
+    expect(contexts[3]).toMatchObject({ question: "Why is that useful?" });
+  } finally { now.mockRestore(); }
 });
 
 test.each(["What are Press 4's specifications?", "How much stock of Bearing 6205 is available?", "हमारी मशीन की जानकारी क्या है?"])(
