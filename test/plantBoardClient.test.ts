@@ -611,7 +611,7 @@ test("engineer handover uses only loaded real request states and retains pending
   expect(client.element("board-history-list").textContent).toContain("Internal review only");
   expect(client.element("board-history-list").textContent).toContain("More evidence required");
   expect(client.element("board-reviewed-list").textContent).toContain("Rejected");
-  expect(client.element("board-handover-loaded").textContent).toContain("no Enterprise synthesis or CMMS condition verification");
+  expect(client.element("board-handover-loaded").textContent).toContain("latest 200 requests");
   client.run("stopForLogout()");
   for (const id of ["workspace-plant", "workspace-role", "board-handover-total", "board-handover-pending", "board-history-list"]) {
     expect(client.element(id).textContent).toBe("");
@@ -681,6 +681,20 @@ test("suspended assignments expose grant-removal retry until backend confirms re
   await client.element("board-people-refresh").onclick?.();
   expect(client.element("board-people-list").textContent).toContain("Backend reports the Google/IAP grant removed");
   expect(buttons(client.element("board-people-list").children[0]).some(button => button.textContent.startsWith("Retry"))).toBe(false);
+});
+
+test("workspace error clears when switching tabs or dismissing it", async () => {
+  const client = fixture("engineer");
+  await client.init();
+  client.element("board-cmms-operation").value = "ticket_details";
+  await client.element("board-cmms-read").onclick?.();
+  expect(client.element("board-status").textContent).toContain("Error:");
+  const tabs = client.element("board-tabs").children;
+  tabs.find((tab: { dataset: Record<string, string> }) => tab.dataset.panel === "history")?.onclick?.();
+  expect(client.element("board-status").textContent).toBe("");
+  await client.element("board-cmms-read").onclick?.();
+  client.element("board-status-dismiss").onclick?.();
+  expect(client.element("board-status").textContent).toBe("");
 });
 
 test("CMMS reads require explicit scoped IDs and safely display ticket details/comments", async () => {
