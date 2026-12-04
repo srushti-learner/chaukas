@@ -48,7 +48,7 @@ function geminiClient(fail = false, geolocation?: Locator) {
     value = "";
     disabled = false;
     hidden = false;
-    style = { display: "" };
+    style = { display: "", setProperty(name: string, value: string | number) { Object.assign(this, { [name]: String(value) }); } };
     dataset: Record<string, string> = {};
     ariaSelected = "";
     onclick?: () => Promise<void>;
@@ -546,6 +546,7 @@ test("enabling voice streams continuous speech and silence without per-question 
   const sendAudio = mic.nodes[0].port.onmessage!;
   sendAudio({ data: new Float32Array(320).fill(.05) });
   expect(client.element("voice-orb").dataset.state).toBe("hearing");
+  expect(vm.runInContext('$("voice-orb").style["--level"];', client.context)).toBeCloseTo(.4, 5);
   mic.advance(700); sendAudio({ data: new Float32Array(320) });
   expect(client.element("voice-orb").dataset.state).toBe("thinking");
   expect(client.sockets[0].sent).toHaveLength(2);
@@ -562,6 +563,7 @@ test("enabling voice streams continuous speech and silence without per-question 
   expect(client.sockets).toHaveLength(1);
   const count = client.sockets[0].sent.length;
   await client.element("stop").onclick?.();
+  expect(vm.runInContext('$("voice-orb").style["--level"];', client.context)).toBe("0");
   sendAudio({ data: new Float32Array(320).fill(.05) });
   expect(client.sockets[0].sent).toHaveLength(count);
   expect(mic.stopped()).toBe(1);

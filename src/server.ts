@@ -157,6 +157,20 @@ export function createApp(opts: AppOptions = {}): App {
       );
       return;
     }
+    if (url.pathname === "/interface.js") {
+      readFile(path.join(CLIENT_DIR, "interface.js")).then(
+        (script) => res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }).end(script),
+        () => res.writeHead(500, { "content-type": "text/plain" }).end("client/interface.js is missing"),
+      );
+      return;
+    }
+    if (url.pathname === "/fonts/dm-sans-latin.woff2" || url.pathname === "/fonts/inter-latin.woff2") {
+      readFile(path.join(CLIENT_DIR, url.pathname.slice(1))).then(
+        (font) => res.writeHead(200, { "content-type": "font/woff2", "cache-control": "public, max-age=86400" }).end(font),
+        () => res.writeHead(500, { "content-type": "text/plain" }).end("The requested font is missing"),
+      );
+      return;
+    }
     if (cfg.denoisingCandidateEnabled && ["/audio/rnnoise-worklet.js", "/audio/rnnoise-sync.js", "/audio/rnnoise-license"].includes(url.pathname)) {
       const file = url.pathname === "/audio/rnnoise-worklet.js" ? path.join(CLIENT_DIR, "rnnoise-worklet.js")
         : path.join(CLIENT_DIR, "../node_modules/@jitsi/rnnoise-wasm",
