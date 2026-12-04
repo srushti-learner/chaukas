@@ -213,7 +213,7 @@ test("worker board keeps voice, transcript and safe request proposals, without m
   expect(client.element("workspace-plant").textContent).toBe("plant-a / site-a");
   client.run('boardTab("history")');
   expect(client.element("workspace-view").textContent).toBe("Conversation");
-  expect(client.element("transcript-panel").open).toBe(true);
+  expect(client.element("transcript-panel").open).toBe(false);
   expect(client.element("board-request-list").textContent).toContain("<img src=x onerror=alert(1)>");
   expect(client.element("board-request-list").textContent).toContain("Approving doesn't create a MaintainX work order or clear anyone to start work");
   expect(buttons(client.element("board-request-list").children[0])).toHaveLength(0);

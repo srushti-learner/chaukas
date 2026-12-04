@@ -296,15 +296,17 @@
   #keyboard-fallback > summary:hover span { color: #ffb595; }
   #keyboard-fallback > summary::after { content: none !important; }
   #keyboard-fallback[open] > summary { display: none; }
-  #keyboard-fallback .composer { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 20px; margin-top: 6px; border-radius: 999px;
+  #keyboard-fallback .composer { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 6px 0 22px; box-sizing: border-box; margin-top: 6px; border-radius: 999px;
     background: linear-gradient(#0c1030,#0c1030) padding-box, linear-gradient(120deg,rgba(91,106,255,.8),rgba(238,79,38,.7)) border-box; border: 1px solid transparent;
     box-shadow: 0 10px 40px -12px rgba(58,72,201,.55); animation: composer-in .45s cubic-bezier(.16,1,.3,1); }
   #keyboard-fallback .composer:focus-within { box-shadow: 0 10px 44px -8px rgba(238,79,38,.45); }
   #keyboard-fallback .composer input { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; box-shadow: none; outline: none; color: #fff; font: 400 16px/1.4 "Inter",sans-serif; }
-  #knowledge-ask { flex: none; width: 44px; height: 44px; min-width: 0; padding: 0; border: 0; border-radius: 50%; font-size: 0; display: grid; place-items: center;
-    background: linear-gradient(135deg,#3a48c9,#ee4f26); color: #fff; transition: transform .2s ease, opacity .2s ease; }
-  #knowledge-ask::before { content: "↑"; font-size: 20px; line-height: 1; }
-  #knowledge-ask:disabled { opacity: .35; background: rgba(255,255,255,.12); }
+  #keyboard-fallback .composer input { margin: 0; align-self: center; }
+  #knowledge-ask { flex: none; width: 44px; height: 44px; min-height: 0; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 50%; font-size: 0; line-height: 0; display: block;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 19V5M5 12l7-7 7 7'/%3E%3C/svg%3E"), linear-gradient(135deg,#3a48c9,#ee4f26) !important;
+    background-size: 20px 20px, cover !important; background-position: center !important; background-repeat: no-repeat !important;
+    color: #fff; transition: transform .2s ease, opacity .2s ease; }
+  #knowledge-ask:disabled { opacity: .4; filter: grayscale(1); }
   #knowledge-ask:not(:disabled):hover { transform: scale(1.06); }
   #keyboard-fallback .machine-context { max-width: none; margin: 8px 0 0; text-align: left; }
   #keyboard-fallback .machine-context input { width: auto; max-width: 220px; height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255,255,255,.03); font-size: 13px; }
@@ -323,6 +325,18 @@
   #chat:empty::before { content: "Your conversation will appear here."; text-align: center; padding: 8px 0; }
   @keyframes bubble-in { from { opacity: 0; transform: translateY(6px); } }
   @media (prefers-reduced-motion: reduce) { #chat .message, #keyboard-fallback .composer { animation: none; } }
+  /* Signed-in workspace: the tabs are the navigation, so the header keeps only the brand and Logout. */
+  body:has(#board-tabs:not(:empty)) :is(.desktop-links, #nav-conversation, #menu-toggle) { display: none !important; }
+  /* Primary voice action: a friendly mic pill; End is a quiet secondary. */
+  #start { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; padding: 0 26px 0 20px; height: 52px; font-size: 15px; font-weight: 600;
+    background: linear-gradient(135deg,#3a48c9,#2a36b8); box-shadow: 0 12px 34px -12px rgba(58,72,201,.9); }
+  #start::before { content: ""; width: 20px; height: 20px; flex: none; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0M12 18v3'/%3E%3C/svg%3E") center/contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0M12 18v3'/%3E%3C/svg%3E") center/contain no-repeat; }
+  #start:not(:disabled):hover { background: linear-gradient(135deg,#4654d8,#3a48c9); transform: translateY(-1px); }
+  #stop { min-width: 0; height: 48px; padding: 0 30px; font-size: 14px; color: #fff; border: 1px solid rgba(255,255,255,.22) !important; background: rgba(255,255,255,.05) !important; box-shadow: none !important; }
+  #stop:not(:disabled):hover { border-color: rgba(238,79,38,.7) !important; background: rgba(238,79,38,.12) !important; }
+  .voice-orb[data-state="paused"], .voice-orb[data-state="error"] { cursor: pointer; }
   #application, #logout-panel { grid-row: 2; }
   #logout-panel { align-self: center; justify-self: center; max-width: 600px; padding: 24px; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
@@ -630,15 +644,15 @@
     <p id="voice-help" class="muted">Once voice is enabled, just speak. No Send button is needed.</p>
     <div id="voice-caption" aria-live="polite"></div>
     <div class="row voice-controls">
-      <button id="start" disabled>Enable voice</button>
-      <button id="stop" class="secondary" disabled hidden>Pause voice</button>
+      <button id="start" disabled>Talk to Chaukas</button>
+      <button id="stop" class="secondary" disabled hidden>End</button>
     </div>
     <details id="keyboard-fallback"><summary>Can't speak? <span>Type instead</span></summary>
       <div class="composer">
         <label class="sr-only" for="knowledge-query">Type your question</label><input id="knowledge-query" placeholder="Ask Chaukas…" maxlength="2000" autocomplete="off" enterkeyhint="send">
         <button id="knowledge-ask" aria-label="Send" disabled>Send</button>
       </div>
-      <div class="machine-context"><label class="sr-only" for="knowledge-machine">Machine (optional)</label><input id="knowledge-machine" placeholder="Machine (optional)"></div>
+      <div class="machine-context" hidden><label for="knowledge-machine">Equipment</label><input id="knowledge-machine"></div>
     </details>
     <span id="conversation-language-status" class="muted">Language follows your conversation automatically</span>
     <div id="delay-audio-status" class="muted">Delay voice warms up in the background.</div>
@@ -846,10 +860,10 @@ function setVoiceState(state, detail) {
     blocked: "Voice needs your attention", error: "Voice interrupted" };
   $("status").textContent = detail || labels[state];
   $("voice-help").textContent = ["listening", "hearing", "thinking", "speaking"].includes(state)
-    ? stream ? "Microphone active. Just speak; Chaukas responds automatically. Pause voice to stop listening." : "Microphone off. Audio playback only."
+    ? stream ? "Microphone active. Just speak; Chaukas responds automatically. Tap End to stop listening." : "Microphone off. Audio playback only."
     : state === "permission" ? "Your browser controls microphone permission. You can decline or pause voice."
     : state === "connecting" ? "Opening a fresh voice connection. Previous actions are not replayed."
-    : "Enable voice once, then speak naturally. No machine field or Send button is needed.";
+    : "Tap Talk to Chaukas, then just speak.";
   $("start").hidden = voiceWanted;
   $("stop").hidden = !voiceWanted && !stream;
   $("stop").disabled = !voiceWanted && !stream;
@@ -868,9 +882,9 @@ async function activateHandsFree(retry = false) {
     }
     stop();
     setVoiceState("blocked", permission
-      ? "Microphone or audio permission blocked. Allow it in your browser, then tap Enable voice."
+      ? "Microphone or audio permission blocked. Allow it in your browser, then tap Talk to Chaukas."
       : error.name === "NotFoundError" ? "No microphone found. Connect one, then enable voice."
-      : `Could not enable voice: ${error.message}. Tap Enable voice to retry.`);
+      : `Could not enable voice: ${error.message}. Tap Talk to Chaukas to retry.`);
     log("ERROR enabling voice: " + error.message);
   }
 }
@@ -884,11 +898,11 @@ function recoverVoice(message) {
   const wanted = voiceWanted;
   stop();
   if (!wanted) {
-    setVoiceState("error", "Voice connection ended. Tap Enable voice, or type instead.");
+    setVoiceState("error", "Voice connection ended. Tap Talk to Chaukas, or type instead.");
     return;
   }
   if (voiceRetries >= 3) {
-    setVoiceState("error", "Voice connection could not stay connected. Tap Enable voice to retry.");
+    setVoiceState("error", "Voice connection could not stay connected. Tap Talk to Chaukas to retry.");
     return;
   }
   const generation = voiceGeneration;
@@ -1510,7 +1524,7 @@ async function initPlantBoard(config) {
   $("enterprise-prepare").disabled = true;
   $("board-requests").className = boardEngineer() ? "" : "workspace-worker-requests";
   $("board-reviewed").hidden = !boardEngineer();
-  $("transcript-panel").open = true;
+  $("transcript-panel").open = false;
   $("welcome-heading").textContent = "How can I help?";
   $("assignment-context").textContent = "Speak naturally. Chaukas follows your language.";
   $("board-identity").textContent = `${context.role}${context.role === "admin" && context.engineer === true ? " + engineer" : ""} workspace`;
@@ -2633,7 +2647,7 @@ document.addEventListener?.("visibilitychange", () => {
   if (plantDemoEnabled && document.visibilityState === "hidden") { clearTimeout(boardDocumentPoll); boardDocumentPoll = undefined; }
   else if (boardContext && boardTabName === "documents") void refreshBoardDocuments();
   if (document.visibilityState === "hidden" && voiceWanted) {
-    stop(); setVoiceState("paused", "Voice paused because this page is hidden. Enable voice to resume.");
+    stop(); setVoiceState("paused", "Voice paused because this page is hidden. Tap Talk to Chaukas to resume.");
   }
 });
 $("knowledge-ask").onclick = async () => {
@@ -2656,6 +2670,7 @@ $("knowledge-ask").onclick = async () => {
   }
   catch (e) { $("knowledge-answer").textContent = `Error: ${e.message}`; }
 };
+$("voice-orb").onclick = () => { if (!$("start").hidden && !$("start").disabled) $("start").click(); };
 $("keyboard-fallback").ontoggle = () => { if ($("keyboard-fallback").open) $("knowledge-query").focus(); };
 $("knowledge-query").onkeydown = e => { if (e.key === "Enter" && !e.isComposing && !$("knowledge-ask").disabled) { e.preventDefault(); $("knowledge-ask").onclick(); } };
 const adminAction = (fn, target = "document-status") => async () => {

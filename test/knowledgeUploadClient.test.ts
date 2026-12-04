@@ -518,7 +518,7 @@ test("a closed Gemini session stops stale audio and the next typed question reco
   client.sockets[0].onmessage?.({ data: JSON.stringify({ type: "error", connection_closed: true, message: "GoAway deadline exceeded" }) });
   expect(client.sockets[0].readyState).toBe(3);
   expect(client.audio[0].state).toBe("closed");
-  expect(client.element("status").textContent).toContain("Tap Enable voice");
+  expect(client.element("status").textContent).toContain("Tap Talk to Chaukas");
   await client.element("knowledge-ask").onclick?.();
   expect(client.sockets).toHaveLength(2);
   expect(client.sockets[1].sent).toHaveLength(1);

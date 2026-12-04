@@ -113,7 +113,7 @@
   const runTurn = () => {
     if (!sim.on) return;
     const { you, reply } = exchanges[sim.turn++ % exchanges.length];
-    setState("listening", "Listening", "Microphone active. Just speak; Chaukas responds automatically. Pause voice to stop listening.");
+    setState("listening", "Listening", "Microphone active. Just speak; Chaukas responds automatically. Tap End to stop listening.");
     el("voice-caption").textContent = "";
     later(1600, () => {
       setState("hearing", "I hear you");
@@ -132,7 +132,7 @@
   const stopSim = () => {
     sim.on = false; sim.timers.forEach(clearTimeout); sim.timers = []; clearInterval(sim.ticker);
     el("voice-orb").style.setProperty("--level", 0);
-    setState("paused", "Voice paused", "Enable voice once, then speak naturally. No machine field or Send button is needed.");
+    setState("paused", "Voice paused", "Tap Talk to Chaukas, then just speak.");
     el("start").hidden = false; el("start").disabled = false; el("stop").hidden = true; el("stop").disabled = true;
   };
   document.addEventListener("click", event => {
