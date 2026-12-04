@@ -157,7 +157,42 @@ indicator, rather than repeating fixture terminology in each screen or reply.
 Execution results still state when nothing was submitted; exact vendor names,
 quoted evidence and internal scope/audit fields are never relabelled.
 
-For a **public sample-only prototype at the existing URL**, run only this
+For the **complete application with public sample-alias sign-in**, use the normal
+`npm start` / `src/main.ts` bootstrap with `DEPLOYMENT_MODE=cloud-run` and
+`CLOUD_AUTH_MODE=prototype`. Opening `/` shows the landing page; selecting an alias
+creates a real server session and opens the ordinary application, without Google
+sign-in or browser-preview interception. Voice, shared requests/review, people,
+approved documents/RAG and configured CMMS/Enterprise integrations use their
+existing backend implementations. Role permissions, scope, confirmation, audit
+and provider qualification still apply; Engineer access is not Admin access.
+Alias sign-in does not impose extra AI quotas, voice-duration/question/connection
+limits, application-session counts or database/plant/object-prefix naming rules.
+It uses the configured shared backend, private originals, pinned model and approved
+provider configuration. It does not work by switching flags on the voice-only container. See
+[full-platform prototype hosting](docs/CLOUD_RUN.md#full-platform-prototype-with-public-aliases).
+
+For **isolated voice only with public test aliases**, use `src/publicPrototype.ts`, not
+the static landing server. It retains the existing microphone/PCM playback client
+and Gemini Live bridge. Each voice connection has a private loopback backend and
+disposable in-memory records; no plant APIs, credentials, documents or databases
+are exposed. The role chooser discloses Gemini audio/question transfer.
+The operator must explicitly provision a private quota bucket and prediction-only
+Vertex permission for the isolated runtime, then set `LANDING_WORKSPACE_ORIGIN`,
+`GOOGLE_CLOUD_PROJECT`, `PROTOTYPE_VOICE_BUDGET_BUCKET` and
+`PROTOTYPE_VOICE_CAMPAIGN`. Start with
+`node --import tsx src/publicPrototype.ts`.
+The fixed campaign permits ten connections across restarts, at most three minutes
+each and two concurrently, with twelve typed questions per connection. These are
+usage bounds, not a monetary cap. Exhaustion/storage errors fail closed without
+opening Gemini; changing the campaign is an explicit operator budget renewal.
+Do not grant the runtime object deletion/overwrite rights or reuse a plant bucket.
+Voice replies use the isolated registry/stock; plant-document answers remain
+unavailable because this runtime has no approved document index. The other
+workspace panels retain browser-local walkthrough data, not live integrations.
+An optional `PROTOTYPE_VOICE_STAGING_ORIGIN` pins the service's `voice-fix` route
+for qualification before changing public traffic.
+
+For a **static sample-only prototype at the existing URL**, run only this
 standalone server with an isolated, unprivileged runtime and no plant credentials,
 database/model mounts or real application bootstrap. Real plant access is
 unavailable at that URL in this mode. Changing IAP/public invocation requires

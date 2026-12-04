@@ -121,10 +121,10 @@ export type SourceAction = typeof SOURCE_ACTIONS[number];
 type Resolver = (request: SourceRequest) => Promise<SourcePiece>;
 
 export class SourceConversation {
-  private last?: { requests: SourceRequest[]; pieces: SourcePiece[]; scope: string; expires: number; page: number; delivered: boolean; token: string };
+  private last?: { requests: SourceRequest[]; pieces: SourcePiece[]; scope: string; page: number; delivered: boolean; token: string };
   private generation = 0;
   remember(requests: SourceRequest[], pieces: SourcePiece[], scope: string): void {
-    this.last = { requests: structuredClone(requests), pieces, scope, expires: Date.now() + 300000, page: 0, delivered: false, token: "" };
+    this.last = { requests: structuredClone(requests), pieces, scope, page: 0, delivered: false, token: "" };
   }
   delivered(token: string): void { if (this.last?.token === token) this.last.delivered = true; }
   resetPresentation(): void { if (this.last) { this.last.page = 0; this.last.delivered = false; this.last.token = ""; } }
@@ -132,7 +132,7 @@ export class SourceConversation {
     requirePlayback: boolean, resolve: Resolver, validate: (request: SourceRequest) => void | Promise<void>, signal: AbortSignal,
     renderCached: (piece: SourcePiece) => SourcePiece = piece => piece): Promise<SourcedRead> {
     const generation = ++this.generation, previous = this.last;
-    if (action !== "ask" && (!previous || previous.scope !== scope || previous.expires < Date.now())) {
+    if (action !== "ask" && (!previous || previous.scope !== scope)) {
       throw new Error("There is no current source answer to repeat. Please ask the question again.");
     }
     const plan = action === "ask" ? requests : previous!.requests;
@@ -156,7 +156,7 @@ export class SourceConversation {
       : action === "repeat" ? previous!.page : 0;
     if (page >= chunks.length) throw new Error("The answer is complete. Ask a new question or say repeat.");
     const token = createHash("sha256").update(JSON.stringify([scope, body, page, language])).digest("hex");
-    this.last = { requests: structuredClone(plan), pieces, scope, expires: previous && action !== "ask" ? previous.expires : Date.now() + 300000,
+    this.last = { requests: structuredClone(plan), pieces, scope,
       page, delivered: !requirePlayback, token };
     return { kind: "sourced_answer", text: chunks[page] + (page + 1 < chunks.length ? " " + MORE[language] : ""), sources: pieces, chunkToken: token };
   }

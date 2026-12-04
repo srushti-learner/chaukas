@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { Config } from "./config.js";
 import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
@@ -7,6 +7,7 @@ import type { Storage } from "./storage.js";
 import { CloudSessions } from "./cloudSessions.js";
 import { PlantMemberships, hasPlantPermission } from "./plantMembership.js";
 import { GoogleSignIn } from "./googleSignIn.js";
+import { Audit } from "./audit.js";
 
 export type CloudCapability = "read" | "voice" | "diagnostics" | "admin";
 export interface CloudPrincipal {
@@ -65,8 +66,9 @@ export class CloudIdentityService {
   private readonly audience: string;
   constructor(readonly cfg: Config, private readonly storage: Storage, options: { key?: JWTVerifyGetKey; googleKey?: JWTVerifyGetKey; now?: () => number } = {}) {
     this.now = options.now ?? Date.now;
-    this.sessions = new CloudSessions(storage, this.now, cfg.cloudAuthMode === "google" ? "__Host-chaukas-web-session" : "__Host-chaukas-session");
-    if (cfg.plantDemoEnabled) this.memberships = new PlantMemberships(storage, cfg.plantTenant, cfg.plantSite);
+    this.sessions = new CloudSessions(storage, this.now, cfg.cloudAuthMode === "prototype" ? "__Host-chaukas-prototype-session"
+      : cfg.cloudAuthMode === "google" ? "__Host-chaukas-web-session" : "__Host-chaukas-session");
+    if (cfg.plantDemoEnabled) this.memberships = new PlantMemberships(storage, cfg.plantTenant, cfg.plantSite, cfg.cloudAuthMode === "prototype");
     if (cfg.cloudAuthMode === "google") this.googleSignIn = new GoogleSignIn(cfg.googleWebClientId, this.now, options.googleKey);
     this.audience = `/projects/453264103690/locations/us-central1/services/${cfg.iapService}`;
     this.key = options.key ?? createRemoteJWKSet(new URL("https://www.gstatic.com/iap/verify/public_key-jwk"), {
@@ -99,7 +101,7 @@ export class CloudIdentityService {
   }
 
   async authenticate(req: http.IncomingMessage): Promise<CloudPrincipal> {
-    if (this.cfg.cloudAuthMode === "google") {
+    if (this.cfg.cloudAuthMode === "google" || this.cfg.cloudAuthMode === "prototype") {
       if (!this.memberships) throw denied();
       const session = await this.sessions.lookup(req), policy = await this.policy();
       const identity = await this.memberships.authenticateSession(session.subject);
@@ -152,6 +154,16 @@ export class CloudIdentityService {
     // IAP uses this same immutable Google subject with a prefix; preserve existing member bindings.
     const identity = await this.memberships.authenticate("https://cloud.google.com/iap", account.subject, account.email);
     return { identity, expiresAt: account.expiresAt,
+      capabilities: hasPlantPermission(identity, "requests:create") ? ["read", "voice"] : ["read"],
+      policyVersion: policy.version, policyDigest: policy.digest };
+  }
+
+  async signInWithAlias(alias: unknown): Promise<CloudPrincipal> {
+    if (this.cfg.cloudAuthMode !== "prototype" || !this.memberships) throw denied();
+    const policy = await this.policy(), identity = await this.memberships.authenticateAlias(alias);
+    await new Audit(this.storage).log(randomUUID(), "prototype_alias_sign_in",
+      { member: identity.membershipId, tenant: identity.tenant, site: identity.site });
+    return { identity, expiresAt: this.now() + 8 * 60 * 60 * 1000,
       capabilities: hasPlantPermission(identity, "requests:create") ? ["read", "voice"] : ["read"],
       policyVersion: policy.version, policyDigest: policy.digest };
   }

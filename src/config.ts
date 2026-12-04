@@ -39,7 +39,7 @@ export interface Config {
   postgresUser: string;
   canonicalOrigin: string;
   iapService: string;
-  cloudAuthMode: "iap" | "google";
+  cloudAuthMode: "iap" | "google" | "prototype";
   googleWebClientId: string;
   cloudIdentityPolicy: string;
   ragArtifactManifestSha256: string;
@@ -234,7 +234,7 @@ export function configFromEnv(): Config {
   d.canonicalOrigin = s("CANONICAL_ORIGIN", "");
   d.iapService = s("IAP_SERVICE", "");
   const cloudAuthMode = s("CLOUD_AUTH_MODE", "iap");
-  if (cloudAuthMode !== "iap" && cloudAuthMode !== "google") throw new Error("CLOUD_AUTH_MODE must be iap or google.");
+  if (cloudAuthMode !== "iap" && cloudAuthMode !== "google" && cloudAuthMode !== "prototype") throw new Error("CLOUD_AUTH_MODE must be iap, google or prototype.");
   d.cloudAuthMode = cloudAuthMode;
   d.googleWebClientId = s("GOOGLE_WEB_CLIENT_ID", "");
   d.cloudIdentityPolicy = s("CLOUD_IDENTITY_POLICY", "");
@@ -328,7 +328,10 @@ export function validateDeploymentConfig(cfg: Config): void {
     || !/^[0-9]{6,30}-[a-z0-9-]{10,100}\.apps\.googleusercontent\.com$/.test(cfg.googleWebClientId))) {
     throw new Error("Google web sign-in requires Cloud Run plant membership and a registered GOOGLE_WEB_CLIENT_ID.");
   }
-  if (!["iap", "google"].includes(cfg.cloudAuthMode)) throw new Error("Unsupported cloud authentication mode.");
+  if (!["iap", "google", "prototype"].includes(cfg.cloudAuthMode)) throw new Error("Unsupported cloud authentication mode.");
+  if (cfg.cloudAuthMode === "prototype" && (cfg.deploymentMode !== "cloud-run" || !cfg.plantDemoEnabled)) {
+    throw new Error("Alias sign-in requires the full Cloud Run application with plant membership.");
+  }
   if (cfg.deploymentMode !== "cloud-run") return;
   if (cfg.environment !== "production") throw new Error("Cloud Run requires CHAUKAS_ENV=production.");
   let origin: URL;

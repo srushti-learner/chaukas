@@ -426,7 +426,7 @@ test.each(["read_cmms", "answer_with_sources"])("%s takes standalone presentatio
   } finally { bridge.close(); f.db.close(); }
 });
 
-test("no context, another connection, wrong ID/position, changed scope and expired context cannot inherit a record", async () => {
+test("record context survives active-channel elapsed time but not missing context, scope changes or explicit end", async () => {
   const f = await setup();
   try {
     expect((await f.follow("details")).status).toBe("clarify");
@@ -443,6 +443,8 @@ test("no context, another connection, wrong ID/position, changed scope and expir
     expect((await f.follow("details", { record_number: 1 })).status).toBe("clarify");
     await f.list();
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 300001);
+    expect((await f.follow("list")).status).toBe("answer");
+    f.c.resetSession(f.s, "conversation_ended");
     expect((await f.follow("list")).status).toBe("clarify");
   } finally { vi.restoreAllMocks(); f.db.close(); }
 });

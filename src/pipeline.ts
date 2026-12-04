@@ -136,8 +136,8 @@ export class Session {
   onSubmission?: (inFlight: boolean) => void;
   requireAudioEvidence = false;
   readonly records = new RecordConversation();
-  machineBrowse?: { scope: string; page: number; expires: number; token: string; delivered: boolean; category?: AssetCategory; includeRecordId: boolean };
-  lastRead?: { name: string; args: Args; scope: string; expires: number };
+  machineBrowse?: { scope: string; page: number; token: string; delivered: boolean; category?: AssetCategory; includeRecordId: boolean };
+  lastRead?: { name: string; args: Args; scope: string };
   conversationTurns: ConversationTurn[] = [];
   conversationDraft?: { text: string; at: number };
   conversationSave?: () => Promise<void>;
@@ -593,8 +593,7 @@ export class Chaukas {
     const previousRead = session.lastRead;
     if (["read_record", "browse_machines"].includes(name) && args?.action === "repeat"
       && previousRead?.name === "query_assets" && assetFocus(str(previousRead.args.question), true)?.kind === "categories") {
-      if (previousRead.expires >= Date.now() && previousRead.expires - Date.now() <= 300000
-        && previousRead.scope === await this.recordScope(session)) {
+      if (previousRead.scope === await this.recordScope(session)) {
         return this.propose(session, previousRead.name, previousRead.args, trace, signal);
       }
       session.lastRead = undefined;
@@ -618,7 +617,7 @@ export class Chaukas {
     // call again for the same, longer turn.
     if (!session.clarification || session.clarification.blocked) session.consumeSpeech(clip);
     if (out.status === "answer" && ["check_stock", "list_work_orders", "read_cmms", "read_record", "browse_machines", "query_assets"].includes(name)) {
-      session.lastRead = { name, args: { ...args }, scope: (await this.recordScope(session)), expires: Date.now() + 300000 };
+      session.lastRead = { name, args: { ...args }, scope: (await this.recordScope(session)) };
     }
     out.trace = tr.summary();
     return this.internalRequest(name) || this.internalRequest(session.pending?.action.name ?? "", session.pending?.action)
@@ -967,7 +966,7 @@ export class Chaukas {
     const previous = session.lastRead;
     if (!part && !types && mentions.length === 0 && !/\d/u.test(normalize(question))
       && /\b(?:it|its|that|same|this)\b|उसी|उसका|इसका|त्याच|त्याचा|ওটার|அதன்|దాని/iu.test(question)
-      && previous && previous.expires >= Date.now() && previous.expires - Date.now() <= 300000
+      && previous
       && previous.scope === (await this.recordScope(session))
       && (previous.name === "check_stock" || previous.name === "read_cmms" && previous.args.operation === "part_storage")) {
       part = str(previous.args.part);
@@ -1027,8 +1026,7 @@ export class Chaukas {
     }
     if (!repeatRead) return operational("answer", messages[1], { kind: "record_read", text: messages[1] });
     const previous = session.lastRead;
-    if (previous && previous.scope === (await this.recordScope(session)) && previous.expires >= Date.now()
-      && previous.expires - Date.now() <= 300000) {
+    if (previous && previous.scope === (await this.recordScope(session))) {
       return this.proposeInner(session, previous.name, { ...previous.args,
         ...(previous.name === "read_record" || previous.name === "browse_machines" ? { action: "repeat" } : {}),
         ...(request.field === "identifierLanguage" ? { include_record_id: true } : {}) }, trace, signal);
@@ -1091,8 +1089,7 @@ export class Chaukas {
       : language === "ta" ? ["பதிவான இயந்திரங்கள்", "பக்கம்", "பெயரும் அடையாளமும்", "அடுத்த இயந்திரங்களைக் கேளுங்கள். முழுப் பெயர் அல்லது அடையாளத்தையும் கூறலாம்.", "பட்டியல் முடிந்தது. முழுப் பெயர் அல்லது அடையாளம் கூறுங்கள்.", "பட்டியல் மாறியது அல்லது காலாவதியானது. மீண்டும் பட்டியலைக் கேளுங்கள்."]
       : language === "te" ? ["నమోదైన యంత్రాలు", "పేజీ", "పేరు మరియు ఐడీ", "తదుపరి యంత్రాలను అడగండి. పూర్తి పేరు లేదా ఐడీ కూడా చెప్పవచ్చు.", "జాబితా పూర్తయింది. పూర్తి పేరు లేదా ఐడీ చెప్పండి.", "జాబితా మారింది లేదా పాతబడింది. మళ్లీ జాబితా అడగండి."]
       : ["Registered machines", "page", "name and ID", "Say next machines for the next page, or give the full machine name or ID.", "End of the list. Say the full machine name or ID.", "The list changed or expired. Ask to list machines again."];
-    if (action !== "list" && (!previous || previous.scope !== scope || previous.expires < Date.now()
-      || previous.expires - Date.now() > 300000)) {
+    if (action !== "list" && (!previous || previous.scope !== scope)) {
       session.machineBrowse = undefined;
       return operational("clarify", phrases[5], { kind: "record_read", text: phrases[5] });
     }
@@ -1123,7 +1120,7 @@ export class Chaukas {
     }
     if (!page) return operational("answer", phrases[4], { kind: "record_read", text: phrases[4] });
     const token = sha256Hex(JSON.stringify([scope, category, number, page.text, session.numberSpeech]));
-    session.machineBrowse = { scope, page: number, expires: Date.now() + 300000, token, delivered: !session.requireAudioEvidence, category, includeRecordId };
+    session.machineBrowse = { scope, page: number, token, delivered: !session.requireAudioEvidence, category, includeRecordId };
     session.requestGeneration++;
     if (session.pending) this.dropPending(session, "machine_discovery", session.pending.turnId);
     session.replayable = null;

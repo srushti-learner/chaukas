@@ -117,7 +117,7 @@ Workers do not choose a workflow. Gemini routes the actual question:
 | Request | Source and boundaries |
 |---|---|
 | Plant-specific facts | `ask_plant_knowledge` retrieves approved local documents and retains citations. Missing evidence abstains; it never invokes general knowledge as a fallback. |
-| Stable, benign general knowledge | `ask_general_question` uses Gemini, without document retrieval. Answers are natural and answer-first; the panel identifies general knowledge, not verified plant facts. Explicit follow-ups retain only the previous validated general turn for five minutes. |
+| Stable, benign general knowledge | `ask_general_question` uses Gemini, without document retrieval. Answers are natural and answer-first; the panel identifies general knowledge, not verified plant facts. Explicit follow-ups retain only the previous validated general turn within the active voice channel. |
 | Current outdoor temperature | `get_weather` uses live Open-Meteo data. An explicitly requested city uses GeoNames geocoding; otherwise it uses an optional browser-consented fix or asks for city/country. Ambiguous city matches clarify; location is never inferred from the worker's IP or plant identity. |
 | Current public information | `answer_with_sources` uses a separate Google Search-grounded backend request. Only supported returned claims, citations and Google Search Suggestions are accepted; private CMMS/document outputs never enter that search request. |
 | Mixed questions | The same read-only source tool keeps fresh scoped CMMS records, approved documents, stable explanations and public background separate. Missing/failed plant evidence stays explicit, never filled from the web. |

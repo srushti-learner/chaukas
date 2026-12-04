@@ -80,16 +80,94 @@ WebSocket handshakes remain unavailable, and click each sample role in the brows
 Keep CSP `connect-src 'none'` and microphone/camera/geolocation disabled. A normal
 browser check is not an incognito check; record cookie-free HTTP separately.
 
-**Restoring the real backend must fail closed:** remove anonymous invocation and
+**Restoring a protected plant backend must fail closed:** remove anonymous invocation and
 restore/verify IAP protection first. Only then restore the protected runtime
 identity, environment, mounts, application entrypoint and traffic. Never deploy
-the real application directly into the now-public sample service.
+the protected plant application directly into the now-public sample service.
+The separately scoped, explicit prototype-alias application below is a different
+deployment mode, not permission to expose the protected plant database.
 
 Reusing a qualified image for this configuration-only switch does not require
 another Cloud Build. Build, hosting and retained database/storage usage still
 have separate pricing; this mode is not a promise of free hosting. The existing
 `chaukas-pr-ci` trigger runs `cloudbuild.ci.yaml` on PRs to main (20-minute timeout),
 so publishing a PR can itself start a billed build.
+
+### Full-platform prototype with public aliases
+
+Use the existing application bootstrap, **not** `src/publicLanding.ts` or
+`src/publicPrototype.ts`, when sample-alias sign-in must open the complete
+Chaukas application. The two standalone servers above do not wire shared plant
+workflows, document retrieval or vendor integrations into their workspace panels.
+
+Set `DEPLOYMENT_MODE=cloud-run`, `CLOUD_AUTH_MODE=prototype`,
+`CHAUKAS_ENV=production` and `PLANT_DEMO_ENABLED=true`. All ordinary full-backend
+prerequisites below still apply: Cloud SQL IAM connection, current schema, reviewed
+root policy and exact plant scope, selected registry import, immutable BGE-M3
+mount, private originals and server-owned provider targets/qualifications.
+There are no prototype-only database, plant or originals-prefix naming rules.
+Use the configured shared backend and its existing reviewed plant scope; alias
+sign-in does not require replacing its data or reapproving it under a new tenant.
+The operator must bootstrap that exact plant and its policy first, if it is not
+already bootstrapped.
+Application startup initializes `worker@plant.example`, `engineer@plant.example`
+and `admin@plant.example` within it. Admin initially has engineer dual capability.
+Their identities use `urn:chaukas:prototype`, not invented Google subjects or
+fabricated granted-admission records. Startup does not reenable suspended aliases
+or reset existing roles. Admin can manage additional `@plant.example` aliases,
+which can sign in through **Another sample alias**. Anyone can select any enabled
+alias; these roles provide workflow separation, **not verified human identity**.
+Only records, documents and provider scopes approved for that public access may
+be connected.
+
+Cookie-free `GET /` serves the intro. Same-origin JSON `POST /auth/prototype`
+accepts only `{ "alias": "engineer@plant.example" }`; the server resolves the
+current member, role and scope, and issues a Secure/HttpOnly/SameSite=Lax
+`__Host-chaukas-prototype-session`. Authenticated `/` serves the actual application
+without `preview.js`, so it does not install mock API or scripted voice handlers.
+Current membership/version, scope, root policy, session expiry and logout fences
+remain enforced. Google/IAP cookie namespaces cannot be replayed as prototype
+sessions. Admission provisioning is not invoked for prototype aliases.
+
+Requests, decisions, conversations and documents use the shared backend.
+MaintainX reads/writes and Enterprise review use their existing configured paths,
+including operation previews, human confirmation, citations, policy pins and
+truthful failure/receipt handling. Approval does not auto-dispatch a vendor write;
+AI review stays advisory. Missing credentials, transfer approval or qualifications
+remain explicit blockers, not successful mock responses. Merely enabling this
+authentication mode does not qualify or enable an unconfigured provider.
+
+Alias sign-in adds no shared AI campaign allowance, three-minute voice cutoff,
+typed-question ceiling, two-connection limit or 100-session ceiling.
+`PROTOTYPE_VOICE_BUDGET_BUCKET` / `PROTOTYPE_VOICE_CAMPAIGN` are not consulted by
+the full application; they belong only to the separate legacy voice-only runtime.
+Ordinary transport bounds, session expiry/revocation and provider quotas remain.
+Without an additional application usage cap, sustained AI usage can incur costs.
+
+Retain the normal enabled integration configuration: `RAG_ENABLED=true`,
+`MAINTAINX_WRITES_ENABLED=true`, `ENTERPRISE_REVIEW_ENABLED=true` and the existing
+`PLANT_CMMS_WRITE_POLICY` / `ENTERPRISE_REVIEW_QUALIFICATION` operator pins.
+`MAINTAINX_READ_ONLY=true` keeps the default reader GET-only; the separate scoped
+writer still supports its approved read/write operations. `RAG_TRANSFER_APPROVED=true`
+permits approved excerpts where configured, and `RAG_QUERY_ASSISTANCE=google`
+enables optional Google-assisted question/query planning. These are existing
+integration settings, not special reduced prototype implementations; changing
+authentication alone neither clears them nor invents missing credentials or pins.
+
+Read summaries/results are returned during the live conversation, not withheld
+until it ends. Their follow-up/source/record context has no five-minute expiry
+while that voice channel remains active. CMMS and private-document follow-ups
+still re-read current authorised sources. Explicit End or a closed/idle voice
+channel clears connection-local read-navigation context; Pause/drop retains the
+saved bounded conversation transcript/draft for Resume within the existing
+application-session lifetime. The existing two-minute no-activity pause remains.
+
+Deployment requires an explicit infrastructure/access review: the prediction-only
+voice runtime lacks Cloud SQL, model/originals and integration permissions.
+Do not silently reattach the protected plant identity, database or credentials.
+Qualify the complete prototype runtime before directing public traffic to it.
+Build, storage, database and provider usage can be billed; source/PR changes alone
+do not deploy it or authorize another paid build.
 
 ### Same-URL public entry
 
@@ -1315,7 +1393,7 @@ missing-ID aside and polite verb. `कौनसी-कौनसी श्रे�
 groups present in accessible registered names, explicitly **not** verified CMMS
 taxonomy or a complete physical inventory. A group can lead to its existing
 bounded machine pages; repeating the group overview rereads it only with current
-scope/version and unexpired read context. Unknown or qualified categories do
+scope/version and active-channel read context. Unknown or qualified categories do
 not broaden to all machines. Names outside the current scope are never grouped
 or listed.
 

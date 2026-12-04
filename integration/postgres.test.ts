@@ -221,6 +221,11 @@ describe("PostgreSQL storage contract", () => {
       expect(await peer.lookup(webRequest)).toMatchObject({ subject: "synthetic-runtime" });
       await peer.revoke(webRequest, "synthetic-runtime");
       await expect(web.lookup(webRequest)).rejects.toThrow();
+      const prototype = new CloudSessions(runtime, Date.now, "__Host-chaukas-prototype-session");
+      const prototypeCookie = await prototype.create({ headers: {} } as http.IncomingMessage, "prototype:runtime");
+      const prototypeRequest = { headers: { cookie: prototypeCookie.split(";")[0] } } as http.IncomingMessage;
+      expect(await prototype.lookup(prototypeRequest)).toMatchObject({ subject: "prototype:runtime" });
+      await prototype.revoke(prototypeRequest, "prototype:runtime");
       await sessions.revoke(request, "synthetic-runtime");
       await expect(sessions.require(sessions.hash(request), "synthetic-runtime")).rejects.toThrow();
       const conversations = new Conversations(runtime);

@@ -15,7 +15,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
-import { handleAdmin } from "./admin/routes.js";
+import { handleAdmin, readJson } from "./admin/routes.js";
 import { type Config, configFromEnv, validateDeploymentConfig, validateVoice, validateVoiceStyle, VOICE_CHOICES } from "./config.js";
 import * as dbm from "./db.js";
 import { NO_CREDENTIALS_MESSAGE, describeRoute, hasCredentials, makeClient } from "./genai.js";
@@ -45,7 +45,7 @@ import { googleQueryAssistant, type QueryAssistant } from "./queryAssistance.js"
 import { PlantWorkflow } from "./plantWorkflow.js";
 import { PlantCmmsWrites } from "./plantCmmsWrites.js";
 import { handlePlant } from "./plantRoutes.js";
-import { hasPlantPermission, checkPlantDeployment } from "./plantMembership.js";
+import { hasPlantPermission, checkPlantDeployment, initialisePrototypeAliases } from "./plantMembership.js";
 import { triggerAdmissionJob, admissionOptionsFromEnv } from "./plantAdmission.js";
 import { PlantReview } from "./plantReview.js";
 import type { ReviewHttp } from "./enterpriseReview.js";
@@ -95,6 +95,7 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
   try {
     await checkPostgresSchema(storage);
     await checkPlantDeployment(storage, cfg);
+    if (cfg.cloudAuthMode === "prototype") await initialisePrototypeAliases(storage, cfg);
     const identities = new CloudIdentityService(cfg, storage);
     const maintainx = cfg.cmmsProvider === "maintainx" ? await createCloudMaintainX(cfg, storage) : undefined;
     const index = await AliasIndex.fromStorage(storage);
@@ -102,9 +103,12 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
     const knowledge = new Knowledge(storage, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(storage, {
       model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
     }), 15_000, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
-    const publicEntry = cfg.cloudAuthMode === "google"
-      ? await createPublicLandingHandler(cfg.canonicalOrigin, { demoEnabled: true, plantSignIn: true }) : undefined;
-    const app = createApp({ ...opts, cfg, cloudRuntime: { storage, index, knowledge, identities, maintainx, publicEntry } });
+    const publicEntry = cfg.cloudAuthMode === "prototype"
+      ? await createPublicLandingHandler(cfg.canonicalOrigin, { prototypeAliases: true })
+      : cfg.cloudAuthMode === "google"
+        ? await createPublicLandingHandler(cfg.canonicalOrigin, { demoEnabled: true, plantSignIn: true }) : undefined;
+    const app = createApp({ ...opts, cfg,
+      cloudRuntime: { storage, index, knowledge, identities, maintainx, publicEntry } });
     const close = app.close;
     app.close = async () => { try { await close(); } finally { if (!opts.storage) await storage.close(); } };
     return app;
@@ -173,7 +177,7 @@ export function createApp(opts: AppOptions = {}): App {
   const cloud = cfg.deploymentMode === "cloud-run";
   validateDeploymentConfig(cfg);
   if (cloud && !opts.cloudRuntime) throw new Error("Cloud Run must use the awaited createCloudApp bootstrap.");
-  if (cloud && cfg.cloudAuthMode === "google" && !opts.cloudRuntime?.publicEntry) throw new Error("Google web mode requires the public entry handler.");
+  if (cloud && cfg.cloudAuthMode !== "iap" && !opts.cloudRuntime?.publicEntry) throw new Error("Web sign-in requires the public entry handler.");
   if (cloud && cfg.cmmsProvider === "maintainx" && !opts.cloudRuntime?.maintainx) throw new Error("Cloud MaintainX bootstrap is required; local fallback is forbidden.");
   if (!cloud && opts.cloudRuntime) throw new Error("Cloud runtime cannot be used in local mode.");
   const protectedEnvironment = cfg.environment !== "development";
@@ -251,6 +255,22 @@ export function createApp(opts: AppOptions = {}): App {
       if (cloud) {
         checkCloudRequest(req, cfg);
         const entry = opts.cloudRuntime!.publicEntry;
+        if (cfg.cloudAuthMode === "prototype" && entry) {
+          if (url.pathname === "/auth/prototype") {
+            if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
+            const body = await readJson(req);
+            if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("alias" in body)) {
+              throw new KnowledgeError("invalid_request", "Choose only a sample alias.", 400);
+            }
+            const signedIn = await identities!.signInWithAlias(body.alias);
+            await identities!.authorise(signedIn);
+            res.setHeader("set-cookie", await identities!.sessions.create(req, signedIn.identity.subject, signedIn.expiresAt));
+            guardCloudResponse(res, identities!, signedIn, () => draining);
+            json(res, { status: "signed_in" });
+            return;
+          }
+          if (url.pathname === "/preview.js" || url.pathname.startsWith("/fonts/")) { entry(req, res); return; }
+        }
         if (cfg.cloudAuthMode === "google" && entry) {
           if (url.pathname === "/auth/plant") {
             if (req.method !== "GET") { res.writeHead(405, { allow: "GET" }).end(); return; }
@@ -290,15 +310,15 @@ export function createApp(opts: AppOptions = {}): App {
         let principal: CloudPrincipal;
         try { principal = await identities!.authenticate(req); }
         catch (error) {
-          if (entry && cfg.cloudAuthMode === "google" && url.pathname === "/"
+          if (entry && cfg.cloudAuthMode !== "iap" && url.pathname === "/"
             && ["GET", "HEAD"].includes(req.method ?? "") && error instanceof KnowledgeError
             && error.code === "app_session_required") { entry(req, res); return; }
           throw error;
         }
         await identities!.authorise(principal);
         if (url.pathname === "/auth/login" || url.pathname === "/auth/logout") {
-          if (cfg.cloudAuthMode === "google" && url.pathname === "/auth/login") {
-            throw new KnowledgeError("authentication_required", "Use a fresh Google sign-in.", 401);
+          if (cfg.cloudAuthMode !== "iap" && url.pathname === "/auth/login") {
+            throw new KnowledgeError("authentication_required", cfg.cloudAuthMode === "prototype" ? "Choose a sample alias." : "Use a fresh Google sign-in.", 401);
           }
           guardCloudResponse(res, identities!, principal, () => draining);
           if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
@@ -332,8 +352,9 @@ export function createApp(opts: AppOptions = {}): App {
       log("local request rejected:", error instanceof Error ? error.message : String(error));
       res.writeHead(cloud ? (error && typeof error === "object" && "httpStatus" in error ? Number(error.httpStatus) : 401) : 403,
         { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({
-        code: cloud ? "authentication_required" : "local_access_denied", message: cloud
-          ? cfg.cloudAuthMode === "google" ? "Authorized plant sign-in required." : "Authorised IAP access required."
+        code: cloud ? cfg.cloudAuthMode === "prototype" && error instanceof KnowledgeError ? error.code : "authentication_required" : "local_access_denied", message: cloud
+          ? cfg.cloudAuthMode === "prototype" ? error instanceof KnowledgeError ? error.message : "Choose a sample alias to sign in."
+            : cfg.cloudAuthMode === "google" ? "Authorized plant sign-in required." : "Authorised IAP access required."
           : error instanceof Error ? error.message : "Local access denied.",
       }));
       return;
@@ -359,6 +380,7 @@ export function createApp(opts: AppOptions = {}): App {
     } : plant!;
     if (url.pathname === "/config" && req.method === "GET") {
       json(res, { mode: cloud ? "cloud-run" : "local", role: principal?.identity.role ?? "engineer", syntheticDemo: !!opts.localDemo,
+        prototypePlatform: cfg.cloudAuthMode === "prototype",
         plantDemoEnabled: !!memberships,
         capabilities: principal?.capabilities, onboardingEnabled: !cloud,
         onboardingRestriction: cloud ? "operator_bootstrap_and_admission_required" : null,

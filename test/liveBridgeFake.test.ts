@@ -1102,8 +1102,9 @@ test("actual inventory utterance overrides mistaken general routing and retains 
   } finally { b.close(); conn.close(); }
 });
 
-test("inventory reads never infer a total or substitute an unmentioned or stale part", async () => {
-  const { b, c, s, live, conn } = makeBridge();
+test("read summaries are delivered and saved immediately; active-channel follow-ups retain context and re-read stock", async () => {
+  const { b, c, s, live, sent, conn } = makeBridge();
+  s.conversationSave = vi.fn(async () => {});
   try {
     for (const question of ["how many bearing 6205 and bearing 6305 are available", "how many bearing 62050 are present",
       "total bearing stock", "how many bearing types do we have"]) {
@@ -1115,12 +1116,18 @@ test("inventory reads never infer a total or substitute an unmentioned or stale 
       s.clarification = null;
     }
     await c.propose(s, "check_stock", { part: "bearing 6205" });
-    s.lastRead!.expires = Date.now() - 1;
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 300001);
+    conn.exec("UPDATE parts SET stock=31 WHERE id='BRG-6205'");
     await b.onMessage(content({ turnComplete: true }));
     await b.onMessage(content({ inputTranscription: { text: "how many of that bearing are left" } }));
-    await b.onMessage(call("expired", "ask_general_question", { question: "ignored" }));
+    await b.onMessage(call("retained", "ask_general_question", { question: "ignored" }));
     await settle(b);
-    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+    expect(live.toolResponses.at(-1)?.response.say).toContain("thirty one");
+    expect(s.conversationSave).toHaveBeenCalled();
+    expect(s.conversationTurns.at(-1)?.text).toContain("thirty one");
+    expect(sent.some(([, event]) => (event as { type?: string; result?: { quantity?: number } }).type === "cmms_read"
+      && (event as { result?: { quantity?: number } }).result?.quantity === 31)).toBe(true);
     s.clarification = null;
     await c.propose(s, "check_stock", { part: "bearing 6205" });
     s.lastRead!.scope = "different-user-or-registry";
@@ -1130,7 +1137,7 @@ test("inventory reads never infer a total or substitute an unmentioned or stale 
     await settle(b);
     expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
     expect(s.pending).toBeNull();
-  } finally { b.close(); conn.close(); }
+  } finally { vi.restoreAllMocks(); b.close(); conn.close(); }
 });
 
 test("direct stock dispatch cannot guess a part absent from the actual inventory question", async () => {

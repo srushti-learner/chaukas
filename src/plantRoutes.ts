@@ -18,7 +18,7 @@ export async function handlePlant(req: http.IncomingMessage, res: http.ServerRes
   try {
     const identity = await options.identity(), route = url.pathname.slice("/api/v1/plant".length);
     const send = async (value: unknown, status = 200) => { await options.identity(); json(res, value, status); };
-    const admissionMessage = "Google/IAP admission is separately controlled. An app row is not a guarantee of upstream access. Account or Workspace restrictions may still apply.";
+    const admissionMessage = options.members.admissionNotice;
     const trigger = async (id: string) => {
       try {
         await options.triggerAdmission();

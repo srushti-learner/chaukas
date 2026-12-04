@@ -10,7 +10,7 @@ const digest = (token: string) => createHash("sha256").update(token).digest("hex
 
 export class CloudSessions {
   constructor(private storage: Storage, private now: () => number = Date.now,
-    private cookieName: typeof COOKIE | "__Host-chaukas-web-session" = COOKIE) {}
+    private cookieName: typeof COOKIE | "__Host-chaukas-web-session" | "__Host-chaukas-prototype-session" = COOKIE) {}
   private digest(token: string): string {
     return digest(this.cookieName === COOKIE ? token : this.cookieName + ":" + token);
   }

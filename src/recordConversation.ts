@@ -24,7 +24,6 @@ type Read = (query: CmmsQuery) => Promise<CmmsView>;
 type Field = "list" | "details" | "issue" | "notes" | "status" | "priority" | "timestamps";
 interface Context {
   scope: string;
-  expires: number;
   query: CmmsQuery;
   list: CmmsView;
   selected?: number;
@@ -36,7 +35,6 @@ interface Context {
   question?: string;
 }
 
-const TTL = 5 * 60_000;
 export const RECORD_CHUNK_CHARS = 540;
 const words = {
   hint: ["Say first record, read the list, or read all details.",
@@ -254,8 +252,7 @@ export class RecordConversation {
   seed(view: CmmsView, query: CmmsQuery, scope: string): void {
     this.clear();
     if (!view.recordSource) return;
-    this.context = { scope, query: { ...query }, list: view, field: "list", part: 0,
-      expires: Date.now() + TTL, delivered: false };
+    this.context = { scope, query: { ...query }, list: view, field: "list", part: 0, delivered: false };
     if (query.operation === "ticket_details") this.context.selected = 0;
   }
   delivered(token: string): void {
@@ -266,7 +263,7 @@ export class RecordConversation {
     const message = (key: Word, status: Result["status"] = "clarify"): Result =>
       ({ status, reply: { kind: "record_read", text: w(key, language) } });
     const c = this.context;
-    if (!c || c.scope !== scope || c.expires < Date.now() || c.expires - Date.now() > TTL) { this.clear(); return message("noContext"); }
+    if (!c || c.scope !== scope) { this.clear(); return message("noContext"); }
     const records = c.list.recordSource!.records;
     if (!records.length) return message("end", "answer");
     if (records.length > 100) return message("large");
@@ -341,7 +338,7 @@ export class RecordConversation {
       : conversational ? "" : " " + w("next", language));
     const token = sha256Hex(JSON.stringify([scope, revision, snapshot, index, field, part, language, numbers, question]));
     if (field !== "list") records[index!].revision = revision;
-    Object.assign(c, { selected: index, field, part, snapshot, token, delivered: !requireAudio, expires: Date.now() + TTL, question });
+    Object.assign(c, { selected: index, field, part, snapshot, token, delivered: !requireAudio, question });
     return { status: "answer", reply: { kind: "record_read", text, view, chunkToken: token,
       recordId: index === undefined ? undefined : records[index].id, part: part + 1, parts: chunks.length } };
   }

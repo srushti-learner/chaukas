@@ -142,11 +142,13 @@ export class PlantCmmsWrites {
       && !await this.permitsSelfReview(actor, row, db)) {
       throw new KnowledgeError("independent_approval_required", "A different engineer must first approve this internal request.", 409);
     }
-    const reviewer = await db.get(statement(
-      "SELECT m.id FROM plant_members m JOIN plant_admissions a ON a.email=m.email WHERE m.tenant=? AND m.site=? AND m.subject=? AND m.enabled=1 AND (m.role='engineer' OR (m.role='admin' AND m.engineer=1)) AND a.state='granted' AND a.desired_version=a.applied_version AND a.mutation_token IS NULL",
-      "SELECT m.id FROM plant_members m JOIN plant_admissions a ON a.email=m.email WHERE m.tenant=$1 AND m.site=$2 AND m.subject=$3 AND m.enabled=1 AND (m.role='engineer' OR (m.role='admin' AND m.engineer=1)) AND a.state='granted' AND a.desired_version=a.applied_version AND a.mutation_token IS NULL"),
-    [actor.tenant, actor.site, row.decided_by]);
-    if (!reviewer) throw writeDenied("The approving engineer no longer has current admitted engineer authority.");
+    try {
+      const reviewer = await this.members.authenticateSession(row.decided_by);
+      await this.members.require(reviewer, "requests:review", db);
+    } catch (error) {
+      if (!(error instanceof KnowledgeError) || error.code !== "forbidden") throw error;
+      throw writeDenied("The approving engineer no longer has current engineer authority.");
+    }
     const value = JSON.parse(row.payload) as CanonicalAction;
     if (!["report_breakdown", "request_part", "request_lockout"].includes(row.kind)
       || Object.keys(value).length !== 4 || Object.keys(value).some(key => !["name", "machine_id", "issue", "parts"].includes(key))

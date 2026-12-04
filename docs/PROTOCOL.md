@@ -120,7 +120,7 @@ offer voice drilldown instead of requiring a screen.
 `details`, `next`, `previous`, `issue`, `notes`, `status`, `priority`, `timestamps`,
 `repeat`, `continue`, and `refresh`. List positions are one-based; vendor IDs are
 never guessed from positions. The connection retains the actual scoped IDs/order,
-selection and current field/chunk for five minutes of inactivity, bound to identity,
+selection and current field/chunk for the active voice channel, bound to identity,
 user, provider and master-data version. A different connection cannot inherit them.
 Detail/field/repeat/continue requests GET the exact ticket and comments afresh and
 recheck its machine/site/organisation. Changed source requires an explicit `refresh`;
@@ -536,8 +536,8 @@ substitute a machine. `browse_machines({action:"list"|"next"|"repeat"})` reads t
 actual scoped registered names and exact IDs without selecting one. A page groups at most
 three names, split further at 540 body characters when needed; no name text is discarded.
 MaintainX IDs come from verified mappings, not inferred prefixes. In voice mode an incomplete
-page is repeated before navigation advances. Pages expire after five minutes and are
-invalidated by identity/master-data changes.
+page is repeated before navigation advances. Pages remain available throughout the
+active voice channel and are invalidated by identity/master-data changes.
 Discovery preserves missing-machine context and its original fault audio, excluding
 unrelated navigation clips. Complete names and exact scoped asset IDs work beyond
 the first page; unknown IDs are not fuzzy aliases. No local approval/write fallback.
@@ -556,7 +556,7 @@ These stages overlap and must not be added to estimate total latency.
 `ask_general_question({question, reply_language})` returns answer-first, stable
 general knowledge, never a fallback for missing plant evidence. Provenance stays
 in metadata instead of a repeated spoken classification. Explicit follow-ups
-can use the connection's previous validated general answer for five minutes.
+can use the connection's previous validated general answer until that channel ends.
 The general provider prepares a short plain paragraph with typed numeric slots:
 `__NUMBER_0__` refers to `numbers[0] = {role:"quantity",value:"24"}`.
 The gateway renders exact string values with the shared quantity/identifier
@@ -571,7 +571,7 @@ not general-knowledge failures. Stock dispatch and mistakenly selected
 mentions select a fresh scoped read, otherwise a localized name/model clarification
 is retained for the next turn. No arbitrary candidate or aggregate is substituted.
 An explicit reference to the last part can trigger a fresh GET only within the
-same authorised scope and five-minute context; cached quantities are never reused.
+same authorised scope and active-channel context; cached quantities are never reused.
 Counts of part types are distinguished from units of a named part; an unavailable
 verified aggregate is explained, not calculated from a partial registry.
 Generic definitions such as "what is a bearing" remain general questions.
@@ -588,7 +588,7 @@ or exact IDs only, never fuzzy substitution. Unknown names request the full regi
 name/model/ID; ambiguous aliases offer only actual matching records.
 All-machine browsing still pages the complete scoped registry three at a time.
 Category next/repeat pages retain the filter and full-output playback gate;
-scope/version changes and five-minute expiry invalidate navigation.
+scope/version changes and channel closure invalidate navigation.
 These reads do not populate write fields or inherit equipment from previous answers.
 `asset_query_route` audits retain bounded tool/source/intent/status/category and
 registry version, not questions or transcripts. Registry results have no invented
@@ -627,7 +627,7 @@ voice sharing remains a separate explicit decision; neither source composition n
 web search approves documents or changes sharing settings. Shared document quotes
 remain in their source language with localized title/revision/page cues.
 
-Source plans expire after five minutes and are identity/site/data-version bound.
+Source plans remain available within the active voice channel and are identity/site/data-version bound.
 Private components are re-read for repeat/continue; changed content requires
 `refresh`. Public/general repeat reuses the supported result without another paid
 lookup. Long answers use bounded voiced sections and explicit continuation,
