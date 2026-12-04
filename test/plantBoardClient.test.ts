@@ -406,8 +406,6 @@ test.each(["not_dispatched", "dispatching", "verified", "unknown", "failed"])("l
   expect(badges[0].className).toContain("state-approved");
   expect(badges[1].textContent).toContain("CMMS dispatch:");
   expect(badges[1].className).toContain(`state-${state === "not_dispatched" ? "neutral" : state}`);
-  expect(html).toContain("Workflow colour key:");
-  expect(html).toContain("Colours do not represent priority, ticket type or physical-work clearance");
 });
 
 test("request type filter counts kinds and hides other types until All is chosen", async () => {
@@ -639,7 +637,6 @@ test("admission notice is prominent without inventing OAuth testing or publicati
   client.plant.admissionNotice = "IAM + membership readiness required; account/Workspace restrictions and second-account qualification are unverified.";
   client.person.admission = "granted";
   await client.init();
-  expect(client.element("board-google-admission").textContent).toBe(client.plant.admissionNotice);
   expect(client.element("board-admission-notice").textContent).toBe(client.plant.admissionNotice);
   expect(client.element("board-people-list").textContent).toContain("pending_admission");
   expect(client.element("board-people-list").textContent).toContain("first verified Google entry with matching email/subject");

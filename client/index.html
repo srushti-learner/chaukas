@@ -318,7 +318,21 @@
   .workspace-page-header { margin-bottom: 22px; }
   .workspace-page-header h1 { font: 400 clamp(30px,3vw,44px)/1.15 "DM Sans",sans-serif; margin: 10px 0; }
   .workspace-page-header p, .workspace-eyebrow { color: var(--text-dim); }
-  .workspace-eyebrow { font-size: 12px; }
+  .workspace-eyebrow { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; }
+  .workspace-eyebrow span:empty { display: none; }
+  #board-scope::before { content: "·"; margin-right: 14px; color: rgba(255,255,255,.3); }
+  #board-history .workspace-review-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #board-history .card > h2 { margin-bottom: 6px; font-size: 20px; }
+  #board-history .request-card { gap: 10px 8px; margin: 12px 0; padding: 16px 16px 16px 20px; border-radius: 16px; }
+  #board-history .request-card::before { box-shadow: none; }
+  #board-history .request-card h3 { font-size: 18px; }
+  #board-history .rc-kicker { font-size: 10.5px; }
+  #board-history .rc-quote { padding: 10px 14px 10px 34px; border-radius: 12px; font-size: 15px; line-height: 1.45; }
+  #board-history .rc-quote::before { left: 11px; top: 5px; font-size: 28px; }
+  #board-history .rc-facts div { padding: 6px 10px; }
+  #board-history .rc-facts dd { font-size: 13px; }
+  #board-history .request-card > .state-badge { padding: 4px 10px 4px 8px; font-size: 11.5px; }
+  #board-history .request-card > button { flex: 0 0 auto; min-height: 40px; padding: 10px 16px; font-size: 13px; }
   .workspace-agent-header { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
   .workspace-agent-header h2 { margin: 0 0 8px; }
   .workspace-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin: 18px 0; }
@@ -419,7 +433,7 @@
   }
   @media (max-width: 900px) {
     .nav-cluster { gap: 8px; }
-    .workspace-review-grid { grid-template-columns: 1fr; }
+    .workspace-review-grid, #board-history .workspace-review-grid { grid-template-columns: 1fr; }
   }
   @media (max-width: 520px) {
     .brand { font-size: 20px; }
@@ -538,10 +552,8 @@
       <div id="weather-location-status" class="muted" role="status">Location is requested only when weather needs it. You can also name a city.</div>
   </details>
   <section id="plant-board" hidden aria-label="Plant workspace">
-    <div class="workspace-page-header"><div class="workspace-eyebrow" id="board-identity"></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p><p id="board-scope"></p></div>
-    <details><summary>Google / plant admission status</summary><p id="board-google-admission" class="plant-note" role="status"></p></details>
+    <div class="workspace-page-header"><div class="workspace-eyebrow"><span id="board-identity"></span><span id="board-scope"></span></div><h1 id="workspace-heading"></h1><p id="workspace-description"></p></div>
     <div class="board-alert"><p id="board-status" role="status" aria-live="polite"></p><button id="board-status-dismiss" type="button" aria-label="Dismiss message">×</button></div>
-    <p class="muted" id="board-state-legend">Workflow colour key: amber = pending / unknown; blue = approved / in progress; green = verified vendor receipt / recorded done; red = rejected / failed / cancelled; grey = not dispatched / open. Every state is labelled. Colours do not represent priority, ticket type or physical-work clearance.</p>
     <p id="board-demo-self-review" class="plant-note" hidden></p>
     <p id="board-prototype-self-approval" class="plant-note" hidden></p>
     <section id="board-requests" data-enterprise="off" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. A request is not a MaintainX ticket or permission to work.</p><div class="rc-toolbar"><div id="board-request-filter" class="rc-filter" role="group" aria-label="Filter requests by type"></div><button id="board-requests-refresh" class="secondary">Refresh requests</button></div><h3>Awaiting review</h3><div id="board-request-list"></div><section id="board-reviewed" hidden><h3>Approved and rejected requests · CMMS next steps</h3><p>Approval alone never submits a vendor record. If enabled and authorised, use the request's preview below, read the exact change, then explicitly confirm once. Unknown outcomes must be reconciled, not resubmitted.</p><div id="board-reviewed-list"></div></section></article>
@@ -1167,7 +1179,7 @@ async function initLocalApp() {
     : "Voice unavailable: Gemini service access is not configured.");
 }
 
-const boardTextIds = ["board-identity", "board-scope", "board-google-admission", "board-tabs", "board-status", "board-person-status", "board-request-list", "board-history-list", "board-reviewed-list", "board-cmms-state",
+const boardTextIds = ["board-identity", "board-scope", "board-tabs", "board-status", "board-person-status", "board-request-list", "board-history-list", "board-reviewed-list", "board-cmms-state",
   "board-cmms-result", "board-document-scope", "board-document-list", "board-reviewed-meta", "board-extracted-text",
   "board-admission-notice", "board-people-list", "board-person-plant", "workspace-plant", "workspace-view", "workspace-role",
   "workspace-heading", "workspace-description", "board-handover-total", "board-handover-open", "board-handover-reviewed",
@@ -1361,8 +1373,7 @@ async function initPlantBoard(config) {
   $("welcome-heading").textContent = "Ask naturally. See the evidence.";
   $("assignment-context").textContent = "Speak in your language. Approved sources and confirmation gates stay in place.";
   $("board-identity").textContent = `${context.role}${context.role === "admin" && context.engineer === true ? " + engineer" : ""} workspace`;
-  $("board-scope").textContent = `${context.tenant} / ${context.site} · ${context.assets.length} authorised equipment`;
-  $("board-google-admission").textContent = context.admissionNotice;
+  $("board-scope").textContent = `${context.assets.length} equipment in scope`;
   $("board-requests-heading").textContent = context.role === "worker" ? "Your request updates" : "Requests";
   const tabs = [];
   if (context.role === "worker" || boardEngineer()) tabs.push(["conversation", "Conversation"],
