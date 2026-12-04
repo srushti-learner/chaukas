@@ -48,11 +48,11 @@ export async function createPublicLandingHandler(protectedWorkspace: string, opt
   if (options.demoEnabled) {
     html = html.replace(/<html\b/, '<html data-public-demo="true" data-sample-home="true"')
       .replace("Use your work account. Chaukas opens the workspace your plant and role allow.",
-        "Choose a demo role. No Google account is needed; all data and actions are samples.")
+        "Choose your role to open the workspace.")
       .replace("Sign in with your work account to open your plant workspace.",
-        "Choose Worker, Engineer or Admin to explore the sample workspace.")
+        "Choose Worker, Engineer or Admin to get started.")
       .replace(/<details><summary>About sign-in<\/summary>[\s\S]*?<\/details>/,
-        "<details><summary>About this demo</summary><p>Worker, Engineer and Admin are sample aliases, not real accounts. Nothing is saved or sent; the microphone stays off.</p></details>")
+        "<details><summary>About this workspace</summary><p>Preview access uses shared role aliases. Changes stay in your browser and reset on reload. Nothing is sent to plant systems; the microphone stays off.</p></details>")
       .replace("</body>", '<script src="/preview.js"></script>\n</body>');
     if (options.plantSignIn) html = html.replace("</main>",
       '<p style="text-align:center"><a class="btn" href="/auth/plant">Real plant sign-in</a></p></main>');
@@ -87,7 +87,7 @@ export async function createPublicLandingHandler(protectedWorkspace: string, opt
       }
       if (workspace && url.pathname === "/" && url.searchParams.has("preview")) {
         if (url.searchParams.getAll("preview").length !== 1 || !["worker", "engineer", "admin"].includes(url.searchParams.get("preview")!)) {
-          res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("Choose a Worker, Engineer or Admin demo.");
+          res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("Choose Worker, Engineer or Admin.");
           return;
         }
         resource = workspace;

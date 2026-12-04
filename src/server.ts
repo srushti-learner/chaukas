@@ -549,7 +549,7 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     if (opts.localDemo && !opts.localDemoLive) {
-      ws.send(JSON.stringify({ type: "error", message: "Voice is disabled in this synthetic local demo. Use the document query panel." }));
+      ws.send(JSON.stringify({ type: "error", message: "Voice is unavailable in this workspace. Use the document query panel." }));
       ws.close();
       return;
     }

@@ -152,6 +152,10 @@ transfer or real account access. The public server still exposes no application
 APIs, authentication or WebSocket endpoint; its browser policy blocks network
 connections. This is separate from the protected plant workspace, not a way to
 sign into it as another role.
+The interface uses ordinary role and equipment labels with one small **Preview**
+indicator, rather than repeating fixture terminology in each screen or reply.
+Execution results still state when nothing was submitted; exact vendor names,
+quoted evidence and internal scope/audit fields are never relabelled.
 
 For a **public sample-only prototype at the existing URL**, run only this
 standalone server with an isolated, unprivileged runtime and no plant credentials,

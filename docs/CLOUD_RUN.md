@@ -28,7 +28,7 @@ For an explicitly approved **sample-only judge demo**, set
 Worker, Engineer and Admin sample aliases, using the same browser fixtures as
 localhost. These are not shared Google/app accounts. Role changes, sample
 decisions and uploads remain in that visitor's page memory, reset on reload and
-never reach the plant or any provider. "Play sample conversation" runs scripted
+never reach the plant or any provider. "Play conversation" runs scripted
 text/animation without audio capture or generation. No real documents should
 be supplied to the demo.
 

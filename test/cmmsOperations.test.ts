@@ -46,6 +46,8 @@ test("independent executors atomically claim a ticket before external dispatch",
 test("an unknown schedule holds every affected asset across executor restart and never replays", async () => {
   const f = await fixture();
   const action = await f.executor.prepareEffect({ operation: "update_pm_schedule", id: 89, locationId: 77, value: "2028-12-01" });
+  expect(effectText(action.effect!, true)).toContain("This changes future scheduling, not inspection completion or engineer approval.");
+  expect(effectText(action.effect!, true)).not.toContain("future demo scheduling");
   f.mode.noApply = true;
   const outcome = await f.executor.execute(action, { ...f.opts, idemKey: "schedule-unknown" });
   expect(outcome).toMatchObject({ ok: false, kind: "unknown" });

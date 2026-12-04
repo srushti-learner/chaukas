@@ -157,7 +157,7 @@ export class PlantCmmsWrites {
     const asset = await db.get<{ name: string }>(statement("SELECT name FROM machines WHERE id=?", "SELECT name FROM machines WHERE id=$1"), [row.asset]);
     if (!asset) throw writeDenied();
     if (this.policy.syntheticOnly && !/\b(?:synthetic|demo|fictional|software-only)\b/i.test(value.issue)) {
-      throw writeDenied("Initial work-order creation requires an explicitly synthetic request, not a real maintenance report.");
+      throw writeDenied("This report is outside the configured work-order scope. An operator-approved request is required.");
     }
     const action = newAction("create_work_order", { machineId: row.asset, machineLabel: asset.name,
       issue: `${this.policy.syntheticOnly ? "[SYNTHETIC DEMO] " : ""}Internal request ${row.id} (${row.kind}). Reported issue: ${value.issue}\n`
@@ -177,7 +177,7 @@ export class PlantCmmsWrites {
     await this.authorize(current, action.name);
     return { requestId, version: row.version, digest: sha256Hex(`${requestId}:${row.version}:${digest(fresh)}`),
       preview: fresh, message: `${row.review_mode === "prototype-self-approval" ? "Prototype self-approval; not independent review. "
-        : row.decided_by === row.requester ? "Single-account synthetic demo; not independent review. " : ""}Internal approval is not vendor submission. Confirm this exact change to dispatch once; no physical work is certified.` };
+        : row.decided_by === row.requester ? "Operator-pinned self-approval; not independent review. " : ""}Internal approval is not vendor submission. Confirm this exact change to dispatch once; no physical work is certified.` };
   }
   private async save(requestId: number, result: ExecResult) {
     await this.db.transaction(async tx => {

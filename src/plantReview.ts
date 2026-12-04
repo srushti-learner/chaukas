@@ -33,7 +33,7 @@ export class PlantReview {
       syntheticOnly: this.qualification?.syntheticOnly ?? true, draftOnly: true, liveVerified: false,
       message: this.reviewer
         ? this.qualification?.syntheticOnly
-          ? "Synthetic qualification only. Exact request/source pins and live assistant checks required."
+          ? "Restricted review scope. Exact request/source pins and live assistant checks required."
           : "Normal plant evidence transfer configured. Exact request/source pins, preview confirmation and live assistant checks required; not live-qualified."
         : "Gemini Enterprise review is not configured. Existing voice and local document retrieval remain separate." };
   }
@@ -117,7 +117,7 @@ export class PlantReview {
       await new Audit(this.members.db).log(transferId, "enterprise_draft_received", { requestId: id, fingerprint: snapshot.fingerprint });
       return { provider: "Gemini Enterprise review", scope: this.qualification?.syntheticOnly ? "synthetic_qualification" : "normal_pinned", draftOnly: true,
         requestId: id, requestVersion: snapshot.requestVersion, reviewedAt: new Date().toISOString(),
-        limitations: [this.qualification?.syntheticOnly ? "Synthetic qualification only; not general private-plant integration."
+        limitations: [this.qualification?.syntheticOnly ? "Operator-pinned qualification scope only; not general private-plant integration."
           : "Operator-pinned plant context only; not native Enterprise indexed search or delegated document access.",
           "AI draft, not evidence, physical truth, a decision, job completion or authorisation.",
           "Stock not fetched. Condition and part compatibility are not verified. Citation IDs validate provenance, not semantic entailment."],

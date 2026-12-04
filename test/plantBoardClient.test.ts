@@ -110,24 +110,25 @@ test("voice shows a recorded internal request, not missing input or a vendor tic
   await tick();
 });
 
-test("single-account synthetic demo is visibly labelled only from server-owned status and per-request eligibility", async () => {
+test("self-approval is labelled naturally only from server-owned status and per-request eligibility", async () => {
   const client = fixture("admin", true);
   client.writeStatus.enabled = client.writeStatus.singleAccountSyntheticDemo = true;
   client.requests[0].demoSelfReviewEligible = true;
   await client.init();
   expect(client.element("board-demo-self-review").hidden).toBe(false);
   expect(client.element("board-demo-self-review").textContent).toContain("not independent review");
-  expect(client.element("board-request-list").textContent).toContain("Single-account synthetic demo: not independent review");
+  expect(client.element("board-request-list").textContent).toContain("Self-approval: not independent review");
+  expect(client.element("board-request-list").textContent).not.toMatch(/synthetic demo/i);
   expect(buttons(client.element("board-request-list").children[0]).map(button => button.textContent))
-    .toContain("Approve single-account synthetic demo");
+    .toContain("Approve own request");
   client.requests[0].demoSelfReviewEligible = false;
   await client.element("board-requests-refresh").onclick?.();
   expect(buttons(client.element("board-request-list").children[0]).map(button => button.textContent))
     .toContain("Approve request");
-  expect(client.element("board-request-list").textContent).not.toContain("Approve single-account synthetic demo");
+  expect(client.element("board-request-list").textContent).not.toContain("Approve own request");
   client.requests[0].status = "approved"; client.requests[0].reviewMode = "single-account-synthetic-demo";
   await client.element("board-requests-refresh").onclick?.();
-  expect(client.element("board-reviewed-list").textContent).toContain("Single-account synthetic demo: not independent review");
+  expect(client.element("board-reviewed-list").textContent).toContain("Self-approval: not independent review");
   client.run("clearPlantBoard()");
   expect(client.element("board-demo-self-review").hidden).toBe(true);
   expect(client.element("board-demo-self-review").textContent).toBe("");
@@ -143,8 +144,8 @@ test("prototype self-approval is labelled independently of CMMS writes and never
   client.requests[0].decisionEligibility = { approve: true, reject: false, message: "Prototype self-approval only; not independent review." };
   await client.init();
   const row = client.element("board-request-list").children[0];
-  expect(row.textContent).toContain("Prototype self-approval: not independent review");
-  expect(buttons(row).find(button => button.textContent === "Approve own request (prototype)")?.disabled).toBe(false);
+  expect(row.textContent).toContain("Self-approval: not independent review");
+  expect(buttons(row).find(button => button.textContent === "Approve own request")?.disabled).toBe(false);
   expect(buttons(row).find(button => button.textContent === "Reject request")?.disabled).toBe(true);
   expect(client.element("board-cmms-writes").hidden).toBe(true);
   expect(client.element("enterprise-prepare").disabled).toBe(true);
@@ -157,7 +158,7 @@ test("prototype self-approval is labelled independently of CMMS writes and never
   client.requests[0].prototypeSelfApprovalEligible = false;
   client.requests[0].status = "approved"; client.requests[0].reviewMode = "prototype-self-approval";
   await client.element("board-requests-refresh").onclick?.();
-  expect(client.element("board-reviewed-list").textContent).toContain("Prototype self-approval: not independent review");
+  expect(client.element("board-reviewed-list").textContent).toContain("Self-approval: not independent review");
   expect(client.element("board-reviewed-list").textContent).not.toContain("Single-account synthetic demo");
   client.requests[0].status = "pending"; client.requests[0].reviewMode = "independent";
   client.requestStatus.prototypeSelfApprovalEnabled = false;
@@ -473,8 +474,8 @@ test("normal CMMS and Enterprise modes expose real controls without skipping exa
   client.requests[0].enterpriseReview.eligible = true;
   await client.init();
   expect(client.element("board-cmms-writes").hidden).toBe(false);
-  expect(client.element("board-write-mode").textContent).toContain("Normal");
-  expect(client.element("enterprise-integration-status").textContent).toBe("Plant evidence · draft only");
+  expect(client.element("board-write-mode").textContent).toBe("Operator-pinned scope");
+  expect(client.element("enterprise-integration-status").textContent).toBe("Draft only");
   client.route(url => url.endsWith("/review/preview") ? { body: { requestId: 8, digest: "exact-input",
     context: { request: { reportedIssue: "Private inspection report" }, evidence: [{ quote: "Approved source text" }] }, message: "Exact transfer" } }
     : url.endsWith("/review") ? { status: 503, body: { message: "Provider unavailable; no draft." } } : undefined);

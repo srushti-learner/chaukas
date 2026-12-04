@@ -63,16 +63,18 @@ test("the public sample intro opens demo aliases without Google login or authent
   expect(response.headers.has("set-cookie")).toBe(false);
   expect(response.headers.get("location")).toBeNull();
   expect(html).toContain('data-public-demo="true" data-sample-home="true"');
-  expect(html).toContain("No Google account is needed");
+  expect(html).toContain("Choose your role to open the workspace.");
+  expect(html).toContain("Nothing is sent to plant systems");
+  expect(html).not.toMatch(/Choose a demo role|About this demo|all data and actions are samples/);
   expect(html).not.toContain("Sign in with your work account");
   expect(html).toContain('<script src="/preview.js"></script>');
   expect(html).not.toMatch(/data-workspace-auth|\/auth\/login|https:\/\/workspace\.example/);
   expect(response.headers.get("content-security-policy")).toContain("connect-src 'none'");
   expect(response.headers.get("permissions-policy")).toContain("microphone=()");
   const preview = await (await fetch(base + "/preview.js")).text();
-  expect(preview).toContain("worker@sample-plant.example");
-  expect(preview).toContain("engineer@sample-plant.example");
-  expect(preview).toContain("admin@sample-plant.example");
+  expect(preview).toContain("worker@plant.example");
+  expect(preview).toContain("engineer@plant.example");
+  expect(preview).toContain("admin@plant.example");
 });
 
 test.each(["worker", "engineer", "admin"])("public %s entry serves only the sample workspace with constrained script execution", async role => {

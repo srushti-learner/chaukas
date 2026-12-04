@@ -6,6 +6,7 @@ const source = readFileSync(new URL("../client/preview.js", import.meta.url), "u
 
 function preview(role?: string) {
   class Control {
+    id = "";
     textContent = "";
     href = "";
     hidden = false;
@@ -20,18 +21,26 @@ function preview(role?: string) {
     setAttribute(name: string, value: string) { this.attributes.set(name, value); }
     querySelector() { return this.children[0]; }
     focus() { document.activeElement = this; }
+    closest(selector: string) { return selector.split(",").some(value => value.trim() === "#" + this.id) ? this : null; }
   }
-  const elements = new Map(["sign-in", "sign-in-hero", "sign-in-again"].map(id => [id, new Control()]));
+  const elements = new Map(["sign-in", "sign-in-hero", "sign-in-again", "voice-orb", "status", "voice-help",
+    "voice-caption", "start", "stop", "keyboard-fallback"].map(id => {
+    const control = new Control(); control.id = id;
+    return [id, control];
+  }));
   const document = Object.assign(new EventTarget(), {
     head: new Control(), body: new Control(), title: "", activeElement: undefined as Control | undefined,
     documentElement: { dataset: { publicDemo: "true", sampleHome: role ? "" : "true", samplePreview: "" } },
     createElement: () => new Control(), getElementById: (id: string) => elements.get(id),
   });
   const network = vi.fn(() => { throw new Error("No network access permitted"); });
+  const microphone = vi.fn(() => { throw new Error("No microphone access permitted"); });
+  const socket = vi.fn(() => { throw new Error("No socket access permitted"); });
   const context = vm.createContext({ document, location: new URL("https://demo.example/" + (role ? "?preview=" + role : "")),
-    URL, URLSearchParams, Response, Element: Control, fetch: network, setTimeout, clearTimeout, setInterval, clearInterval });
+    URL, URLSearchParams, Response, Element: Control, fetch: network, navigator: { mediaDevices: { getUserMedia: microphone } },
+    WebSocket: socket, setTimeout, clearTimeout, setInterval, clearInterval });
   vm.runInContext(source, context);
-  return { document, elements, network, fetch: context.fetch as typeof fetch };
+  return { document, elements, network, microphone, socket, fetch: context.fetch as typeof fetch };
 }
 
 test("the public intro prepopulates three aliases and opens the role chooser without authentication", () => {
@@ -44,10 +53,35 @@ test("the public intro prepopulates three aliases and opens the role chooser wit
   expect(roles.children.map(link => link.href)).toEqual(["/?preview=worker", "/?preview=engineer", "/?preview=admin"]);
   expect(roles.children.map(link => link.children[0]!.textContent)).toEqual(["Sign in as Worker", "Sign in as Engineer", "Sign in as Admin"]);
   expect(roles.children.map(link => link.children[2]!.textContent)).toEqual([
-    expect.stringContaining("worker@sample-plant.example"), expect.stringContaining("engineer@sample-plant.example"),
-    expect.stringContaining("admin@sample-plant.example"),
+    expect.stringContaining("worker@plant.example"), expect.stringContaining("engineer@plant.example"),
+    expect.stringContaining("admin@plant.example"),
   ]);
+  const text = (node: typeof sheet): string => [node.textContent, ...node.children.map(text)].join(" ");
+  expect(ui.document.title).toBe("Chaukas — Home");
+  expect(text(sheet)).not.toMatch(/\b(?:synthetic|demo|sample)\b/i);
   expect(ui.network).not.toHaveBeenCalled();
+});
+
+test("conversation playback uses natural wording without implying a microphone or provider connection", () => {
+  vi.useFakeTimers();
+  try {
+    const ui = preview("worker");
+    const click = (id: string) => {
+      const event = new Event("click");
+      Object.defineProperty(event, "target", { value: ui.elements.get(id) });
+      ui.document.dispatchEvent(event);
+    };
+    click("start");
+    expect(ui.elements.get("status")!.textContent).toBe("Starting playback");
+    vi.advanceTimersByTime(900);
+    expect(ui.elements.get("status")!.textContent).toBe("Conversation playback");
+    expect(ui.elements.get("voice-help")!.textContent).toBe("Microphone off.");
+    click("stop");
+    expect(ui.elements.get("status")!.textContent).toBe("Playback paused");
+    expect(ui.network).not.toHaveBeenCalled();
+    expect(ui.microphone).not.toHaveBeenCalled();
+    expect(ui.socket).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
 
 test.each(["worker", "engineer", "admin"])("%s sample config and role context never fetch a real server configuration", async role => {
@@ -56,7 +90,7 @@ test.each(["worker", "engineer", "admin"])("%s sample config and role context ne
   expect(config).toMatchObject({ role, geminiAnswers: false, conversationContinuityEnabled: false,
     denoisingCandidateEnabled: false, automaticProgressInterruption: false });
   const context = await (await ui.fetch("/api/v1/plant/context")).json();
-  expect(context).toMatchObject({ email: `${role}@sample-plant.example`, role,
+  expect(context).toMatchObject({ email: `${role}@plant.example`, role,
     permissions: { requestsReview: role === "engineer", peopleManage: role === "admin" } });
   expect(ui.document.documentElement.dataset.samplePreview).toBe("true");
   await expect(ui.fetch("https://workspace.example/api/v1/plant/context")).rejects.toThrow("Network requests are disabled");
@@ -75,4 +109,20 @@ test("simulated decisions are confined to that visitor's page and never reach a 
   expect((await requests(second)).find(r => r.id === 1042)?.status).toBe("pending");
   expect(first.network).not.toHaveBeenCalled();
   expect(second.network).not.toHaveBeenCalled();
+  const receipt = await (await first.fetch("/api/v1/plant/requests/1042/cmms/submit", { method: "POST" })).json();
+  expect(receipt).toMatchObject({ say: expect.not.stringMatching(/\b(?:synthetic|demo|sample)\b/i) });
+  expect(receipt).toMatchObject({ say: expect.stringContaining("Not submitted to MaintainX.") });
+  expect(first.network).not.toHaveBeenCalled();
+});
+
+test("equipment and document responses use ordinary labels while keeping their references", async () => {
+  const ui = preview("engineer");
+  const context = await (await ui.fetch("/api/v1/plant/context")).json();
+  expect(context).toMatchObject({ tenant: "Plant" });
+  const record = await (await ui.fetch("/api/v1/plant/cmms?operation=asset_details&assetId=pump-p101")).json();
+  expect(record).toMatchObject({ result: { headline: "Equipment record." } });
+  const response = await (await ui.fetch("/api/v1/knowledge/query")).json();
+  expect(response).toMatchObject({ answer: expect.not.stringMatching(/\b(?:synthetic|demo|sample)\b/i),
+    evidence: [{ title: "P-101 operation and maintenance manual", revision: "C", page_start: 14 }] });
+  expect(ui.network).not.toHaveBeenCalled();
 });

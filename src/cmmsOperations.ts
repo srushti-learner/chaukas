@@ -91,7 +91,7 @@ export function effectText(effect: CmmsEffect, spoken = false, numbers: Readonly
       `${spoken ? spokenEquipment(a.name, "en", false, numbers) : a.name}, ID ${id(a.id)}`).join("; ")}. `
       + `First due date from ${scheduleDate(effect.before, spoken, numbers)} to ${scheduleDate(effect.after, spoken, numbers)}. `
       + `Every ${quantity(positive(row(plan.recurrence).interval))} year; planning horizon ${horizon}. `
-      + "This changes future demo scheduling, not inspection completion or engineer approval.";
+      + "This changes future scheduling, not inspection completion or engineer approval.";
   }
   return `Ticket ${id(effect.id)}. ALL attached parts at location ${id(effect.locationId)}: `
     + effect.parts.map(p => `${spoken ? spokenDigits(p.name, numbers.identifierLanguage) : p.name}, part ID ${id(p.id)}, quantity ${quantity(p.quantity)}, before available ${quantity(p.available)}, before in stock ${quantity(p.inStock)}, before reserved ${quantity(p.reserved)}`

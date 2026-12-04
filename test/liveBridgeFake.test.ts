@@ -1959,6 +1959,8 @@ test("the Live config carries the tools and the VAD settings", () => {
   expect(String(cfg.systemInstruction)).not.toContain("every numeric digit is spoken as its individual ENGLISH");
   expect(String(cfg.systemInstruction)).toContain("Delivery changes intonation only, never words, numbers, warning strength or confirmation timing");
   expect(String(cfg.systemInstruction)).toContain("Never infer the worker's emotions");
+  expect(String(cfg.systemInstruction)).toContain("Do not add synthetic, demo or sample labels to the conversation");
+  expect(String(cfg.systemInstruction)).toContain("Never describe an unsent action as submitted");
 });
 
 test("mixed public and disabled-document answers remain separately attributed without a web fallback for missing plant evidence", async () => {
