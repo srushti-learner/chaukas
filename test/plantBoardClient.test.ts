@@ -429,8 +429,8 @@ test("ineligible Enterprise choices are labelled/disabled and cannot POST even i
   const client = fixture("engineer");
   client.enterpriseStatus.status = "synthetic_qualification";
   await client.init();
-  expect(client.element("enterprise-request").children[0].disabled).toBe(true);
-  expect(client.element("enterprise-request").children[0].textContent).toContain("not eligible");
+  expect(client.element("enterprise-request").children[1].disabled).toBe(true);
+  expect(client.element("enterprise-request").children[1].textContent).toContain("not eligible");
   expect(client.element("enterprise-status").textContent).toContain("No loaded pending request is eligible");
   expect(client.element("board-request-list").textContent).toContain("Not eligible for the current synthetic qualification");
   client.element("enterprise-request").value = "8";

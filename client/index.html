@@ -360,6 +360,23 @@
   .rc-note::before { content: "!"; flex: none; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(255,213,138,.5); color: #ffd58a; font: 700 10px/1 "Inter",sans-serif; }
   .request-card[hidden] { display: none; }
   #board-requests[data-enterprise="off"] .rc-enterprise { display: none; }
+  .er-card { display: flex; flex-direction: column; gap: 18px; }
+  .er-card > * { margin: 0; }
+  .er-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .er-head h2 { margin: 0; }
+  .er-pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.04); color: #d3d3d7; font-size: 12px; line-height: 1; white-space: nowrap; }
+  .er-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #b9b8bb; }
+  .er-lede { color: #d3d3d7; line-height: 1.6; }
+  .er-status { color: #b9b8bb; font-size: 13px; }
+  .er-status:empty { display: none; }
+  .er-form { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 16px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.02); }
+  .er-field { display: flex; flex-direction: column; gap: 8px; font-size: 12px; letter-spacing: .04em; color: #b9b8bb; }
+  #workspace-review-aside .er-field select { width: 100%; min-height: 48px; padding: 0 40px 0 14px; border: 1px solid rgba(255,255,255,.16); border-radius: 12px; background: rgba(0,0,0,.25) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23bdbdc1' stroke-width='1.5'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center; appearance: none; -webkit-appearance: none; color: #fff; font-size: 15px; }
+  #workspace-review-aside .er-field select:focus { border-color: #9ff0ec; outline: none; }
+  #workspace-review-aside .er-field select:disabled { color: #b9b8bb; }
+  #enterprise-prepare { width: 100%; min-height: 48px; padding: 14px 20px; }
+  .er-foot { padding-top: 16px; border-top: 1px solid var(--line); color: #b9b8bb; font-size: 12.5px; line-height: 1.65; }
+  #enterprise-draft:empty { display: none; }
   .rc-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin: 18px 0 6px; }
   .rc-toolbar > button { margin: 0; }
   .rc-filter { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 4px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.025); }
@@ -514,7 +531,7 @@
     <p id="board-demo-self-review" class="plant-note" hidden></p>
     <p id="board-prototype-self-approval" class="plant-note" hidden></p>
     <section id="board-requests" data-enterprise="off" hidden><div class="workspace-review-grid"><article class="card"><h2 id="board-requests-heading">Requests</h2><p class="muted">Reported conditions are not independently verified. A request is not a MaintainX ticket or permission to work.</p><div class="rc-toolbar"><div id="board-request-filter" class="rc-filter" role="group" aria-label="Filter requests by type"></div><button id="board-requests-refresh" class="secondary">Refresh requests</button></div><h3>Awaiting review</h3><div id="board-request-list"></div><section id="board-reviewed" hidden><h3>Approved and rejected requests · CMMS next steps</h3><p>Approval alone never submits a vendor record. If enabled and authorised, use the request's preview below, read the exact change, then explicitly confirm once. Unknown outcomes must be reconciled, not resubmitted.</p><div id="board-reviewed-list"></div></section></article>
-      <aside id="workspace-review-aside" hidden><article class="card"><div class="workspace-agent-header"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="muted">Not configured</span></div><p>Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><p id="enterprise-status" class="muted" role="status"></p><label>Pending request for synthetic qualification<select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button><p class="muted">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><div id="enterprise-draft"></div></article></aside>
+      <aside id="workspace-review-aside" hidden><article class="card er-card"><div class="er-head"><h2>Gemini Enterprise review</h2><span id="enterprise-integration-status" class="er-pill">Not configured</span></div><p class="er-lede">Synthetic qualification only. General private-plant transfer is not activated. Voice and local document retrieval remain separate.</p><p id="enterprise-status" class="er-status" role="status"></p><div class="er-form"><label class="er-field"><span>Pending request for synthetic qualification</span><select id="enterprise-request"></select></label><button id="enterprise-prepare" disabled>Prepare synthetic review draft</button></div><p class="er-foot">Only exact operator-approved request/source pins can be sent. Stock is not fetched. A draft cannot approve a request, verify physical condition or authorise work.</p><div id="enterprise-draft"></div></article></aside>
     </div></section>
     <section id="board-history" hidden><p class="muted">A bounded request-history snapshot for engineer handover, not an Enterprise-generated brief or a verified shift report. Counts cover only the loaded requests (up to 200), not all plant work.</p>
       <div class="workspace-metrics"><div class="workspace-metric">Loaded requests<strong id="board-handover-total">Not loaded</strong></div><div class="workspace-metric">Loaded pending<strong id="board-handover-open">Not loaded</strong></div><div class="workspace-metric">Loaded reviewed<strong id="board-handover-reviewed">Not loaded</strong></div></div>
@@ -1468,9 +1485,11 @@ async function refreshBoardRequests() {
     const pending = boardEngineer() ? result.requests.filter(request => request.status === "pending") : [];
     for (const request of pending) enterpriseEligibility.set(String(request.id), request.enterpriseReview || {
       eligible: false, message: "Enterprise eligibility is unavailable. Refresh before requesting any synthetic transfer." });
-    boardOptions("enterprise-request", pending.map(request => ({ id: String(request.id),
+    const enterpriseChoices = pending.map(request => ({ id: String(request.id),
       name: `Request ${request.id} - ${request.asset}${request.enterpriseReview?.eligible === true ? "" : " - not eligible"}`,
-      disabled: request.enterpriseReview?.eligible !== true })));
+      disabled: request.enterpriseReview?.eligible !== true }));
+    const anyEligible = enterpriseChoices.some(choice => !choice.disabled);
+    boardOptions("enterprise-request", [{ id: "", name: !pending.length ? "No pending requests" : anyEligible ? "Choose a request" : "No eligible requests", disabled: true }, ...enterpriseChoices]);
     $("enterprise-request").value = String(pending.find(request => request.enterpriseReview?.eligible === true)?.id || "");
     $("enterprise-prepare").disabled = !enterpriseSelectionEligible();
     $("board-request-list").textContent = ""; $("board-history-list").textContent = ""; $("board-reviewed-list").textContent = "";
