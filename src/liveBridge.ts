@@ -269,7 +269,8 @@ export class LiveBridge implements Bridge {
   private repairedInput?: object | number;
   /** Consecutive turns Chaukas could not interpret with nothing waiting; drives the recovery ladder. */
   private intentRecoveries = 0;
-  private semanticRepair?: { input: object | number; owner: string; text: string };
+  /** The turn awaiting its one automatic repair, and the dialogue act of the plan that failed validation. */
+  private semanticRepair?: { input: object | number; owner: string; text: string; act?: DialoguePlan["act"] };
   private awaitingResumeInput: boolean;
   private preview?: { scope: string; owner: string; machine?: string; issue?: string; priority?: string; candidate?: { id: string; label: string } };
 
@@ -924,6 +925,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (fromRepairSnapshot && this.semanticRepair) transcript = this.semanticRepair.text;
     const workerText = transcript.trim() || (this.session.requireAudioEvidence ? "" : this.typedInput);
     let dialoguePlan: DialoguePlan | undefined, dialogueError: unknown;
+    let repairDrift: { from: DialoguePlan["act"]; to: DialoguePlan["act"]; route: string } | undefined;
     try {
       if (wireName === "dialogue_turn") {
         const context = { requestPending: !!(this.session.pending || this.session.executing || this.session.replayable),
@@ -935,6 +937,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         const routed = routeDialogue(dialoguePlan, context, workerText);
         name = routed.name;
         args = { ...routed.args, dialogue_act: dialoguePlan.act };
+        // A repair corrects the arguments of what the worker said; it cannot reinterpret a statement as a question.
+        // Otherwise a rejected plan becomes an unrequested read, such as the whole machine registry.
+        const repairedAct = this.repairedInput === inputIdentity && this.semanticRepair?.input === inputIdentity
+          ? this.semanticRepair.act : undefined;
+        if (repairedAct && repairedAct !== "ask_info" && dialoguePlan.act === "ask_info") {
+          repairDrift = { from: repairedAct, to: dialoguePlan.act, route: name };
+          throw new VoiceIntentError("The repair reinterpreted the worker's statement as a question they did not ask.");
+        }
       } else if (this.dialogueContractAdvertised && wireName !== "audition_voice")
         throw new VoiceIntentError("Use the advertised dialogue_turn contract; a named operation alone cannot initiate a voice action.");
     } catch (error) { dialogueError = error; }
@@ -1021,6 +1031,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         || browseTool && !assetRequest && !semanticAssetRequest
           && !/^(?:next(?: machines)?|repeat|अगली(?: मशीनें)?|दोहराओ)[.!?।]*$/iu.test(workerText.trim()));
     try {
+      if (repairDrift) this.chaukas.recordAudit(trace.turnId, "voice_plan_repair_drift", repairDrift);
       if (dialogueError) throw dialogueError;
       if (dialoguePlan) {
         const record = { act: dialoguePlan.act, confidence: dialoguePlan.confidence, reference: dialoguePlan.reference ?? null, route: name };
@@ -1244,14 +1255,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       }
       if (e instanceof VoiceIntentError && semanticRequest && this.repairedInput !== inputIdentity && workerText) {
         this.repairedInput = inputIdentity;
-        this.semanticRepair = { input: inputIdentity, owner: this.session.user, text: workerText };
+        this.semanticRepair = { input: inputIdentity, owner: this.session.user, text: workerText, act: dialoguePlan?.act };
         this.cancelProgress();
         this.work.end(item, "cancelled");
         this.chaukas.recordAudit(trace.turnId, "voice_plan_repair", { tool: name, attempt: 1 });
         this.chaukas.stats.recordTrace(trace);
         if (this.acceptedDialogueInput === inputIdentity) this.acceptedDialogueInput = undefined;
         this.live?.sendToolResponse({ functionResponses: [{ id, name: wireName, response: {
-          status: "repair_required", say: "", instruction: `${e.message} Correct the tool arguments using this SAME worker turn and conversation. Do not ask the worker to repeat. Do not invent missing observations, IDs or consent. Only one automatic repair is allowed.`,
+          status: "repair_required", say: "", instruction: `${e.message} Correct the tool arguments using this SAME worker turn and conversation. Keep the worker's dialogue act: a statement stays a statement, never an unrequested question or list. Do not ask the worker to repeat. Do not invent missing observations, IDs or consent. Only one automatic repair is allowed.`,
         } }] });
         return;
       }

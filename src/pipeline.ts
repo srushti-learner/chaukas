@@ -623,6 +623,19 @@ export class Chaukas {
     return say("unknown", `I did not catch the ${kind} name. Please say it again.`, { unknown_kind: kind, text });
   }
 
+  /**
+   * Registered machines whose name contains every spoken word, for a bare equipment type: "प्रेस" offers Hydraulic
+   * Press 4/14 and Drill Press 9/19. Only as choices to ask about, never selected. Numbers and the generic word
+   * "machine" do not name a type.
+   */
+  private machineTypeChoices(text: string): string[] {
+    const words = normalize(text).split(" ").filter(Boolean);
+    if (!words.length || words.some(word => /\d/.test(word) || word === "machine")) return [];
+    return this.index.options("machine").map(([, label]) => label)
+      .filter(label => { const own = new Set(normalize(label).split(" ")); return words.every(word => own.has(word)); })
+      .slice(0, 4);
+  }
+
   private machineFamily(text: string): boolean {
     if (this.index.resolve("part", text).status === "resolved") return false;
     const query = normalize(text);
@@ -646,8 +659,11 @@ export class Chaukas {
       lastSeq: session.utterance?.lastSeq, candidate };
     const resolution = shorthand?.readShorthand ? shorthand
       : field === "machine" || field === "part" ? this.index.resolve(field, query) : null;
-    const choices = resolution?.status === "ambiguous" ? resolution.candidates.filter(c => c.score >= .6).slice(0, 3).map(c => c.label) : [];
-    const match = field === "machine" ? !query ? "missing" : resolution?.status === "unknown" ? "unknown"
+    // A bare equipment type ("प्रेस", "compressor") names a group of registered machines, not an unknown one: offer them.
+    const typed = field === "machine" && resolution?.status === "unknown" ? this.machineTypeChoices(query) : [];
+    const choices = typed.length ? typed
+      : resolution?.status === "ambiguous" ? resolution.candidates.filter(c => c.score >= .6).slice(0, 3).map(c => c.label) : [];
+    const match = field === "machine" ? !query ? "missing" : typed.length ? "ambiguous" : resolution?.status === "unknown" ? "unknown"
       : resolution?.status === "ambiguous" ? "ambiguous" : undefined : undefined;
     if (previous?.blocked) return say("blocked", "", { reason: "clarification_limit",
       instruction: "Stop repeating this failed request. Wait for the worker to supply a complete registered name, cancel, or start an explicitly new request." });
@@ -758,7 +774,7 @@ export class Chaukas {
       const supplied = dialogue?.slots[context.field];
       if (supplied !== undefined && (typeof supplied !== "string"
         || !quotedEntity(text, supplied)))
-        throw new VoiceIntentError("Extract only an entity span from this worker's words.");
+        throw new VoiceIntentError(`The ${context.field} slot must be words the worker actually said, copied exactly, e.g. "press" from "ek press se khatkhat aa rahi hai"; leave it empty if none was named.`);
       const entity = this.spokenEntity(context.field, typeof supplied === "string" ? supplied : text);
       const query = normalize(entity);
       const matches = /^\d+$/.test(query) ? this.index.options(context.field).filter(([, label]) => numbers(normalize(label)) === query) : [];
@@ -1499,8 +1515,9 @@ export class Chaukas {
     session.discardNavigationAfter(session.clarification?.lastSeq);
     const more = number + 1 < pages.length ? { en: "More names are available.", hi: "और नाम भी हैं।",
       mr: "आणखी नावे आहेत.", bn: "আরও নাম আছে।", ta: "மேலும் பெயர்கள் உள்ளன.", te: "ఇంకా పేర్లు ఉన్నాయి." }[language] : "";
-    const text = (category ? categoryRegistrySpeech(language, spokenQuantity(String(all.length), session.numberSpeech.numberLanguage), page.text + ".", category)
-      : page.text + ".") + (more ? ` ${more}` : "");
+    const text = category ? categoryRegistrySpeech(language, spokenQuantity(String(all.length), session.numberSpeech.numberLanguage), page.text + ".", category)
+        + (more ? ` ${more}` : "")
+      : `${phrases[0]}: ${page.text}.${more ? ` ${more}` : ""}`;
     return operational("answer", text, { kind: "record_read", text, machinePageToken: token, view: { kind: "cmms", title: "registered_machines",
       subject: category ? "Accessible name-based registry; not physical inventory" : "Authorised scoped registry", headline: `${all.length} registered; page ${number + 1} of ${pages.length}`,
       fields: [{ label: "registry_version", value: (await readDataVersion(asStorage(this.conn))) }, ...(category ? [{ label: "name_category", value: category }] : [])], rows: page.rows } });

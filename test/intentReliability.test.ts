@@ -49,13 +49,20 @@ function conversation(env = setup(), knowledge?: Knowledge) {
     await Promise.all([...bridge.calls.values()].map(pending => pending.done));
     return live.toolResponses.at(-1)!.response as { status: string; say: string };
   };
+  /** The model's automatic retry after `repair_required`: a new plan for the SAME worker turn, with no new input. */
+  const repair = async (act: string, extra: Record<string, unknown> = {}, language = "en") => {
+    await bridge.onMessage(call(`t${++turns}`, { act, confidence: 0.8, reply_language: language, purpose: "information",
+      observations: {}, slots: {}, ...extra }));
+    await Promise.all([...bridge.calls.values()].map(pending => pending.done));
+    return live.toolResponses.at(-1)!.response as { status: string; say: string };
+  };
   const audit = async (kind: string) => {
     await c.flushAudit();
     return env.conn.prepare("SELECT payload FROM audit WHERE kind=? ORDER BY id").all(kind)
       .map(row => JSON.parse(String((row as { payload: unknown }).payload)) as Record<string, unknown>);
   };
   const close = () => { bridge.close(); env.conn.close(); };
-  return { session: s, conn: env.conn, turn, audit, close };
+  return { session: s, conn: env.conn, turn, repair, audit, close };
 }
 
 const workOrder = (machine: string, issue = "air leak") =>
@@ -307,6 +314,50 @@ describe("machine clarification", () => {
       const out = await chat.turn("Press 4, Press 14", "provide_entity");
       expect(out.status).not.toBe("readback");
       expect(chat.session.pending).toBeNull();
+    } finally { chat.close(); }
+  });
+
+  // Live trace: the worker repeated the fault, the plan failed validation, and the automatic repair re-read the same
+  // statement as a question, reading out the whole registry the worker never asked for.
+  it("an automatic repair cannot turn the worker's statement into an unrequested machine list", async () => {
+    const chat = conversation();
+    const said = "Line 2 pe ek press se zor se khatkhat ki aawaz aa rahi hai aur niche oil tapak raha hai.";
+    try {
+      expect((await chat.turn(said, ...workOrder("", "khatkhat ki aawaz"), "hi")).status).toBe("clarify");
+      expect((await chat.turn(said, "provide_entity", { slots: { machine: "Line 2 press" } }, "hi")).status).toBe("repair_required");
+      const out = await chat.repair("ask_info", { tool: "browse_machines", slots: { action: "list" } }, "hi");
+      expect(out.say).not.toMatch(/Boiler one|Forklift two/);
+      expect(out.say).toMatch(/machine/i);
+      expect(chat.session.clarification).toMatchObject({ field: "machine" });
+      expect(chat.session.machineBrowse).toBeUndefined();
+      expect(await chat.audit("voice_plan_repair_drift")).toEqual([{ from: "provide_entity", to: "ask_info", route: "browse_machines" }]);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("a repair that keeps the worker's act corrects the machine span: \"ek press\" offers the registered presses", async () => {
+    const chat = conversation();
+    const said = "Line 2 pe ek press se zor se khatkhat ki aawaz aa rahi hai aur niche oil tapak raha hai.";
+    try {
+      await chat.turn(said, ...workOrder("", "khatkhat ki aawaz"), "hi");
+      expect((await chat.turn(said, "provide_entity", { slots: { machine: "Line 2 press" } }, "hi")).status).toBe("repair_required");
+      const out = await chat.repair("provide_entity", { slots: { machine: "press" } }, "hi");
+      expect(out.status).toBe("clarify");
+      expect(out.say).toMatch(/Hydraulic Press four/);
+      expect(out.say).toMatch(/Hydraulic Press fourteen/);
+      expect(out.say).not.toMatch(/नहीं मिली|not found/);
+      expect(chat.session.pending).toBeNull();
+      expect((await chat.turn("प्रेस चौदह", "provide_entity", { slots: { machine: "प्रेस चौदह" } }, "hi")).status).toBe("readback");
+      expect(chat.session.pending?.action.machineId).toBe("MCH-014");
+      expect(await chat.audit("voice_plan_repair_drift")).toEqual([]);
+    } finally { chat.close(); }
+  });
+
+  it("a machine list read to a Hindi speaker is framed in Hindi, not a bare run of English names", async () => {
+    const chat = conversation();
+    try {
+      const out = await chat.turn("मशीनों की लिस्ट सुनाओ", "ask_info", { tool: "browse_machines", slots: { action: "list" } }, "hi");
+      expect(out.say).toMatch(/^दर्ज मशीनें: Boiler one, Air Compressor two/);
     } finally { chat.close(); }
   });
 });
