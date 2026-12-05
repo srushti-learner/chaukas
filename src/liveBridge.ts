@@ -33,6 +33,7 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
+import { AMBIGUOUS_MIN } from "./resolve.js";
 import { equipmentSpan, faultMachineName, genericEquipment, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
@@ -202,6 +203,8 @@ const PROGRESS_STAGES = new Set<WorkStage>(["processing", "resolving", "verifyin
 
 /** Most machines read aloud as choices when a spoken type word spans several registered groups. */
 const MAX_SPOKEN_GROUP_CHOICES = 6;
+/** Longest worker phrase considered when looking for the registered machine name it is closest to. */
+const MAX_NAME_WORDS = 4;
 
 export class LiveBridge implements Bridge {
   live: LiveLike | null = null;
@@ -1723,15 +1726,44 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
    * press se ..." gives "press"; "Line 2" alone names nothing in the registry.
    */
   private groundedEquipment(text: string, supplied: string): string | undefined {
+    const index = this.chaukas.index;
+    const groups = registryGroups(index.options("machine").map(([, label]) => label));
     const words = supplied.split(/\s+/u).filter(Boolean);
     const runs = words.flatMap((_, start) => words.slice(start).map((__, n) => words.slice(start, start + n + 1).join(" ")))
       .sort((a, b) => b.length - a.length);
     for (const run of runs) {
       const said = turnSpan(text, run);
       if (!said || /^\d+$/u.test(normalize(said))) continue;
-      if (this.chaukas.index.resolve("machine", said).status !== "unknown" || genericEquipment(said)
-        || assetNameCategory(normalize(said))) return said;
+      if (index.resolve("machine", said).status !== "unknown" || genericEquipment(said)
+        || assetNameCategory(normalize(said)) || groups.some(group => registryGroupMatches(group, said))) return said;
     }
+    return this.nearestRegisteredSpan(text, supplied);
+  }
+
+  /**
+   * The worker's own phrase closest to a registered (CMMS) machine name, for names spoken loosely, misspelt by ASR or
+   * transliterated ("compresar 12", "hydraulic wala 14", "conveyer b"). The machine the model meant only ranks phrases
+   * the worker said; it never supplies words. The phrase is later resolved like any spoken name, so a near match is
+   * offered for confirmation and never selected.
+   */
+  private nearestRegisteredSpan(text: string, supplied: string): string | undefined {
+    const index = this.chaukas.index;
+    const meant = index.resolve("machine", supplied).candidates[0];
+    const target = meant && meant.score >= AMBIGUOUS_MIN ? meant.label : undefined;
+    const words = text.trim().split(/\s+/u).map(word => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, ""));
+    let best: { span: string; score: number } | undefined;
+    for (let start = 0; start < words.length; start++)
+      for (let end = start + 1; end <= Math.min(words.length, start + MAX_NAME_WORDS); end++) {
+        const span = words.slice(start, end).join(" ").trim();
+        const q = normalize(span);
+        // A phrase must carry a name word of its own: bare numbers and one-letter tokens match too much by chance.
+        if (!q || !/\p{L}{3}/u.test(q) || genericEquipment(span)) continue;
+        const candidates = index.resolve("machine", span).candidates;
+        const score = target ? candidates.find(candidate => candidate.label === target)?.score ?? 0 : candidates[0]?.score ?? 0;
+        if (score >= AMBIGUOUS_MIN && (!best || score > best.score || score === best.score && span.length > best.span.length))
+          best = { span, score };
+      }
+    return best?.span;
   }
 
   private async handleFaultDiscussion(text: string, args: Record<string, unknown>, language: Language,
@@ -1903,7 +1935,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       }
       state.unresolvedMachine = spokenName;
       const offerable = (label: string) => !state!.rejectedMachines?.includes(label);
-      state.machineCandidate = match.readShorthand && match.status === "resolved" && offerable(match.candidates[0].label)
+      // A shorthand ("Press 4") or a clear nearest registered name ("compresar 12") is offered as a yes/no question.
+      state.machineCandidate = !numberReply && match.status === "resolved" && offerable(match.candidates[0].label)
         ? match.candidates[0].label : undefined;
       // These are alternative scoped names, not a brand/model match or a selected machine.
       const category = referenceCategory, signature = numbers(normalize(spokenName));

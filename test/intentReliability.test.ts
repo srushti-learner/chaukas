@@ -385,6 +385,38 @@ describe("machine identity during a fault discussion", () => {
     } finally { chat.close(); }
   });
 
+  // Workers rarely say the exact CMMS name, and ASR misspells it. The nearest registered machine to the worker's own
+  // phrase is offered as a question (or, for a type word, its registered members); it is never selected or rejected.
+  it.each([
+    ["compresar 12 se awaaz aa rahi hai", "Air Compressor 12", "compresar 12", "Air Compressor 12"],
+    ["kompressor 12 me khatkhat hai", "Air Compressor 12", "kompressor 12", "Air Compressor 12"],
+    ["lath teen me vibration hai", "Lathe 3", "lath teen", "Lathe 3"],
+    ["conveyer b ruk ruk ke chal raha hai", "Conveyor B", "conveyer b", "Conveyor B"],
+  ])("a loosely spoken name (%s) is offered as the nearest registered machine", async (spoken, model, phrase, nearest) => {
+    const chat = conversation();
+    try {
+      const out = await chat.turn(spoken, "discuss_fault", { slots: { action: "observe", symptom_type: "sound", machine: model } }, "hi");
+      expect(out.status).toBe("clarify");
+      expect(chat.session.symptom?.machine).toBeUndefined();
+      expect(chat.session.symptom?.machineCandidate).toBe(nearest);
+      expect(out.say).toMatch(/^क्या .+ की बात कर रहे हैं\?$/);
+      expect(out.say).not.toMatch(/नहीं मिला|समझ नहीं पाई/);
+      expect(await chat.audit("voice_slot_grounded")).toEqual([{ field: "machine", grounded: phrase }]);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("a registered type word the worker said offers that type's machines", async () => {
+    const chat = conversation();
+    try {
+      const out = await chat.turn("drill wali machine me awaaz hai", "discuss_fault",
+        { slots: { action: "observe", symptom_type: "sound", machine: "Drill Press 9" } }, "hi");
+      expect(chat.session.symptom?.machine).toBeUndefined();
+      expect(chat.session.symptom?.machineChoices).toEqual(["Drill Press 9", "Drill Press 19"]);
+      expect(out.say).toMatch(/Drill Press nine या Drill Press nineteen/);
+    } finally { chat.close(); }
+  });
+
   it("an invented machine name with nothing the worker said behind it is dropped on the retry, not answered with a failure", async () => {
     const chat = conversation();
     const plain = "zor ki khatkhat aawaz aa rahi hai aur niche oil tapak raha hai";
