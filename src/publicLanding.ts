@@ -71,14 +71,16 @@ export async function createPublicLandingHandler(protectedWorkspace: string, opt
     let app = await readFile(new URL("../client/index.html", import.meta.url), "utf8");
     const interfaceScript = '<script src="/interface.js"></script>';
     const audioScript = '<script src="/audio/progress-speech.js"></script>';
-    if (!app.includes(interfaceScript) || !app.includes(audioScript)) throw new Error("The sample workspace script layout changed.");
+    const startupScript = '<script src="/audio/voice-start-buffer.js"></script>';
+    if (!app.includes(interfaceScript) || !app.includes(audioScript) || !app.includes(startupScript))
+      throw new Error("The sample workspace script layout changed.");
     app = app.replace(/<html\b/, `<html data-public-demo="true"${options.voiceEnabled ? ' data-prototype-voice="true"' : ""}`)
       .replace(interfaceScript, '<script src="/preview.js"></script>\n' + interfaceScript);
-    if (!options.voiceEnabled) app = app.replace(audioScript, "");
+    if (!options.voiceEnabled) app = app.replace(audioScript, "").replace(startupScript, "");
     workspace = asset(app, "text/html; charset=utf-8", true);
     routes.set("/interface.js", asset(await readFile(new URL("../client/interface.js", import.meta.url)), "text/javascript; charset=utf-8"));
-    if (options.voiceEnabled) routes.set("/audio/progress-speech.js",
-      asset(await readFile(new URL("../client/progress-speech.js", import.meta.url)), "text/javascript; charset=utf-8"));
+    if (options.voiceEnabled) for (const name of ["progress-speech.js", "voice-start-buffer.js"])
+      routes.set(`/audio/${name}`, asset(await readFile(new URL(`../client/${name}`, import.meta.url)), "text/javascript; charset=utf-8"));
     routes.set("/preview/workspace", asset(html, "text/html; charset=utf-8", true));
   }
   routes.set("/", asset(html, "text/html; charset=utf-8", options.demoEnabled || options.prototypeAliases));

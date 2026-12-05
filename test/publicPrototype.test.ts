@@ -60,12 +60,14 @@ test("live aliases enable actual microphone assets but expose no plant backend o
   const page = await ui.request("/?preview=engineer");
   expect(page.body).toContain('data-prototype-voice="true"');
   expect(page.body).toContain('src="/audio/progress-speech.js"');
+  expect(page.body).toContain('src="/audio/voice-start-buffer.js"');
   expect(page.headers["content-security-policy"]).toContain("connect-src 'self'");
   expect(page.headers["content-security-policy"]).toContain("worker-src blob:");
   expect(page.headers["permissions-policy"]).toContain("microphone=(self)");
   expect(page.headers["set-cookie"]![0]).toMatch(/Secure; HttpOnly; SameSite=Strict/);
   const cookie = page.headers["set-cookie"]![0].split(";")[0];
   expect(JSON.parse((await ui.request("/config", cookie)).body)).toMatchObject({ voiceEnabled: true, geminiAnswers: true });
+  expect((await ui.request("/audio/voice-start-buffer.js", cookie)).body).toContain("class VoiceStartBuffer");
   for (const path of ["/api/v1/plant/context", "/api/v1/plant/requests", "/auth/plant", "/console", "/src/server.ts"]) {
     expect((await ui.request(path, cookie)).status).toBe(404);
   }
