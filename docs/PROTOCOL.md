@@ -27,6 +27,63 @@ tool's `reply_language` metadata (`en`, `hi`, `mr`, `bn`, `ta`, `te`, or `und` t
 language). English is the initial default. Language changes do not reconnect
 or confirm an action. Binary frames are audio; text frames are JSON.
 
+Wait for `ready` before real-time microphone input: headerless little-endian signed
+PCM16, mono 16,000 Hz, nonempty even-length binary frames of at most 6,400 bytes
+(20 ms is 640 bytes). Send speech and silence; automatic Live VAD owns the boundary
+(default 650 ms silence). There is no input `activityEnd`/`audioStreamEnd` control.
+Output binary PCM16 is mono 24,000 Hz. `playback_done` means actual output drain,
+never input completion or consent. The app emits `turn_complete` with `final:true`
+and `output:"audio"` only after response audio began and no tool call is active or
+present in that Live message. Intermediate tool-call completion is suppressed even
+after PCM starts. `output:"routing_error"` marks exhausted source routing with no
+approved answer audio. A final generation marker is not a playback/hearing receipt.
+
+The semantic `preview_request` tool accepts `show`, `confirm_machine`, `reject_machine`
+or `cancel`, with turn kind `preview_request`/`correction` and operation `preview_request`
+(cancel may use kind `cancel`). Machine/issue and optional priority quote are exact current
+input spans. Priority is `NONE|LOW|MEDIUM|HIGH`; `priority_relation:set|remove` distinguishes
+an affirmative value from removal of a previously supplied value. Explicit
+`turn.reference:machine` may reuse current scoped fault identity/quoted slots.
+Unique candidate acknowledgment selects only that connection/owner-scoped preview.
+The emitted frame is:
+
+```json
+{"type":"request_preview","turn_id":"<tool turn>","submitted":false,"confirmable":false,"executable":false,"pending":false,"draft":{"machine":"<registered name>","issue":"<user facts>","priority":"MEDIUM"}}
+```
+
+Priority is omitted when unsupplied/removed. The accompanying `cmms_read` card has
+provider `unsubmitted-preview`, title `Unsubmitted preview`, headline `Not submitted ·
+not confirmable`, machine/issue/optional preview-priority fields and no action/idempotency
+key. No internal review, CMMS write, pending confirmation or independent-hearing claim
+exists. Preview audio is consumed; a real proposal requires the separate fresh-hearing,
+readback, confirmation and engineer-approval path.
+
+An exhausted interpretation repair emits visible `error` first, then
+`{"type":"error_recovery","reason":"interpretation","authority":"error_only","language":"hi","text":"<authoritative template>","turn_id":"<tool turn>"}`.
+This is **text for browser-local SpeechSynthesis**, not server recovery PCM. The actual
+app waits at most one second for `voiceschanged`, selects a matching installed
+`localService` voice, pauses microphone forwarding during recovery and reports
+`{"type":"error_recovery_done","turn_id":"<same turn>","status":"played|unavailable"}`.
+The server accepts a bounded, connection-local outstanding recovery ID once and emits
+`error_recovery_delivery` with `authority:error_only`, `reported:true`,
+`hearingVerified:false`. This informational receipt never calls `playback_done`.
+Native-only clients without local speech must report unavailable, not synthesize substitute
+audio. Offline English/Hindi Play checks exercise this same handler without a socket.
+Recovery delivery is not a Live-generation completion marker. A handled silent error
+completion may emit no final `turn_complete`; clients must retain the separate recovery
+outcome and bounded timeout rather than claim a final answer/audio drain.
+
+`VOICE_PLAN_DIAGNOSTICS_ENABLED=true` is development/local-only and defaults off.
+It records actual selected safe enums and validation categories in existing trace/audit
+events; private fields use length/SHA256/current-span offsets. It adds no raw production
+logging or unauthorised debug endpoint.
+Each failed semantic attempt emits an existing-format `trace` event with
+`status:validation_failed` and `trace.notes.voice_plan` / `voice_plan_validation`,
+before either `repair_required` or the visible exhausted error. Notes include only
+redacted selected fields and static validation categories. Input context reports
+audio/text mode, acoustic capture generation and whether the one pending repair
+snapshot supplied validation text; it is not an identity or hearing claim.
+
 For a language mismatch, preserve the browser transcript before reloading. Compare
 `user_text`, the `language` event, `localized_reply` (approved wording), and
 `assistant_text` (generated output transcription). An English operational `say` in
@@ -543,8 +600,9 @@ offer only relevant matching candidates, never the first three arbitrary registr
 Choices are not exhaustive or mandatory. `none of these/my machine is different`
 keeps the original fault and asks for another full name/ID; it does not cancel or
 substitute a machine. `browse_machines({action:"list"|"next"|"repeat"})` reads the
-actual scoped registered names and exact IDs without selecting one. A page groups at most
-three names, split further at 540 body characters when needed; no name text is discarded.
+actual scoped registered names without selecting one. Names are comma-separated without
+spoken page labels. Chunks hold at most twenty names, or three when IDs are explicitly
+requested, split further at 540 body characters when needed; no name text is discarded.
 MaintainX IDs come from verified mappings, not inferred prefixes. In voice mode an incomplete
 page is repeated before navigation advances. Pages remain available throughout the
 active voice channel and are invalidated by identity/master-data changes.
@@ -586,7 +644,7 @@ Counts of part types are distinguished from units of a named part; an unavailabl
 verified aggregate is explained, not calculated from a partial registry.
 Generic definitions such as "what is a bearing" remain general questions.
 
-Equipment discovery uses `query_assets({question,intent,group?,name?,exclude_groups?})`,
+Equipment discovery uses `query_assets({question,intent,count_scope?,group?,name?,exclude_groups?})`,
 with read-only intents `list`, `count`, `groups` and `lookup`. The existing Live model
 interprets conversational meaning, including differently phrased questions about other
 groups; there is no separate classification/model round trip. The gateway validates this
@@ -599,6 +657,12 @@ or a filter on the complete asset list. Discovery also includes up to three actu
 registered names that do not match that dictionary, without inventing their groups;
 the complete scoped list remains available. Unknown/qualified group labels are not
 silently replaced with all equipment.
+Semantic `count` plans must explicitly select `count_scope:all_assets|group`.
+Group scope requires a nonempty preserved `group`; all-assets scope cannot select a
+group. Missing/inconsistent scope fails validation and enters the same bounded repair,
+never silently counting every asset. Legacy callers without `turn` and non-count
+intents retain their existing behavior. Explicit but semantically incorrect model
+classification still requires qualification; the gateway does not guess a missing group.
 
 Advertised conversational tools additionally require
 `turn:{kind,purpose,reference?,fields?,observations?}`. The existing Live model selects
@@ -606,10 +670,33 @@ question/follow-up/observation/create-request/preference/cancel intent and disti
 information from physical-work instructions; there is no extra intent-classification
 call. Semantic requests bypass legacy keyword rerouting. CMMS field choices, clock
 `component:date|time`, weather `measurement:current_temperature|unsupported` and number
-preferences are typed plans, not phrase recognizers. Legacy calls remain compatible.
-`discuss_fault` uses `action:observe|history`, `symptom_type:sound|other` and exact
+preferences are typed plans, not phrase recognizers. Once the Live configuration advertises
+the semantic contract, missing metadata also triggers bounded repair rather than legacy
+phrase routing. Direct legacy callers remain compatible.
+`discuss_fault` uses `action:observe|history|summary`, `symptom_type:sound|other` and exact
 current-turn observation quotes for description/onset/pattern. Translated/invented
-observations fail validation. Already supplied observations persist through follow-ups.
+observations fail validation. Already supplied observations persist through follow-ups
+but are recited only for an explicit summary. Semantic equipment spans take precedence
+over the compatibility extractor, which stops before trailing sentences.
+`machine_relation:mention|not_present|confirm|reject` separates a named observation or
+identity correction from acknowledgment of a previously offered candidate. A negative
+identity statement is not proof of physical absence and is not a request submission.
+Named `confirm` resolves only a quoted current-turn equipment span through the scoped
+read resolver; a nameless confirmation still requires a single offered candidate.
+Invalid equipment plans do not mark the fault input processed, so the bounded
+same-input repair can retain corrected observations instead of repeating the old prompt.
+A pending AUDIO semantic repair retains only its original current-input text, input
+identity and owner across a quiet Live tool-turn completion. New acoustic capture,
+new transcription, typed input, interruption, cancellation or close invalidates it.
+Successful/exhausted handling clears it. Exact-span validation still applies: an old
+observation cannot become a current quote after a named correction. This bounded
+read/interpretation snapshot never resets consumed clips, restores a readback receipt
+or supplies independent fresh-hearing/confirmation authority.
+Unique numbered suffixes of scoped registered names can offer a canonical candidate;
+numbers and distinguishing prefixes are not discarded. Fuzzy alternatives and ambiguous
+suffixes cannot be acknowledged as a selected candidate. Proposal-stage acknowledgment
+retains the fault and proceeds to independent hearing/full readback, never execution;
+a rejected candidate clears that identity while explicit cancellation cancels the request.
 Read references resolve only under freshly authorised matching scope; reads are fresh,
 and read context never supplies write targets or confirmation authority.
 Malformed semantic plans receive at most one silent `repair_required` tool response per
@@ -621,19 +708,37 @@ and output defence, not the primary interpreter of these new requests.
 Actual worker wording overrides guessed equipment or an unfiltered
 `browse_machines`, `read_cmms` or general call. For example, "how many motors
 are there in the plant" reports only exact category-word matches in accessible
-registered names. The spoken reply explicitly labels this as a name-based registry
-result, not a complete physical plant inventory or an authoritative asset classification.
+registered names. Counts answer directly, without reading a name-list page. The panel
+retains the name-based classification and physical-inventory limitation; routine speech
+does not repeat them.
 Qualified/unsupported categories clarify instead of inventing metadata; zero name
-matches does not establish physical absence. Exact lookup accepts approved aliases
-or exact IDs only, never fuzzy substitution. Unknown names request the full registered
+matches does not establish physical absence. Lookup accepts approved aliases, exact IDs
+or a unique scoped numbered suffix for a read, never fuzzy substitution. Unknown names request the full registered
 name/model/ID; ambiguous aliases offer only actual matching records.
-All-machine browsing still pages the complete scoped registry three at a time.
+All-machine browsing retains bounded chunks and explicit next/repeat navigation.
 Category next/repeat pages retain the filter and full-output playback gate;
 scope/version changes and channel closure invalidate navigation.
 These reads do not populate write fields or inherit equipment from previous answers.
 `asset_query_route` audits retain bounded tool/source/intent/status/category and
 registry version, not questions or transcripts. Registry results have no invented
 sync timestamp; current stock/status/details still require existing fresh CMMS reads.
+
+`read_plant_requests({question,source,status,reviewer,period,machine?,turn})` is distinct
+from requester-specific `read_request_updates` notifications. Internal source statuses
+are `pending|decided|approved|rejected|all`; reviewer is `any|self`, where self is permitted
+only for decided/approved/rejected records and compares verified `decided_by` metadata.
+Optional equipment, actor and date filters apply before result limits. Periods are
+`all|last_7_days|last_30_days`, bounded by server time; pending/all use creation time and
+decisions use decision time. Missing attribution/time metadata or truncated results
+prevent a claim that no matching history exists. Reads do not mark notifications or
+confirm a pending action.
+The CMMS source supports named-equipment open/all reads through existing adapters.
+It explicitly reports unavailable date filters, the distinction between completion,
+cancellation and skipped work, and the missing app-actor-to-vendor-completer mapping;
+it does not equate assignment or creation with "closed by me". Custom date windows and
+arbitrary CMMS completion filters are not implemented.
+`converse({topic:"unsupported_operation",operation:"delete_work_order",turn})` explains that work-order deletion is
+unsupported without discarding the current read reference or routing to plant documents.
 
 Source-provider failures return local six-language recovery speech without another
 general/translation request. Developer `tool_source_failed` diagnostics retain tool,

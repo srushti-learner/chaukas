@@ -17,7 +17,7 @@ import { AliasIndex } from "../src/resolve.js";
 import { hasLanguageScript } from "../src/language.js";
 import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
-import { assetFocus, assetQueryFocus } from "../src/assetQuery.js";
+import { assetFocus, assetQueryFocus, categoryNameMatches } from "../src/assetQuery.js";
 import { reportBody } from "../src/faultConversation.js";
 import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
@@ -50,6 +50,350 @@ function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0], 
   return { b, c, s, sent, live, conn: env.conn };
 }
 
+async function nativeWorker(b: LiveBridge, text: string) {
+  const audio = Buffer.concat([pcm(.5, .2), silence(28800)]);
+  for (let offset = 0; offset < audio.length; offset += 640) b.sendAudio(audio.subarray(offset, offset + 640));
+  await b.onMessage(content({ inputTranscription: { text, finished: true } }));
+}
+
+test.each([
+  ["चार नंबर वाला प्रेस लोड के टाइम खरखर करता है। मुझे नहीं पता क्या हुआ।",
+    { description: "खरखर करता है", onset: "लोड के टाइम" }],
+  ["अभी 5 मिनट पहले शुरू हुआ। अब आवाज लगातार आ रही है, रुक-रुक कर नहीं।",
+    { description: "आवाज लगातार आ रही है", onset: "5 मिनट पहले शुरू हुआ", pattern: "रुक-रुक कर नहीं" }],
+])("AUDIO same-input repair retains the verified original spans after Live completion: %s", async (text, observations) => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.voicePlanDiagnosticsEnabled = true; s.utterance = null;
+  try {
+    await nativeWorker(b, String(text));
+    await b.onMessage(call("bad-audio-plan", "discuss_fault", { action: "observe", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "UNRECORDED_SYNTHETIC_TEXT" } } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("same-audio-repaired", "discuss_fault", { action: "observe", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(s.symptom).toMatchObject(observations as object);
+    const rows = conn.prepare("SELECT payload FROM audit WHERE kind='voice_plan_diagnostics' ORDER BY id").all()
+      .map(row => JSON.parse(String(row.payload)));
+    expect(rows).toHaveLength(2);
+    expect(rows[1].input).toEqual(rows[0].input);
+    expect(rows[1].input.length).toBe(String(text).length);
+    expect(rows[1].input_context).toMatchObject({ mode: "audio", from_repair_snapshot: true });
+    expect(live.textIn).toEqual([]);
+    expect(s.pending).toBeNull(); expect(s.utterance).toBeNull(); expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0); expect(count(conn, "approvals")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("both failed AUDIO plans expose redacted diagnostic traces without admitting stale correction observations", async () => {
+  const { b, c, s, live, sent, conn } = makeBridge();
+  c.cfg.voicePlanDiagnosticsEnabled = true; s.utterance = null;
+  const text = "हां, हाइड्रोलिक प्रेस 4 की बात कर रहा हूं, दूसरी मशीन नहीं।";
+  const wrong = { action: "observe", symptom_type: "sound", api_key: "never-log-this-key", actor_id: "private-actor",
+    turn: { kind: "correction", purpose: "information", observations: { description: "खरखर करता है", onset: "लोड के टाइम" } } };
+  try {
+    await nativeWorker(b, text);
+    await b.onMessage(call("first-stale-quotes", "discuss_fault", wrong)); await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("retry-stale-quotes", "discuss_fault", wrong)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("error");
+    const traces = sent.map(([, value]) => value as Record<string, unknown>).filter(value => value.status === "validation_failed");
+    expect(traces).toHaveLength(2);
+    for (const trace of traces) expect(trace).toMatchObject({ trace: { notes: {
+      voice_plan: { input: { length: text.length } },
+      voice_plan_validation: { validation_failure: "Observations must quote this worker turn exactly." },
+    } } });
+    expect(JSON.stringify(traces)).not.toContain(text);
+    expect(JSON.stringify(traces)).not.toMatch(/never-log-this-key|private-actor|खरखर करता है|लोड के टाइम/);
+    expect(s.symptom).toBeUndefined(); expect(s.pending).toBeNull();
+    expect(live.textIn).toEqual([]);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["audio", "transcription", "text"] as const)("a new %s input invalidates the read-only repair snapshot", async mode => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.voicePlanDiagnosticsEnabled = true; s.utterance = null;
+  const wrong = { action: "observe", symptom_type: "sound",
+    turn: { kind: "observation", purpose: "information", observations: { description: "UNRECORDED_SYNTHETIC_TEXT" } } };
+  try {
+    await nativeWorker(b, "Press 4 makes rattling");
+    await b.onMessage(call("old-plan", "discuss_fault", wrong)); await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    if (mode === "audio") await nativeWorker(b, "Press 14 has a leak");
+    else if (mode === "transcription") await b.onMessage(content({ inputTranscription: { text: "Press 14 has a leak", finished: true } }));
+    else b.sendText("Press 14 has a leak");
+    await b.onMessage(call("must-not-reuse-old-words", "discuss_fault", { action: "observe", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "rattling" } } })); await settle(b);
+    expect(["repair_required", "error"]).toContain(live.toolResponses.at(-1)?.response.status);
+    const row = conn.prepare("SELECT payload FROM audit WHERE kind='voice_plan_validation' ORDER BY id DESC LIMIT 1").get();
+    expect(JSON.parse(String(row?.payload)).validation_failure).toBe("Observations must quote this worker turn exactly.");
+    expect(s.symptom).toBeUndefined(); expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([[false, "development", "local"], [true, "production", "local"], [true, "development", "cloud-run"]] as const)(
+  "failed-plan traces remain disabled outside the local opt-in: %s/%s/%s", async (enabled, environment, deployment) => {
+    const { b, c, sent, conn } = makeBridge();
+    c.cfg.voicePlanDiagnosticsEnabled = enabled; c.cfg.environment = environment; c.cfg.deploymentMode = deployment;
+    try {
+      b.sendText("rattling");
+      const wrong = { action: "observe", symptom_type: "sound",
+        turn: { kind: "observation", purpose: "information", observations: { description: "not heard" } } };
+      await b.onMessage(call("off-first", "discuss_fault", wrong)); await settle(b);
+      await b.onMessage(call("off-second", "discuss_fault", wrong)); await settle(b);
+      expect(sent.map(([, value]) => value)).not.toContainEqual(expect.objectContaining({ status: "validation_failed" }));
+      expect(conn.prepare("SELECT count(*) n FROM audit WHERE kind IN ('voice_plan_diagnostics','voice_plan_validation')").get()?.n).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
+
+test.each(["success", "exhausted", "cancel", "interrupted"] as const)(
+  "the AUDIO repair snapshot ends after %s without restoring old speech authority", async outcome => {
+    const { b, c, s, live, conn } = makeBridge();
+    c.cfg.voicePlanDiagnosticsEnabled = true; s.utterance = null;
+    const plan = (description: string) => ({ action: "observe", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description } } });
+    try {
+      await nativeWorker(b, "Press 4 makes rattling");
+      const originalAudio = s.utterance;
+      await b.onMessage(call("pending-repair", "discuss_fault", plan("not heard"))); await settle(b);
+      expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+      await b.onMessage(content({ turnComplete: true }));
+      if (outcome === "success" || outcome === "exhausted") {
+        await b.onMessage(call("finish-repair", "discuss_fault", plan(outcome === "success" ? "rattling" : "not heard"))); await settle(b);
+      } else if (outcome === "cancel") {
+        await b.onMessage(Object.assign(new LiveServerMessage(), { toolCallCancellation: { ids: ["pending-repair"] } }));
+      } else await b.onMessage(content({ interrupted: true }));
+      await b.onMessage(content({ turnComplete: true }));
+      await b.onMessage(call("cannot-resurrect-words", "discuss_fault", plan("rattling"))); await settle(b);
+      const row = conn.prepare("SELECT payload FROM audit WHERE kind='voice_plan_diagnostics' ORDER BY id DESC LIMIT 1").get();
+      expect(JSON.parse(String(row?.payload))).toMatchObject({ input: { length: 0 },
+        input_context: { from_repair_snapshot: false } });
+      expect(s.pending).toBeNull();
+      expect(s.utterance).toBe(outcome === "success" ? null : originalAudio);
+      expect(s.readbackPlayed).toBe(false);
+      expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
+
+test("AUDIO omitted count scope repairs into four scoped press names, not twenty assets", async () => {
+  const { b, s, live, conn } = makeBridge();
+  s.utterance = null;
+  const question = "प्रेस के कितने नाम हैं?";
+  const turn = { kind: "question", purpose: "information" };
+  try {
+    await nativeWorker(b, question);
+    await b.onMessage(call("missing-count-scope", "query_assets", { question, intent: "count", turn })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("scoped-count", "query_assets", { question, intent: "count", count_scope: "group", group: "press", turn })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toBe("four listed presses.");
+    await nativeWorker(b, "How many registered asset names overall?");
+    await b.onMessage(call("explicit-all", "query_assets", { question: "How many registered asset names overall?",
+      intent: "count", count_scope: "all_assets", turn })); await settle(b);
+    expect(String(live.toolResponses.at(-1)?.response.say)).toContain("twenty");
+    expect(String(live.toolResponses.at(-1)?.response.say)).toContain("listed");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([{ count_scope: "group" }, { count_scope: "group", group: "   " },
+  { count_scope: "all_assets", group: "press" }, { count_scope: "invented" }])(
+  "semantic count scope rejects missing/inconsistent groups: %j", args => {
+    expect(() => assetQueryFocus("Count the requested records", { intent: "count", turn: { kind: "question", purpose: "information" }, ...args }))
+      .toThrow(/scope|Group counts/);
+    expect(assetQueryFocus("legacy count", { intent: "count" })).toEqual({ kind: "all", count: true });
+    expect(assetQueryFocus("non-count list", { intent: "list", turn: { kind: "question", purpose: "information" } }))
+      .toEqual({ kind: "all", count: false });
+    expect(assetQueryFocus("qualified group", { intent: "count", count_scope: "group", group: "electric press",
+      turn: { kind: "question", purpose: "information" } })).toEqual({ kind: "category", category: undefined, count: true });
+  });
+test("a corrected Hinglish preview is unsubmitted and cannot become a request from an acknowledgment", async () => {
+  const listener = new MockSecondListener();
+  const { b, s, live, sent, conn } = makeBridge(listener);
+  const text = "Bas ek unsubmitted request ka preview dikha do: Press 4, rattling noise, medium priority. Engineer ko bhejna abhi nahi.";
+  const turn = { kind: "preview_request", purpose: "information", operation: "preview_request" };
+  try {
+    b.sendText(text);
+    s.requireAudioEvidence = true; s.addUtterance(pcm(.5, .2));
+    await b.onMessage(content({ inputTranscription: { text, finished: true } }));
+    await b.onMessage(call("wrong-delete", "converse", { topic: "unsupported_operation", operation: "delete_work_order", turn }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    await b.onMessage(call("draft-only", "preview_request", { action: "show", machine: "Press 4", issue: "rattling noise",
+      priority: "MEDIUM", priority_quote: "medium priority", turn })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "preview" });
+    expect(String(live.toolResponses.at(-1)?.response.say)).toContain("Unsubmitted preview only; not confirmable");
+    expect(sent.map(([, value]) => value)).toContainEqual(expect.objectContaining({ type: "request_preview",
+      submitted: false, confirmable: false, executable: false, pending: false,
+      draft: { machine: "Hydraulic Press 4", issue: "rattling noise", priority: "MEDIUM" } }));
+    expect(s.utterance).toBeNull();
+    b.onPlaybackDone(); b.sendText("Haan, theek hai.");
+    await b.onMessage(call("not-submission-consent", "user_reply", { text: "Haan, theek hai.",
+      turn: { kind: "follow_up", purpose: "information" } })); await settle(b);
+    expect(s.pending).toBeNull(); expect(s.clarification).toBeNull(); expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0); expect(count(conn, "approvals")).toBe(0);
+    const proposal = { machine: "Press 4", issue: "synthetic flutter",
+      turn: { kind: "create_request", purpose: "information" } };
+    b.sendText("Create a request for Press 4, synthetic flutter."); s.requireAudioEvidence = true;
+    await b.onMessage(call("no-preview-hearing", "report_breakdown", proposal)); await settle(b);
+    expect(s.pending?.check).toBe("unverified"); expect(s.pending?.steps[0].challenge?.kind).toBe("machine");
+    expect(s.readbackPlayed).toBe(false); expect(listener.calls).toBe(0);
+    b.sendText("Create a request for Press 4, synthetic flutter."); s.requireAudioEvidence = true; s.addUtterance(pcm(.5, .2));
+    await b.onMessage(call("fresh-proposal", "report_breakdown", proposal)); await settle(b);
+    expect(s.pending?.action.name).toBe("report_breakdown"); expect(s.readbackPlayed).toBe(false);
+    expect(s.pending?.action.issue).toBe("synthetic flutter"); expect(listener.calls).toBe(1);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("preview shorthand acknowledgment only identifies its scoped draft candidate", async () => {
+  const { b, s, live, conn } = makeBridge();
+  const turn = { kind: "preview_request", purpose: "information", operation: "preview_request" };
+  try {
+    conn.prepare("DELETE FROM aliases WHERE kind='machine' AND record_id='MCH-004'").run(); bumpDataVersion(conn);
+    b.sendText("press 4, rattling");
+    await b.onMessage(call("preview-short", "preview_request", { action: "show", machine: "press 4", issue: "rattling", turn })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toBe("Do you mean Hydraulic Press four?");
+    b.onPlaybackDone(); b.sendText("yes");
+    await b.onMessage(call("identity-only", "preview_request", { action: "confirm_machine", turn })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status, JSON.stringify(live.toolResponses.at(-1)?.response)).toBe("preview");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+    s.user = "other-actor"; b.sendText("show the draft");
+    await b.onMessage(call("stale-owner", "preview_request", { action: "show", turn })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(String(live.toolResponses.at(-1)?.response.say)).not.toContain("rattling");
+  } finally { b.close(); conn.close(); }
+});
+
+test("context preview retains quoted fault slots, supports explicit priority removal and isolates a different machine", async () => {
+  const { b, s, live, sent, conn } = makeBridge();
+  const preview = { kind: "preview_request", purpose: "information", operation: "preview_request" };
+  try {
+    b.sendText("Press 4 ki khadkhad do minute se lagatar hai");
+    await b.onMessage(call("observations", "discuss_fault", { action: "observe", machine: "Press 4", symptom_type: "sound",
+      machine_relation: "mention", turn: { kind: "observation", purpose: "information",
+        observations: { description: "khadkhad", onset: "do minute se", pattern: "lagatar" } } })); await settle(b);
+    b.sendText("Sirf iska preview, medium priority. Submit nahi.");
+    await b.onMessage(call("context-preview", "preview_request", { action: "show", priority: "MEDIUM", priority_relation: "set",
+      priority_quote: "medium priority", turn: { ...preview, reference: "machine" } })); await settle(b);
+    expect(sent.map(([, value]) => value)).toContainEqual(expect.objectContaining({ type: "request_preview",
+      draft: { machine: "Hydraulic Press 4", issue: "khadkhad; do minute se; lagatar", priority: "MEDIUM" } }));
+    b.sendText("medium priority mat rakho");
+    await b.onMessage(call("remove-priority", "preview_request", { action: "show", priority: "MEDIUM", priority_relation: "remove",
+      priority_quote: "medium priority mat rakho", turn: { ...preview, kind: "correction" } })); await settle(b);
+    const frame = sent.map(([, value]) => value).filter(value => (value as { type?: string }).type === "request_preview").at(-1);
+    expect(frame).toMatchObject({ draft: { issue: "khadkhad; do minute se; lagatar" } });
+    expect(frame).not.toHaveProperty("draft.priority");
+    b.sendText("Drive Motor 3 ka preview");
+    await b.onMessage(call("different-preview", "preview_request", { action: "show", machine: "Drive Motor 3", turn: preview })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("Live tool-call completion after PCM begins is not a final app turn marker", async () => {
+  const { b, live, sent, conn } = makeBridge();
+  try {
+    b.sendText("Hello");
+    const args = { topic: "greeting", turn: { kind: "question", purpose: "information" } };
+    await b.onMessage(call("greeting", "converse", args)); await settle(b);
+    const output = () => b.onMessage(content({ outputTranscription: { text: String(live.toolResponses.at(-1)?.response.say) },
+      modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] } }));
+    await output();
+    const intermediate = call("continued-tool", "converse", args); intermediate.serverContent = { turnComplete: true };
+    await b.onMessage(intermediate); await settle(b);
+    expect(sent.filter(([, value]) => (value as { type?: string }).type === "turn_complete")).toHaveLength(0);
+    await output(); await b.onMessage(content({ turnComplete: true }));
+    expect(sent.map(([, value]) => value)).toContainEqual({ type: "turn_complete", final: true, output: "audio" });
+    expect(sent.filter(([, value]) => (value as { type?: string }).type === "turn_complete")).toHaveLength(1);
+  } finally { b.close(); conn.close(); }
+});
+
+test("preview fields reject translations and mismatched priorities without poisoning the corrected input", async () => {
+  const { b, s, live, conn } = makeBridge();
+  const turn = { kind: "correction", purpose: "information", operation: "preview_request" };
+  try {
+    b.sendText("Arre delete nahi bola! Sirf draft preview chahiye, submit nahi. Press 4 ki khadkhad, medium priority.");
+    await b.onMessage(call("invented-preview", "preview_request", { action: "show", machine: "Press 4", issue: "rattling", turn })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    await b.onMessage(call("quoted-preview", "preview_request", { action: "show", machine: "Press 4", issue: "khadkhad",
+      priority: "MEDIUM", priority_quote: "medium priority", turn })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("preview");
+    b.sendText("medium priority");
+    await b.onMessage(call("wrong-priority", "preview_request", { action: "show", priority: "HIGH", priority_quote: "medium priority", turn }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("opt-in diagnostics preserve selected enum/spans without raw private fields or production logging", async () => {
+  const { b, c, live, conn } = makeBridge();
+  try {
+    c.cfg.voicePlanDiagnosticsEnabled = true;
+    b.sendText("Press 4 makes khadkhad");
+    await b.onMessage(call("diagnostic-plan", "discuss_fault", { text: "Press 4 makes khadkhad", machine: "Press 4",
+      action: "observe", symptom_type: "sound", api_key: "never-log-this-credential",
+      turn: { kind: "observation", purpose: "information", observations: { description: "private invented document content" } } }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    const rows = conn.prepare("SELECT payload FROM audit WHERE kind IN ('voice_plan_diagnostics','voice_plan_validation')").all();
+    const text = JSON.stringify(rows);
+    expect(rows).toHaveLength(2);
+    expect(text).toContain("Observations must quote this worker turn exactly.");
+    expect(JSON.parse(String(rows[0].payload)).selected.machine.current_span).toBe(0);
+    expect(JSON.parse(String(rows[1].payload)).selected.turn.observations.description.current_span).toBe(-1);
+    expect(text).not.toContain("never-log-this-credential");
+    expect(text).not.toContain("private invented document content");
+    c.cfg.environment = "production"; b.sendText("Hello");
+    await b.onMessage(call("production-plan", "converse", { topic: "greeting", turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(conn.prepare("SELECT count(*) AS n FROM audit WHERE kind IN ('voice_plan_diagnostics','voice_plan_validation')").get()?.n).toBe(2);
+  } finally { b.close(); conn.close(); }
+});
+
+test("handled interpretation failure uses the separate error-only channel, never native answer or readback authority", async () => {
+  const { b, s, live, sent, conn } = makeBridge();
+  const invalid = { action: "observe", symptom_type: "sound",
+    turn: { kind: "observation", purpose: "information", observations: { description: "invented" } } };
+  try {
+    b.sendText("khadkhad");
+    await b.onMessage(call("first-malformed", "discuss_fault", invalid)); await settle(b);
+    await b.onMessage(call("second-malformed", "discuss_fault", invalid)); await settle(b);
+    const events = sent.map(([, value]) => value as Record<string, unknown>);
+    const recovery = events.findIndex(value => value.type === "error_recovery");
+    expect(recovery).toBeGreaterThan(events.findIndex(value => value.type === "error"));
+    expect(events[recovery]).toMatchObject({ authority: "error_only", reason: "interpretation",
+      text: "I couldn't interpret that turn reliably. No request was submitted." });
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: "" });
+    await b.onMessage(Object.assign(new LiveServerMessage(), { serverContent: { modelTurn: {
+      parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } }));
+    expect(sent.filter(([kind]) => kind === "audio")).toEqual([]);
+    b.onPlaybackDone(); expect(s.readbackPlayed).toBe(false); expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test("incidental counts retain fault slots, while an explicit new fault clears unrelated observations", async () => {
+  const { b, s, conn } = makeBridge();
+  try {
+    b.sendText("Press 4 has rattling since five minutes ago, continuous");
+    await b.onMessage(call("filled-slots", "discuss_fault", { machine: "Press 4", action: "observe", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information",
+        observations: { description: "rattling", onset: "five minutes ago", pattern: "continuous" } } })); await settle(b);
+    b.sendText("How many presses?");
+    await b.onMessage(call("incidental-count", "query_assets", { intent: "count", count_scope: "group", group: "press",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 4", description: "rattling", onset: "five minutes ago", pattern: "continuous" });
+    b.sendText("A new fault: Press 14 is leaking.");
+    await b.onMessage(call("distinct-episode", "discuss_fault", { machine: "Press 14", action: "observe", symptom_type: "other",
+      task_relation: "new_fault", turn: { kind: "observation", purpose: "information", observations: { description: "leaking" } } }));
+    await settle(b);
+    expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 14", description: "leaking", phase: "onset" });
+    expect(s.symptom?.onset).toBeUndefined(); expect(s.symptom?.pattern).toBeUndefined();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
 test("semantic fault observations retain novel descriptions and advance without another language call", async () => {
   const translation = vi.fn(async (): Promise<never> => { throw new Error("No prompt translation"); });
   const { b, s, live, conn } = makeBridge(undefined, translation);
@@ -75,6 +419,59 @@ test("semantic fault observations retain novel descriptions and advance without 
   } finally { b.close(); conn.close(); }
 });
 
+test("a rejected fault machine span remains repairable on the same input with a named Hinglish confirmation", async () => {
+  const { b, s, live, conn } = makeBridge();
+  const first = "Chaar number wala press load ke time khadkhad karta hai, par main sure nahi ki kya hua.";
+  const second = "Khadkhad, matlab rattling jaisi. Press 4 ki hi baat hai, kisi aur machine ki nahi.";
+  const third = "Bas paanch minute pehle start hua, load aate hi awaaz lagataar aa rahi hai.";
+  const observation = { kind: "observation", purpose: "information", observations: { description: "rattling jaisi" } };
+  try {
+    b.sendText(first);
+    await b.onMessage(call("initial-fault", "discuss_fault", { action: "observe", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: {} } })); await settle(b);
+    b.onPlaybackDone(); b.sendText(second);
+    await b.onMessage(call("invented-full-name", "discuss_fault", { action: "observe", symptom_type: "sound",
+      machine: "Hydraulic Press 4", machine_relation: "confirm", turn: observation })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.symptom?.lastInput).toBe(first);
+    await b.onMessage(call("quoted-name-confirmation", "discuss_fault", { action: "observe", symptom_type: "sound",
+      machine: "Press 4", machine_relation: "confirm", turn: observation })); await settle(b);
+    expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 4", description: "rattling jaisi", phase: "onset" });
+    b.onPlaybackDone(); b.sendText(third);
+    await b.onMessage(call("timing-and-pattern", "discuss_fault", { action: "observe", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information",
+        observations: { onset: "paanch minute pehle start hua", pattern: "awaaz lagataar aa rahi hai." } } })); await settle(b);
+    expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 4", description: "rattling jaisi",
+      onset: "paanch minute pehle start hua", pattern: "awaaz lagataar aa rahi hai." });
+    expect(s.symptom?.phase).not.toBe("sound");
+    expect(s.pending).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+    b.onPlaybackDone(); b.sendText("Haan, theek hai.");
+    await b.onMessage(call("no-offered-candidate", "discuss_fault", { action: "observe", symptom_type: "sound",
+      machine_relation: "confirm", turn: { kind: "observation", purpose: "information", observations: {} } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test("the 20-name fixture counts hydraulic and drill presses without counting compressors", async () => {
+  const { b, c, s, live, conn } = makeBridge();
+  const question = "Theek hai, ab sirf press ke kitne registered naam hain? Fault wali baat alag rakho.";
+  try {
+    expect(c.index.options("machine")).toHaveLength(20);
+    expect(c.index.options("machine").map(([, label]) => label).filter(label => categoryNameMatches("press", label)))
+      .toEqual(["Hydraulic Press 4", "Drill Press 9", "Hydraulic Press 14", "Drill Press 19"]);
+    const out = await c.propose(s, "query_assets", { question, intent: "count", count_scope: "group", group: "press",
+      turn: { kind: "question", purpose: "information" } });
+    expect(out.operation?.kind === "record_read" && out.operation.view?.headline).toBe("4 matching registered names");
+    b.sendText(question);
+    await b.onMessage(call("press-count", "query_assets", { question, intent: "count", count_scope: "group", group: "press",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toBe("four listed presses.");
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
 test("one malformed semantic plan repairs on the same input; a repeated failure is explicit and bounded", async () => {
   const { b, live, conn } = makeBridge();
   try {
@@ -95,6 +492,36 @@ test("one malformed semantic plan repairs on the same input; a repeated failure 
     await b.onMessage(call("clock-corrected", "get_current_datetime", { question: "Clock please", component: "date",
       reply_language: "en", turn: { kind: "question", purpose: "information" } })); await settle(b);
     expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+  } finally { b.close(); conn.close(); }
+});
+
+test("an advertised Live contract repairs missing intent instead of silently using legacy phrase routing", async () => {
+  const { b, live, conn } = makeBridge();
+  try {
+    b.liveConfig();
+    b.sendText("Hello, good morning.");
+    await b.onMessage(call("missing-turn", "converse", { topic: "greeting", text: "Hello, good morning." })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "repair_required", say: "" });
+    await b.onMessage(call("same-turn-repaired", "converse", { topic: "greeting", salutation: "morning",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toBe("Good morning!");
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a general-provider plant redirect replans an unsupported deletion without asking for documents", async () => {
+  const questions = answerer(new AliasIndex(), async () => ({ kind: "plant", answer: "" }));
+  const { b, live, conn } = makeBridge(undefined, undefined, questions);
+  try {
+    b.sendText("Can you delete this work order?");
+    await b.onMessage(call("misrouted-delete", "ask_general_question", {
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "repair_required", say: "" });
+    await b.onMessage(call("explain-delete", "converse", { topic: "unsupported_operation", operation: "delete_work_order",
+      turn: { kind: "question", purpose: "information", operation: "delete_work_order" } })); await settle(b);
+    expect(String(live.toolResponses.at(-1)?.response.say)).toContain("can't delete work orders");
+    expect(String(live.toolResponses.at(-1)?.response.say)).not.toContain("plant document");
+    expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });
 
@@ -218,7 +645,8 @@ test.each([
     expect(count(env.conn, "part_requests")).toBe(0);
     env.conn.exec("UPDATE parts SET stock=123");
     bridge.sendText("Check the stock of bearing 6205.");
-    await bridge.onMessage(call("fresh-stock", "check_stock", { part: "bearing 6205", reply_language: "en" })); await settle(bridge);
+    await bridge.onMessage(call("fresh-stock", "check_stock", { part: "bearing 6205", reply_language: "en",
+      turn: { kind: "question", purpose: "information" } })); await settle(bridge);
     expect(sent.some(([, event]) => (event as { type?: string; result?: { quantity?: number } }).type === "cmms_read"
       && (event as { result?: { quantity?: number } }).result?.quantity === 123)).toBe(true);
     expect(resumed.conversationSave).toHaveBeenCalled();
@@ -522,7 +950,7 @@ test.each(["browse_machines", "ask_general_question", "read_cmms", "read_record"
       await settle(b);
       const out = live.toolResponses.at(-1)?.response;
       expect(out?.status).toBe("answer");
-      expect(out?.say).toContain("two registered names");
+      expect(out?.say).toContain("two listed motors");
       expect(out?.say).toContain("Drive Motor three");
       expect(out?.say).toContain("Drive Motor thirteen");
       expect(out?.say).not.toContain("Compressor");
@@ -594,7 +1022,7 @@ test("the reported asset/group conversation accepts semantic read intents instea
     }
     b.sendText("repeat");
     await b.onMessage(call("repeat-groups", "browse_machines", { action: "repeat" })); await settle(b);
-    expect(live.toolResponses.at(-1)?.response.say).toContain("नामों से बने ग्रुप");
+    expect(live.toolResponses.at(-1)?.response.say).toContain("दर्ज मशीनों के ग्रुप");
     expect(live.toolResponses.at(-1)?.response.say).not.toContain("मोटर");
     expect(external).not.toHaveBeenCalled();
     expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
@@ -604,7 +1032,7 @@ test("the reported asset/group conversation accepts semantic read intents instea
 test("semantic equipment plans validate read operations and retain unsupported-group boundaries", () => {
   expect(assetQueryFocus("an unfamiliar phrasing", { intent: "list" })).toEqual({ kind: "all", count: false });
   expect(assetQueryFocus("an unfamiliar phrasing", { intent: "count", group: "motors" }))
-    .toEqual({ kind: "category", category: "motor" });
+    .toEqual({ kind: "category", category: "motor", count: true });
   expect(assetQueryFocus("an unfamiliar phrasing", { intent: "list", group: "robots" }))
     .toEqual({ kind: "category", category: undefined });
   expect(assetQueryFocus("an unfamiliar phrasing", { intent: "lookup", name: "Pump 99" }))
@@ -708,9 +1136,9 @@ test("the actual Hindi human turns keep bare noise read-only across scoped list 
     expect(replies[0]).toContain("मैं चौकस हूँ");
     expect(replies[1]).toContain("स्टॉक");
     expect(replies[2]).toContain("कैसी थी");
-    expect(replies[3]).toContain("नाम");
+    expect(replies[3]).toContain("Compressor two");
     expect(replies[3]).not.toContain("Registered ID");
-    expect(replies[4]).toContain("नामों से बने ग्रुप");
+    expect(replies[4]).toContain("दर्ज मशीनों के ग्रुप");
     expect(replies.join(" ")).not.toContain("श्रेणी की पुष्टि नहीं");
     expect(s.clarification).toBeNull();
     expect(s.symptom).toMatchObject({ phase: "sound", symptom: inputs[2][0], details: [] });
@@ -916,13 +1344,13 @@ test.each(["missing", "unsupported_safety", "provider"] as const)(
       expect(ask.mock.calls[0][2]).toContain("घरघराहट");
       expect(ask.mock.calls[0][2].split("\n")).not.toContain("ग्र");
       if (outcome === "missing") {
-        expect(answer.say).toContain("घरघराहट");
-        expect(answer.say).toContain(spokenOnset);
+        expect(s.symptom?.description).toContain("घरघराहट");
+        expect(s.symptom?.onset).toContain("10 मिनट पहले");
         expect(answer.say).toContain("रुक-रुककर");
         const handoff = await turn("रुक-रुककर थी।");
         expect(handoff.say).toContain("इंजीनियर");
-        expect(handoff.say).toContain("घरघराहट");
-        expect(handoff.say).toContain(spokenOnset);
+        expect(s.symptom?.description).toContain("घरघराहट");
+        expect(s.symptom?.onset).toContain("10 मिनट पहले");
         expect(handoff.say).not.toContain("पहली बार कब");
       } else {
         expect(answer.say).toContain(outcome === "provider" ? "सेवा उपलब्ध नहीं" : "repair या safety के निर्देश नहीं");
@@ -962,7 +1390,7 @@ test.each(["rich", "uncertain"] as const)("symptom questions skip supplied obser
       const text = "Press 4 started rattling ten minutes ago; it was intermittent.";
       const reply = await turn(text);
       expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 4", description: text, onset: text, pattern: text, phase: "history" });
-      expect(reply.say).toContain(text.replace("4", "four"));
+      expect(reply.say).toContain("recorded history");
       expect(reply.say).not.toContain("When did you");
       expect(reply.say).not.toContain("continuous or intermittent");
       expect(ask.mock.calls[0][2]).toBe(text);
@@ -2250,7 +2678,7 @@ test("the Live config carries the tools and the VAD settings", () => {
   const { b } = makeBridge();
   const cfg = b.liveConfig();
   const names = (cfg.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map((f) => f.name);
-  expect(names).toEqual(["ask_plant_knowledge", "answer_with_sources", "set_number_speech", "read_cmms", "read_record", "browse_machines", "query_assets", "manage_cmms", "ask_general_question", "get_current_datetime",   "get_weather", "converse", "report_breakdown", "discuss_fault", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply", "clarify_request", "audition_voice"]);
+  expect(names).toEqual(["ask_plant_knowledge", "preview_request", "answer_with_sources", "set_number_speech", "read_cmms", "read_record", "browse_machines", "query_assets", "manage_cmms", "ask_general_question", "get_current_datetime",   "get_weather", "converse", "report_breakdown", "discuss_fault", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply", "clarify_request", "audition_voice"]);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.silenceDurationMs).toBe(650);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.startOfSpeechSensitivity).toBe("START_SENSITIVITY_HIGH");
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.endOfSpeechSensitivity).toBe("END_SENSITIVITY_LOW");
@@ -2405,7 +2833,9 @@ test.each([
   const live = new FakeLive(); b.live = live;
   const config = b.liveConfig();
   expect(JSON.stringify(config.tools)).toContain("ask_plant_knowledge");
-  await b.onMessage(call("knowledge", "ask_plant_knowledge", { machine: "press 4", query: "Where is the label?" }));
+  b.sendText("Where is the label on press 4?");
+  await b.onMessage(call("knowledge", "ask_plant_knowledge", { machine: "press 4", query: "Where is the label?",
+    turn: { kind: "question", purpose: "information" } }));
   await settle(b);
   expect(Object.keys(live.toolResponses[0].response).sort()).toEqual(["say", "status"]);
   expect(live.toolResponses[0].response.status).toBe(approved ? "answer" : "blocked");
@@ -2426,12 +2856,14 @@ test.each([
   await b.onMessage(call("mixed", "answer_with_sources", { action: "ask", requests: [
     { source: "documents", machine: "press 4", question: "Where is the label?" },
     { source: "web", question: "latest public energy research" },
-  ] }));
+  ], turn: { kind: "question", purpose: "information" } }));
   await settle(b);
   expect(live.toolResponses[1].response.status).toBe(approved ? "answer" : "partial");
   expect(publicQueries).toEqual(["latest public energy research"]);
   expect(JSON.stringify(live.toolResponses[1].response).includes("blue folder")).toBe(approved);
-  await b.onMessage(call("no-evidence", "ask_plant_knowledge", { machine: "press 4", query: "Missing information?" }));
+  b.sendText("Missing information for press 4?");
+  await b.onMessage(call("no-evidence", "ask_plant_knowledge", { machine: "press 4", query: "Missing information?",
+    turn: { kind: "question", purpose: "information" } }));
   await settle(b);
   expect(live.toolResponses[2].response.status).toBe("blocked");
   expect(String(live.toolResponses[2].response.say)).toContain(language === "hi" ? "पक्का जवाब नहीं मिला" : "sufficient");

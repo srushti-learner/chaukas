@@ -403,6 +403,7 @@ export function createApp(opts: AppOptions = {}): App {
         turnDetection: { startSensitivity: cfg.vadStartSensitivity, endSensitivity: cfg.vadEndSensitivity,
           silenceMs: cfg.vadSilenceMs, prefixMs: cfg.vadPrefixMs },
         liveCustomVocabularyEnabled: cfg.liveVocabularyEnabled, audioReplyEvidenceRequired: true,
+        audioEvaluationEnabled: !!opts.localDemo && !cloud && cfg.environment === "development" && cfg.voicePlanDiagnosticsEnabled,
         denoisingCandidateEnabled: cfg.denoisingCandidateEnabled,
         automaticProgressInterruption: cfg.automaticProgressInterruptionEnabled,
         audioCapture: { sampleRate: 48000, frameSamples: 480, pairedRate: 16000,
@@ -649,6 +650,7 @@ export function createApp(opts: AppOptions = {}): App {
         return { requests: hasPlantPermission(actor, "requests:create"), cmmsWrites };
       };
       session.requestUpdates = async includeSent => workflow.pendingNotices(await session.authorise!(), includeSent);
+      session.requestList = async (status, filter) => workflow.readRequests(await session.authorise!(), status, filter);
       session.markRequestUpdates = async ids => workflow.markNoticesSent(await session.authorise!(), ids);
     }
     const pumpOutput = async () => {
@@ -681,10 +683,15 @@ export function createApp(opts: AppOptions = {}): App {
         endSession("Authorisation ended or output could not be delivered. Start a fresh session.", failureCause);
       } finally { outputPumping = false; }
     };
+    const errorRecoveryTurns = new Set<string>();
     const toClient = (kind: "audio" | "event", payload: Buffer | Record<string, unknown>, closeAfterSend = false) => {
       if (!active || draining || (cloud && Date.now() >= principal!.expiresAt) || ws.readyState !== WebSocket.OPEN) return;
       if (bridgeClosed && (kind === "audio" || !["conversation_paused", "conversation_error", "conversation_replaced",
         "voice_change_ready", "receipt", "submission_state"].includes(String((payload as Record<string, unknown>).type)))) return;
+      if (!Buffer.isBuffer(payload) && payload.type === "error_recovery" && typeof payload.turn_id === "string") {
+        errorRecoveryTurns.add(payload.turn_id);
+        while (errorRecoveryTurns.size > 8) errorRecoveryTurns.delete(errorRecoveryTurns.values().next().value!);
+      }
       if (!cloud) {
         ws.send(kind === "audio" ? (payload as Buffer) : JSON.stringify(payload), closeAfterSend ? error => {
           if (error) { endSession("Voice change acknowledgement could not be delivered.", "voice_change_ack_failed"); return; }
@@ -850,7 +857,7 @@ export function createApp(opts: AppOptions = {}): App {
         bridge.sendAudio(pcm);
         return;
       }
-      let ctrl: { type?: string; ms?: number; text?: unknown; location?: unknown; request_id?: unknown; language?: unknown;
+      let ctrl: { type?: string; ms?: number; text?: unknown; location?: unknown; request_id?: unknown; language?: unknown; turn_id?: unknown; status?: unknown;
         selected?: unknown; raw?: unknown; playback_id?: unknown };
       try {
         ctrl = JSON.parse(String(data));
@@ -861,6 +868,15 @@ export function createApp(opts: AppOptions = {}): App {
       }
       if (ctrl.type === "pause_conversation") {
         void pauseConnection().catch(conversationError);
+      }
+      else if (ctrl.type === "error_recovery_done") {
+        if (typeof ctrl.turn_id === "string" && errorRecoveryTurns.has(ctrl.turn_id)
+          && (ctrl.status === "played" || ctrl.status === "unavailable")) {
+          errorRecoveryTurns.delete(ctrl.turn_id);
+          toClient("event", { type: "error_recovery_delivery", turn_id: ctrl.turn_id, status: ctrl.status,
+            authority: "error_only", reported: true, hearingVerified: false });
+        }
+        else toClient("event", { type: "error", message: "Invalid error-only playback receipt." });
       }
       else if (ctrl.type === "audio_frame") {
         if ((!cfg.denoisingCandidateEnabled && !cfg.automaticProgressInterruptionEnabled) || voiceCfg.voiceAudition) {

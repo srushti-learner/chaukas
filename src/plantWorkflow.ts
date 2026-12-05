@@ -17,6 +17,17 @@ interface RequestRow {
 }
 export interface PlantRequestNotice { id: number; asset: string; status: "approved" | "rejected"; reason: string; decidedBy: string;
   reviewMode?: NonNullable<RequestRow["review_mode"]> }
+export interface InternalRequestFilter {
+  reviewer: "any" | "self";
+  asset?: string;
+  since?: number;
+  until?: number;
+}
+export interface InternalRequestRead {
+  requests: Pick<RequestRow, "id" | "asset" | "status" | "decided_by" | "created_at" | "decided_at">[];
+  truncated: boolean;
+  attributionIncomplete: boolean;
+}
 const reviewMode = (row: RequestRow) => row.review_mode
   ?? (row.decided_by === row.requester ? "single-account-synthetic-demo" : "independent");
 const invalid = () => new KnowledgeError("invalid_request", "Use a scoped confirmed internal request, not a CMMS mutation.");
@@ -45,25 +56,51 @@ export class PlantWorkflow {
     return this.cfg?.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled
       && this.cfg.plantPrototypeSelfApprovalEnabled === true;
   }
-  async list(identity: PlantIdentity, status = "all") {
+  async list(identity: PlantIdentity, status = "all", filter?: InternalRequestFilter) {
     const actor = await this.members.require(identity);
     const prototypeSelfApprovalEnabled = this.prototypeSelfApprovalEnabled() && hasPlantPermission(actor, "requests:review");
-    if (!["pending", "approved", "rejected", "all"].includes(status)) throw invalid();
-    if (!actor.assets.length) return { requests: [], prototypeSelfApprovalEnabled };
-    const params = [actor.tenant, actor.site, ...actor.assets];
+    if (!["pending", "approved", "rejected", "decided", "all"].includes(status)) throw invalid();
+    if (filter && (!["any", "self"].includes(filter.reviewer)
+      || filter.asset !== undefined && !actor.assets.includes(filter.asset)
+      || filter.reviewer === "self" && ["pending", "all"].includes(status)
+      || [filter.since, filter.until].some(value => value !== undefined && (!Number.isFinite(value) || value < 0))
+      || filter.since !== undefined && filter.until !== undefined && filter.since > filter.until)) throw invalid();
+    if (!actor.assets.length) return { requests: [], prototypeSelfApprovalEnabled, truncated: false, attributionIncomplete: false };
+    const params: (string | number)[] = [actor.tenant, actor.site, ...actor.assets];
     let sqliteWhere = `tenant=? AND site=? AND asset IN (${actor.assets.map(() => "?").join(",")})`;
     let postgresWhere = `tenant=$1 AND site=$2 AND asset IN (${actor.assets.map((_, i) => `$${i + 3}`).join(",")})`;
+    if (filter?.asset !== undefined) {
+      params.push(filter.asset); sqliteWhere += " AND asset=?"; postgresWhere += ` AND asset=$${params.length}`;
+    }
     if (!hasPlantPermission(actor, "requests:review")) {
       params.push(actor.subject); sqliteWhere += " AND requester=?"; postgresWhere += ` AND requester=$${params.length}`;
     }
     if (status !== "all") {
-      params.push(status); sqliteWhere += " AND status=?"; postgresWhere += ` AND status=$${params.length}`;
+      params.push(status === "decided" ? "pending" : status);
+      sqliteWhere += status === "decided" ? " AND status<>?" : " AND status=?";
+      postgresWhere += ` AND status${status === "decided" ? "<>" : "="}$${params.length}`;
+    }
+    if (filter?.reviewer === "self") {
+      params.push(actor.subject); sqliteWhere += " AND (decided_by=? OR decided_by IS NULL)";
+      postgresWhere += ` AND (decided_by=$${params.length} OR decided_by IS NULL)`;
+    }
+    const event = status === "pending" || status === "all" ? "created_at" : "decided_at";
+    for (const [bound, operator] of [[filter?.since, ">="], [filter?.until, "<="]] as const) if (bound !== undefined) {
+      params.push(bound);
+      sqliteWhere += ` AND (${event}${operator}? OR ${event} IS NULL)`;
+      postgresWhere += ` AND (${event}${operator}$${params.length} OR ${event} IS NULL)`;
     }
     const rows = await this.db.all<RequestRow>(statement(
       `SELECT * FROM plant_requests WHERE ${sqliteWhere} ORDER BY id DESC LIMIT 1000`,
       `SELECT * FROM plant_requests WHERE ${postgresWhere} ORDER BY id DESC LIMIT 1000`), params);
+    const visible = rows.filter(row => visibleParts(row, actor));
+    const attributionIncomplete = visible.some(row => filter?.reviewer === "self" && !row.decided_by
+      || (filter?.since !== undefined || filter?.until !== undefined) && row[event] === null);
+    const matching = visible.filter(row => (!filter || filter.reviewer !== "self" || row.decided_by === actor.subject)
+      && (filter?.since === undefined || row[event] !== null && row[event]! >= filter.since)
+      && (filter?.until === undefined || row[event] !== null && row[event]! <= filter.until));
     const requests = [];
-    for (const row of rows.filter(row => visibleParts(row, actor)).slice(0, 200)) {
+    for (const row of matching.slice(0, 200)) {
       const dispatch = await this.db.get<{ state: string; result: string | null }>(statement(
         "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=?", "SELECT state,result FROM plant_cmms_dispatch WHERE request_id=$1"), [row.id]);
       const demoSelfReview = row.status === "pending" && await permitsSyntheticSelfReview(this.cfg, this.db, actor, row);
@@ -81,7 +118,13 @@ export class PlantWorkflow {
         reviewMode: reviewMode(row),
         cmms: dispatch ? { state: dispatch.state, receipt: dispatch.result ? JSON.parse(dispatch.result) as unknown : null } : null });
     }
-    return { requests, prototypeSelfApprovalEnabled };
+    return { requests, prototypeSelfApprovalEnabled, truncated: rows.length >= 1000 || matching.length > 200, attributionIncomplete };
+  }
+  async readRequests(identity: PlantIdentity, status: string, filter: InternalRequestFilter): Promise<InternalRequestRead> {
+    const result = await this.list(identity, status, filter);
+    return { requests: result.requests.map(row => ({ id: row.id, asset: row.asset, status: row.status,
+      decided_by: row.decided_by, created_at: row.created_at, decided_at: row.decided_at })),
+    truncated: result.truncated, attributionIncomplete: result.attributionIncomplete };
   }
   async reviewRequest(identity: PlantIdentity, id: number) {
     const actor = await this.members.require(identity, "requests:review");

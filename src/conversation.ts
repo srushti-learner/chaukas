@@ -73,7 +73,7 @@ function symptom(value: unknown): value is FaultDiscussion {
     && Array.isArray(value.details) && value.details.length <= 8 && value.details.every(text)
     && typeof value.phase === "string" && ["sound", "onset", "machine", "pattern", "history", "report", "changed"].includes(value.phase)
     && typeof value.scope === "string" && value.scope.length <= 30_000
-    && ["machine", "unresolvedMachine", "description", "onset", "pattern", "lastInput"].every(k => value[k] === undefined || text(value[k]))
+    && ["machine", "unresolvedMachine", "machineCandidate", "description", "onset", "pattern", "lastInput"].every(k => value[k] === undefined || text(value[k]))
     && (value.machineChoices === undefined || Array.isArray(value.machineChoices) && value.machineChoices.length <= 3 && value.machineChoices.every(text))
     && (value.observedAt === undefined || time(value.observedAt))
     && (value.onsetObservedAt === undefined || time(value.onsetObservedAt));

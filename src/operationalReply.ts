@@ -28,13 +28,16 @@ export type OperationalReply =
   | SourcedRead
   | CmmsView
   | RecordReply
-  | { kind: "greeting" | "voice_sample" }
+  | { kind: "greeting"; salutation?: "hello" | "morning" | "afternoon" | "evening" }
+  | { kind: "voice_sample" }
+  | { kind: "unsupported_operation"; operation: "delete_work_order" }
+  | { kind: "request_preview"; machine: string; issue: string; priority?: string }
   | { kind: "assistant_help"; topic: "identity" }
   | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
       facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
-      heardMachine?: string; machineChoices?: string[]; knownMachine?: string; acknowledgedObservation?: string }
+      heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
-  | { kind: "clarification"; field: MissingField; choices: string[]; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
+  | { kind: "clarification"; field: MissingField; choices: string[]; candidate?: string; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
   | { kind: "stock"; label: string; quantity: number; recordId?: string; includeRecordId?: boolean }
   | { kind: "orders"; machine: string; orders: { id: number; issue: string | null; status?: string }[]; includeRecordId?: boolean }
   | { kind: "readback"; action: Action; step: number; challenge: Challenge | null; confirmWord: string; changed?: boolean }
@@ -46,12 +49,17 @@ export type OperationalReply =
   | { kind: "outcome"; result: ExecResult; machine: string; partCount: number; effect?: CmmsEffect };
 
 const GREETING: Record<Language, string> = {
-  en: "Hi, I'm Chaukas. What would you like help with at the plant?",
-  hi: "नमस्ते, मैं चौकस हूँ। बताइए, प्लांट में किस चीज़ में मदद करूँ?",
+  en: "Hi! How can I help?",
+  hi: "नमस्ते! किस चीज़ में मदद करूँ?",
   mr: "नमस्कार. सांगा, काय मदत हवी आहे?",
   bn: "নমস্কার। বলুন, কী সাহায্য দরকার?",
   ta: "வணக்கம். என்ன உதவி வேண்டும் என்று சொல்லுங்கள்.",
   te: "నమస్కారం. మీకు ఏ సహాయం కావాలో చెప్పండి.",
+};
+const SALUTATIONS: Record<"morning" | "afternoon" | "evening", Record<Language, string>> = {
+  morning: { en: "Good morning!", hi: "सुप्रभात!", mr: "शुभ सकाळ!", bn: "সুপ্রভাত!", ta: "காலை வணக்கம்!", te: "శుభోదయం!" },
+  afternoon: { en: "Good afternoon!", hi: "नमस्ते!", mr: "नमस्कार!", bn: "শুভ অপরাহ্ণ!", ta: "மதிய வணக்கம்!", te: "నమస్కారం!" },
+  evening: { en: "Good evening!", hi: "शुभ संध्या!", mr: "शुभ संध्याकाळ!", bn: "শুভ সন্ধ্যা!", ta: "மாலை வணக்கம்!", te: "శుభ సాయంత్రం!" },
 };
 const IDENTITY: Record<Language, string> = {
   en: "I'm Chaukas, your helpful companion in this plant. Tell me what's wrong; I'll help you keep things Chaukas.",
@@ -146,7 +154,7 @@ function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpe
   const fault = (text: string) => hasLanguageScript(text, "mr")
     ? `समस्या: ${spokenNumericText(text.trim(), numbers)}.` : `समस्या मूळ शब्दांत: "${spokenNumericText(text.trim(), numbers)}".`;
   switch (reply.kind) {
-    case "fault_help": return null;
+    case "fault_help": case "unsupported_operation": case "request_preview": return null;
     case "assistant_help": return assistantHelp(reply, "mr");
     case "greeting": return GREETING.mr;
     case "voice_sample": return SAMPLE.mr;
@@ -321,6 +329,27 @@ function stockReply(reply: Extract<OperationalReply, { kind: "stock" }>, languag
 export function renderOperationalReply(reply: OperationalReply | undefined, language: Language,
   numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string | null {
   if (!reply) return null;
+  if (reply.kind === "request_preview") {
+    const prefix = { en: "Unsubmitted preview only; not confirmable.", hi: "सिर्फ मसौदा है; भेजा नहीं गया और पुष्टि से नहीं भेजा जा सकता।",
+      mr: "फक्त मसुदा; पाठवलेला नाही आणि पुष्टी करून पाठवता येत नाही.", bn: "শুধু খসড়া; পাঠানো হয়নি, নিশ্চিত করে পাঠানো যাবে না।",
+      ta: "வரைவு மட்டும்; அனுப்பப்படவில்லை, உறுதிப்படுத்தி அனுப்ப முடியாது.", te: "ముసాయిదా మాత్రమే; పంపలేదు, నిర్ధారణతో పంపలేరు." }[language];
+    return `${prefix} ${spokenEquipment(reply.machine, language, false, numbers)}: "${reply.issue}".${reply.priority ? ` ${reply.priority}.` : ""}`;
+  }
+  if (reply.kind === "clarification" && reply.candidate) {
+    const name = spokenEquipment(reply.candidate, numbers.numberLanguage, false, numbers);
+    return { en: `Do you mean ${name}?`, hi: `क्या ${name} की बात कर रहे हैं?`, mr: `${name} म्हणायचे आहे का?`,
+      bn: `আপনি কি ${name} বোঝাচ্ছেন?`, ta: `${name} என்பதைத்தான் சொல்கிறீர்களா?`, te: `${name} గురించే చెబుతున్నారా?` }[language];
+  }
+  if (reply.kind === "unsupported_operation") return {
+    en: "I can't delete work orders in Chaukas. I can read their details.",
+    hi: "चौकस में वर्क ऑर्डर डिलीट नहीं कर सकती। उसकी जानकारी पढ़ सकती हूँ।",
+    mr: "चौकसमध्ये कार्य आदेश हटवता येत नाही. त्याचे तपशील वाचू शकते.",
+    bn: "চৌকসে কাজের আদেশ মুছতে পারি না। তার বিবরণ পড়তে পারি।",
+    ta: "சௌகஸில் வேலை ஆணைகளை நீக்க முடியாது. அவற்றின் விவரங்களைப் படிக்கலாம்.",
+    te: "చౌకస్‌లో పని ఆదేశాలను తొలగించలేను. వాటి వివరాలను చదవగలను.",
+  }[language];
+  if (reply.kind === "greeting" && reply.salutation && reply.salutation !== "hello")
+    return SALUTATIONS[reply.salutation][language];
   if (reply.kind === "fault_help") {
     if (language !== "en" && language !== "hi" && language !== "mr") return null;
     const hi = language === "hi", mr = language === "mr";
@@ -337,11 +366,13 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
     if (reply.phase === "machine" && reply.heardMachine) {
       const heard = spokenEquipment(reply.heardMachine, numbers.numberLanguage, false, numbers);
       const names = reply.machineChoices?.map(name => spokenEquipment(name, numbers.numberLanguage, false, numbers)).join("; ");
-      prompt = mr ? `"${heard}" हे नाव नोंदीत सापडले नाही. ${names ? `इतर नोंदणीकृत नावे: ${names}. यापैकी कोणते असल्यास पूर्ण नाव सांगा.`
+      prompt = reply.machineCandidate ? mr ? `${names} म्हणायचे आहे का?`
+        : hi ? `क्या ${names} की बात कर रहे हैं?` : `Do you mean ${names}?`
+        : mr ? `"${heard}" हे नाव नोंदीत सापडले नाही. ${names ? `इतर नोंदणीकृत नावे: ${names}. यापैकी कोणते असल्यास पूर्ण नाव सांगा.`
         : "दुसरे नोंदणीकृत नाव माहित आहे का?"}`
         : hi ? `"${heard}" नाम रिकॉर्ड में नहीं मिला। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कोई है तो पूरा नाम बताइए।`
         : "कोई दूसरा दर्ज नाम पता है?"}`
-        : `"${heard}" isn't matched. ${names ? `Other registered names: ${names}. Which full name, if any, do you mean?`
+        : `I couldn't find "${heard}" in the records. ${names ? `Did you mean ${names}?`
           : "Do you already know another registered name?"}`;
     }
     if (reply.phase === "history" && reply.canReadHistory === false)

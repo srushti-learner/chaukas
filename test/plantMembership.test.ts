@@ -18,7 +18,9 @@ import { Knowledge } from "../src/knowledge.js";
 import { DemoKnowledgeProvider } from "../scripts/ragFixtures.js";
 import type { OperationalExecutor } from "../src/executor.js";
 import { Tier } from "../src/risk.js";
-import type { Session } from "../src/pipeline.js";
+import { Chaukas, Session } from "../src/pipeline.js";
+import { LiveBridge } from "../src/liveBridge.js";
+import { LiveServerMessage } from "@google/genai";
 import { Audit } from "../src/audit.js";
 import { createPublicLandingHandler } from "../src/publicLanding.js";
 
@@ -56,8 +58,112 @@ async function fixture() {
     await grant(email);
     return members.authenticate(issuer, `accounts.google.com:${email.split("@")[0]}`, email);
   }
+
   return { db, members, grant, admin, add, workflow: new PlantWorkflow(db, members) };
 }
+
+test("engineer conversation separates pending requests, own recent review decisions and CMMS attribution limits", async () => {
+    const f = await fixture(), engineer = await f.add("engineer@example.com", "engineer");
+    const worker = await f.add("worker@example.com", "worker"), other = await f.add("other@example.com", "engineer");
+    const now = Date.now() / 1000;
+    const rows = [
+      [1, "A", worker.subject, "pending", null, null],
+      [2, "A", worker.subject, "approved", engineer.subject, now - 86400],
+      [3, "B", worker.subject, "rejected", other.subject, now - 86400],
+      [4, "C", worker.subject, "approved", engineer.subject, now - 86400],
+      [5, "B", worker.subject, "approved", engineer.subject, now - 15 * 86400],
+      [6, "B", engineer.subject, "pending", null, null],
+      [7, "B", engineer.subject, "approved", other.subject, now - 86400],
+    ];
+    for (const [id, asset, requester, status, decidedBy, decidedAt] of rows) await f.db.run(statement(
+      "INSERT INTO plant_requests(id,tenant,site,asset,requester,kind,payload,idem_key,status,reason,decided_by,created_at,decided_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", ""),
+    [id, "plant", "site", asset, requester, "report_breakdown", JSON.stringify({ parts: [] }),
+      `test-request-${id}`, status, status === "pending" ? null : "Offline review fixture", decidedBy, now - 86400, decidedAt]);
+    const cfg = defaultConfig({ deploymentMode: "cloud-run", plantDemoEnabled: true, cmmsProvider: "maintainx" });
+    await f.db.run(statement("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine','A','Motor A','approved')", ""));
+    const execute = vi.fn<OperationalExecutor["execute"]>(async () => { throw new Error("No external writes allowed"); });
+    const gateway = new Chaukas(cfg, f.db, await AliasIndex.fromStorage(f.db), null, undefined, undefined,
+      { execute, stock: () => 0, openWorkOrders: () => [], openDuplicatePartRequest: () => null });
+    const session = new Session({ language: "en" });
+    session.authorise = async () => f.members.require(engineer);
+    session.requestList = async (status, filter) => f.workflow.readRequests(await session.authorise!(), status, filter);
+    session.requestUpdates = async includeSent => f.workflow.pendingNotices(await session.authorise!(), includeSent);
+    session.markRequestUpdates = vi.fn(async () => {});
+    const responses: Record<string, unknown>[] = [], events: Record<string, unknown>[] = [];
+    const bridge = new LiveBridge(cfg, gateway, session, (kind, value) => {
+      if (kind === "event" && !Buffer.isBuffer(value)) events.push(value);
+    }, null);
+    bridge.live = { sendRealtimeInput() {}, sendClientContent() {}, close() {},
+      sendToolResponse: response => responses.push(...response.functionResponses.map(r => r.response)) };
+    const sequence: [string, Record<string, unknown>][] = [
+      ["Hello, are there any new requests?", { status: "pending", reviewer: "any", period: "all" }],
+      ["Were there any reviews closed by me recently?", { status: "decided", reviewer: "self", period: "last_7_days" }],
+      ["Was there any maintenance request which was closed by me?", { status: "decided", reviewer: "self", period: "all" }],
+    ];
+    try {
+      const old = [];
+      for (const [question] of sequence) old.push((await gateway.propose(session, "read_request_updates", { question })).say);
+      expect(new Set(old).size).toBe(1);
+      expect(old[0]).toContain("Request seven");
+      expect(old[0]).toContain(other.subject);
+      expect(old[0]).not.toContain("pending internal requests");
+      for (const [question, args] of sequence) {
+        bridge.sendText(question);
+        await bridge.onMessage(Object.assign(new LiveServerMessage(), { toolCall: { functionCalls: [{
+          id: String(responses.length), name: "read_plant_requests",
+          args: { question, source: "internal_requests", ...args, turn: { kind: "question", purpose: "information" } },
+        }] } }));
+        await Promise.all([...bridge.calls.values()].map(call => call.done));
+        await bridge.onMessage(Object.assign(new LiveServerMessage(), { serverContent: { turnComplete: true } }));
+      }
+      expect(responses[0]?.say).toContain("two pending internal requests");
+      expect(responses[1]?.say).toContain("one internal review decision by you in the last seven days");
+      expect(responses[2]?.say).toContain("two internal review decisions by you");
+      const views = events.filter(event => event.type === "cmms_read").map(event => event.result);
+      expect(views).toEqual([
+        expect.objectContaining({ rows: [expect.objectContaining({ id: "6" }), expect.objectContaining({ id: "1" })] }),
+        expect.objectContaining({ rows: [expect.objectContaining({ id: "2" })] }),
+        expect.objectContaining({ rows: [expect.objectContaining({ id: "5" }), expect.objectContaining({ id: "2" })] }),
+      ]);
+      const scoped = await gateway.propose(session, "read_plant_requests", { question: "New requests for Motor A?",
+        machine: "Motor A", source: "internal_requests", status: "pending", reviewer: "any", period: "all" });
+      expect(scoped.operation?.kind === "record_read" && scoped.operation.view?.rows)
+        .toEqual([expect.objectContaining({ id: "1" })]);
+      await f.db.run(statement("UPDATE plant_requests SET decided_at=NULL WHERE id=2", ""));
+      const missingTime = await gateway.propose(session, "read_plant_requests", { question: "My recent decisions",
+        source: "internal_requests", status: "decided", reviewer: "self", period: "last_7_days" });
+      expect(missingTime.say).toContain("cannot confirm a complete");
+      expect(missingTime.say).toContain("decision-time metadata");
+      const limit = await gateway.propose(session, "read_plant_requests", { question: "Which CMMS orders did I close?",
+        source: "cmms_work_orders", status: "closed", reviewer: "self", period: "all" });
+      expect(limit.say).toContain("no verified mapping");
+      expect(limit.say).not.toContain("No decided internal reviews");
+      const dateLimit = await gateway.propose(session, "read_plant_requests", { question: "Recent open CMMS orders",
+        machine: "Motor A", source: "cmms_work_orders", status: "open", reviewer: "any", period: "last_7_days" });
+      expect(dateLimit.say).toContain("does not support the requested date filter");
+      await f.db.run(statement("UPDATE plant_requests SET decided_by=NULL WHERE id IN (2,5)", ""));
+      const incomplete = await gateway.propose(session, "read_plant_requests", { question: "Reviews decided by me",
+        source: "internal_requests", status: "decided", reviewer: "self", period: "all" });
+      expect(incomplete.say).toContain("cannot confirm a complete");
+      expect(incomplete.say).toContain("lack reviewer");
+      expect(incomplete.say).not.toContain("No internal");
+      expect(execute).not.toHaveBeenCalled();
+      expect(session.markRequestUpdates).not.toHaveBeenCalled();
+      expect(session.pending).toBeNull();
+      const ownWorker = await f.workflow.readRequests(worker, "all", { reviewer: "any" });
+      expect(ownWorker.requests.map(row => row.id)).not.toContain(6);
+      await expect(f.workflow.readRequests(engineer, "pending", { reviewer: "self" })).rejects.toThrow();
+      await expect(f.workflow.readRequests(engineer, "all", { reviewer: "any", asset: "C" })).rejects.toThrow();
+      for (let id = 100; id < 301; id++) await f.db.run(statement(
+        "INSERT INTO plant_requests(id,tenant,site,asset,requester,kind,payload,idem_key,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", ""),
+      [id, "plant", "site", "A", worker.subject, "report_breakdown", JSON.stringify({ parts: [] }), `bounded-${id}`, "pending", now]);
+      const bounded = await gateway.propose(session, "read_plant_requests", { question: "Any new requests",
+        source: "internal_requests", status: "pending", reviewer: "any", period: "all" });
+      expect(bounded.say).toContain("More matching records may be available");
+      expect(bounded.operation?.kind === "record_read" && bounded.operation.view?.rows).toHaveLength(5);
+      expect((await f.workflow.readRequests(engineer, "pending", { reviewer: "any" })).truncated).toBe(true);
+    } finally { bridge.close(); }
+  });
 test("same-origin sample entry never grants plant authority; verified real Google login preserves admission and role fences", async () => {
   const { db, members, grant, admin } = await fixture();
   await members.save(admin, { email: "live-worker@example.com", role: "worker", engineer: false });

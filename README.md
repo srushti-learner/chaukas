@@ -91,20 +91,52 @@ Plain Hindi/Hinglish asset-list questions read the scoped registry even if the m
 a document tool; explicit document questions keep their requested source.
 Equipment discovery also accepts structured read intent from the existing Live call,
 so differently phrased list/group questions do not require a matching phrase.
-Group replies include examples of registered names outside the name-group dictionary,
-without inventing CMMS classifications.
+Type replies contain only justified categories; counts remain count-focused. Unknown
+classification and registry provenance stay in the panel, without inventing CMMS types.
 The advertised voice tools carry semantic turn intent, requested fields and explicit
 read references from the existing Live model, rather than reclassifying new requests
 through phrase lists. Fault observations quote the current worker turn exactly;
 earlier description/timing/frequency remain available. A malformed plan gets one
-internal correction attempt without asking the worker to repeat. Legacy calls without
-turn metadata retain compatibility routing. Other-language operations retain the
+internal correction attempt without asking the worker to repeat. Connected Live tools
+must supply this metadata, including after reconnect; direct legacy callers retain
+compatibility routing. Other-language operations retain the
 protected translation fallback. Greetings are concise in all six languages.
 Numbers follow semantic roles: model/ticket/bin identifiers use English individual digits,
 while quantities, counts and machine ordinals use proper numbers. For example,
 **Demo Bearing six two zero six के twenty four पीस उपलब्ध हैं।**
 Explicit identifier/quantity language preferences are connection-local; raw IDs stay unchanged.
-Writes retain their full exact-identity readback and independent confirmation requirements.
+Unique scoped numbered shorthand can prompt "Do you mean Drive Motor 3?" without learning
+an alias. Acknowledging that identity only prepares the request: writes retain their full
+exact-identity readback, independent hearing and fresh confirmation requirements.
+Asset/type/count replies omit spoken page labels and repeated inventory caveats; provenance
+remains in the panel. Fault details persist without being recited at every follow-up.
+Engineer request reads distinguish pending internal reviews from decisions by the current
+reviewer, with explicit seven/thirty-day windows. CMMS completion-by-me requires a verified
+vendor-user mapping that this adapter does not have; deletion remains unsupported.
+`preview_request` is a separate unsubmitted, non-confirmable stage: it creates no pending
+action, review, hearing/readback authority or work order. It can reuse explicitly referenced,
+scoped fault observations and an explicitly supplied priority; corrections can remove that
+priority. A later real proposal needs fresh audio and all existing confirmation/approval gates.
+Fault slots survive incidental reads and same-input repairs; an explicit new fault clears
+unrelated observations.
+Semantic counts explicitly select all registered names or a nonempty preserved group.
+Omitted/inconsistent scope receives one repair, never an implicit all-assets count.
+An AUDIO repair retains its exact current transcription across Live tool-turn completion,
+but new input invalidates it; this snapshot does not restore hearing or confirmation authority.
+
+Local evaluation may opt into `VOICE_PLAN_DIAGNOSTICS_ENABLED=true` only in development.
+Selected enum values and validation categories are recorded; private fields are hashed with
+length/current-input offsets, never raw credentials, actor IDs or document content.
+Both failed attempts emit gated `trace` diagnostics with `status:validation_failed`;
+diagnostics remain off by default and unavailable in production/cloud.
+Handled interpretation failures use a separate visible `error_recovery` notice. Browser-local
+speech requires an installed matching `localService` voice; missing voices remain explicit,
+without a provider fallback. This channel never acknowledges a request readback.
+With synthetic local development and diagnostics enabled, **Developer tools → Offline app
+playback check** offers a saved headerless 24 kHz mono PCM16 greeting through the actual app
+playback scheduler and a local English/Hindi recovery-notice Play gesture. Both require a
+disconnected voice socket and create no microphone, model or submission authority. These
+checks report playback completion, not verified human hearing or microphone qualification.
 In **Advanced**, pause voice to compare **Aoede**, **Charon** and **Sulafat** with **Listen sample**.
 Its language selector applies only to the sample; it never captures a microphone or submits a request.
 Changing voice opens a fresh connection and discards pending confirmation. Selection is blocked during
