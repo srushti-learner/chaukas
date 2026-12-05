@@ -100,6 +100,8 @@ export interface BenchmarkTargetOptions {
   config?: Config;
   /** Observe actual gateway events; does not acknowledge hearing or manufacture interruption. */
   onEvent?: (event: Record<string, unknown>) => void;
+  /** Harness-only actual renderer. Resolve only after playback drains; rejection gives no receipt. */
+  drainReadback?: (pcm24le: Buffer, signal?: AbortSignal) => Promise<void>;
 }
 
 interface ActiveBenchmarkTurn {
@@ -317,8 +319,21 @@ export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Pr
           const latest = (type: string) => current.events.findLast(event => event.type === type);
           const trace = latest("trace"), dialogue = latest("dialogue_act");
           const act = DIALOGUE_ACTS.find(act => act === dialogue?.act) ?? null;
-          const pending = session.pending;
           if (!trace || typeof trace.status !== "string") throw new Error("Benchmark turn has no gateway result.");
+          if (!current.releasedEarly && options.drainReadback
+            && (trace.status === "readback" || trace.status === "readback_again")) {
+            const startedAt = Date.now();
+            try {
+              await options.drainReadback(Buffer.concat(current.audio), feedSignal);
+              feedSignal.throwIfAborted();
+              connection.send(JSON.stringify({ type: "playback_done" }));
+              current.events.push({ type: "benchmark_playback_drained", at: Date.now(), durationMs: Date.now() - startedAt });
+            } catch (error) {
+              current.events.push({ type: "benchmark_playback_not_drained", at: Date.now() });
+              throw error;
+            }
+          }
+          const pending = session.pending;
           return { dialogueAct: act, confidence: typeof dialogue?.confidence === "number" ? dialogue.confidence : null,
             route: typeof dialogue?.route === "string" ? dialogue.route : null, status: trace.status,
             say: String(latest("localized_reply")?.text ?? trace.say ?? ""),
