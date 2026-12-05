@@ -33,13 +33,13 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { equipmentSpan, faultMachineName, genericEquipment, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
+import { equipmentSpan, faultMachineName, genericEquipment, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
 import { SEMANTIC_TOOLS, VOICE_TURN_SCHEMA, quotedInTurn, voiceTurn, voicePlanDiagnostics, VoiceIntentError, voiceIntentFailure, quotedEntity, type VoiceTurn } from "./voiceIntent.js";
 import { DIALOGUE_TOOLS, dialogueInstruction, dialogueSchema, parseDialoguePlan, routeDialogue, type DialoguePlan } from "./dialogueAct.js";
 import { groundedAnswerer, groundedNotice, type GroundedAnswerer } from "./groundedAnswer.js";
-import { assetFocus, assetIdsRequested, assetNameCategory, categoryNameMatches, missingAssetId, uncertainAssetIdentity } from "./assetQuery.js";
+import { assetFocus, assetIdsRequested, assetNameCategory, categoryNameMatches, missingAssetId, registryGroupMatches, registryGroups, uncertainAssetIdentity } from "./assetQuery.js";
 import type { KnowledgeResult } from "./knowledge.js";
 import { cmmsConversationalSpeech, cmmsDetailsSpeech, RECORD_ACTIONS } from "./recordConversation.js";
 import { asStorage, readDataVersion } from "./storage.js";
@@ -213,6 +213,9 @@ export class LiveBridge implements Bridge {
   private chain: Promise<void> = Promise.resolve();
   private closed = false;
   private userText = "";
+  /** Local speech onsets; a tool call consumes the transcript so the next onset's speech starts a fresh one. */
+  private inputOnset = 0;
+  private consumedAtOnset?: number;
   private nativeInput?: { text: string; clipSeq?: number; used: boolean; disputed: boolean; complete?: boolean };
   private readSpeech?: { turnId: string; operationStatus: Out["status"]; started: number; rawAudio: number; forwardedAudio: number;
     rawText: number; forwardedText: number; expected: string; heard: string; truncated: boolean;
@@ -535,6 +538,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const generation = this.vad.generation;
     const utt = this.vad.feedPaired(chunk, raw);
     if (this.vad.generation !== generation) {
+      this.inputOnset++;
       this.discussionClip = undefined;
       this.nativeInput = { text: "", used: false, disputed: false };
       if (this.semanticRepair) this.userText = "";
@@ -763,10 +767,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         }
       }
       if (sc.inputTranscription?.text) {
-        this.userText += sc.inputTranscription.text;
+        // A new utterance after a dispatched call (even one still awaiting input) is interpreted on its own.
+        if (this.consumedAtOnset !== undefined && this.consumedAtOnset !== this.inputOnset) {
+          this.userText = ""; this.consumedAtOnset = undefined;
+        }
+        this.userText = joinTranscript(this.userText, sc.inputTranscription.text);
         if (this.nativeInput) {
           if (this.nativeInput.used) this.nativeInput.disputed = true;
-          else this.nativeInput.text += sc.inputTranscription.text;
+          else this.nativeInput.text = joinTranscript(this.nativeInput.text, sc.inputTranscription.text);
         }
         this.toClient("event", { type: "user_text", text: sc.inputTranscription.text });
       }
@@ -811,6 +819,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         this.userText = "";
       }
     }
+    if (msg.toolCall?.functionCalls?.length) this.consumedAtOnset = this.inputOnset;
     for (const fc of msg.toolCall?.functionCalls ?? []) this.startCall(fc.id ?? newId(), fc.name ?? "", fc.args ?? {}, callTranscript);
     const cancelled = msg.toolCallCancellation?.ids ?? [];
     if (cancelled.length) {
@@ -888,7 +897,13 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         failureReasons: reasons } : undefined;
     if (requestReply && input) input.used = true;
     const done = withModelUsageContext({ session_id: this.session.id, tool_call_id: id },
-      () => this.handleCall(id, name, args, abort.signal, transcript, source)).finally(() => {
+      () => this.handleCall(id, name, args, abort.signal, transcript, source)).catch((error: unknown) => {
+      // One tool call must never reject unhandled and take the whole gateway down.
+      if (error instanceof Cancelled || abort.signal.aborted) return;
+      console.error(`Tool call ${name} failed:`, error);
+      this.chaukas.recordAudit(id, "tool_call_failed", { tool: name, error: errText(error) });
+      if (!this.closed) this.toClient("event", { type: "error", message: `The ${name} request failed: ${errText(error)}` });
+    }).finally(() => {
       if (this.calls.get(id)?.abort === abort) this.calls.delete(id);
     });
     this.calls.set(id, { name, abort, done });
@@ -1227,13 +1242,20 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           status: "error", text: "The source request failed. No fallback answer was guessed." } }
         : { status: "error", say: "Sorry, something went wrong. Please say that again." };
       if (interpretationRecovery && this.session.symptom && !this.session.pending && !this.session.executing && !this.session.clarification) {
-        await this.chaukas.authoriseSession(this.session);
-        await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn));
-        if (this.session.symptom.scope === await this.sourceScope()) {
-          if (this.session.symptom.phase === "machine") await this.offerDiscussionHint(this.session.symptom, trace, signal);
-          const prompt = this.faultPrompt(this.session.symptom.phase, { fragment: true });
-          out = { ...prompt, status: "error" };
-        } else this.session.symptom = undefined;
+        try {
+          await this.chaukas.authoriseSession(this.session);
+          await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn));
+          if (this.session.symptom.scope === await this.sourceScope()) {
+            if (this.session.symptom.phase === "machine") await this.offerDiscussionHint(this.session.symptom, trace, signal);
+            const prompt = this.faultPrompt(this.session.symptom.phase, { fragment: true });
+            out = { ...prompt, status: "error" };
+          } else this.session.symptom = undefined;
+        } catch (recoveryError) {
+          // Newer speech superseded this recovery: drop the stale turn quietly, as for any other cancellation.
+          if (!(recoveryError instanceof Cancelled)) throw recoveryError;
+          if (this.work.active === item) { this.cancelProgress(); this.work.cancel(); }
+          return;
+        }
       }
       this.toClient("event", { type: "error", message: e instanceof VoiceIntentError ? out.say : "The information source could not be reached. Please ask again.",
         turn_id: trace.turnId, failure });
@@ -1464,7 +1486,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       offerRequest: (phase === "history" || phase === "report") && !!state && !state.requestOffered,
       canReadHistory: !!this.chaukas.executor.cmmsRead && !state?.historyDeclined,
       heardMachine: state?.unresolvedMachine, machineChoices: state?.machineChoices, machineCandidate: state?.machineCandidate,
-      missingMachineCategory: state?.missingMachineCategory, machineHelp: state?.machineHelp,
+      missingMachineCategory: state?.missingMachineCategory, machineHelp: state?.machineHelp, machineGroup: state?.machineGroup,
       ...(options.includeFacts && state ? {
         facts: { machine: state.machine, description: state.description, onset: state.onset, pattern: state.pattern },
         noGuidance: state.evidence === "missing",
@@ -1810,6 +1832,17 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       state.machineChoices = choices.filter(([, label]) => offerable(label)).slice(0, 3).map(([, label]) => label);
       state.missingMachineCategory = sameCategory.length ? undefined : category;
       if (numberReply && choices.length === 1 && offerable(choices[0][1])) state.machineCandidate = choices[0][1];
+      // A registered group name (e.g. "Hydraulic Press") is not a missing machine: offer every member, never auto-select.
+      const groups = /\d/u.test(normalize(spokenName)) ? []
+        : registryGroups(options.map(([, label]) => label)).filter(group => registryGroupMatches(group, spokenName));
+      const members = groups.length === 1
+        ? groups[0].labels.filter(offerable).sort((a, b) => a.localeCompare(b, "en", { numeric: true })) : [];
+      state.machineGroup = members.length > 1 ? groups[0].name : undefined;
+      if (members.length) {
+        state.missingMachineCategory = undefined;
+        state.machineChoices = members.length > 1 ? members : [];
+        state.machineCandidate = members.length === 1 ? members[0] : undefined;
+      }
       await this.offerDiscussionHint(state, trace, signal);
     }
 
@@ -1878,7 +1911,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (signal.aborted || this.closed || this.session.symptom !== state || input !== (this.nativeInput ?? this.typedTurn)
       || state.scope !== await this.sourceScope()) throw new Cancelled();
     if (label && !state.rejectedMachines?.includes(label)) {
-      state.machineHelp = undefined;
+      state.machineHelp = undefined; state.machineGroup = undefined;
       if (state.machineCandidate && state.machineCandidate !== label) {
         state.machineChoices = [...new Set([state.machineCandidate, label, ...(state.machineChoices ?? [])])].slice(0, 3);
         state.machineCandidate = undefined;

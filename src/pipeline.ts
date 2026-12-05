@@ -37,7 +37,7 @@ import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } 
 import type { DialogueAct, DialoguePlan } from "./dialogueAct.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
-import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupMatches, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
+import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupCountSpeech, registryGroupMatches, registryGroupNamed, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
 import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
 import { voiceTurn, VoiceIntentError, quotedEntity } from "./voiceIntent.js";
 import type { InternalRequestFilter, InternalRequestRead } from "./plantWorkflow.js";
@@ -810,6 +810,10 @@ export class Chaukas {
           ? { kind: "change", field: a.field, language } : undefined);
     }
     const turn = voiceTurn(a.turn, str(a.spoken_question) || str(a.question) || str(a.query) || str(a.text));
+    if (name === "query_assets" && turn && a.intent === "count" && a.count_scope === "all_assets") {
+      const named = registryGroupNamed(await this.registryRecords(), str(a.spoken_question) || str(a.question));
+      if (named) throw new VoiceIntentError(`The worker named the registered group "${named.name}"; count it with count_scope=group and that group, not all_assets.`);
+    }
     const assetRequest = name === "query_assets" ? assetQueryFocus(str(a.question), a)
       : !turn && ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock"].includes(name)
         ? assetFocus(str(a.spoken_question), ["browse_machines", "read_record"].includes(name)
@@ -1217,7 +1221,21 @@ export class Chaukas {
     session.discardNavigationAfter(session.clarification?.lastSeq);
     let out: Out;
     let source = "scoped_registry";
-    if (!request || request.kind === "category" && !request.category) {
+    const records = request?.kind === "category" && !request.category && request.ask ? await this.registryRecords() : [];
+    const groups = registryGroups(records), ask = request?.kind === "category" ? request.ask ?? "" : "";
+    const matches = groups.filter(group => registryGroupMatches(group, ask)).flatMap(group => group.labels).length;
+    // A qualifier on a registered group ("electric pump") cannot be verified from names: keep the unsupported notice.
+    const qualified = !matches && ask.trim().split(/\s+/u).length > 1
+      && ask.trim().split(/\s+/u).some(word => groups.some(group => registryGroupMatches(group, word)));
+    if (ask && !qualified) {
+      session.machineBrowse = undefined;
+      const text = registryGroupCountSpeech(records, ask, session.language,
+        spokenQuantity(String(matches), session.numberSpeech.numberLanguage), session.numberSpeech);
+      out = operational("answer", text, { kind: "record_read", text, view: { kind: "cmms", title: "registered_asset_count",
+        subject: "Authorised scoped registry", headline: `${matches} matching registered names`,
+        fields: [{ label: "classification_basis", value: "CMMS record type where present, otherwise registered name; not physical inventory" },
+          { label: "asked_group", value: ask }], rows: [] } });
+    } else if (!request || request.kind === "category" && !request.category) {
       session.machineBrowse = undefined;
       const text = assetNotice("unsupported", session.language);
       out = operational("clarify", text, { kind: "record_read", text });

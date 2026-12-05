@@ -17,8 +17,8 @@ import { AliasIndex } from "../src/resolve.js";
 import { hasLanguageScript } from "../src/language.js";
 import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
-import { assetFocus, assetQueryFocus, categoryNameMatches } from "../src/assetQuery.js";
-import { equipmentSpan, genericEquipment, reportBody, turnSpan } from "../src/faultConversation.js";
+import { assetFocus, assetNotice, assetQueryFocus, categoryNameMatches } from "../src/assetQuery.js";
+import { equipmentSpan, genericEquipment, joinTranscript, reportBody, turnSpan } from "../src/faultConversation.js";
 import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
 import type { GroundedAnswerer } from "../src/groundedAnswer.js";
@@ -304,8 +304,7 @@ test.each([false, true])("AUDIO a spoken generic motor with an observation asks 
       expect(s.symptom?.machineCandidate).toBe("Air Compressor 12");
       expect(response.say).toContain("Air Compressor twelve");
     } else {
-      expect(s.symptom?.machineChoices).toHaveLength(3);
-      expect(s.symptom?.machineChoices?.every(label => label.startsWith("Drive Motor"))).toBe(true);
+      expect(s.symptom?.machineChoices).toEqual(["Drive Motor 3", "Drive Motor 8", "Drive Motor 13", "Drive Motor 18"]);
       expect(response.say).toContain("Drive Motor");
     }
     expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
@@ -713,7 +712,7 @@ test.each([{ count_scope: "group" }, { count_scope: "group", group: "   " },
     expect(assetQueryFocus("non-count list", { intent: "list", turn: { kind: "question", purpose: "information" } }))
       .toEqual({ kind: "all", count: false });
     expect(assetQueryFocus("qualified group", { intent: "count", count_scope: "group", group: "electric press",
-      turn: { kind: "question", purpose: "information" } })).toEqual({ kind: "category", category: undefined, count: true });
+      turn: { kind: "question", purpose: "information" } })).toEqual({ kind: "category", category: undefined, ask: "electric press", count: true });
   });
 test("a corrected Hinglish preview is unsubmitted and cannot become a request from an acknowledgment", async () => {
   const listener = new MockSecondListener();
@@ -1586,7 +1585,7 @@ test("semantic equipment plans validate read operations and retain unsupported-g
   expect(assetQueryFocus("an unfamiliar phrasing", { intent: "count", group: "motors" }))
     .toEqual({ kind: "category", category: "motor", count: true });
   expect(assetQueryFocus("an unfamiliar phrasing", { intent: "list", group: "robots" }))
-    .toEqual({ kind: "category", category: undefined });
+    .toEqual({ kind: "category", category: undefined, ask: "robots" });
   expect(assetQueryFocus("an unfamiliar phrasing", { intent: "lookup", name: "Pump 99" }))
     .toEqual({ kind: "lookup", name: "Pump 99" });
   expect(() => assetQueryFocus("anything", { intent: "create_work_order" })).toThrow("read intent");
@@ -3423,4 +3422,152 @@ test.each([
   expect(count(env.conn, "work_orders")).toBe(0);
   b.close();
   env.conn.close();
+});
+
+test("ASR fragments join with a separator only at a sentence end or a script switch", () => {
+  expect(joinTranscript("What's the weather today?", "मोटर पार्ट से")).toBe("What's the weather today? मोटर पार्ट से");
+  expect(joinTranscript("Hydraulic", "मोटर")).toBe("Hydraulic मोटर");
+  expect(joinTranscript("Hydr", "aulic")).toBe("Hydraulic");
+  expect(joinTranscript("Hydraulic", " Press")).toBe("Hydraulic Press");
+  expect(joinTranscript("", "Press")).toBe("Press");
+});
+
+test("AUDIO a new utterance while a weather city prompt is pending is interpreted on its own, never glued", async () => {
+  const { b, s, live, sent, conn } = makeBridge(undefined, undefined, automaticWeatherQuestions());
+  s.requireAudioEvidence = true; s.utterance = null;
+  const observe = (machine: string, description: string) => ({ action: "observe", symptom_type: "sound", machine, reply_language: "hi",
+    turn: { kind: "observation", purpose: "information", observations: { description } } });
+  try {
+    await nativeWorker(b, "What's the weather today?");
+    await b.onMessage(call("weather", "get_weather", { question: "What's the weather today?" }));
+    await sleep(0);
+    b.setWeatherLocation(null, locationRequest(sent));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.id).toBe("weather");
+    const motor = "मोटर पार्ट से बहुत आवाज आ रही है। क्या करूं?";
+    await nativeWorker(b, motor);
+    await b.onMessage(call("motor", "discuss_fault", observe("मोटर पार्ट", "बहुत आवाज आ रही है"))); await settle(b);
+    let response = live.toolResponses.at(-1)!.response;
+    expect(response.status).toBe("clarify");
+    expect(String(response.say)).not.toContain(voiceIntentFailure("hi"));
+    expect(s.symptom).toMatchObject({ phase: "machine", lastInput: motor });
+    const clarification = "मोटर पार्ट में से बहुत आवाज आ रही है।";
+    await nativeWorker(b, clarification);
+    await b.onMessage(call("motor-again", "discuss_fault", observe("मोटर पार्ट", "बहुत आवाज आ रही है"))); await settle(b);
+    response = live.toolResponses.at(-1)!.response;
+    expect(response.status).toBe("clarify");
+    expect(String(response.say)).not.toContain(voiceIntentFailure("hi"));
+    expect(s.symptom?.lastInput).toBe(clarification);
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([["Hydraulic Press की कितनी यूनिट्स हैं?", "Hydraulic Press"], ["हाइड्रोलिक प्रेस की कितनी यूनिट्स हैं?", "हाइड्रोलिक प्रेस"]])(
+  "a named group count resolves against record-derived groups: %s", async (question, group) => {
+    const { b, live, conn } = makeBridge();
+    try {
+      b.sendText(question);
+      await b.onMessage(call("count", "query_assets", { question, intent: "count", count_scope: "group", group, reply_language: "hi",
+        turn: { kind: "question", purpose: "information" } })); await settle(b);
+      const response = live.toolResponses.at(-1)!.response, say = String(response.say);
+      expect(response.status).toBe("answer");
+      expect(say).toContain("Hydraulic Press four"); expect(say).toContain("Hydraulic Press fourteen");
+      expect(say).not.toContain("Drill"); expect(say).not.toContain("मोटर");
+    } finally { b.close(); conn.close(); }
+  });
+
+test("an unregistered group count names the registered types and no notice suggests motors", async () => {
+  const { b, live, conn } = makeBridge();
+  try {
+    const question = "How many robots are registered?";
+    b.sendText(question);
+    await b.onMessage(call("robots", "query_assets", { question, intent: "count", count_scope: "group", group: "robots",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    const say = String(live.toolResponses.at(-1)?.response.say);
+    expect(say).toContain("No robots-type equipment"); expect(say).toContain("Hydraulic Press");
+    for (const language of ["en", "hi", "mr", "bn", "ta", "te"] as const)
+      expect(assetNotice("unsupported", language)).not.toMatch(/motor|मोटर|মোটর|மோட்டார்|మోటార్/iu);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([["Hydraulic Press में से आवाज आ रही है, क्या करूं?", "Hydraulic Press"], ["हाइड्रोलिक प्रेस में से आवाज आ रही है।", "हाइड्रोलिक प्रेस"]])(
+  "a registered group named in a fault turn asks which of all its members: %s", async (text, machine) => {
+    const { b, s, live, conn } = makeBridge();
+    try {
+      b.sendText(text);
+      await b.onMessage(call("group-fault", "discuss_fault", { action: "observe", symptom_type: "sound", machine, reply_language: "hi",
+        turn: { kind: "observation", purpose: "information", observations: { description: "आवाज आ रही है" } } })); await settle(b);
+      const say = String(live.toolResponses.at(-1)?.response.say);
+      expect(s.symptom?.machineChoices).toEqual(["Hydraulic Press 4", "Hydraulic Press 14"]);
+      expect(s.symptom?.machine).toBeUndefined(); expect(s.symptom?.machineCandidate).toBeUndefined();
+      expect(say).toContain("Hydraulic Press four"); expect(say).toContain("Hydraulic Press fourteen");
+      expect(say).not.toContain("Drill"); expect(say).not.toContain("रिकॉर्ड में नहीं मिला");
+      expect(renderOperationalReply({ kind: "fault_help", phase: "machine", noise: true, heardMachine: machine,
+        machineGroup: "Hydraulic Press", machineChoices: ["Hydraulic Press 4", "Hydraulic Press 14"] }, "hi"))
+        .toBe("Hydraulic Press four या Hydraulic Press fourteen — किसमें आवाज आ रही है? पूरा नाम बताइए।");
+      expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
+
+test("a single-member registered group is only proposed for confirmation, never selected", async () => {
+  const { b, s, conn } = makeBridge();
+  try {
+    const text = "Cooling Tower में से आवाज आ रही है।";
+    b.sendText(text);
+    await b.onMessage(call("single", "discuss_fault", { action: "observe", symptom_type: "sound", machine: "Cooling Tower", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: "आवाज आ रही है" } } })); await settle(b);
+    expect(s.symptom?.machine).toBeUndefined();
+    expect(s.symptom?.machineCandidate).toBe("Cooling Tower 1");
+  } finally { b.close(); conn.close(); }
+});
+
+test("new speech during interpretation-recovery second listen drops the stale turn instead of crashing", async () => {
+  const { b, c, s, live, conn } = makeBridge();
+  const observe = (machine: string) => ({ action: "observe", symptom_type: "sound", machine, reply_language: "hi",
+    turn: { kind: "observation", purpose: "information", observations: { description: "बहुत आवाजें आ रही है" } } });
+  try {
+    b.sendText("मोटर पांच से बहुत आवाजें आ रही है।");
+    await b.onMessage(call("no-motors", "discuss_fault", observe("मोटर पांच"))); await settle(b);
+    expect(s.symptom?.phase).toBe("machine");
+    b.sendText("बहुत आवाजें आ रही है।");
+    await b.onMessage(call("invented-1", "discuss_fault", observe("Press 99"))); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    vi.spyOn(c, "discussionMachineHint").mockImplementation(async () => { b.sendText("अगला सवाल।"); return undefined; });
+    const before = live.toolResponses.length;
+    await b.onMessage(call("invented-2", "discuss_fault", observe("Press 99")));
+    await expect(settle(b)).resolves.toBeDefined();
+    expect(live.toolResponses.length).toBe(before);
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("an unexpected tool-call failure is reported to the client and never rejects the call", async () => {
+  const { b, sent, conn } = makeBridge();
+  const failing = vi.spyOn(b as unknown as { handleCall: () => Promise<void> }, "handleCall").mockRejectedValue(new Error("boom"));
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    b.sendText("Hello.");
+    await b.onMessage(call("crash", "converse", { topic: "greeting" }));
+    await expect(settle(b)).resolves.toBeDefined();
+    expect(failing).toHaveBeenCalled();
+    expect(sent.map(([, value]) => value)).toContainEqual(expect.objectContaining({ type: "error" }));
+  } finally { error.mockRestore(); b.close(); conn.close(); }
+});
+
+test("an all-assets count of a worker-named registered group is repaired to group scope, not answered as every machine", async () => {
+  const { b, live, conn } = makeBridge();
+  const ask = (id: string, question: string, scope: Record<string, unknown>) => b.onMessage(call(id, "query_assets", { question, intent: "count", ...scope,
+    reply_language: "hi", turn: { kind: "question", purpose: "information" } }));
+  try {
+    const question = "हाइड्रोलिक प्रेस की कितनी यूनिट्स हैं?";
+    b.sendText(question);
+    await ask("all", question, { count_scope: "all_assets" }); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    await ask("group", question, { count_scope: "group", group: "हाइड्रोलिक प्रेस" }); await settle(b);
+    expect(String(live.toolResponses.at(-1)?.response.say)).toContain("Hydraulic Press fourteen");
+    const total = "कुल कितनी मशीनें दर्ज हैं?";
+    b.sendText(total);
+    await ask("total", total, { count_scope: "all_assets" }); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+  } finally { b.close(); conn.close(); }
 });

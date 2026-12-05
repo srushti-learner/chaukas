@@ -1,4 +1,5 @@
 import { hasLanguageScript, type Language } from "./language.js";
+import { normalize } from "./normalize.js";
 import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
 import { spokenEquipment } from "./readback.js";
 import { VoiceIntentError } from "./voiceIntent.js";
@@ -13,7 +14,7 @@ const categories = {
   furnace: ["furnace", "furnaces", "भट्टी"],
 } as const;
 export type AssetCategory = keyof typeof categories;
-export type AssetFocus = { kind: "category"; category?: AssetCategory; count?: boolean }
+export type AssetFocus = { kind: "category"; category?: AssetCategory; count?: boolean; ask?: string }
   | { kind: "all"; count: boolean } | { kind: "categories"; exclude?: string[]; ask?: string } | { kind: "lookup"; name: string };
 export type RegistryRecord = { label: string; type?: string | null };
 export type RegistryGroup = { name: string; type?: string; labels: string[] };
@@ -80,7 +81,8 @@ export function assetQueryFocus(question: string, args: Record<string, unknown>,
     return { kind: "lookup", name };
   }
   if (name) throw new VoiceIntentError("Use an exact lookup to select named equipment.");
-  return group ? { kind: "category", category: category(group), ...(args.intent === "count" ? { count: true } : {}) }
+  const known = group ? category(group) : undefined;
+  return group ? { kind: "category", category: known, ...(known ? {} : { ask: group }), ...(args.intent === "count" ? { count: true } : {}) }
     : { kind: "all", count: args.intent === "count" };
 }
 
@@ -170,13 +172,25 @@ export function registryGroups(records: readonly (string | RegistryRecord)[]): R
 export function registryGroupMatches(group: RegistryGroup, asked: string): boolean {
   const value = fold(asked);
   if (!value) return false;
-  const forms = new Set([value, value.replace(/s$/u, ""), value.replace(/es$/u, "")]);
+  // Spoken Devanagari/other-script forms ("हाइड्रोलिक प्रेस") are compared through their Latin registry terms.
+  const latin = fold(normalize(asked));
+  const forms = new Set([value, value.replace(/s$/u, ""), value.replace(/es$/u, ""), latin, latin.replace(/s$/u, ""), latin.replace(/es$/u, "")]);
   const phrases = [fold(group.name), group.type ? fold(group.type) : ""].filter(Boolean);
   if (phrases.some(phrase => forms.has(phrase))) return true;
   const words = new Set(phrases.flatMap(phrase => phrase.split(" ")));
   const category = (Object.keys(categories) as AssetCategory[]).find(key => categories[key].some(alias => alias === value));
   if (category && categories[category].some(alias => words.has(alias))) return true;
-  return !value.includes(" ") && [...forms].some(form => words.has(form));
+  return !value.includes(" ") && [...forms].some(form => !form.includes(" ") && words.has(form));
+}
+
+// The registered group a worker's own words name ("Hydraulic Press की कितनी…"), if exactly one; used to reject an all-assets count scope.
+export function registryGroupNamed(records: readonly (string | RegistryRecord)[], text: string): RegistryGroup | undefined {
+  const spoken = [fold(text), fold(normalize(text))].map(value => ` ${value} `);
+  const named = registryGroups(records).filter(group => {
+    const name = fold(group.name);
+    return name.length > 2 && spoken.some(value => [name, `${name}s`, `${name}es`].some(form => value.includes(` ${form} `)));
+  });
+  return named.length === 1 ? named[0] : undefined;
 }
 
 export function partFamilyLabels(asked: string, labels: readonly string[]): string[] {
@@ -242,6 +256,24 @@ export function registryTypeSpeech(records: readonly (string | RegistryRecord)[]
   }[language];
 }
 
+// Counts or lists a spoken group against record-derived groups; falls back to the honest "no such type" reply.
+export function registryGroupCountSpeech(records: readonly (string | RegistryRecord)[], asked: string, language: Language,
+  count: string, numberSpeech: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
+  const matched = registryGroups(records).filter(group => registryGroupMatches(group, asked));
+  const labels = matched.flatMap(group => group.labels);
+  if (!labels.length) return registryTypeSpeech(records, asked, language, numberSpeech);
+  const subject = matched.length === 1 ? matched[0].name : asked.trim().replace(/[?.!।,]+$/u, "");
+  const names = labels.map(label => spokenEquipment(label, "en", false, numberSpeech)).join(", ");
+  return {
+    en: `${count} ${subject} registered: ${names}.`,
+    hi: `${count} ${subject} दर्ज हैं: ${names}।`,
+    mr: `${count} ${subject} नोंदलेले आहेत: ${names}.`,
+    bn: `${count}টি ${subject} নথিভুক্ত: ${names}।`,
+    ta: `${count} ${subject} பதிவாகியுள்ளன: ${names}.`,
+    te: `${count} ${subject} నమోదయ్యాయి: ${names}.`,
+  }[language];
+}
+
 export function assetNotice(kind: "unknown" | "ambiguous" | "unsupported" | "registry", language: Language): string {
   return {
     registry: {
@@ -269,12 +301,12 @@ export function assetNotice(kind: "unknown" | "ambiguous" | "unsupported" | "reg
       te: "ఒకటి కంటే ఎక్కువ నమోదిత రికార్డులు సరిపోతున్నాయి. పూర్తి పేరు లేదా ఖచ్చితమైన ఐడీ చెప్పండి.",
     },
     unsupported: {
-      en: "I cannot verify that equipment category from these registered names. Give a supported category such as motors, or an exact registered name or asset ID. I have not substituted other machines.",
-      hi: "इन नामों से इस तरह की मशीन का रिकॉर्ड पक्का नहीं हो रहा। मोटर जैसा ग्रुप, पूरा दर्ज नाम या एसेट आईडी बताइए। मैंने दूसरी मशीनें नहीं चुनी हैं।",
-      mr: "या नोंदणीकृत नावांवरून ती मशीन श्रेणी पडताळता येत नाही. मोटरसारखी स्पष्ट श्रेणी, पूर्ण नाव किंवा आयडी सांगा. दुसरी मशीन निवडलेली नाही.",
-      bn: "এই নথিভুক্ত নাম থেকে ওই যন্ত্রশ্রেণি যাচাই করতে পারছি না। মোটরের মতো স্পষ্ট শ্রেণি, পুরো নাম বা আইডি বলুন। অন্য যন্ত্র বেছে নিইনি।",
-      ta: "இந்தப் பதிவு பெயர்களிலிருந்து அந்தச் சாதன வகையை உறுதிப்படுத்த முடியவில்லை. மோட்டார் போன்ற தெளிவான வகை, முழுப் பெயர் அல்லது அடையாளத்தைக் கூறுங்கள். வேறு சாதனத்தைத் தேர்ந்தெடுக்கவில்லை.",
-      te: "ఈ నమోదిత పేర్ల నుండి ఆ యంత్ర వర్గాన్ని నిర్ధారించలేను. మోటార్ వంటి స్పష్టమైన వర్గం, పూర్తి పేరు లేదా ఐడీ చెప్పండి. వేరే యంత్రాన్ని ఎంచుకోలేదు.",
+      en: "I cannot verify that equipment category from these registered names. Give a registered equipment type, an exact registered name or asset ID. I have not substituted other machines.",
+      hi: "इन नामों से इस तरह की मशीन का रिकॉर्ड पक्का नहीं हो रहा। दर्ज मशीन ग्रुप, पूरा दर्ज नाम या एसेट आईडी बताइए। मैंने दूसरी मशीनें नहीं चुनी हैं।",
+      mr: "या नोंदणीकृत नावांवरून ती मशीन श्रेणी पडताळता येत नाही. नोंदवलेला गट, पूर्ण नाव किंवा आयडी सांगा. दुसरी मशीन निवडलेली नाही.",
+      bn: "এই নথিভুক্ত নাম থেকে ওই যন্ত্রশ্রেণি যাচাই করতে পারছি না। নথিভুক্ত গোষ্ঠী, পুরো নাম বা আইডি বলুন। অন্য যন্ত্র বেছে নিইনি।",
+      ta: "இந்தப் பதிவு பெயர்களிலிருந்து அந்தச் சாதன வகையை உறுதிப்படுத்த முடியவில்லை. பதிவான குழு, முழுப் பெயர் அல்லது அடையாளத்தைக் கூறுங்கள். வேறு சாதனத்தைத் தேர்ந்தெடுக்கவில்லை.",
+      te: "ఈ నమోదిత పేర్ల నుండి ఆ యంత్ర వర్గాన్ని నిర్ధారించలేను. నమోదైన సమూహం, పూర్తి పేరు లేదా ఐడీ చెప్పండి. వేరే యంత్రాన్ని ఎంచుకోలేదు.",
     },
   }[kind][language];
 }
