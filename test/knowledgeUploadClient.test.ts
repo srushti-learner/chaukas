@@ -235,6 +235,28 @@ test("Pause stops microphone immediately, Resume reuses its opaque ID, and End s
   } finally { vm.runInContext("stop();", client.context); }
 });
 
+test("Resume of a conversation the server no longer has forgets it instead of retrying it forever", async () => {
+  const client = geminiClient(false, undefined, "ack", { conversationContinuityEnabled: true });
+  syntheticMicrophone(client);
+  try {
+    await vm.runInContext("initLocalApp();", client.context);
+    await client.element("start").onclick!();
+    await client.element("stop").onclick!();
+    expect(client.element("start").textContent).toBe("Resume voice");
+    // The server restarted: resuming its old ID is refused with conversation_unavailable.
+    vm.runInContext(`onServer({data: JSON.stringify({type: "conversation_error", code: "conversation_unavailable",
+      message: "This conversation ended, expired, or its access/plant data changed."})});`, client.context);
+    expect(client.stored.size).toBe(0);
+    expect(client.element("start").textContent).toBe("Talk to Chaukas");
+    expect(client.element("conversation-status").textContent).toContain("start a new one");
+    // Any other lifecycle error keeps the conversation so a saved turn can still resume.
+    await client.element("start").onclick!();
+    vm.runInContext(`onServer({data: JSON.stringify({type: "conversation_error", code: "conversation_save_failed",
+      message: "Conversation could not be saved."})});`, client.context);
+    expect(client.stored.size).toBe(1);
+  } finally { vm.runInContext("stop();", client.context); }
+});
+
 test("hidden-page pause retains context and returning to the page never restarts the mic", async () => {
   const client = geminiClient(false, undefined, "ack", { conversationContinuityEnabled: true }), mic = syntheticMicrophone(client);
   try {

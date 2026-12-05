@@ -3182,6 +3182,12 @@ function onServer(e) {
     clearTimeout(pending?.timer); stop(); pending?.resolve();
     $("conversation-status").textContent = m.message;
     setVoiceState("paused", "Voice paused; conversation needs attention.");
+    // The server no longer has this conversation (ended, expired, or the server restarted): retrying Resume
+    // would fail the same way, so forget it, exactly as ending an unavailable conversation does.
+    if (m.type === "conversation_error" && m.code === "conversation_unavailable") {
+      storeConversationId(undefined);
+      $("conversation-status").textContent = "Previous conversation is unavailable. Tap Talk to Chaukas to start a new one.";
+    }
   }
   else if (m.type === "progress_availability") {
     progressAvailability.set(m.language, m.status);
