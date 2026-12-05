@@ -24,7 +24,13 @@ test.each(["ask_info", "discuss_fault", "provide_entity", "confirm", "smalltalk"
     const actual = "Pump 3 makes noise; don't make a ticket.";
     const supplied = plan(act, { tool: "report_breakdown", slots: { machine: "Pump 3", issue: "noise" } });
     if (["ask_info", "smalltalk"].includes(act)) {
+      // Without a quoted fault there is nothing to keep, so the contradiction goes back for one repair.
       expect(() => parseDialoguePlan(supplied, actual, TOOLS)).toThrow("request_action");
+      // With one, the turn is the worker describing a fault: a read-only discussion, never the write.
+      const fault = parseDialoguePlan({ ...supplied, observations: { description: "Pump 3 makes noise" } }, actual, TOOLS);
+      expect(fault).toMatchObject({ act: "discuss_fault", tool: undefined, rereadFrom: act, requestQuote: undefined });
+      expect(fault.slots).toEqual({ machine: "Pump 3" });
+      expect(routeDialogue(fault, context, actual).name).toBe("discuss_fault");
       return;
     }
     // A contextual act is routed by the conversation, so its write operation is discarded instead of failing the turn.

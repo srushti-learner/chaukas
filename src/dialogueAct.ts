@@ -72,6 +72,8 @@ export interface DialoguePlan {
   normalized: string[];
   /** The model's act when the gateway re-read a bare affirmation as the answer to a waiting read-back. */
   settledFrom?: DialogueAct;
+  /** The model's act when an information/chat act carried a write operation but quoted a fault: read as discuss_fault. */
+  rereadFrom?: DialogueAct;
 }
 
 type ToolSchema = readonly [string, string, Record<string, unknown>];
@@ -232,8 +234,17 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
   const semantic = voiceTurn({ kind: act === "correction" ? "correction" : act === "cancel" ? "cancel" : "question",
     purpose: data.purpose, ...(data.reference !== undefined ? { reference: data.reference } : {}),
     ...(data.fields !== undefined ? { fields: data.fields } : {}), observations: data.observations }, actual)!;
-  if (tool && WRITE_DIALOGUE_TOOLS.includes(tool) && act !== "request_action")
-    throw new VoiceIntentError("Only an explicit request_action may propose a write.");
+  let finalAct: DialogueAct = act;
+  let rereadFrom: DialogueAct | undefined;
+  if (tool && WRITE_DIALOGUE_TOOLS.includes(tool) && act !== "request_action") {
+    // An information or chat act cannot carry a write. If the plan still quotes a fault description from this very
+    // turn, the worker described a fault without asking for a record ("एक प्रेस से खटखट आ रही है, तेल टपक रहा है"):
+    // read it as that read-only discussion instead of failing the turn and losing what they said. No write survives.
+    if (!semantic.observations?.description)
+      throw new VoiceIntentError("Only an explicit request_action may propose a write. A fault description without an explicit request is act discuss_fault with no operation.");
+    rereadFrom = act; finalAct = "discuss_fault"; normalized.push("act", "tool"); tool = undefined;
+    slots = Object.fromEntries(Object.entries(row(slots)).filter(([key]) => key === "machine" || key === "symptom_type"));
+  }
   if (data.request_quote !== undefined
     && (typeof data.request_quote !== "string" || quoteForm(data.request_quote) !== quoteForm(actual)))
     throw new VoiceIntentError("A request quote must preserve this entire worker turn.");
@@ -241,9 +252,9 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
     throw new VoiceIntentError("An information act requires a read-only operation.");
   if (act === "smalltalk" && tool && tool !== "converse" && tool !== "set_number_speech")
     throw new VoiceIntentError("Smalltalk cannot select a plant operation.");
-  return { act, confidence: data.confidence, replyLanguage, reference: semantic.reference, purpose: semantic.purpose,
+  return { act: finalAct, confidence: data.confidence, replyLanguage, reference: semantic.reference, purpose: semantic.purpose,
     fields: semantic.fields, observations: semantic.observations!, tool, slots: row(slots),
-    requestQuote: act === "request_action" ? actual : undefined, normalized };
+    requestQuote: act === "request_action" ? actual : undefined, normalized, ...(rereadFrom ? { rereadFrom } : {}) };
 }
 
 export interface DialogueContext {

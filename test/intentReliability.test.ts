@@ -320,6 +320,22 @@ describe("machine identity during a fault discussion", () => {
     });
   }
 
+  for (const act of ["ask_info", "smalltalk"]) {
+    it(`a fault the model labelled ${act} with a write operation continues the discussion, writing nothing`, async () => {
+      const chat = conversation();
+      try {
+        const said = "प्रेस वाली लाइन पर बहुत गड़बड़ है। एक प्रेस से तेज खटखट की आवाज आ रही है और नीचे तेल टपक रहा है।";
+        const out = await chat.turn(said, act, { tool: "report_breakdown", slots: { machine: "", issue: "तेज खटखट" },
+          observations: { description: "तेज खटखट की आवाज आ रही है और नीचे तेल टपक रहा है" } }, "hi");
+        expect(out.status).not.toBe("error");
+        expect(chat.session.symptom?.description).toMatch(/तेज खटखट/);
+        expect(chat.session.pending).toBeNull();
+        expect(count(chat.conn, "work_orders")).toBe(0);
+        expect((await chat.audit("dialogue_act")).at(-1)).toMatchObject({ act: "discuss_fault", route: "discuss_fault", reread_from: act });
+      } finally { chat.close(); }
+    });
+  }
+
   it("keeps a sound the worker plainly described even when the model extracted no observation", async () => {
     const chat = conversation();
     try {
