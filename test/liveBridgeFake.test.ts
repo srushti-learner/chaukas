@@ -65,6 +65,127 @@ function syntheticMotors(conn: ReturnType<typeof freshDb>) {
   bumpDataVersion(conn);
 }
 
+test("one advertised dialogue act handles alternatives, unknown answers and a Hindi numbered correction", async () => {
+  const { b, s, live, conn } = makeBridge();
+  syntheticMotors(conn);
+  b.liveConfig();
+  const speak = async (text: string, act: string, slots: Record<string, unknown> = {}, observations = {}) => {
+    b.sendText(text);
+    await b.onMessage(call(text, "dialogue_turn", { act, confidence: .9, reply_language: "hi",
+      purpose: "information", reference: "machine", observations, slots }));
+    await settle(b);
+    return live.toolResponses.at(-1)!;
+  };
+  try {
+    expect((await speak("मोटर पांच से बहुत आवाजें आ रही है।", "discuss_fault", { machine: "मोटर पांच" },
+      { description: "बहुत आवाजें आ रही है" })).name).toBe("dialogue_turn");
+    expect(s.symptom?.machineChoices).toEqual(["Drive Motor 3", "Drive Motor 8", "Drive Motor 13"]);
+    await speak("नहीं पता मुझे।", "dont_know");
+    expect(s.symptom?.machineHelp).toBe("list");
+    await speak("सर 12 है क्या?", "provide_entity", { machine: "12" });
+    expect(s.symptom?.machineCandidate).toBe("Air Compressor 12");
+    expect(s.symptom?.machine).toBeUndefined();
+    await speak("हाँ", "confirm");
+    expect(s.symptom?.machine).toBe("Air Compressor 12");
+    expect(s.symptom?.description).toBe("बहुत आवाजें आ रही है");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("discussion words never become a proposal; a named-tool bypass of the dialogue contract repairs", async () => {
+  const { b, s, live, conn } = makeBridge();
+  b.liveConfig();
+  try {
+    b.sendText("Pump 3 makes noise. I am asking, not requesting a ticket.");
+    await b.onMessage(call("discussion", "dialogue_turn", { act: "discuss_fault", confidence: .9,
+      reply_language: "en", purpose: "information", observations: { description: "makes noise" },
+      slots: { machine: "Pump 3" } }));
+    await settle(b);
+    expect(s.pending).toBeNull();
+    b.sendText("Tell me about Pump 3.");
+    await b.onMessage(call("bypass", "report_breakdown", { machine: "Pump 3", issue: "noise",
+      turn: { kind: "create_request", purpose: "information" } }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a dialogue request still waits for complete hearing; an informational yes cannot confirm it", async () => {
+  const { b, s, live, conn } = makeBridge();
+  b.liveConfig();
+  try {
+    b.sendText("Create a request for Press 4 noise.");
+    await b.onMessage(call("proposal", "dialogue_turn", { act: "request_action", confidence: .9,
+      reply_language: "en", purpose: "information", observations: {}, tool: "report_breakdown",
+      slots: { machine: "Press 4", issue: "noise" } }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status, JSON.stringify(live.toolResponses.at(-1)?.response)).toBe("readback");
+    expect(s.pending).not.toBeNull(); expect(s.readbackPlayed).toBe(false);
+    s.readbackPlayed = true;
+    b.sendText("yes");
+    await b.onMessage(call("info-not-consent", "dialogue_turn", { act: "ask_info", confidence: .9,
+      reply_language: "und", purpose: "information", observations: {}, tool: "user_reply", slots: { text: "yes" } }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("readback_again");
+    expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("duplicate dialogue calls cannot replace a pending proposal for the same worker turn", async () => {
+  const { b, s, live, conn } = makeBridge();
+  b.liveConfig();
+  try {
+    b.sendText("Create a request for Press 4 noise.");
+    const slots = { machine: "Press 4", issue: "noise" };
+    await b.onMessage(dialogueCall("first-act", "request_action", "report_breakdown", slots)); await settle(b);
+    const original = s.pending;
+    expect(original).not.toBeNull();
+    await b.onMessage(dialogueCall("duplicate-act", "request_action", "report_breakdown", slots)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "duplicate_turn", say: "" });
+    expect(s.pending).toBe(original);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a typed machine correction preserves the original fault and requires a fresh full readback", async () => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.secondListenEnabled = false; s.utterance = null;
+  b.liveConfig();
+  try {
+    b.sendText("Create a request for Press 4 noise.");
+    await b.onMessage(dialogueCall("original-request", "request_action", "report_breakdown",
+      { machine: "Press 4", issue: "noise" })); await settle(b);
+    expect(s.pending?.action.machineId).toBe("MCH-004");
+    s.readbackPlayed = true;
+    b.sendText("No, use Press 14 instead.");
+    await b.onMessage(dialogueCall("correction", "correction", undefined, { machine: "Press 14" })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("readback");
+    expect(s.pending?.action).toMatchObject({ machineId: "MCH-014", issue: "noise" });
+    expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a forged correction cannot change the target, and a same-turn repair preserves the fault", async () => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.secondListenEnabled = false; s.utterance = null;
+  b.liveConfig();
+  try {
+    b.sendText("Create a request for Press 4 noise.");
+    await b.onMessage(dialogueCall("original-request", "request_action", "report_breakdown",
+      { machine: "Press 4", issue: "noise" })); await settle(b);
+    s.readbackPlayed = true;
+    b.sendText("Use Press 14 instead.");
+    await b.onMessage(dialogueCall("forged-correction", "correction", undefined, { machine: "Lathe 13" })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.pending?.action.machineId).toBe("MCH-004"); expect(s.readbackPlayed).toBe(false);
+    await b.onMessage(dialogueCall("repaired-correction", "correction", undefined, { machine: "Press 14" })); await settle(b);
+    expect(s.pending?.action).toMatchObject({ machineId: "MCH-014", issue: "noise" });
+    expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
 test.each(["hi", "en", "mr"] as const)("unresolved identity advances without repeated prompts or selection (%s)", async language => {
   const { b, s, live, conn } = makeBridge();
   syntheticMotors(conn);
@@ -702,8 +823,8 @@ test("an advertised Live contract repairs missing intent instead of silently usi
     b.sendText("Hello, good morning.");
     await b.onMessage(call("missing-turn", "converse", { topic: "greeting", text: "Hello, good morning." })); await settle(b);
     expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "repair_required", say: "" });
-    await b.onMessage(call("same-turn-repaired", "converse", { topic: "greeting", salutation: "morning",
-      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    await b.onMessage(dialogueCall("same-turn-repaired", "smalltalk", "converse",
+      { topic: "greeting", salutation: "morning", text: "Hello, good morning." })); await settle(b);
     expect(live.toolResponses.at(-1)?.response.say).toBe("Good morning!");
     expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
@@ -841,12 +962,11 @@ test.each([
     expect(live.toolResponses.at(-1)?.response.status).toBe("needs_input");
     expect(resumed.pending).toBeNull();
     bridge.sendText("yes");
-    await bridge.onMessage(call("old-consent", "user_reply", { text: "yes" })); await settle(bridge);
+    await bridge.onMessage(dialogueCall("old-consent", "confirm", undefined, {})); await settle(bridge);
     expect(count(env.conn, "part_requests")).toBe(0);
     env.conn.exec("UPDATE parts SET stock=123");
     bridge.sendText("Check the stock of bearing 6205.");
-    await bridge.onMessage(call("fresh-stock", "check_stock", { part: "bearing 6205", reply_language: "en",
-      turn: { kind: "question", purpose: "information" } })); await settle(bridge);
+    await bridge.onMessage(dialogueCall("fresh-stock", "ask_info", "check_stock", { part: "bearing 6205" })); await settle(bridge);
     expect(sent.some(([, event]) => (event as { type?: string; result?: { quantity?: number } }).type === "cmms_read"
       && (event as { result?: { quantity?: number } }).result?.quantity === 123)).toBe(true);
     expect(resumed.conversationSave).toHaveBeenCalled();
@@ -878,18 +998,22 @@ test("plant voice omits weather tools and blocks legacy weather/location without
     const config = b.liveConfig();
     const names = (config.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map(tool => tool.name);
     expect(names).not.toContain("get_weather");
-    for (const name of ["ask_plant_knowledge", "check_stock", "read_cmms", "read_request_updates", "user_reply"]) expect(names).toContain(name);
-    expect(config.systemInstruction).toContain("Weather and browser location are disabled");
+    expect(names).toEqual(["dialogue_turn"]);
+    for (const name of ["ask_plant_knowledge", "check_stock", "read_cmms", "read_request_updates", "user_reply"])
+      expect(JSON.stringify(config.tools)).toContain(name);
+    expect(JSON.stringify(config.tools)).not.toContain('"get_weather"');
+    expect(config.systemInstruction).toContain("Weather/location is unavailable");
     expect(config.systemInstruction).not.toContain("automatically requests browser-permissioned location");
     expect(() => b.setWeatherLocation({ latitude: 18.52, longitude: 73.857, accuracy: 20, observedAt: Date.now() })).toThrow("disabled");
     for (const [id, location] of [["here", undefined], ["city", "London"]] as const) {
+      b.sendText("Current temperature?");
       await b.onMessage(call(id, "get_weather", { question: "Current temperature?", location }));
       await settle(b);
     }
     expect(questions).not.toHaveBeenCalled();
     expect(live.toolResponses).toHaveLength(2);
-    expect(live.toolResponses.every(response => response.response.status === "blocked"
-      && String(response.response.say).includes("disabled"))).toBe(true);
+    expect(live.toolResponses.every(response => response.response.status === "error"
+      && String(response.response.say).includes("No request was submitted."))).toBe(true);
     expect(sent.some(([, event]) => (event as { type?: string }).type === "weather_location_request")).toBe(false);
   } finally { b.close(); conn.close(); }
 });
@@ -900,8 +1024,9 @@ test("explicit plant weather opt-in exposes the existing permissioned weather pa
   try {
     const config = b.liveConfig();
     const names = (config.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map(tool => tool.name);
-    expect(names).toContain("get_weather");
-    expect(config.systemInstruction).toContain("automatically requests browser-permissioned location");
+    expect(names).toEqual(["dialogue_turn"]);
+    expect(JSON.stringify(config.tools)).toContain('"get_weather"');
+    expect(config.systemInstruction).toContain("permissioned browser location");
     b.setWeatherLocation({ latitude: 18.52, longitude: 73.857, accuracy: 20, observedAt: Date.now() });
     expect(sent.some(([, event]) => (event as { type?: string; status?: string }).type === "weather_location"
       && (event as { status?: string }).status === "enabled")).toBe(true);
@@ -914,6 +1039,10 @@ const call = (id: string, name: string, args: Record<string, unknown>, reportTex
     ...(name === "report_breakdown" ? { serverContent: { inputTranscription: {
       text: reportText ?? `Report ${args.machine ?? ""}, ${args.issue ?? ""}`, finished: true,
     } } } : {}) }) as unknown as LiveServerMessage;
+const dialogueCall = (id: string, act: import("../src/dialogueAct.js").DialogueAct,
+  tool: import("../src/dialogueAct.js").DialogueTool | undefined, slots: Record<string, unknown>, replyLanguage = "en") =>
+  call(id, "dialogue_turn", { act, confidence: 1, purpose: "information", observations: {},
+    reply_language: replyLanguage, ...(tool ? { tool } : {}), slots });
 const content = (sc: Record<string, unknown>) => ({ serverContent: sc }) as unknown as LiveServerMessage;
 const settle = (b: LiveBridge) => Promise.all([...b.calls.values()].map((c) => c.done));
 
@@ -2877,16 +3006,15 @@ test("the Live config carries the tools and the VAD settings", () => {
   const { b } = makeBridge();
   const cfg = b.liveConfig();
   const names = (cfg.tools as { functionDeclarations: { name: string }[] }[])[0].functionDeclarations.map((f) => f.name);
-  expect(names).toEqual(["ask_plant_knowledge", "preview_request", "answer_with_sources", "set_number_speech", "read_cmms", "read_record", "browse_machines", "query_assets", "manage_cmms", "ask_general_question", "get_current_datetime",   "get_weather", "converse", "report_breakdown", "discuss_fault", "request_part", "check_stock", "list_work_orders", "request_lockout", "user_reply", "clarify_request", "audition_voice"]);
+  expect(names).toEqual(["dialogue_turn"]);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.silenceDurationMs).toBe(650);
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.startOfSpeechSensitivity).toBe("START_SENSITIVITY_HIGH");
   expect(cfg.realtimeInputConfig?.automaticActivityDetection?.endOfSpeechSensitivity).toBe("END_SENSITIVITY_LOW");
   expect(cfg.speechConfig?.voiceConfig?.prebuiltVoiceConfig?.voiceName).toBe("Sulafat");
   expect(String(cfg.systemInstruction)).not.toContain("every numeric digit is spoken as its individual ENGLISH");
-  expect(String(cfg.systemInstruction)).toContain("Delivery changes intonation only, never words, numbers, warning strength or confirmation timing");
-  expect(String(cfg.systemInstruction)).toContain("Never infer the worker's emotions");
-  expect(String(cfg.systemInstruction)).toContain("Do not add synthetic, demo or sample labels to the conversation");
-  expect(String(cfg.systemInstruction)).toContain("Never describe an unsent action as submitted");
+  expect(String(cfg.systemInstruction)).toContain("identifier digits, quantities, leading zeros, signs, qualifiers, negations and warnings must remain intact");
+  expect(String(cfg.systemInstruction)).toContain("Never add emotions");
+  expect(String(cfg.systemInstruction)).toContain("announce an unsent request as submitted");
 });
 
 test("mixed public and disabled-document answers remain separately attributed without a web fallback for missing plant evidence", async () => {
@@ -3033,8 +3161,8 @@ test.each([
   const config = b.liveConfig();
   expect(JSON.stringify(config.tools)).toContain("ask_plant_knowledge");
   b.sendText("Where is the label on press 4?");
-  await b.onMessage(call("knowledge", "ask_plant_knowledge", { machine: "press 4", query: "Where is the label?",
-    turn: { kind: "question", purpose: "information" } }));
+  await b.onMessage(dialogueCall("knowledge", "ask_info", "ask_plant_knowledge",
+    { machine: "press 4", query: "Where is the label?" }, language));
   await settle(b);
   expect(Object.keys(live.toolResponses[0].response).sort()).toEqual(["say", "status"]);
   expect(live.toolResponses[0].response.status).toBe(approved ? "answer" : "blocked");
@@ -3052,17 +3180,17 @@ test.each([
   }
   expect(events.find((e) => e.type === "knowledge")).toMatchObject({ status: "success", evidence: [{ revision: "2", page_start: 1 }] });
   b.sendText("Check the label and latest public energy research");
-  await b.onMessage(call("mixed", "answer_with_sources", { action: "ask", requests: [
+  await b.onMessage(dialogueCall("mixed", "ask_info", "answer_with_sources", { action: "ask", requests: [
     { source: "documents", machine: "press 4", question: "Where is the label?" },
     { source: "web", question: "latest public energy research" },
-  ], turn: { kind: "question", purpose: "information" } }));
+  ] }, language));
   await settle(b);
   expect(live.toolResponses[1].response.status).toBe(approved ? "answer" : "partial");
   expect(publicQueries).toEqual(["latest public energy research"]);
   expect(JSON.stringify(live.toolResponses[1].response).includes("blue folder")).toBe(approved);
   b.sendText("Missing information for press 4?");
-  await b.onMessage(call("no-evidence", "ask_plant_knowledge", { machine: "press 4", query: "Missing information?",
-    turn: { kind: "question", purpose: "information" } }));
+  await b.onMessage(dialogueCall("no-evidence", "ask_info", "ask_plant_knowledge",
+    { machine: "press 4", query: "Missing information?" }, language));
   await settle(b);
   expect(live.toolResponses[2].response.status).toBe("blocked");
   expect(String(live.toolResponses[2].response.say)).toContain(language === "hi" ? "पक्का जवाब नहीं मिला" : "sufficient");

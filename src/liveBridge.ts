@@ -37,7 +37,8 @@ import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
 import { faultMachineName, observeFault, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
-import { SEMANTIC_TOOLS, VOICE_TURN_SCHEMA, voiceTurn, voicePlanDiagnostics, VoiceIntentError, voiceIntentFailure, type VoiceTurn } from "./voiceIntent.js";
+import { SEMANTIC_TOOLS, VOICE_TURN_SCHEMA, voiceTurn, voicePlanDiagnostics, VoiceIntentError, voiceIntentFailure, quotedEntity, type VoiceTurn } from "./voiceIntent.js";
+import { DIALOGUE_TOOLS, dialogueInstruction, dialogueSchema, parseDialoguePlan, routeDialogue, type DialoguePlan } from "./dialogueAct.js";
 import { groundedAnswerer, groundedNotice, type GroundedAnswerer } from "./groundedAnswer.js";
 import { assetFocus, assetIdsRequested, assetNameCategory, categoryNameMatches, missingAssetId, uncertainAssetIdentity } from "./assetQuery.js";
 import type { KnowledgeResult } from "./knowledge.js";
@@ -143,7 +144,7 @@ export const TOOLS: [string, string, Record<string, unknown>][] = [
   ["get_weather", "Current OUTDOOR temperature only. Pass only a city explicitly requested by the worker. Omit location for here/my location: the gateway automatically requests browser-permissioned coordinates when needed, then completes this question. Never invent GPS coordinates. Not indoor readings or forecasts.",
     obj({ question: S, location: S, measurement: { type: "string", enum: ["current_temperature", "unsupported"] } }, ["question", "measurement"])],
   ["converse", "Greeting, identity, permitted capabilities, language preference, or an explicit unsupported-operation explanation. Return the worker's greeting (morning/afternoon/evening), not an unsolicited introduction. Deleting a work order is unsupported: use topic unsupported_operation and operation delete_work_order, not plant-document lookup or manage_cmms. This tool never performs work or changes the current record.",
-    obj({ topic: { type: "string", enum: ["greeting", "identity", "capabilities", "language", "unsupported_operation"] }, text: S,
+    obj({ topic: { type: "string", enum: ["greeting", "gratitude", "acknowledgment", "farewell", "identity", "capabilities", "language", "unsupported_operation"] }, text: S,
       salutation: { type: "string", enum: ["hello", "morning", "afternoon", "evening"], description: "For greetings, mirror the worker's greeting, not the current clock." },
       operation: { type: "string", enum: ["delete_work_order"] } }, ["topic", "text"])],
   ["report_breakdown", "Start or report a breakdown, including an intent to register one with no machine or fault supplied yet. Pass empty strings for missing machine/issue; the gateway asks missing fields in the worker's language. Do not use converse or speak your own clarification. Optionally includes spare parts needed.",
@@ -200,6 +201,8 @@ const PROGRESS_STAGES = new Set<WorkStage>(["processing", "resolving", "verifyin
 export class LiveBridge implements Bridge {
   live: LiveLike | null = null;
   private semanticContractAdvertised = false;
+  private dialogueContractAdvertised = false;
+  private acceptedDialogueInput?: object | number;
   readonly calls = new Map<string, { name: string; abort: AbortController; done: Promise<void> }>();
   dropped = 0;
   private client: GoogleGenAI | null;
@@ -417,11 +420,19 @@ export class LiveBridge implements Bridge {
     return this.cfg.deploymentMode !== "cloud-run" || !this.cfg.plantDemoEnabled || this.cfg.plantWeatherEnabled;
   }
 
+  private dialogueTools(): typeof TOOLS {
+    return [KNOWLEDGE_TOOL, ...TOOLS].filter(([name]) => DIALOGUE_TOOLS.some(tool => tool === name)
+      && (name !== "read_request_updates" && name !== "read_plant_requests"
+        || this.cfg.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled)
+      && (name !== "get_weather" || this.weatherEnabled));
+  }
+
   liveConfig(): LiveConnectConfig {
     this.semanticContractAdvertised = true;
+    this.dialogueContractAdvertised = !this.cfg.voiceAudition;
     const c: LiveConnectConfig = {
       responseModalities: [Modality.AUDIO],
-      systemInstruction: `${systemInstruction(this.weatherEnabled)}
+      systemInstruction: this.cfg.voiceAudition ? `${systemInstruction(this.weatherEnabled)}
 Interpret natural meaning, code-switching and conversation context directly through the selected tool and its required turn object. Examples above illustrate meaning; they are NOT accepted-phrase lists.
 For discuss_fault put exact CURRENT worker quotes into turn.observations description/onset/pattern, including an honest unknown answer. Retain all facts already given and never ask for them again. Empty observations means no new observation; do not invent one. Use the appropriate read tool for a new question, not another fault prompt.
 Code-switched or indirect descriptions are observations even without a technical synonym: retain the original sound description exactly, not an English translation. Separate timing and pattern from issue and equipment. A correction belongs to the active discussion or preview; user_reply is only for an actually pending request.
@@ -433,8 +444,8 @@ For read follow-ups use turn.reference and omit a missing machine/part to refere
 Use report_breakdown with turn.kind=create_request only when the worker actually requests creation, not for a hypothetical, a symptom or a question about history. All hearing, readback and confirmation rules remain.
 A repair_required response is an internal tool-plan error: correct it once using the same worker turn, without asking the worker to repeat. A genuinely unknown or ambiguous record still needs clarification.
 Tool say text is already localized for this turn. Read it exactly; do not translate it again or add facts. Document summaries are concise advisory explanations with citations, not physical instructions or clearance. Numbers are already formatted by semantic role and explicit connection-local preferences: identifiers default to English individual digits, quantities and calendar values are proper numbers. Never override their provided language or pronunciation. Keep verified names, negation, signs, decimals and leading zeros exactly as provided.
-Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "warm, attentive and conversational, with natural Hindi/Hinglish phrasing supplied by the gateway"}. Use natural clause pauses, without repeating words. Keep the selected voice's vocal identity and pitch register consistent across turns; vary emphasis and pauses, not speaker identity or exaggerated pitch.`,
-      tools: [{ functionDeclarations: (this.cfg.voiceAudition ? TOOLS.filter(([name]) => name === "audition_voice")
+Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "warm, attentive and conversational, with natural Hindi/Hinglish phrasing supplied by the gateway"}. Use natural clause pauses, without repeating words. Keep the selected voice's vocal identity and pitch register consistent across turns; vary emphasis and pauses, not speaker identity or exaggerated pitch.` : dialogueInstruction(this.weatherEnabled),
+      tools: this.cfg.voiceAudition ? [{ functionDeclarations: (this.cfg.voiceAudition ? TOOLS.filter(([name]) => name === "audition_voice")
         : [KNOWLEDGE_TOOL, ...TOOLS.filter(([name]) => (name !== "read_request_updates"
           || this.cfg.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled)
           && (name !== "read_plant_requests" || this.cfg.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled)
@@ -447,7 +458,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
             type: "string", enum: [...LANGUAGES, "und"], description: "Language inferred from the actual worker turn; und retains the previous language.",
           } },
           required: [...(schema.required as string[]), "reply_language", ...(SEMANTIC_TOOLS.has(name) ? ["turn"] : [])],
-        } })) }],
+        } })) }] : [{ functionDeclarations: [{ name: "dialogue_turn",
+        description: "Interpret ONE complete worker turn into a typed dialogue act. The gateway grounds slots and owns all policy, hearing, readback, confirmation and execution.",
+        parametersJsonSchema: dialogueSchema(this.dialogueTools()),
+      }] }],
       realtimeInputConfig: {
         automaticActivityDetection: {
           startOfSpeechSensitivity: StartSensitivity[`START_SENSITIVITY_${this.cfg.vadStartSensitivity}`],
@@ -865,11 +879,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       input?.disputed ? "native_transcript_changed" : null,
       input?.complete === false ? "native_transcript_partial" : null,
     ].filter((reason): reason is string => reason !== null);
-    const source: NativeReplyEvidence | undefined = name === "user_reply" && input
+    const requestReply = name === "user_reply" || name === "dialogue_turn"
+      && !!(this.session.pending || this.session.executing)
+      && ["confirm", "deny", "correction", "provide_entity"].includes(String(args.act));
+    const source: NativeReplyEvidence | undefined = requestReply && input
       ? { clipSeq: input.clipSeq, text: input.text,
         isCurrent: () => available && this.nativeInput === input && !input.disputed && input.complete !== false,
         failureReasons: reasons } : undefined;
-    if (name === "user_reply" && input) input.used = true;
+    if (requestReply && input) input.used = true;
     const done = withModelUsageContext({ session_id: this.session.id, tool_call_id: id },
       () => this.handleCall(id, name, args, abort.signal, transcript, source)).finally(() => {
       if (this.calls.get(id)?.abort === abort) this.calls.delete(id);
@@ -877,16 +894,40 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     this.calls.set(id, { name, abort, done });
   }
 
-  private async handleCall(id: string, name: string, args: Record<string, unknown>, parentSignal: AbortSignal, transcript: string, source?: NativeReplyEvidence): Promise<void> {
+  private async handleCall(id: string, wireName: string, suppliedArgs: Record<string, unknown>, parentSignal: AbortSignal, transcript: string, source?: NativeReplyEvidence): Promise<void> {
+    let name = wireName, args = suppliedArgs;
     const inputIdentity = this.session.requireAudioEvidence ? this.nativeInput ?? this.typedTurn : this.typedTurn;
     const fromRepairSnapshot = this.session.requireAudioEvidence && !transcript.trim()
       && this.semanticRepair?.input === inputIdentity && this.semanticRepair.owner === this.session.user;
     // Live tool-turn completion may clear ASR; this retry text is not fresh hearing evidence.
     if (fromRepairSnapshot && this.semanticRepair) transcript = this.semanticRepair.text;
-    const semanticRequest = SEMANTIC_TOOLS.has(name) && (name !== "get_weather" || this.weatherEnabled)
+    const workerText = transcript.trim() || (this.session.requireAudioEvidence ? "" : this.typedInput);
+    let dialoguePlan: DialoguePlan | undefined, dialogueError: unknown;
+    try {
+      if (wireName === "dialogue_turn") {
+        dialoguePlan = parseDialoguePlan(suppliedArgs, workerText, this.dialogueTools());
+        const routed = routeDialogue(dialoguePlan, { requestPending: !!(this.session.pending || this.session.executing),
+          clarificationPending: !!this.session.clarification, faultPhase: this.session.symptom?.phase,
+          previewPending: !!this.preview }, workerText);
+        name = routed.name;
+        args = { ...routed.args, dialogue_act: dialoguePlan.act };
+      } else if (this.dialogueContractAdvertised && wireName !== "audition_voice")
+        throw new VoiceIntentError("Use the advertised dialogue_turn contract; a named operation alone cannot initiate a voice action.");
+    } catch (error) { dialogueError = error; }
+    if (wireName === "dialogue_turn" && !dialogueError && workerText) {
+      if (this.acceptedDialogueInput === inputIdentity) {
+        this.live?.sendToolResponse({ functionResponses: [{ id, name: wireName, response: {
+          status: "duplicate_turn", say: "",
+          instruction: "This worker turn already has a dialogue act. Do not speak, repeat an operation or infer consent. Wait for NEW worker input.",
+        } }] });
+        return;
+      }
+      this.acceptedDialogueInput = inputIdentity;
+    }
+    const semanticRequest = wireName === "dialogue_turn" || SEMANTIC_TOOLS.has(name) && (name !== "get_weather" || this.weatherEnabled)
       && (this.semanticContractAdvertised || args.turn !== undefined);
     if (transcript.trim() && (name === "set_number_speech"
-      || (name === "user_reply" || name === "clarify_request") && numberPreference(transcript).kind !== "none")) {
+      || !semanticRequest && (name === "user_reply" || name === "clarify_request") && numberPreference(transcript).kind !== "none")) {
       args = { ...args, text: transcript };
     }
     if (!semanticRequest && ["check_stock", "list_work_orders", "read_cmms", "ask_general_question"].includes(name)
@@ -918,13 +959,12 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     let out: Out;
     let interpretationRecovery = false;
     let language = this.session.language;
-    const workerText = transcript.trim() || (this.session.requireAudioEvidence ? "" : this.typedInput);
     const symptomBeforePlan = this.session.symptom;
     if (this.awaitingResumeInput && !workerText) {
       if (!this.live || this.closed) return;
       this.cancelProgress();
       this.work.end(item, "needs_input");
-      this.live.sendToolResponse({ functionResponses: [{ id, name, response: {
+      this.live.sendToolResponse({ functionResponses: [{ id, name: wireName, response: {
         status: "needs_input", say: "", instruction: "Wait for new worker input. Historical context cannot initiate a tool request.",
       } }] });
       return;
@@ -938,8 +978,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const helpTopic = semanticRequest ? undefined : assistantQuestion(workerText || (typeof args.text === "string" ? args.text : "")
       || (name === "ask_general_question" && typeof args.question === "string" ? args.question : ""));
     const symptomNavigation = !!this.session.symptom && ["discuss_fault", "clarify_request", "user_reply", "browse_machines", "query_assets"].includes(name);
-    const documentQuestion = /\b(?:documents?|docs?|manuals?|guidance|procedures?|instructions?|drawings?)\b|दस्तावेज|दस्तऐवज|मैनुअल|मॅन्युअल|कागदपत्र|নথি|ஆவண|పత్రాల/iu.test(workerText);
-    const sourceAssetFocus = !documentQuestion && ["ask_plant_knowledge", "answer_with_sources"].includes(name)
+    const documentQuestion = !semanticRequest && /\b(?:documents?|docs?|manuals?|guidance|procedures?|instructions?|drawings?)\b|दस्तावेज|दस्तऐवज|मैनुअल|मॅन्युअल|कागदपत्र|নথি|ஆவண|పత్రాల/iu.test(workerText);
+    const sourceAssetFocus = !semanticRequest && !documentQuestion && ["ask_plant_knowledge", "answer_with_sources"].includes(name)
       ? assetFocus(workerText) : undefined;
     const assetRequest = semanticRequest ? undefined : symptomNavigation || ["query_assets", "browse_machines", "ask_general_question", "read_cmms", "read_record", "list_work_orders", "check_stock"].includes(name)
       ? assetFocus(workerText, name === "query_assets" || name === "browse_machines" || name === "read_record"
@@ -947,14 +987,17 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       : sourceAssetFocus?.kind === "all" || sourceAssetFocus?.kind === "category" && sourceAssetFocus.category
         ? sourceAssetFocus : undefined;
     const numberLanguageRequest = name === "set_number_speech"
-      || (name === "user_reply" || name === "clarify_request") && numberPreference(typeof args.text === "string" ? args.text : "").kind !== "none";
+      || !semanticRequest && (name === "user_reply" || name === "clarify_request") && numberPreference(typeof args.text === "string" ? args.text : "").kind !== "none";
     const browseTool = ["browse_machines", "query_assets"].includes(name);
     const semanticAssetRequest = name === "query_assets" && args.intent !== undefined;
-    const faultIdentityReply = !!this.session.symptom
+    const faultIdentityReply = !semanticRequest && !!this.session.symptom
       && (uncertainAssetIdentity(workerText) && (missingAssetId(workerText) || this.session.symptom.phase === "machine" || browseTool)
         || browseTool && !assetRequest && !semanticAssetRequest
           && !/^(?:next(?: machines)?|repeat|अगली(?: मशीनें)?|दोहराओ)[.!?।]*$/iu.test(workerText.trim()));
     try {
+      if (dialogueError) throw dialogueError;
+      if (dialoguePlan) this.toClient("event", { type: "dialogue_act", act: dialoguePlan.act,
+        confidence: dialoguePlan.confidence, reference: dialoguePlan.reference ?? null, route: name });
       if (this.cfg.voicePlanDiagnosticsEnabled && this.cfg.environment === "development" && this.cfg.deploymentMode === "local") {
         const diagnostics = voicePlanDiagnostics(args, workerText);
         diagnostics.input_context = { mode: this.session.requireAudioEvidence ? "audio" : "text",
@@ -1002,6 +1045,25 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       } else if (name === "audition_voice") {
         out = this.cfg.voiceAudition ? { status: "voice_sample", say: "This is only a voice sample. No request has been submitted.", operation: { kind: "voice_sample" } }
           : { status: "blocked", say: "Pause voice and use Listen sample to compare voices." };
+      } else if (name === "dialogue_cancel") {
+        if (this.session.executing) out = { status: "in_progress", say: "The submission is already in progress. Check its status before retrying." };
+        else {
+          this.chaukas.invalidate(this.session, "dialogue_cancel");
+          this.session.clarification = null; this.session.symptom = undefined; this.preview = undefined;
+          this.session.consumeSpeech(this.session.utterance);
+          out = { status: "cancelled", say: "Okay, cancelled.", operation: { kind: "cancelled" } };
+        }
+      } else if (name === "dialogue_unsupported") {
+        out = { status: "blocked", say: dialoguePlan?.act === "request_action"
+          ? "That action is not available here. I have not started it."
+          : "I can't access that information here." };
+      } else if (name === "dialogue_unclear") {
+        if (this.session.pending || this.session.executing)
+          out = await this.chaukas.handleReply(this.session, workerText, trace, source, "unclear");
+        else if (this.session.symptom) {
+          if (this.session.symptom.phase === "machine") await this.offerDiscussionHint(this.session.symptom, trace, parentSignal);
+          out = this.faultPrompt(this.session.symptom.phase, { fragment: true });
+        } else out = { status: "clarify", say: "What would you like to know or change? No request was submitted." };
       } else if (name === "get_weather" && !this.weatherEnabled) {
         out = { status: "blocked", say: "Weather and browser location are disabled in this plant workspace." };
       } else if (this.session.symptom && explicitReport !== undefined && !this.session.pending && !this.session.executing
@@ -1009,7 +1071,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           "read_cmms", "read_record", "ask_plant_knowledge", "ask_general_question", "converse"].includes(name)) {
         out = /^(?:it|this|that|इसकी|इसे)?[.!?।]*$/iu.test(explicitReport)
           ? this.faultPrompt("report")
-          : await this.chaukas.propose(this.session, "report_breakdown", this.reportDraft(args, workerText), trace, parentSignal);
+          : await this.chaukas.propose(this.session, "report_breakdown", await this.reportDraft(args, workerText), trace, parentSignal);
       } else if (name === "preview_request") {
         if (!turn || !["preview_request", "correction", "cancel"].includes(turn.kind)
           || turn.kind !== "cancel" && turn.operation !== "preview_request")
@@ -1019,7 +1081,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         throw new VoiceIntentError("Nothing awaits a request reply. Use discuss_fault with the quoted correction/equipment relation, preview_request for draft identity, or the matching information tool.");
       } else if (name === "converse" || name === "ask_general_question" && helpTopic) {
         const topic = helpTopic ?? args.topic;
-        if (this.session.pending || this.session.executing) out = { status: "conversation", say: "" };
+        if (topic === "gratitude" || topic === "acknowledgment" || topic === "farewell")
+          out = { status: "conversation", say: topic === "gratitude" ? "You're welcome."
+            : topic === "acknowledgment" ? "Okay, I'm listening." : "Take care." };
+        else if (this.session.pending || this.session.executing) out = { status: "conversation", say: "" };
         else if (topic === "identity" || topic === "capabilities") {
           await this.chaukas.authoriseSession(this.session);
           const internalRequests = this.cfg.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled;
@@ -1048,7 +1113,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       } else if (turn && name === "report_breakdown") {
         if (turn.kind !== "create_request") throw new VoiceIntentError("Use discuss_fault for observations, or report_breakdown only for an explicit create_request.");
         this.preview = undefined;
-        out = await this.chaukas.propose(this.session, name, this.reportDraft(args, workerText, true), trace, parentSignal);
+        out = await this.chaukas.propose(this.session, name, await this.reportDraft(args, workerText, true, parentSignal), trace, parentSignal);
       } else if (turn && name === "read_cmms" && turn.fields?.length) {
         out = await this.handleSources({ action: "ask", requests: [{ ...args, source: "cmms", question: workerText }] },
           language, trace, parentSignal, workerText, true, turn);
@@ -1076,10 +1141,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         out = await this.handleSources({ action: "ask", requests: [{ source: "documents", question: args.query,
           machine: args.machine }] }, language, trace, parentSignal, workerText, true, turn);
       } else if (numberLanguageRequest && this.lastReadSource) {
-        out = await this.chaukas.propose(this.session, "set_number_speech", { text: args.text, repeat_read: false }, trace, signal);
+        out = await this.chaukas.propose(this.session, "set_number_speech", { ...args, repeat_read: false }, trace, signal);
         if (out.status === "answer" && !this.session.pending && !this.session.clarification) {
           this.sourceConversation.resetPresentation();
-          out = await this.handleSources({ action: "repeat" }, language, trace, signal, workerText);
+          out = await this.handleSources({ action: "repeat" }, language, trace, signal, workerText, true, turn);
         }
       } else if (name === "ask_general_question" || name === "get_weather" || name === "get_current_datetime") {
         const actualArgs = name === "ask_general_question" && workerText ? { ...args, question: workerText } : args;
@@ -1103,15 +1168,15 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       } else out = name === "clarify_request"
         ? await this.chaukas.handleClarification(this.session,
           this.session.clarification?.field === "issue" && workerText ? workerText
-            : (typeof args.text === "string" && args.text) || this.userText, trace, signal)
+            : (typeof args.text === "string" && args.text) || this.userText, trace, signal, dialoguePlan)
         : name === "user_reply"
         ? await this.chaukas.handleReply(this.session, this.session.requireAudioEvidence
-          ? typeof args.text === "string" ? args.text : "" : (typeof args.text === "string" && args.text) || transcript, trace, source)
+          ? typeof args.text === "string" ? args.text : "" : (typeof args.text === "string" && args.text) || transcript, trace, source, dialoguePlan?.act, dialoguePlan?.slots)
         : await this.chaukas.propose(this.session, name,
           ["read_cmms", "read_record", "browse_machines", "list_work_orders", "check_stock", "read_plant_requests"].includes(name)
             ? { ...args, spoken_question: workerText,
               ...(!turn && name === "browse_machines" ? { include_record_id: assetIdsRequested(workerText) ? true : undefined } : {}) }
-            : name === "report_breakdown" ? this.reportDraft(args, workerText) : args, trace, signal);
+            : name === "report_breakdown" ? await this.reportDraft(args, workerText) : args, trace, signal);
       if (this.semanticRepair?.input === inputIdentity) this.semanticRepair = undefined;
     } catch (e) {
       if (e instanceof VoiceIntentError && symptomBeforePlan && !this.session.symptom && !this.session.pending && !this.session.executing)
@@ -1134,7 +1199,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         this.work.end(item, "cancelled");
         this.chaukas.recordAudit(trace.turnId, "voice_plan_repair", { tool: name, attempt: 1 });
         this.chaukas.stats.recordTrace(trace);
-        this.live?.sendToolResponse({ functionResponses: [{ id, name, response: {
+        if (this.acceptedDialogueInput === inputIdentity) this.acceptedDialogueInput = undefined;
+        this.live?.sendToolResponse({ functionResponses: [{ id, name: wireName, response: {
           status: "repair_required", say: "", instruction: `${e.message} Correct the tool arguments using this SAME worker turn and conversation. Do not ask the worker to repeat. Do not invent missing observations, IDs or consent. Only one automatic repair is allowed.`,
         } }] });
         return;
@@ -1183,6 +1249,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (out.answerSource) this.toClient("event", { type: "answer_source", ...out.answerSource as Record<string, unknown> });
     const response: Record<string, unknown> = {};
     for (const k of ["status", "say", "instruction"]) if (k in out) response[k] = out[k];
+    if (this.dialogueContractAdvertised && response.instruction) response.instruction +=
+      "\nOnly dialogue_turn is callable. Operation names above are catalog slot values, not functions. "
+      + "Do not call again for an already handled worker turn. Wait for fresh worker input.";
     if (!this.cfg.ragTransferApproved && out.knowledge && typeof out.knowledge === "object"
         && "status" in out.knowledge && out.knowledge.status === "success") {
       response.say = "The approved excerpts are available in the Chaukas panel. Document sharing for voice playback is not enabled.";
@@ -1315,7 +1384,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       }
       if (signal.aborted || this.closed) return;
     }
-    this.live.sendToolResponse({ functionResponses: [{ id, name, response }] });
+    this.live.sendToolResponse({ functionResponses: [{ id, name: wireName, response }] });
     if (!translationFailed && Array.isArray(out.requestNoticeIds) && out.requestNoticeIds.length
       && typeof out.requestNoticeScope === "string") {
       try { await this.chaukas.markRequestNoticesSent(this.session, out.requestNoticeIds as number[], out.requestNoticeScope); }
@@ -1385,13 +1454,15 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       : state?.machineHelp === "supervisor" ? "paused" : state?.machineHelp === "paused" ? "supervisor" : "list";
     if (state && options.identityUnknown) state.machineHelp = nextHelp();
     const operation = { kind: "fault_help" as const, phase, noise: state?.noise ?? false, ...options,
-      canReadHistory: !!this.chaukas.executor.cmmsRead,
+      offerRequest: (phase === "history" || phase === "report") && !!state && !state.requestOffered,
+      canReadHistory: !!this.chaukas.executor.cmmsRead && !state?.historyDeclined,
       heardMachine: state?.unresolvedMachine, machineChoices: state?.machineChoices, machineCandidate: state?.machineCandidate,
       missingMachineCategory: state?.missingMachineCategory, machineHelp: state?.machineHelp,
       ...(options.includeFacts && state ? {
         facts: { machine: state.machine, description: state.description, onset: state.onset, pattern: state.pattern },
         noGuidance: state.evidence === "missing",
       } : {}) };
+    if (operation.offerRequest && state) state.requestOffered = true;
     let say = renderOperationalReply(operation, "en", this.session.numberSpeech)!;
     const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
     if (state && phase === "machine") {
@@ -1405,10 +1476,47 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       instruction: "Read-only symptom discussion. Wait for one worker answer. Do not create, confirm or escalate a request." };
   }
 
-  private reportDraft(args: Record<string, unknown>, workerText: string, semantic = false): Record<string, unknown> {
+  private async reportDraft(args: Record<string, unknown>, workerText: string, semantic = false,
+    signal?: AbortSignal): Promise<Record<string, unknown>> {
     const draft = { ...args };
     delete draft.report_source;
-    const body = semantic ? workerText : reportBody(workerText);
+    if (semantic) {
+      const machine = typeof draft.machine === "string" ? draft.machine : "";
+      const state = this.session.symptom;
+      const semanticTurn = voiceTurn(draft.turn, workerText);
+      if (!state && typeof draft.issue === "string" && !quotedEntity(workerText, draft.issue))
+        draft.issue = semanticTurn?.observations?.description ?? "";
+      if (state) {
+        const scope = await this.sourceScope();
+        if (signal?.aborted || this.session.symptom !== state) throw new Cancelled();
+        if (state.scope !== scope) {
+          this.session.symptom = undefined;
+          throw new VoiceIntentError("The equipment scope changed. Obtain the current machine and fault again.");
+        }
+        const oldMachine = this.chaukas.index.resolve("machine", state.machine ?? "");
+        const newMachine = this.chaukas.index.resolve("machine", machine);
+        const sameMachine = !machine || !state.machine || oldMachine.status === "resolved"
+          && newMachine.status === "resolved" && oldMachine.candidates[0].id === newMachine.candidates[0].id;
+        const currentIssue = typeof draft.issue === "string" && draft.issue.trim()
+          && quotedEntity(workerText, draft.issue);
+        const reference = semanticTurn?.reference;
+        if (reference === "fault" && sameMachine) {
+          draft.issue = [...new Set([currentIssue ? String(draft.issue) : state.description, state.onset, state.pattern]
+            .filter((value): value is string => !!value))].join("; ");
+        } else if (!currentIssue) {
+          draft.issue = "";
+        }
+      }
+      const offset = machine ? workerText.toLowerCase().indexOf(machine.toLowerCase()) : -1;
+      draft.report_source = offset < 0 ? workerText
+        : workerText.slice(0, offset) + workerText.slice(offset + machine.length);
+      if (state && typeof draft.issue === "string" && !quotedEntity(workerText, draft.issue))
+        draft.report_source = draft.issue;
+      if (machine && !quotedEntity(workerText, machine)) draft.machine = "";
+      this.session.symptom = undefined;
+      return draft;
+    }
+    const body = reportBody(workerText);
     if (body !== undefined) {
       let machine = typeof draft.machine === "string" ? draft.machine : "";
       let match = this.chaukas.index.resolve("machine", machine);
@@ -1560,7 +1668,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (turn && args.task_relation !== undefined && args.task_relation !== "continue" && args.task_relation !== "new_fault")
       throw new VoiceIntentError("Use continue or new_fault for the fault episode.");
     if (turn && args.action === "summary") return this.faultPrompt(state.phase, { includeFacts: true });
-    if ((args.machine_relation === "unknown" || uncertainAssetIdentity(text)) && (identityReply || state.phase === "machine" || missingAssetId(text))) {
+    if ((args.machine_relation === "unknown" || !turn && uncertainAssetIdentity(text))
+      && (identityReply || state.phase === "machine" || turn?.reference === "machine" || !turn && missingAssetId(text))) {
       if (state.machine) return this.faultPrompt(state.phase, { knownMachine: state.machine });
       state.phase = "machine";
       this.faultInput = input; state.lastInput = text;
@@ -1660,6 +1769,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       await this.offerDiscussionHint(state, trace, signal);
     }
 
+    if (turn && state.phase === "history" && args.history_consent === false) {
+      state.historyDeclined = true;
+      return { status: "conversation", say: "Okay. We can leave the history for now." };
+    }
     if (state.machine && this.chaukas.executor.cmmsRead && (turn ? args.action === "history"
       : state.phase === "history" && /^(?:yes|sure|please|yes please|हाँ|हां|जी|सुनाइए|सुनाओ)[.!?।]*$/iu.test(text.trim()))) {
       return this.chaukas.propose(this.session, "read_cmms", { operation: "asset_history", machine: state.machine }, trace, signal);
@@ -1881,7 +1994,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         const record = out.operation?.kind === "cmms" ? out.operation
           : out.operation?.kind === "record_read" ? out.operation.view : undefined;
         const conversational = record && cmmsConversationalSpeech(record, request.question, language, this.session.numberSpeech,
-          request.turn?.fields, request.turn ? request.include_record_id === true : undefined);
+          request.turn ? request.turn.fields ?? [] : undefined, request.turn ? request.include_record_id === true : undefined);
         if (conversational) text = conversational;
         else if (out.operation?.kind === "record_read" && record) {
           text = cmmsDetailsSpeech(record, language, this.session.numberSpeech, true);

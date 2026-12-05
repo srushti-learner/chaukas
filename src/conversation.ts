@@ -80,6 +80,8 @@ function symptom(value: unknown): value is FaultDiscussion {
       && assetNameCategory(value.missingMachineCategory) === value.missingMachineCategory)
     && (value.machineHelp === undefined || typeof value.machineHelp === "string" && ["list", "supervisor", "paused"].includes(value.machineHelp))
     && (value.machinePromptFingerprint === undefined || typeof value.machinePromptFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.machinePromptFingerprint))
+    && (value.requestOffered === undefined || typeof value.requestOffered === "boolean")
+    && (value.historyDeclined === undefined || typeof value.historyDeclined === "boolean")
     && (value.observedAt === undefined || time(value.observedAt))
     && (value.onsetObservedAt === undefined || time(value.onsetObservedAt));
 }

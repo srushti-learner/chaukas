@@ -12,6 +12,8 @@ export interface FaultDiscussion {
   missingMachineCategory?: AssetCategory;
   machineHelp?: "list" | "supervisor" | "paused";
   machinePromptFingerprint?: string;
+  requestOffered?: boolean;
+  historyDeclined?: boolean;
   phase: FaultPhase;
   scope: string;
   description?: string;

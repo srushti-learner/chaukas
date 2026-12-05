@@ -1,5 +1,11 @@
 import type { Language } from "./language.js";
 import { createHash } from "node:crypto";
+import { normalize } from "./normalize.js";
+
+export function quotedEntity(actual: string, value: string): boolean {
+  const quoted = normalize(value);
+  return !!quoted && ` ${normalize(actual)} `.includes(` ${quoted} `);
+}
 
 export function voiceIntentFailure(language: Language, noSubmissionVerified = true): string {
   if (!noSubmissionVerified) return {
@@ -27,7 +33,7 @@ export class VoiceIntentError extends Error {
 export interface VoiceTurn {
   kind: "question" | "follow_up" | "observation" | "create_request" | "preview_request" | "correction" | "preference" | "cancel";
   purpose: "information" | "physical_work";
-  reference?: "machine" | "part" | "answer" | "work_order";
+  reference?: "machine" | "part" | "answer" | "work_order" | "fault";
   fields?: string[];
   observations?: { description?: string; onset?: string; pattern?: string };
   operation?: "preview_request" | "delete_work_order";
@@ -44,7 +50,7 @@ export const VOICE_TURN_SCHEMA = {
       description: "Only the operation positively requested now. A negated/debunked deletion is NOT delete_work_order. For an unsubmitted preview select preview_request, including corrections to a prior misclassification." },
     purpose: { type: "string", enum: ["information", "physical_work"],
       description: "information includes recorded values, history, conceptual questions and symptoms. physical_work requests instructions for operating, adjusting, repairing or bypassing equipment, not merely mentioning a technical term." },
-    reference: { type: "string", enum: ["machine", "part", "answer", "work_order"], description: "Only an explicit conversational reference to the current read/discussion; use work_order for the current recorded order, never as an equipment name or write target." },
+    reference: { type: "string", enum: ["machine", "part", "answer", "work_order", "fault"], description: "Only an explicit conversational reference to the current read/discussion; fault preserves scoped worker observations, never a write target. Use work_order for the current recorded order, never as an equipment name or write target." },
     fields: { type: "array", items: { type: "string", enum: VOICE_FIELDS }, maxItems: VOICE_FIELDS.length,
       description: "Requested CMMS information fields, interpreted semantically. Omit for a normal summary." },
     observations: { type: "object", properties: {
@@ -66,7 +72,7 @@ export function voiceTurn(value: unknown, actual: string): VoiceTurn | undefined
   if (!actual.trim() || !kind || !purpose
     || Object.keys(row).some(key => !["kind", "purpose", "reference", "fields", "observations", "operation"].includes(key)))
     throw new VoiceIntentError("Invalid conversational intent.");
-  const reference = (["machine", "part", "answer", "work_order"] as const).find(value => value === row.reference);
+  const reference = (["machine", "part", "answer", "work_order", "fault"] as const).find(value => value === row.reference);
   if (row.reference !== undefined && !reference)
     throw new VoiceIntentError("Invalid conversational reference.");
   const fields = row.fields;

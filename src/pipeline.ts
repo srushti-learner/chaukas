@@ -34,11 +34,12 @@ import { acousticEvidence, type AcousticEvidence } from "./acoustic.js";
 import { faultMismatch } from "./secondListen.js";
 import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, literalNote, cmmsValueHeard, effectHeard, type CmmsQuery } from "./cmmsOperations.js";
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
+import type { DialogueAct, DialoguePlan } from "./dialogueAct.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
 import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, registryGroupSpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
 import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
-import { voiceTurn, VoiceIntentError } from "./voiceIntent.js";
+import { voiceTurn, VoiceIntentError, quotedEntity } from "./voiceIntent.js";
 import type { InternalRequestFilter, InternalRequestRead } from "./plantWorkflow.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
@@ -645,9 +646,9 @@ export class Chaukas {
   }
 
   async handleClarification(session: Session, text: string, trace = new TurnTrace(newId(), "clarify_request"),
-    signal?: AbortSignal): Promise<Out> {
-    if (numberPreference(text).kind !== "none") return this.propose(session, "set_number_speech", { text }, trace, signal);
-    if (session.pending || session.executing) return this.handleReply(session, text, trace);
+    signal?: AbortSignal, dialogue?: Pick<DialoguePlan, "act" | "slots">): Promise<Out> {
+    if (!dialogue && numberPreference(text).kind !== "none") return this.propose(session, "set_number_speech", { text }, trace, signal);
+    if (session.pending || session.executing) return this.handleReply(session, text, trace, undefined, dialogue?.act, dialogue?.slots);
     const context = session.clarification;
     if (!context) return operational("nothing_pending", "There is no request awaiting details.", { kind: "nothing_pending" });
     if (context.candidate && classifyReply(text) === "confirm") {
@@ -660,14 +661,20 @@ export class Chaukas {
         return this.awaitField(session, context.name, context.args, "machine", context);
       return this.propose(session, context.name, { ...context.args, machine: context.candidate.label }, trace, signal);
     }
-    if (context.candidate && classifyReply(text) === "reject" && !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text)) {
+    if (context.candidate && classifyReply(text) === "reject"
+      && (dialogue ? dialogue.act !== "cancel" : !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text))) {
       session.discardNavigationAfter(context.lastSeq);
       const out = await this.awaitField(session, context.name, { ...context.args, machine: "" }, "machine",
         { ...context, attempts: context.attempts - 1, blocked: false });
       if (session.clarification) session.clarification.lastSeq = context.lastSeq;
       return out;
     }
-    if (context.field === "machine" && !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text)) {
+    if (dialogue && context.field === "machine" && (dialogue.act === "dont_know" || dialogue.act === "deny")) {
+      session.discardNavigationAfter(context.lastSeq);
+      return this.awaitField(session, context.name, { ...context.args, machine: "" }, "machine",
+        { ...context, attempts: Math.max(0, context.attempts - 1), blocked: false });
+    }
+    if (!dialogue && context.field === "machine" && !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text)) {
       if (/^(?:next (?:machines|assets)|अगली मशीनें?)[.!?।]*$/iu.test(text.trim())) {
         return this.browseMachines(session, "next");
       }
@@ -691,7 +698,7 @@ export class Chaukas {
         return out;
       }
     }
-    if (classifyReply(text) === "reject"
+    if (dialogue ? dialogue.act === "cancel" : classifyReply(text) === "reject"
       || /^(?:none of these[,;.! ]*)?(?:please )?cancel(?: (?:this )?(?:request|report))?[.! ]*$/i.test(text.trim())) {
       session.clarification = null;
       session.requestGeneration++;
@@ -699,19 +706,24 @@ export class Chaukas {
       this.recordAudit(trace.turnId, "clarification_cancelled", { name: context.name });
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
-    if (isReadbackQuestion(text)) {
+    if (dialogue ? dialogue.act === "ask_info" : isReadbackQuestion(text)) {
       return operational("clarify", `No request has been submitted. ${context.args.issue ? `The reported fault is: ${str(context.args.issue)}. ` : ""}I still need the ${context.field}.`,
         { kind: "clarification", field: context.field, choices: [], heardIssue: str(context.args.issue) },
         { instruction: CLARIFICATION_INSTRUCTION });
     }
     const args = { ...context.args };
     if (context.field === "machine" || context.field === "part") {
-      const query = normalize(text);
+      const supplied = dialogue?.slots[context.field];
+      if (supplied !== undefined && (typeof supplied !== "string"
+        || !quotedEntity(text, supplied)))
+        throw new VoiceIntentError("Extract only an entity span from this worker's words.");
+      const entity = typeof supplied === "string" ? supplied : text;
+      const query = normalize(entity);
       const matches = /^\d+$/.test(query) ? this.index.options(context.field).filter(([, label]) => numbers(normalize(label)) === query) : [];
       // A bare number is valid only inside an explicit missing-field context and when unique in the scoped registry.
-      const exact = this.index.resolve(context.field, text);
-      args[context.field] = exact.status === "resolved" && top(exact)?.alias === query ? text
-        : matches.length === 1 ? matches[0][1] : text;
+      const exact = this.index.resolve(context.field, entity);
+      args[context.field] = exact.status === "resolved" && top(exact)?.alias === query ? entity
+        : matches.length === 1 ? matches[0][1] : entity;
     } else if (context.field === "ticket_id") args.ticket_id = recordSpeech(text).replace(/^(?:ticket|work order|id) /u, "");
     else if (context.field === "note") args.note = text;
     else if (context.field === "value") args.value = text.toUpperCase().trim().replace(/\s+/g, "_");
@@ -805,7 +817,7 @@ export class Chaukas {
     if (assetRequest || name === "query_assets") return this.queryAssets(session, assetRequest, trace, signal,
       ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_general_question",
         "ask_plant_knowledge", "answer_with_sources"].includes(str(a.requested_tool)) ? str(a.requested_tool) : name,
-      a.include_record_id === true || assetIdsRequested(str(a.question) || str(a.spoken_question)));
+      a.include_record_id === true || !turn && assetIdsRequested(str(a.question) || str(a.spoken_question)));
     if (name === "browse_machines") {
       const out = await this.browseMachines(session, str(a.action) || "list", undefined, a.include_record_id === true ? true : undefined);
       this.recordAudit(trace.turnId, "asset_query_route", { tool: name, source: "scoped_registry", intent: "browse",
@@ -939,7 +951,7 @@ export class Chaukas {
     const [action, problem] = prepared ? [prepared, null] : trace.stage("resolve", () => this.resolveAction(name, a));
     if (problem || !action) {
       this.recordAudit(trace.turnId, "problem", { name, args: a, problem });
-      if (this.cfg.cmmsProvider === "maintainx" && (problem?.status === "unknown" || problem?.status === "clarify")) {
+      if ((this.cfg.cmmsProvider === "maintainx" || turn) && (problem?.status === "unknown" || problem?.status === "clarify")) {
         const field = problem.unknown_kind ?? problem.field;
         if (field === "machine" || field === "part" || field === "issue" || field === "quantity") {
           return this.awaitField(session, name, a, field, previous?.name === name ? previous : null,
@@ -1382,17 +1394,20 @@ export class Chaukas {
   }
 
   // ------------------------------------------------------------------ worker's reply to the read-back
-  async handleReply(session: Session, text: string, trace = new TurnTrace(newId(), "user_reply"), source?: NativeReplyEvidence): Promise<Out> {
+  async handleReply(session: Session, text: string, trace = new TurnTrace(newId(), "user_reply"), source?: NativeReplyEvidence,
+    dialogueAct?: DialogueAct, dialogueSlots?: Record<string, unknown>): Promise<Out> {
     await this.authoriseSession(session);
     await this.flushAudit();
-    if (!session.executing && numberPreference(text).kind !== "none")
+    if (!dialogueAct && !session.executing && numberPreference(text).kind !== "none")
       return this.propose(session, "set_number_speech", { text }, trace);
     const clip = session.utterance;
     const internal = this.internalRequest((session.pending ?? session.replayable)?.action.name ?? "",
       (session.pending ?? session.replayable)?.action);
     try {
       let out: Out;
-      if (session.executing) out = await this.handleReplyInner(session, text, trace);
+      if (dialogueAct && ["ask_info", "unclear", "dont_know", "deny", "correction"].includes(dialogueAct))
+        out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
+      else if (session.executing) out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
       else if (session.requireAudioEvidence && (session.pending || session.replayable || session.clarification)) {
         const pending = session.pending, replayable = session.replayable, clarification = session.clarification;
         const generation = session.requestGeneration;
@@ -1440,9 +1455,9 @@ export class Chaukas {
               || failure === "native_clip_unbound" || failure === "native_transcript_empty");
             out = this.denyConfirmation(session, trace, challenge, state === "timeout" || state === "error"
               ? "service" : onlySourceChanged ? "source" : "verification", [...new Set(failures)]);
-          } else out = await this.handleReplyInner(session, text, trace);
+          } else out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
         }
-      } else out = await this.handleReplyInner(session, text, trace);
+      } else out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
       out.trace = trace.summary();
       // A correction's words are the next request: keep that speech for the proposal Live is about to make.
       if (out.status !== "correction" && (!session.clarification || session.clarification.blocked)) session.consumeSpeech(clip);
@@ -1482,7 +1497,9 @@ export class Chaukas {
       { reason: "confirmation_evidence_conflict", denial, failures });
   }
 
-  private async handleReplyInner(session: Session, text: string, trace: TurnTrace): Promise<Out> {
+  private async handleReplyInner(session: Session, text: string, trace: TurnTrace, dialogueAct?: DialogueAct,
+    dialogueSlots?: Record<string, unknown>): Promise<Out> {
+    const readbackQuestion = dialogueAct ? ["ask_info", "unclear", "dont_know"].includes(dialogueAct) : isReadbackQuestion(text);
     if (session.executing) return operational("in_progress", "The confirmed submission is still in progress. Do not repeat it.", { kind: "in_progress" });
     if (!session.pending && session.conversationDraft && classifyReply(text) === "reject") {
       session.conversationDraft = undefined;
@@ -1490,7 +1507,7 @@ export class Chaukas {
         return say("submission_unknown", "The unsubmitted draft was cleared, but an earlier submission still needs reconciliation. It was not cancelled or resent.");
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
-    if (!session.pending && session.replayable && isReadbackQuestion(text)) {
+    if (!session.pending && session.replayable && readbackQuestion) {
       session.pending = { ...session.replayable };
       session.replayable = null;
     }
@@ -1499,11 +1516,12 @@ export class Chaukas {
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
     const p = session.pending;
-    if (!p && !session.clarification && isReadbackQuestion(text) && this.cfg.plantDemoEnabled && session.requestUpdates)
+    if (!p && !session.clarification && readbackQuestion && this.cfg.plantDemoEnabled && session.requestUpdates)
       return this.requestNotices(session);
-    if (!p) return session.clarification ? this.handleClarification(session, text, trace)
+    if (!p) return session.clarification ? this.handleClarification(session, text, trace, undefined,
+      dialogueAct ? { act: dialogueAct, slots: {} } : undefined)
       : operational("nothing_pending", "", { kind: "nothing_pending" });
-    if (isReadbackQuestion(text)) {
+    if (readbackQuestion) {
       const current = fingerprint(p.action, (await readDataVersion(asStorage(this.conn))));
       const changed = current !== p.fingerprint;
       if (changed) { p.fingerprint = current; p.step = 0; }
@@ -1514,14 +1532,15 @@ export class Chaukas {
         { kind: "readback", action: p.action, step: p.step, challenge: p.steps[p.step].challenge, confirmWord: this.cfg.confirmWord, changed },
         { instruction: p.steps[p.step].challenge ? CHALLENGE_INSTRUCTION : "This repeats the pending request, not a new action. Wait for the full readback to play, then call user_reply with the worker's actual answer." });
     }
-    const kind = classifyReply(text);
+    const kind = dialogueAct === "deny" ? "reject" : dialogueAct === "correction" ? "other" : classifyReply(text);
     const step = p.steps[p.step];
     const ch = step.challenge;
     const answer = ch ? this.checkChallenge(ch, text) : null;
     this.recordAudit(p.turnId, "reply", { text, class: kind, challenge: answer, step: p.step, readback_played: session.readbackPlayed });
 
     // With a challenge, the worker's words must match the expected number or name; "haan" alone is not enough.
-    const confirmed = ch ? answer === "match" : kind === "confirm";
+    const confirmationAct = !dialogueAct || dialogueAct === "confirm";
+    const confirmed = confirmationAct && (ch ? answer === "match" : kind === "confirm");
     if (kind === "reject") {
       this.dropPending(session, "rejected", p.turnId);
       session.clarification = null;
@@ -1621,7 +1640,18 @@ export class Chaukas {
       && numbers(normalize(text)) === numbers(normalize(this.index.label("machine", ch.expect)))) {
       return this.denyConfirmation(session, trace, ch, "verification", ["unapproved_machine_wording"]);
     }
-    if (answer === "mismatch" || kind === "correct") {
+    if (answer === "mismatch" || kind === "correct" || dialogueAct === "correction") {
+      const correctedFields = dialogueAct === "correction" && dialogueSlots
+        ? (["machine", "part", "quantity", "issue"] as const).filter(field => dialogueSlots[field] !== undefined) : [];
+      session.readbackPlayed = false;
+      for (const field of correctedFields) {
+        const value = dialogueSlots?.[field];
+        if (field === "quantity" ? typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0
+          : typeof value !== "string" || !value.trim())
+          throw new VoiceIntentError("A correction requires an exact entity or positive whole quantity.");
+        if (!quotedEntity(text, String(value)))
+          throw new VoiceIntentError("Corrected fields must occur in this worker turn; unchanged details come from the existing request.");
+      }
       this.dropPending(session, "corrected", p.turnId);
       session.replayable = null;
       if (p.action.note) {
@@ -1636,6 +1666,18 @@ export class Chaukas {
         ...(p.action.parts.length <= 1 ? { part: p.action.parts[0]?.partLabel, quantity: p.action.parts[0]?.qty }
           : { parts: p.action.parts.map(part => ({ part: part.partLabel, quantity: part.qty })) }) },
         field: ch?.kind === "quantity" ? "quantity" : answer === "mismatch" ? "machine" : "issue", attempts: 0, blocked: false };
+      if (dialogueAct === "correction" && dialogueSlots) {
+        if (p.action.parts.length > 1 && correctedFields.some(field => field === "part" || field === "quantity")) {
+          session.clarification = null;
+          return say("correction", "Nothing was submitted. Repeat the complete corrected request with every part and quantity.");
+        }
+        const corrected = { ...session.clarification.args };
+        for (const field of correctedFields) corrected[field] = dialogueSlots[field];
+        if (correctedFields.length) {
+          this.recordAudit(trace.turnId, "request_corrected", { fields: correctedFields, previous_turn: p.turnId });
+          return this.propose(session, p.action.name, corrected, trace);
+        }
+      }
       return say("correction", "", {
         instruction: "The worker corrected the details. Call the proposal tool again using the corrected details they "
           + "just said. Say nothing until the tool returns.",

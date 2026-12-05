@@ -65,12 +65,21 @@ test("disabled assistance preserves native abstention without any metadata, Goog
   expect(call).not.toHaveBeenCalled();
   expect(authorise).not.toHaveBeenCalled();
 });
-test("recognised negation returns native abstention and visible clarification metadata rather than translating around it", async () => {
+test("a negation-changing translation is rejected by independent screening before assisted retrieval", async () => {
   const { k, call, add, authorise } = await setup();
   await add();
+  call.mockImplementationOnce(async () => {
+    const result = new GenerateContentResponse();
+    result.candidates = [{ finishReason: FinishReason.STOP, content: { parts: [{ text: JSON.stringify({ language: "ta", query: english }) }] } }];
+    return result;
+  }).mockImplementationOnce(async () => {
+    const result = new GenerateContentResponse();
+    result.candidates = [{ finishReason: FinishReason.STOP, content: { parts: [{ text: JSON.stringify({ verdict: "different" }) }] } }];
+    return result;
+  });
   expect(await k.ask(demoReader, "press 4", "மோட்டாரில் இல்லாத லேபிள் எது?", undefined, authorise))
-    .toMatchObject({ status: "no_evidence", retrieval: { status: "not_used", reason: "unsupported_question" } });
-  expect(call).not.toHaveBeenCalled();
+    .toMatchObject({ status: "no_evidence", retrieval: { status: "not_used", reason: "meaning_unverified" } });
+  expect(call).toHaveBeenCalledTimes(2);
 });
 test("known concurrent approved revisions abstain and escalate without remote assistance transfers", async () => {
   const { k, call, add, authorise, provider } = await setup();
