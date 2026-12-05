@@ -913,7 +913,7 @@ function reportedHistory(): CmmsView {
 test("reported Hindi history uses English digits without raw debug scaffolding", () => {
   const view = reportedHistory(), before = JSON.stringify(view);
   const text = renderOperationalReply(view, "hi")!;
-  expect(text).toBe("Demo Pump one के रिकॉर्ड में three वर्क ऑर्डर हैं। पहले वर्क ऑर्डर का नंबर one three one four six seven six zero six है। रिकॉर्ड में status: खुला। पहला रिकॉर्ड, पूरी लिस्ट या पूरी जानकारी सुनाने को कहिए।");
+  expect(text).toBe("Demo Pump one के रिकॉर्ड में three वर्क ऑर्डर हैं। पहले वर्क ऑर्डर का नंबर one three one four six seven six zero six है। रिकॉर्ड में status: खुला।");
   expect(text).not.toMatch(/matching|first ticket|SYNTHETIC|PM|proof|एक तीन एक चार/u);
   expect(JSON.stringify(view)).toBe(before);
   expect(view.rows[0].id).toBe("131467606");

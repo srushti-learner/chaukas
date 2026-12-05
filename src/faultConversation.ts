@@ -6,6 +6,7 @@ export interface FaultDiscussion {
   machine?: string;
   unresolvedMachine?: string;
   machineChoices?: string[];
+  machineCandidate?: string;
   phase: FaultPhase;
   scope: string;
   description?: string;
@@ -18,11 +19,11 @@ export interface FaultDiscussion {
 }
 
 export function faultMachineName(text: string): string | undefined {
-  const subject = text.trim().replace(/^(?:अभी|आता)\s+/u, "");
+  const subject = text.trim().replace(/^(?:अभी|आता)\s+/u, "").split(/[.!?।]\s+/u)[0];
   const prefix = subject.match(/\bfrom\s+(.+?)[.!?।]*$/iu)?.[1]
     ?? subject.match(/^(.+?)\s+(?:में|से|का|की|is|has|started|makes?|was)\s+/iu)?.[1];
   if (!prefix && symptomObservation(text)) return;
-  const name = (prefix ?? text).trim().replace(/^(?:(?:the|my|our|machine|मशीन)\s+)+/iu, "").replace(/[.!?।]+$/u, "");
+  const name = (prefix ?? subject).trim().replace(/^(?:(?:the|my|our|machine|मशीन)\s+)+/iu, "").replace(/[.!?।]+$/u, "");
   if (name.length > 160 || !/\b(?:pump|motor|compressor|conveyor|fan|press|furnace|boiler|lathe)\b|पंप|पम्प|मोटर|कंप्रेसर|कन्वेयर|प्रेस|भट्टी/iu.test(name)) return;
   if (/^(?:pump|motor|compressor|conveyor|fan|press|furnace|boiler|lathe|machine|पंप|पम्प|मोटर|मशीन)$/iu.test(name)) return;
   return name;

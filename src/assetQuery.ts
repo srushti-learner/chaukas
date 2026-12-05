@@ -13,7 +13,7 @@ const categories = {
   furnace: ["furnace", "furnaces", "भट्टी"],
 } as const;
 export type AssetCategory = keyof typeof categories;
-export type AssetFocus = { kind: "category"; category?: AssetCategory }
+export type AssetFocus = { kind: "category"; category?: AssetCategory; count?: boolean }
   | { kind: "all"; count: boolean } | { kind: "categories"; exclude?: AssetCategory[] } | { kind: "lookup"; name: string };
 const words = (value: string) => value.toLocaleLowerCase().replace(/[?.!।,]/gu, "").trim().split(/\s+/u);
 const generic = /^(?:machines?|assets?|equipment|मशीन(?:ें|े|ों)?|एसेट(?:्स)?|असेट(?:्स)?|यंत्र|यंत्रे|उपकरण|उपकरणं|उपकरणे|মেশিন|இயந்திரங்கள்|యంత్రాలు)$/iu;
@@ -52,6 +52,12 @@ export function assetQueryFocus(question: string, args: Record<string, unknown>,
   }
   const group = typeof args.group === "string" ? args.group.trim() : "";
   const name = typeof args.name === "string" ? args.name.trim() : "";
+  if (args.intent === "count" && args.turn !== undefined) {
+    if (args.count_scope !== "all_assets" && args.count_scope !== "group")
+      throw new VoiceIntentError("A count must explicitly select all_assets or group scope.");
+    if (args.count_scope === "group" && !group || args.count_scope === "all_assets" && group)
+      throw new VoiceIntentError("Group counts require a nonempty preserved group; all-assets counts must not select a group.");
+  }
   const category = (value: string) => (Object.keys(categories) as AssetCategory[])
     .find(key => categories[key].some(alias => alias === value.toLocaleLowerCase()));
   const excluded = args.exclude_groups;
@@ -74,7 +80,8 @@ export function assetQueryFocus(question: string, args: Record<string, unknown>,
     return { kind: "lookup", name };
   }
   if (name) throw new VoiceIntentError("Use an exact lookup to select named equipment.");
-  return group ? { kind: "category", category: category(group) } : { kind: "all", count: args.intent === "count" };
+  return group ? { kind: "category", category: category(group), ...(args.intent === "count" ? { count: true } : {}) }
+    : { kind: "all", count: args.intent === "count" };
 }
 
 export function assetFocus(question: string, equipmentContext = false): AssetFocus | undefined {
@@ -138,15 +145,13 @@ export function registryGroupSpeech(labels: readonly string[], language: Languag
     .filter(category => !exclude.includes(category) && labels.some(label => categoryNameMatches(category, label)))
     .map(category => categories[category].find(alias => hasLanguageScript(alias, language)) ?? category);
   const names = groups.join(", ");
-  const other = labels.filter(label => !keys.some(category => categoryNameMatches(category, label)))
-    .slice(0, 3).map(label => spokenEquipment(label, language, false, numberSpeech)).join(", ");
   return {
-    en: `${names ? `Accessible name-based groups: ${names}.` : `No ${exclude.length ? "other " : ""}supported name-based groups matched the accessible registered names.`}${other ? ` Other registered names without a verified group include: ${other}.` : ""} These are registered-name groups, not verified CMMS categories or a complete plant inventory. Ask for a group's list, or all registered machines.`,
-    hi: `${names ? `नामों से बने ग्रुप: ${names}।` : `दर्ज नामों से कोई ${exclude.length ? "दूसरा " : ""}जाना हुआ ग्रुप नहीं मिला।`}${other ? ` कुछ और दर्ज मशीनों के नाम हैं: ${other}। इनका ग्रुप पक्का नहीं है।` : ""} ये CMMS में जाँचकर तय किए गए ग्रुप या पूरे प्लांट की लिस्ट नहीं हैं। किसी ग्रुप या सभी दर्ज मशीनों की लिस्ट पूछ सकते हैं।`,
-    mr: `${names ? `उपलब्ध नावांवर आधारित गट: ${names}.` : `उपलब्ध नोंदणीकृत नावांत ${exclude.length ? "इतर " : ""}ओळखीचे गट सापडले नाहीत.`}${other ? ` गट पडताळलेला नसलेली इतर काही नोंदणीकृत नावे: ${other}.` : ""} हे नावांचे गट आहेत, पडताळलेल्या सीएमएमएस श्रेणी किंवा संपूर्ण प्लांटची यादी नाही. गटाची किंवा सर्व नोंदणीकृत मशीनची यादी विचारा.`,
-    bn: `${names ? `অনুমোদিত নামভিত্তিক গোষ্ঠী: ${names}।` : `অনুমোদিত নথিভুক্ত নামে ${exclude.length ? "অন্য " : ""}পরিচিত গোষ্ঠী মেলেনি।`}${other ? ` যাচাইকৃত গোষ্ঠী ছাড়া অন্য কিছু নথিভুক্ত নাম: ${other}।` : ""} এগুলি নামের গোষ্ঠী, যাচাইকৃত সিএমএমএস শ্রেণি বা পুরো প্ল্যান্টের তালিকা নয়। কোনো গোষ্ঠীর বা সব নথিভুক্ত মেশিনের তালিকা চান।`,
-    ta: `${names ? `அனுமதிக்கப்பட்ட பெயர் அடிப்படைக் குழுக்கள்: ${names}.` : `அனுமதிக்கப்பட்ட பதிவுப் பெயர்களில் ${exclude.length ? "வேறு " : ""}அறிந்த குழுக்கள் பொருந்தவில்லை.`}${other ? ` சரிபார்த்த குழு இல்லாத வேறு சில பதிவுப் பெயர்கள்: ${other}.` : ""} இவை பெயர் குழுக்கள்; சரிபார்த்த சிஎம்எம்எஸ் வகைகளோ முழு ஆலைப் பட்டியலோ அல்ல. குழுவின் பட்டியல் அல்லது அனைத்துப் பதிவு இயந்திரங்களையும் கேளுங்கள்.`,
-    te: `${names ? `అందుబాటులోని పేర్ల ఆధారిత సమూహాలు: ${names}.` : `అందుబాటులోని నమోదిత పేర్లలో ${exclude.length ? "ఇతర " : ""}తెలిసిన సమూహాలు లేవు.`}${other ? ` ధృవీకరించిన సమూహం లేని మరికొన్ని నమోదిత పేర్లు: ${other}.` : ""} ఇవి పేర్ల సమూహాలు, ధృవీకరించిన సీఎంఎంఎస్ వర్గాలు లేదా మొత్తం ప్లాంట్ జాబితా కావు. ఒక సమూహం లేదా అన్ని నమోదిత యంత్రాల జాబితా అడగండి.`,
+    en: names ? `Registered types: ${names}.` : `No ${exclude.length ? "other " : ""}known equipment groups were found in the records.`,
+    hi: names ? `दर्ज मशीनों के ग्रुप: ${names}।` : `दर्ज नामों से कोई ${exclude.length ? "दूसरा " : ""}जाना हुआ ग्रुप नहीं मिला।`,
+    mr: names ? `नोंदवलेले गट: ${names}.` : `नोंदीत ${exclude.length ? "इतर " : ""}ओळखीचे गट सापडले नाहीत.`,
+    bn: names ? `নথিভুক্ত গোষ্ঠী: ${names}।` : `নথিতে ${exclude.length ? "অন্য " : ""}পরিচিত গোষ্ঠী মেলেনি।`,
+    ta: names ? `பதிவான குழுக்கள்: ${names}.` : `பதிவில் ${exclude.length ? "வேறு " : ""}அறிந்த குழுக்கள் இல்லை.`,
+    te: names ? `నమోదైన సమూహాలు: ${names}.` : `రికార్డులో ${exclude.length ? "ఇతర " : ""}తెలిసిన సమూహాలు లేవు.`,
   }[language];
 }
 
@@ -187,13 +192,13 @@ export function assetNotice(kind: "unknown" | "ambiguous" | "unsupported" | "reg
   }[kind][language];
 }
 
-export function categoryRegistrySpeech(language: Language, count: string, names: string): string {
+export function categoryRegistrySpeech(language: Language, count: string, names: string, category?: AssetCategory): string {
   return {
-    en: `${count} registered names match that category. ${names} This is a name-based registry result, not a complete physical plant inventory.`,
-    hi: `उस ग्रुप के ${count} दर्ज नाम मिले। ${names} यह दर्ज नामों से मिली जानकारी है। पूरे प्लांट की असली गिनती नहीं।`,
-    mr: `त्या श्रेणीची ${count} नोंदणीकृत नावे जुळली. ${names} हे नावांवर आधारित नोंदीचे उत्तर आहे, प्रत्यक्ष संपूर्ण प्लांटची मोजणी नाही.`,
-    bn: `ওই শ্রেণিতে ${count} নথিভুক্ত নাম মিলেছে। ${names} এটি নামভিত্তিক রেজিস্ট্রির ফল, পুরো প্ল্যান্টের বাস্তব গণনা নয়।`,
-    ta: `அந்த வகையில் ${count} பதிவு பெயர்கள் பொருந்துகின்றன. ${names} இது பெயர் அடிப்படையிலான பதிவின் முடிவு, முழு ஆலையின் உண்மையான கணக்கெடுப்பு அல்ல.`,
-    te: `ఆ వర్గంలో ${count} నమోదిత పేర్లు సరిపోలాయి. ${names} ఇది పేర్ల ఆధారిత రిజిస్ట్రీ ఫలితం, మొత్తం ప్లాంట్ భౌతిక లెక్క కాదు.`,
-  }[language];
+    en: `${count} listed ${category ? categories[category][count === "one" ? 0 : 1] : "machines"}. ${names}`,
+    hi: `उस ग्रुप के ${count} दर्ज नाम मिले। ${names}`,
+    mr: `त्या गटात ${count} नोंदवलेली नावे आहेत. ${names}`,
+    bn: `ওই গোষ্ঠীতে ${count} নথিভুক্ত নাম আছে। ${names}`,
+    ta: `அந்தக் குழுவில் ${count} பதிவுப் பெயர்கள் உள்ளன. ${names}`,
+    te: `ఆ సమూహంలో ${count} నమోదైన పేర్లు ఉన్నాయి. ${names}`,
+  }[language].trim();
 }

@@ -51,7 +51,8 @@ test("local Hindi clarification repeats the retained fault, while dynamic prose 
 });
 
 test("spoken Hindi scaffolding is warm and specific without changing the report or inventing a repair", () => {
-  expect(renderOperationalReply({ kind: "greeting" }, "hi")).toContain("मैं चौकस हूँ");
+  expect(renderOperationalReply({ kind: "greeting" }, "hi")).toContain("नमस्ते!");
+  expect(renderOperationalReply({ kind: "greeting", salutation: "morning" }, "hi")).toContain("सुप्रभात");
   const missing: OperationalReply = { kind: "clarification", field: "issue", choices: [], heardIssue: "तेल लीक नहीं हो रहा है" };
   const before = structuredClone(missing), say = renderOperationalReply(missing, "hi")!;
   expect(say).toContain("मशीन में क्या दिक्कत आ रही है?");

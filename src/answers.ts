@@ -304,6 +304,8 @@ export function answerer(index: AliasIndex, general?: GeneralProvider, weather: 
     const generated = await general(question, language, signal, followup ? previous : undefined, numberStyle(), !!turn);
     signal.throwIfAborted();
     if (generated.kind !== "answer") {
+      if (turn && generated.kind === "plant")
+        throw new VoiceIntentError("This is not general knowledge. Select the matching equipment, CMMS or document tool from the actual intent and current context. Work-order deletion is unsupported: use converse topic unsupported_operation with operation delete_work_order, not a document lookup.");
       const messages: Record<Exclude<AnswerKind, "answer">, string> = {
         plant: "This needs approved plant evidence. Which machine or plant document are you asking about?",
         live: webAvailable ? "This needs a public web lookup, not an answer from memory. Ask a public question without private plant details."

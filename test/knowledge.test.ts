@@ -5,7 +5,7 @@ import { AliasIndex } from "../src/resolve.js";
 import { Knowledge, extractPdf } from "../src/knowledge.js";
 import { Chaukas, Session } from "../src/pipeline.js";
 import { defaultConfig } from "../src/config.js";
-import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, syntheticPdf } from "../scripts/ragFixtures.js";
+import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, demoObservationDocument, syntheticPdf } from "../scripts/ragFixtures.js";
 import { KnowledgeRepository } from "../src/knowledgeStorage.js";
 import { asStorage } from "../src/storage.js";
 import { LocalKnowledgeProvider } from "../src/knowledgeLocal.js";
@@ -27,6 +27,25 @@ async function setup() {
   };
   return { k, conn, index, provider, add };
 }
+
+test("revision-three synthetic observation PDFs preserve complete guidance through extraction and ingestion", async () => {
+  const { k } = await setup();
+  const { manifest, bytes } = demoObservationDocument();
+  const pages = await extractPdf(bytes);
+  const normalized = pages.map(page => page.text).join(" ").replace(/\s+/g, " ");
+  const passages = [
+    "cannot identify a failed component.",
+    "Record the onset and whether the already noticed sound was continuous or intermittent.",
+    "Compare recorded work-order history and share the observations with an engineer.",
+    "Do not operate, adjust, open or bypass equipment to obtain more observations.",
+  ];
+  for (const passage of passages) expect(normalized).toContain(passage);
+  const document = await k.ingest(demoEngineer, manifest, bytes);
+  expect(document.manifest.revision).toBe("3");
+  expect(document.status).toBe("awaiting_approval");
+  const chunks = document.chunks.map(chunk => chunk.text).join(" ").replace(/\s+/g, " ");
+  for (const passage of passages) expect(chunks).toContain(passage);
+});
 
 test("overlapping app startup preserves a healthy index owner; an expired owner cannot publish vectors or status", async () => {
   const { k, conn, index, provider } = await setup();

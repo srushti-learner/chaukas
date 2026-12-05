@@ -32,6 +32,7 @@ export interface Resolution {
   status: "resolved" | "ambiguous" | "unknown";
   query: string;
   candidates: Candidate[];
+  readShorthand?: true;
 }
 
 export const top = (r: Resolution): Candidate | undefined => r.candidates[0];
@@ -244,6 +245,17 @@ export class AliasIndex {
       if (query.includes(` ${alias} `)) for (const id of ids) found.add(id);
     }
     return [...found];
+  }
+
+  /** Read-only shorthand: a numbered suffix of a scoped name, never a new approved write alias. */
+  resolveReadMachine(text: string): Resolution {
+    const exact = this.resolve("machine", text), q = exact.query;
+    if (exact.candidates.some(candidate => candidate.score === 1 && candidate.alias === q)) return exact;
+    if (!numbers(q) || q.split(" ").length < 2 || !/\p{L}/u.test(q)) return exact;
+    const candidates = this.options("machine")
+      .filter(([, label]) => normalize(label).endsWith(` ${q}`) && numbers(normalize(label)) === numbers(q))
+      .map(([id, label]): Candidate => ({ kind: "machine", id, label, score: 1, alias: q }));
+    return candidates.length ? { status: candidates.length === 1 ? "resolved" : "ambiguous", query: q, candidates, readShorthand: true } : exact;
   }
 
   private scored(kind: Kind, q: string): Candidate[] {

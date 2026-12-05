@@ -31,15 +31,6 @@ export function cmmsFieldValue(field: string, value: string, language: Language)
   return field === "status" ? STATES[language][value] ?? value
     : field === "priority" ? PRIORITIES[language][value] ?? value : value;
 }
-const RECORD_HINT: Record<Language, string> = {
-  en: "Say first record, read the list, or read all details.",
-  hi: "पहला रिकॉर्ड, पूरी लिस्ट या पूरी जानकारी सुनाने को कहिए।",
-  mr: "पहिली नोंद, संपूर्ण यादी किंवा सर्व तपशील वाचायला सांगा.",
-  bn: "প্রথম রেকর্ড, পুরো তালিকা বা সব বিবরণ পড়তে বলুন।",
-  ta: "முதல் பதிவு, முழுப் பட்டியல் அல்லது முழு விவரங்களைக் கேளுங்கள்.",
-  te: "మొదటి రికార్డు, పూర్తి జాబితా లేదా పూర్తి వివరాలు చదవమని చెప్పండి.",
-};
-
 /** Read structured facts, never raw vendor titles, debug scaffolding or procedure prose. */
 export function renderCmmsRead(view: CmmsView, language: Language, numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
   const pick = (values: Record<Language, string>) => values[language];
@@ -51,7 +42,7 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
   if (s.kind === "tickets") {
     const count = n(s.count);
     summary = pick({
-      en: `${subject}: ${count} recorded work orders${s.filtered ? " in this search" : ""}.`,
+      en: `${subject}: ${count} recorded work ${s.count === 1 ? "order" : "orders"}${s.filtered ? " in this search" : ""}.`,
       hi: `${subject} ${s.filtered ? "की खोज में" : "के रिकॉर्ड में"} ${count} वर्क ऑर्डर हैं।`,
       mr: `${subject} ${s.filtered ? "च्या शोधात" : "च्या नोंदीत"} ${count} कार्य आदेश आहेत.`,
       bn: `${subject}-এর ${s.filtered ? "অনুসন্ধানে" : "নথিতে"} ${count}টি কাজের আদেশ আছে।`,
@@ -68,7 +59,7 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
         ta: `முதல் பணியாணை எண் ${id}.${state ? ` பதிவான நிலை: ${state}.` : ""}`,
         te: `మొదటి పని ఆదేశం సంఖ్య ${id}.${state ? ` నమోదైన స్థితి: ${state}.` : ""}`,
       }) : state ? pick({
-        en: `First recorded status: ${state}.`, hi: `पहले वर्क ऑर्डर का रिकॉर्ड में status: ${state}।`,
+        en: `${s.count === 1 ? "It's" : "The first is"} recorded as ${state}.`, hi: `पहले वर्क ऑर्डर का रिकॉर्ड में status: ${state}।`,
         mr: `पहिल्या कार्य आदेशाची नोंदवलेली स्थिती: ${state}.`, bn: `প্রথম নথিভুক্ত অবস্থা: ${state}।`,
         ta: `முதலில் பதிவான நிலை: ${state}.`, te: `మొదట నమోదైన స్థితి: ${state}.`,
       }) : "");
@@ -142,7 +133,7 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
     };
     summary = pick(words);
   }
-  return `${summary} ${s.kind === "tickets" ? RECORD_HINT[language] : DETAILS[language]}`;
+  return s.kind === "tickets" ? summary : `${summary} ${DETAILS[language]}`;
 }
 
 /** Only exact alternate spellings of known read-result numbers are equivalent. All other words still match. */

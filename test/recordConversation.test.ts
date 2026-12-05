@@ -11,8 +11,9 @@ import { DEFAULT_NUMBER_SPEECH } from "../src/numberSpeech.js";
 import { LiveBridge } from "../src/liveBridge.js";
 import { LiveServerMessage } from "@google/genai";
 import { receipt } from "../src/workStatus.js";
+import { Knowledge } from "../src/knowledge.js";
 
-async function setup(realisticMotors = false) {
+async function setup(realisticMotors = false, transcript = false) {
   const db = connect();
   const names = ["Compressor 2", "Compressor 12", "Demo Pump 1", "Demo Pump 12", "Demo Motor 1",
     "Demo Motor 12", "Demo Conveyor 1", "Demo Conveyor 2", "Demo Fan 1", "Demo Pump 2"];
@@ -26,6 +27,8 @@ async function setup(realisticMotors = false) {
       status: "ON_HOLD", priority: "LOW", assetId: 103, organizationId: 55, locationId: 77,
       updatedAt: "2026-11-30T00:00:00Z", createdAt: "2026-11-29T04:05:06Z", parts: [] },
   ];
+  if (transcript) tickets.push({ ...tickets[1], id: 131467440, assetId: 105, priority: "MEDIUM",
+    title: "[SYNTHETIC DEMO] 4: Demo Motor 3 - Mock bearing noise scenario" });
   const notes = [{ id: 456, content: "Demo observation: check request recorded, not performed work." }];
   const gets: string[] = [], writes: string[] = [];
   const fetcher: typeof fetch = async (input, init) => {
@@ -49,14 +52,150 @@ async function setup(realisticMotors = false) {
   const executor = new MaintainXExecutor(db, client, 55, 77, true);
   const listener = new MockSecondListener({ fn: () => result({ machineId: "MX-A-109", confidence: .99, intent: "report_breakdown",
     transcript: "Demo Fan one has a synthetic rattling report." }) });
-  const c = new Chaukas(defaultConfig({ cmmsProvider: "maintainx" }), db, AliasIndex.fromDb(db), listener, undefined, undefined, executor);
+  const index = AliasIndex.fromDb(db);
+  const c = new Chaukas(defaultConfig({ cmmsProvider: "maintainx" }), db, index, listener, undefined,
+    transcript ? new Knowledge(db, index, {
+      upload: async () => { throw new Error("No upload permitted"); },
+      retrieve: async () => [], select: async () => ({ status: "no_evidence", evidence: [] }),
+    }) : undefined, executor);
   const s = new Session({ language: "hi" });
   const list = (name = "read_cmms", extra = {}) => c.propose(s, name,
     { operation: "find_tickets", machine: "Demo Pump 1", ...extra });
   const follow = (action: string, extra = {}) => c.propose(s, "read_record", { action, ...extra });
   const text = (out: Awaited<ReturnType<typeof follow>>) => renderOperationalReply(out.operation, s.language, s.numberSpeech) ?? out.say;
-  return { db, assets, tickets, notes, gets, writes, executor, c, s, list, follow, text };
+  return { db, assets, tickets, notes, gets, writes, executor, listener, c, s, list, follow, text };
 }
+
+test("replays the worker's complete greeting, discovery, correction, fault and work-order conversation without writes", async () => {
+  const f = await setup(true, true), responses: Record<string, unknown>[] = [];
+  f.s.language = "en";
+  f.s.identity = { subject: "offline-worker", user: "offline-worker", tenant: "test", site: "test",
+    groups: [], assets: f.assets.map(asset => `MX-A-${asset.id}`), role: "reader" };
+  const bridge = new LiveBridge(f.c.cfg, f.c, f.s, () => {}, null);
+  bridge.live = { sendRealtimeInput() {}, sendClientContent() {}, close() {},
+    sendToolResponse: response => responses.push(...response.functionResponses.map(r => r.response)) };
+  const replay: [string, string, Record<string, unknown>][] = [
+    ["Hello, good morning.", "converse", { topic: "greeting", salutation: "morning" }],
+    ["What are the assets present in the plant?", "query_assets", { intent: "list" }],
+    ["How many number of motors are present?", "query_assets", { intent: "count", count_scope: "group", group: "motor" }],
+    ["There are some weird sounds from motor five. What should I do?", "discuss_fault",
+      { machine: "motor five", observations: { description: "weird sounds" } }],
+    ["What are the number of motors?", "query_assets", { intent: "count", count_scope: "group", group: "motor" }],
+    ["motor five is not present.", "discuss_fault", { machine: "motor five", machine_relation: "not_present" }],
+    ["I heard some noises from motor three.", "discuss_fault", { machine: "motor three", observations: { description: "noises" } }],
+    ["Drive Motor three", "discuss_fault", { machine: "Drive Motor three" }],
+    ["About 5 minutes ago.", "discuss_fault", { observations: { onset: "About 5 minutes ago." } }],
+    ["Continuous.", "discuss_fault", { observations: { pattern: "Continuous." } }],
+    ["Yes, tell me the machine's recorded history.", "discuss_fault", { action: "history" }],
+    ["Say the first record.", "read_record", { action: "details", record_number: 1 }],
+    ["Can you delete this work order?", "converse", { topic: "unsupported_operation", operation: "delete_work_order" }],
+    ["Motor three work order.", "read_record", { action: "details", record_number: 1 }],
+  ];
+  try {
+    const spoken: string[] = [];
+    for (const [text, name, plan] of replay) {
+      const { observations = {}, ...args } = plan;
+      bridge.sendText(text);
+      await bridge.onMessage(Object.assign(new LiveServerMessage(), {
+        toolCall: { functionCalls: [{ id: String(spoken.length), name, args: { ...args, text, question: text,
+          ...(name === "discuss_fault" ? { action: "observe", symptom_type: "sound", ...args } : {}),
+          turn: { kind: name === "discuss_fault" ? "observation" : "question", purpose: "information",
+            ...(args.operation === "delete_work_order" ? { operation: "delete_work_order" } : {}),
+            ...(name === "discuss_fault" ? { observations } : {}) } } }] },
+      }));
+      await Promise.all([...bridge.calls.values()].map(call => call.done));
+      spoken.push(String(responses.at(-1)?.say));
+      await bridge.onMessage(Object.assign(new LiveServerMessage(), { serverContent: { turnComplete: true } }));
+    }
+    expect(spoken).toHaveLength(replay.length);
+    expect(spoken[0]).toContain("Good morning");
+    expect(spoken[1]).not.toMatch(/page|Say next|Say the full/i);
+    expect(spoken[1]).toContain("Drive Motor thirteen");
+    expect(spoken[2]).toContain("two");
+    expect(spoken[2]).not.toMatch(/physical plant inventory|registry result|page/);
+    expect(spoken[3]).not.toContain("What should I do");
+    expect(spoken[3]).toContain("motor five");
+    expect(spoken[4]).toBe(spoken[2]);
+    expect(spoken[5]).not.toMatch(/isn't matched|not found/);
+    expect(spoken[6]).toContain("Do you mean Drive Motor three");
+    expect(spoken[7]).toContain("When did you first notice");
+    expect(spoken[8]).toContain("no applicable approved source");
+    expect(spoken[8]).toContain("continuous or intermittent");
+    expect(spoken[9]).not.toMatch(/First noticed|You described|guidance was not found/);
+    expect(spoken[10]).toContain("one recorded work order");
+    expect(spoken[10]).not.toMatch(/Say first record|First recorded status/);
+    expect(spoken[11]).toContain("Mock bearing noise scenario");
+    expect(spoken[12]).toContain("can't delete work orders");
+    expect(spoken[13]).toBe(spoken[11]);
+    expect(f.s.symptom).toMatchObject({ machine: "Drive Motor 3", description: "noises",
+      onset: "About 5 minutes ago.", pattern: "Continuous." });
+    expect(f.s.pending).toBeNull();
+    expect(f.s.clarification).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { bridge.close(); f.db.close(); }
+});
+
+test("a shorthand proposal needs candidate acknowledgment, independent hearing and a fresh full-readback confirmation", async () => {
+  const f = await setup(true);
+  f.s.language = "en";
+  f.listener.opts.fn = () => result({ machineId: "MX-A-105", confidence: .99, intent: "report_breakdown",
+    transcript: "motor three has a synthetic rattling report.", issue: "synthetic rattling report" });
+  try {
+    f.s.addUtterance(Buffer.alloc(6400, 1));
+    const proposal = await f.c.propose(f.s, "report_breakdown", { machine: "motor 3", issue: "synthetic rattling report" });
+    expect(f.text(proposal)).toBe("Do you mean Drive Motor three?");
+    expect(f.s.pending).toBeNull();
+    const preview = await f.c.handleClarification(f.s, "yes");
+    expect(preview.status).toBe("readback");
+    expect(f.s.pending?.action).toMatchObject({ machineId: "MX-A-105", machineLabel: "Drive Motor 3" });
+    expect((await f.c.handleReply(f.s, "yes")).status).toBe("unclear");
+    expect((await f.c.handleReply(f.s, "Drive Motor 3")).status).toBe("ignored_early");
+    expect(f.writes).toEqual([]);
+    expect(f.db.prepare("SELECT COUNT(*) n FROM aliases WHERE alias='motor 3'").get()?.n).toBe(0);
+  } finally { f.db.close(); }
+});
+
+test("shorthand candidate acknowledgment fails closed when the authorised scope changes", async () => {
+  const f = await setup(true);
+  try {
+    await f.c.propose(f.s, "report_breakdown", { machine: "motor 3", issue: "Synthetic rattling" });
+    f.s.user = "different-actor";
+    await expect(f.c.handleClarification(f.s, "yes")).rejects.toThrow();
+    expect(f.s.pending).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("candidate rejection keeps the fault, whereas cancellation discards the request", async () => {
+  const f = await setup(true);
+  try {
+    await f.c.propose(f.s, "report_breakdown", { machine: "motor 3", issue: "Synthetic rattling" });
+    await f.c.handleClarification(f.s, "no");
+    expect(f.s.clarification).toMatchObject({ field: "machine", args: { machine: "", issue: "Synthetic rattling" } });
+    expect(f.s.clarification?.candidate).toBeUndefined();
+    expect(f.s.pending).toBeNull();
+    await f.c.handleClarification(f.s, "cancel");
+    expect(f.s.clarification).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
+test("numbered shorthand preserves explicit prefixes and number identity, and ambiguous suffixes require clarification", async () => {
+  const f = await setup(true);
+  try {
+    f.db.prepare("UPDATE machines SET name='Auxiliary Motor 3' WHERE id='MX-A-109'").run();
+    bumpDataVersion(f.db);
+    const proposal = await f.c.propose(f.s, "report_breakdown", { machine: "motor 3", issue: "Synthetic rattling" });
+    expect(proposal.status).toBe("clarify");
+    expect(f.s.clarification?.candidate).toBeUndefined();
+    expect(proposal.operation?.kind === "clarification" && proposal.operation.choices)
+      .toEqual(expect.arrayContaining(["Drive Motor 3", "Auxiliary Motor 3"]));
+    expect(f.c.index.resolveReadMachine("North motor 3").readShorthand).toBeUndefined();
+    expect(f.c.index.resolveReadMachine("motor 13").candidates[0].id).toBe("MX-A-106");
+    expect(f.s.pending).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
 
 test.each(["how many motors are there in the plant", "प्लांट में कितनी मोटर हैं", "plant mein kitne motors hain"])(
   "asset counts match registered names only, not the first browse page: %s", async question => {
@@ -69,7 +208,8 @@ test.each(["how many motors are there in the plant", "प्लांट मे�
       expect(f.text(out)).toContain("two दर्ज नाम");
       expect(f.text(out)).toContain("Drive Motor three");
       expect(f.text(out)).toContain("Drive Motor thirteen");
-      expect(f.text(out)).toContain("पूरे प्लांट की असली गिनती नहीं");
+      expect(f.text(out)).not.toContain("पूरे प्लांट की असली गिनती नहीं");
+      expect(out.operation?.kind === "record_read" && out.operation.view?.subject).toContain("name-based registry");
       expect(f.text(out)).not.toContain("Compressor");
       expect(f.gets).not.toContain("/assets/101");
       expect(f.s.clarification).toMatchObject({ field: "machine", args: { machine: "", issue: "Synthetic rattling" } });
@@ -100,10 +240,12 @@ test.each(["दर्ज मशीनों की सूची बताएं,
     expect(f.text(list)).not.toContain("श्रेणी की पुष्टि नहीं");
     const groups = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
     expect(groups.status).toBe("answer");
-    expect(f.text(groups)).toContain("नामों से बने ग्रुप");
+    expect(f.text(groups)).toContain("दर्ज मशीनों के ग्रुप");
     expect(f.text(groups)).toContain("पंप");
     expect(f.text(groups)).toContain("कंप्रेसर");
-    expect(f.text(groups)).toContain("CMMS में जाँचकर तय किए गए ग्रुप");
+    expect(f.text(groups)).not.toContain("CMMS में जाँचकर तय किए गए ग्रुप");
+    expect(groups.operation?.kind === "record_read" && groups.operation.view?.fields).toContainEqual({
+      label: "classification_basis", value: "Registered names, not verified CMMS taxonomy or physical inventory" });
     expect(f.text(groups)).not.toContain("श्रेणी की पुष्टि नहीं");
     for (const name of ["read_record", "browse_machines"]) {
       expect(f.text(await f.c.propose(f.s, name, { action: "repeat" }))).toBe(f.text(groups));
@@ -163,14 +305,14 @@ test("semantic discovery includes unclassified registered names without widening
       question: "What other families have we got here?", intent: "groups", exclude_groups: ["motor"],
     });
     expect(groups.status).toBe("answer");
-    expect(f.text(groups)).toContain("groups: pump");
-    expect(f.text(groups)).toContain("without a verified group include: Custom Unit A");
+    expect(f.text(groups)).toContain("types: pump");
+    expect(f.text(groups)).not.toContain("Custom Unit A");
     expect(f.text(groups)).not.toMatch(/compressor|Compressor|conveyor|Motor/);
     expect(f.text(await f.follow("repeat"))).toBe(f.text(groups));
     f.s.user = "changed";
     expect((await f.follow("repeat")).status).toBe("clarify");
     const list = await f.c.propose(f.s, "query_assets", { question: "What have we got over here?", intent: "list" });
-    expect(f.text(list)).toContain("Registered machines: two");
+    expect(f.text(list)).not.toContain("page");
     expect(f.text(list)).toContain("Custom Unit A");
     const inaccessible = await f.c.propose(f.s, "query_assets", {
       question: "Tell me about Compressor 2", intent: "lookup", name: "Compressor 2",
@@ -230,8 +372,9 @@ test("unknown equipment, relevant ambiguity, unknown categories and zero name ma
     }
     const zero = await query("how many furnaces are there in the plant");
     expect(zero.status).toBe("answer");
-    expect(f.text(zero)).toContain("zero registered names");
-    expect(f.text(zero)).toContain("not a complete physical plant inventory");
+    expect(f.text(zero)).toContain("zero listed furnaces");
+    expect(f.text(zero)).not.toContain("not a complete physical plant inventory");
+    expect(zero.operation?.kind === "record_read" && zero.operation.view?.headline).toContain("not a physical inventory");
     const known = await query("tell me about Drive Motor 13");
     expect(known.status).toBe("answer");
     expect(f.gets).toContain("/assets/106");
@@ -266,8 +409,9 @@ test("category paging preserves focus and full-playback gates, invalidates with 
     f.db.prepare("UPDATE machines SET name='Drive Motor 33' WHERE id='MX-A-110'").run();
     bumpDataVersion(f.db);
     f.s.requireAudioEvidence = true;
-    const first = await f.c.propose(f.s, "query_assets", { question: "list motors in the plant" });
-    expect(f.text(first)).toContain("four registered names");
+    const first = await f.c.propose(f.s, "query_assets", { question: "list motors with IDs in the plant",
+      intent: "list", group: "motors", include_record_id: true });
+    expect(f.text(first)).toContain("four listed motors");
     expect(f.text(first)).not.toContain("Compressor");
     const next = () => f.c.propose(f.s, "browse_machines", { action: "next" });
     expect(f.text(await next())).toBe(f.text(first));
@@ -282,7 +426,7 @@ test("category paging preserves focus and full-playback gates, invalidates with 
     bumpDataVersion(f.db);
     expect((await next()).status).toBe("clarify");
     const fresh = await f.c.propose(f.s, "query_assets", { question: "how many motors are there in the plant" });
-    expect(f.text(fresh)).toContain("three registered names");
+    expect(f.text(fresh)).toContain("three listed motors");
     expect(f.text(fresh)).not.toContain("Drive Motor thirteen");
     const write = await f.c.propose(f.s, "manage_cmms", { operation: "set_ticket_priority", value: "LOW" });
     expect(write.status).toBe("clarify");
@@ -647,10 +791,10 @@ test("scoped spoken machine pagination preserves pending fault, allows new name,
   const f = await setup();
   try {
     await f.c.propose(f.s, "report_breakdown", { machine: "", issue: "Synthetic rattling" });
-    const first = await f.c.propose(f.s, "browse_machines", { action: "list" });
-    expect(f.text(first)).toContain("दर्ज मशीनें: ten");
+    const first = await f.c.propose(f.s, "browse_machines", { action: "list", include_record_id: true });
+    expect(f.text(first)).not.toContain("पेज");
     expect(f.text(first)).toContain("Compressor two");
-    expect(f.text(first)).not.toContain("CMMS asset ID");
+    expect(f.text(first)).toContain("CMMS asset ID");
     expect(first.operation?.kind === "record_read" && first.operation.view?.rows[0]).toMatchObject({
       id: "MX-A-101", value: "CMMS asset ID 101",
     });

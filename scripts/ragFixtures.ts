@@ -1,4 +1,7 @@
 import type { Manifest, PlantIdentity, KnowledgeProvider, Chunk, Evidence } from "../src/knowledge.js";
+import type { Db } from "../src/db.js";
+import type { CmmsQuery, CmmsView } from "../src/cmmsOperations.js";
+import { CmmsError } from "../src/maintainx.js";
 
 /** Minimal synthetic text PDF for the offline demo and extraction regression tests. */
 export function syntheticPdf(pages: string[]): Buffer {
@@ -35,6 +38,45 @@ export function demoManifest(asset = "MCH-004", revision = "2"): Manifest {
   return { documentId: `manual-${asset}`, revision, title: `Synthetic ${asset} reference`, tenant: "demo-plant", site: "demo-site",
     assets: [asset], model: asset === "MCH-004" ? "DEMO-A" : "DEMO-B", groups: ["technicians"], effectiveAt: 1,
     language: "en", source: "synthetic-demo" };
+}
+
+export function demoObservationDocument(asset = "MCH-004"): { manifest: Manifest; bytes: Buffer } {
+  const reference = asset === "MCH-004" ? [
+    "Unexpected rattling in this synthetic hydraulic press scenario",
+    "cannot identify a failed component. Record the onset and whether",
+    "the already noticed sound was continuous or intermittent.",
+    "Compare recorded work-order history and share the observations",
+    "with an engineer. Do not operate, adjust, open or bypass equipment",
+    "to obtain more observations.",
+  ] : [
+    "The synthetic inventory label is on the blue document folder.",
+    "This reference contains no diagnostic guidance.",
+  ];
+  return { manifest: demoManifest(asset, "3"), bytes: syntheticPdf([
+    "Synthetic evaluation reference only.\nThis is not a real plant maintenance procedure.",
+    reference.join("\n"),
+  ]) };
+}
+
+export function demoHistoryReader(conn: Db): (query: CmmsQuery) => Promise<CmmsView> {
+  return async query => {
+    if (!["asset_history", "find_tickets"].includes(query.operation))
+      throw new CmmsError("synthetic_history_operation_unavailable");
+    if (!query.machineId || !demoEngineer.assets.includes(query.machineId))
+      throw new CmmsError("synthetic_history_asset_unavailable");
+    const machine = conn.prepare("SELECT name FROM machines WHERE id=?").get(query.machineId);
+    if (!machine) throw new CmmsError("synthetic_history_asset_unavailable");
+    const rows = conn.prepare("SELECT id,issue,status FROM work_orders WHERE machine_id=? ORDER BY id LIMIT 201").all(query.machineId);
+    if (rows.length > 200) throw new CmmsError("synthetic_history_incomplete");
+    if (query.priority || query.status && query.status !== "OPEN") throw new CmmsError("synthetic_history_filter_unavailable");
+    const open = query.openOnly || query.status === "OPEN";
+    const filtered = open ? rows.filter(row => row.status === "open") : rows;
+    return { kind: "cmms", title: query.operation, subject: String(machine.name),
+      headline: "Disposable synthetic records only", fields: [],
+      rows: filtered.map(row => ({ id: String(row.id), label: String(row.issue ?? "No recorded issue"), value: String(row.status) })),
+      speech: { kind: "tickets", count: filtered.length, filtered: !!open,
+        ...(filtered[0] ? { first: { id: String(filtered[0].id), status: String(filtered[0].status).toUpperCase() } } : {}) } };
+  };
 }
 
 /** Explicit test double, never wired into the application's default provider. */
