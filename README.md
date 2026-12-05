@@ -160,6 +160,11 @@ existing Gemini credentials. `DEMO_PORT` defaults to 8111; preserved ports 8097â
 are rejected. It uses disposable synthetic data, local-only CMMS writes, and redacted
 hint traces. `--without-second-listen` supports comparison; `--index-documents`
 indexes only the explicitly marked synthetic references. Gemini usage is billed.
+The demo database is in memory and `/audit/:turn` stays closed to signed-in sessions, so the demo
+mirrors every audit row (dialogue act, plan validation and repair, reply, recovery, writes) to a
+gitignored `.cache/voice-audit/*.jsonl` file. `npm run audit-view` prints the newest trail turn by
+turn, flagging failed validations and recoveries with `!`; add `-- --follow` while testing, `--last N`,
+`--turn <id>`, `--all` or `--full`. It reads only that local file.
 Opening the demo URL works like production prototype sign-in: **Sign in â†’ Sign in as Worker**
 (or Engineer/Admin) signs in `worker@plant.example` with the production plant role and permissions
 and opens the real voice workspace; there is no recorded sample playback. Accounts and sessions
