@@ -548,7 +548,7 @@ export function createApp(opts: AppOptions = {}): App {
       res.writeHead(200, { "content-type": "font/woff2", "cache-control": "no-store" }).end(font);
       return;
     }
-    if (url.pathname === "/audio/progress-speech.js" || url.pathname === "/audio/playback-queue.js") {
+    if (url.pathname === "/audio/progress-speech.js" || url.pathname === "/audio/playback-queue.js" || url.pathname === "/audio/voice-start-buffer.js") {
       const data = await readFile(path.join(CLIENT_DIR, url.pathname.slice("/audio/".length)));
       if (cloud) await identities!.authorise(principal!);
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }).end(data);
