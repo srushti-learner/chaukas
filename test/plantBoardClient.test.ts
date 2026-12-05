@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 
 const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
 const script = html.match(/<script>([\s\S]*?)<\/script>/)![1];
-const controller = script.slice(0, script.lastIndexOf("\ninitLocalApp().catch"));
+const controller = readFileSync(new URL("../client/playback-queue.js", import.meta.url), "utf8") + "\n" + script.slice(0, script.lastIndexOf("\ninitLocalApp().catch"));
 type ResponseValue = { status?: number; body: unknown };
 type Route = (url: string, init: RequestInit) => ResponseValue | undefined | Promise<ResponseValue | undefined>;
 class Element {
