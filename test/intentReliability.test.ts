@@ -347,6 +347,35 @@ describe("machine identity during a fault discussion", () => {
   });
 });
 
+describe("a spoken correction the model labelled without slots", () => {
+  const correction = "प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली।";
+
+  it("naming the machine already read back keeps the request and replays the read-back", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Hydraulic Press 4 तेल लीक", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
+      const before = chat.session.pending;
+      expect(before?.action.machineId).toBe("MCH-004");
+      const out = await chat.turn(correction, "correction", {}, "hi");
+      expect(out.status).toBe("readback_again");
+      expect(chat.session.pending).toBe(before);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("naming a different registered machine re-proposes the same issue for it", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Hydraulic Press 14 तेल लीक", ...workOrder("Hydraulic Press 14", "तेल लीक"), "hi");
+      expect(chat.session.pending?.action.machineId).toBe("MCH-014");
+      const out = await chat.turn(correction, "correction", {}, "hi");
+      expect(out.status).toBe("readback");
+      expect(chat.session.pending?.action).toMatchObject({ machineId: "MCH-004", issue: "तेल लीक" });
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+});
+
 describe("a bare affirmation while a read-back waits", () => {
   for (const [said, act, language] of [
     ["हाँ।", "request_action", "hi"],

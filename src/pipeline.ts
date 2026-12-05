@@ -1778,6 +1778,33 @@ export class Chaukas {
           + "re-propose on their behalf; wait for their next reply and pass it to user_reply.",
       });
     }
+    // A correction the model labelled without slots ("प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली") still names a
+    // machine in the worker's own words. Act on that instead of hoping the model re-proposes: the same machine as the
+    // read-back keeps the request and replays it; a different registered machine re-proposes with only that changed.
+    const slotFields = (["machine", "part", "quantity", "issue"] as const).filter(field => dialogueSlots?.[field] !== undefined);
+    if (dialogueAct === "correction" && !slotFields.length && p.action.machineId && !p.action.note && !p.action.edit
+      && !p.action.effect && p.action.parts.length <= 1) {
+      const span = this.spokenEntity("machine", text);
+      const heard = this.index.resolve("machine", span);
+      const machineId = heard.status === "resolved" ? top(heard)?.id : undefined;
+      if (machineId === p.action.machineId) {
+        p.step = 0;
+        p.readback = p.steps[0].text;
+        session.readbackPlayed = false;
+        this.recordAudit(p.turnId, "correction_same_machine", { machine: machineId });
+        return operational("readback_again", p.readback,
+          { kind: "readback", action: p.action, step: 0, challenge: p.steps[0].challenge, confirmWord: this.cfg.confirmWord, changed: false },
+          { instruction: p.steps[0].challenge ? CHALLENGE_INSTRUCTION : "The worker's correction names the machine already in this request. This repeats the pending request; wait for their answer and pass it to user_reply." });
+      }
+      if (machineId) {
+        this.dropPending(session, "corrected", p.turnId);
+        session.replayable = null;
+        session.readbackPlayed = false;
+        this.recordAudit(trace.turnId, "request_corrected", { fields: ["machine"], previous_turn: p.turnId, source: "spoken" });
+        return this.propose(session, p.action.name, { machine: span, issue: p.action.issue,
+          ...(p.action.parts.length ? { part: p.action.parts[0].partLabel, quantity: p.action.parts[0].qty } : {}) }, trace);
+      }
+    }
     if (answer === "mismatch" || kind === "correct" || dialogueAct === "correction") {
       const correctedFields = dialogueAct === "correction" && dialogueSlots
         ? (["machine", "part", "quantity", "issue"] as const).filter(field => dialogueSlots[field] !== undefined) : [];
