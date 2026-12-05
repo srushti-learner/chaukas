@@ -467,6 +467,23 @@ describe("machine identity during a fault discussion", () => {
     } finally { env.conn.close(); }
   });
 
+  // Recorded live failure (2f63bbd): "Line press 2 mein khatkhat…" was offered only "Air Compressor two" — the letters
+  // "press" sit inside "compressor" and the 2 agreed — instead of the registered presses.
+  it("an equipment type the worker names is never traded for another type that contains its letters", async () => {
+    const env = setup();
+    const { c, s } = env.make(null, { cmmsProvider: "maintainx" });
+    c.cfg.secondListenEnabled = false;
+    try {
+      const out = await c.propose(s, "report_breakdown", { machine: "Line press 2", issue: "khatkhat ki awaaz aa rahi hai" });
+      expect(out).toMatchObject({ status: "clarify", field: "machine" });
+      expect(out.say).not.toContain("Compressor");
+      for (const press of ["Hydraulic Press 4", "Hydraulic Press 14", "Drill Press 9", "Drill Press 19"]) expect(out.say).toContain(press);
+      s.clarification = null;
+      expect(await c.propose(s, "report_breakdown", { machine: "compressor 2", issue: "oil leak" })).toMatchObject({ status: "readback" });
+      expect(s.pending?.action.machineId).toBe("MCH-002");
+    } finally { env.conn.close(); }
+  });
+
   it("asking for the machine list while a machine question waits still reads the list", async () => {
     const chat = conversation();
     try {

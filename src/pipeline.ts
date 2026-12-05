@@ -724,7 +724,7 @@ export class Chaukas {
     // A bare equipment type ("प्रेस", "compressor") names a group of registered machines, not an unknown one: offer them.
     const typed = field === "machine" && resolution?.status === "unknown" ? this.machineTypeChoices(query) : [];
     const choices = typed.length ? typed
-      : resolution?.status === "ambiguous" ? resolution.candidates.filter(c => c.score >= .6).slice(0, 3).map(c => c.label) : [];
+      : resolution?.status === "ambiguous" ? resolution.candidates.filter(c => c.score >= .6).slice(0, 4).map(c => c.label) : [];
     const match = field === "machine" ? !query ? "missing" : typed.length ? "ambiguous" : resolution?.status === "unknown" ? "unknown"
       : resolution?.status === "ambiguous" ? "ambiguous" : undefined : undefined;
     if (previous?.blocked) return say("blocked", "", { reason: "clarification_limit",

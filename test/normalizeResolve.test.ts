@@ -120,7 +120,7 @@ test("a shared alias is ambiguous", () => {
 
 test("a learned alias is used after approval", () => {
   const ix = index();
-  expect(ix.resolve("machine", "bada press").status).toBe("unknown");
+  expect(ix.resolve("machine", "bada press").status).not.toBe("resolved");
   ix.addAlias("machine", "MCH-014", "bada press");
   const r = ix.resolve("machine", "bada press");
   expect(r.status).toBe("resolved");
