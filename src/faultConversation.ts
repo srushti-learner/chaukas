@@ -36,6 +36,16 @@ export function turnSpan(text: string, quote: string): string | undefined {
     }
 }
 
+/** Append a streamed ASR fragment; separate only a sentence end or a Latin/Devanagari switch so words never glue. */
+export function joinTranscript(previous: string, fragment: string): string {
+  if (!previous || !fragment || /\s$/u.test(previous) || /^\s/u.test(fragment)) return previous + fragment;
+  const end = [...previous].at(-1)!, start = [...fragment][0];
+  const latin = (c: string) => /\p{Script=Latin}/u.test(c), devanagari = (c: string) => /\p{Script=Devanagari}/u.test(c);
+  const separate = /[.?!।॥]/u.test(end) && /\p{L}/u.test(start)
+    || latin(end) && devanagari(start) && /\p{L}/u.test(start) || devanagari(end) && latin(start);
+  return separate ? `${previous} ${fragment}` : previous + fragment;
+}
+
 /** A bare category/component word ("motor", "मोटर पार्ट", "machine"), not a registered-name candidate. */
 export function genericEquipment(span: string): boolean {
   const words = canonicalSpan(span).split(" ").filter(Boolean);
@@ -54,6 +64,8 @@ export interface FaultDiscussion {
   /** Offered candidates the worker said no to; never offered again in this discussion. */
   rejectedMachines?: string[];
   missingMachineCategory?: AssetCategory;
+  /** Registered group the spoken name matched; machineChoices then lists all of its members. */
+  machineGroup?: string;
   machineHelp?: "list" | "supervisor" | "paused";
   machinePromptFingerprint?: string;
   phase: FaultPhase;

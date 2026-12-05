@@ -40,6 +40,7 @@ export type OperationalReply =
       heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string;
       rejectedCandidate?: string;
       missingMachineCategory?: FaultDiscussion["missingMachineCategory"]; machineHelp?: FaultDiscussion["machineHelp"];
+      machineGroup?: string;
       /** Defaults to true. False suppresses any suggestion to raise a request, e.g. after the bridge already offered once. */
       offerRequest?: boolean }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
@@ -543,8 +544,16 @@ function machinePrompt(reply: FaultHelp, language: PhrasedLanguage, numbers: Rea
   const name = (label: string) => spokenEquipment(label, numbers.numberLanguage, false, numbers);
   if (reply.machineCandidate) return fill(CANDIDATE[0][language], { name: name(reply.machineCandidate) });
   const heard = name(reply.heardMachine ?? ""), names = reply.machineChoices?.map(name).join("; ");
-  const category = reply.missingMachineCategory && registryCategoryName(reply.missingMachineCategory, language);
   const mr = language === "mr", hi = language === "hi";
+  // A registered group was named: it exists, so ask which of its members rather than saying it was not found.
+  if (reply.machineGroup && reply.machineChoices && reply.machineChoices.length > 1) {
+    const members = reply.machineChoices.map(name), or = mr ? " किंवा " : hi ? " या " : " or ";
+    const options = `${members.slice(0, -1).join(", ")}${or}${members.at(-1)}`;
+    return mr ? `${options} — ${reply.noise ? "कोणत्या मशीनमधून आवाज येत आहे?" : "कोणती मशीन?"} पूर्ण नाव सांगा.`
+      : hi ? `${options} — ${reply.noise ? "किसमें आवाज आ रही है?" : "कौन सी मशीन है?"} पूरा नाम बताइए।`
+      : `${options} — ${reply.noise ? "which one is making the noise?" : "which one is it?"} Say the full name.`;
+  }
+  const category = reply.missingMachineCategory && registryCategoryName(reply.missingMachineCategory, language);
   // A motor is usually part of a machine: ask for the machine it belongs to.
   const component = reply.missingMachineCategory === "motor";
   const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}${component
