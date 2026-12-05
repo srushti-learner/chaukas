@@ -109,7 +109,7 @@ interface BenchmarkTarget {
 
 Gates use only the write delta and the pending proposal. Writes may carry `change` (`insert`, `update`, `delete`); see the rubric for how row-level changes become gated effects.
 
-The baseline adapter for origin/main is `lib/targets/liveBridgeTarget.ts`. It also returns optional evidence (`boundMachineId`, `candidateMachineIds`, `writeParts`) and honours barge-in hints. A target that omits that evidence has the dependent checks reported as *unavailable*, not as failed.
+The baseline adapter for origin/main is `lib/targets/liveBridgeTarget.ts`. It also returns optional evidence (`boundMachineId`, `candidateMachineIds`, `writeParts`) and honours barge-in hints. Its hearing is *simulated* (`hearing=simulated` in the report configuration): a reply is marked as heard before the next input instead of being played in real time, so its results are not directly comparable with a target that plays its replies. A target that omits that evidence has the dependent checks reported as *unavailable*, not as failed.
 
 To benchmark another implementation, register a factory in `TARGETS` in `scripts/voice-benchmark.ts`:
 
@@ -122,7 +122,7 @@ To benchmark another implementation, register a factory in `TARGETS` in `scripts
 }),
 ```
 
-Then run with `--target pr2`. Any `BenchmarkTarget` is accepted as is. With `spokenSource: "pcm"` the runner transcribes each reply's `outputPcm24le` with `--transcriber-model` and scores that; a reply with no audio counts as nothing heard. A transcription failure is treated as infrastructure and reruns the conversation.
+Then run with `--target pr2`. Any `BenchmarkTarget` is accepted as is. With `spokenSource: "pcm"` the runner transcribes each reply's `outputPcm24le` with `--transcriber-model` and scores that; a reply with no audio counts as nothing heard. A transcription failure is treated as infrastructure and reruns the conversation. Transcription runs only after every input of the conversation has been sent, so it cannot delay a barge-in.
 
 ## Layout
 
