@@ -100,6 +100,8 @@ interface Clarification {
   blocked: boolean;
   lastSeq?: number;
   candidate?: { id: string; label: string; scope: string; source?: "second_listen" };
+  /** Consecutive "I don't know which machine" answers; each one moves the conversation forward instead of re-asking. */
+  unknowns?: number;
 }
 
 export function isReadbackQuestion(text: string): boolean {
@@ -683,8 +685,7 @@ export class Chaukas {
     }
     if (dialogue && context.field === "machine" && (dialogue.act === "dont_know" || dialogue.act === "deny")) {
       session.discardNavigationAfter(context.lastSeq);
-      return this.awaitField(session, context.name, { ...context.args, machine: "" }, "machine",
-        { ...context, attempts: Math.max(0, context.attempts - 1), blocked: false });
+      return this.unknownMachine(session, context, trace);
     }
     if (!dialogue && context.field === "machine" && !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text)) {
       if (/^(?:next (?:machines|assets)|अगली मशीनें?)[.!?।]*$/iu.test(text.trim())) {
@@ -725,7 +726,7 @@ export class Chaukas {
       if (supplied !== undefined && (typeof supplied !== "string"
         || !quotedEntity(text, supplied)))
         throw new VoiceIntentError("Extract only an entity span from this worker's words.");
-      const entity = typeof supplied === "string" ? supplied : text;
+      const entity = typeof supplied === "string" ? supplied : this.spokenEntity(context.field, text);
       const query = normalize(entity);
       const matches = /^\d+$/.test(query) ? this.index.options(context.field).filter(([, label]) => numbers(normalize(label)) === query) : [];
       // A bare number is valid only inside an explicit missing-field context and when unique in the scoped registry.
@@ -742,6 +743,54 @@ export class Chaukas {
     } else args.quantity = toInt(normalize(text));
     this.recordAudit(trace.turnId, "clarification_filled", { name: context.name, field: context.field, text });
     return this.propose(session, context.name, args, trace, signal);
+  }
+
+  /**
+   * The worker does not know (or rejects) the machine. Never re-ask the same question: first offer the registered
+   * machines nearest to what was heard (only as a question, never selected), then read the registry list, then close
+   * the request with nothing submitted so the conversation can move on.
+   */
+  private async unknownMachine(session: Session, context: Clarification, trace: TurnTrace): Promise<Out> {
+    const unknowns = (context.unknowns ?? 0) + 1;
+    this.recordAudit(trace.turnId, "clarification_unknown_machine", { name: context.name, unknowns });
+    if (unknowns >= 3) {
+      session.clarification = null;
+      session.requestGeneration++;
+      session.consumeSpeech(session.utterance);
+      const fault = str(context.args.issue);
+      return operational("cancelled", `Okay. Nothing was submitted.${fault ? ` The fault you described was: ${fault}.` : ""} `
+        + "When you find the machine's name or asset label, tell me again and I will continue.",
+      { kind: "cancelled", unknownMachine: true }, { reason: "machine_unknown_to_worker" });
+    }
+    session.clarification = { ...context, args: { ...context.args, machine: "" }, blocked: false, unknowns };
+    if (unknowns === 2) return this.browseMachines(session, "list");
+    const heard = str(context.args.machine).trim();
+    const spoken = heard ? numbers(normalize(heard)) : "";
+    const nearest = !heard ? [] : spoken
+      ? this.index.options("machine").filter(([, label]) => numbers(normalize(label)) === spoken).map(([, label]) => label)
+      : this.index.resolve("machine", heard).candidates.filter(c => c.score >= .45).map(c => c.label);
+    const choices = nearest.slice(0, 3);
+    return operational("clarify", (choices.length ? `The nearest registered ${choices.length === 1 ? "machine is" : "machines are"} `
+      + `${choices.join(", ")}. If it is one of these, say its name. ` : "")
+      + "If a name or asset label is visible on the machine, what does it say? Otherwise I can list the registered machines.",
+    { kind: "clarification", field: "machine", choices, identificationHelp: true },
+    { reason: "machine_unknown_to_worker", instruction: CLARIFICATION_INSTRUCTION });
+  }
+
+  /**
+   * The one entity span in a free clarification answer, for when the model supplied no slot: the clause naming a
+   * single registered record ("प्रेस चार, लाइन एक वाली"), or after an explicit self-correction the one record named
+   * after it ("प्रेस चौदह… नहीं नहीं, प्रेस चार"). Anything else stays whole, so resolution asks instead of guessing.
+   */
+  private spokenEntity(kind: "machine" | "part", text: string): string {
+    const marker = /(?:^|[\s,.;!?।…])(?:नहीं\s*,?\s*नहीं|no\s*,?\s*no|sorry|i mean|मतलब|माफ़?\s*करना|गलत बोला)(?=$|[\s,.;!?।…])/giu;
+    let tail = text;
+    for (const match of text.matchAll(marker)) tail = text.slice((match.index ?? 0) + match[0].length);
+    const named = tail.split(/[,.;!?।…]+/u).map(clause => clause.trim()).filter(Boolean).flatMap(clause => {
+      const resolution = this.index.resolve(kind, clause);
+      return resolution.status === "resolved" ? [{ clause, id: top(resolution)!.id }] : [];
+    });
+    return named.length && named.every(({ id }) => id === named[0].id) ? named.at(-1)!.clause : text;
   }
 
   // ------------------------------------------------------------------ propose

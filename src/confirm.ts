@@ -36,6 +36,13 @@ const CONFIRM_FRAMING = new Set(["for", "of", "the", "a", "an", "this", "that", 
   "के", "लिए", "की", "का", "को", "कर", "करो", "करना", "करें", "कीजिए", "करिए", "दीजिए", "वही", "यही", "वाला", "वाली", "वाले",
   "रिक्वेस्ट", "ऑर्डर", "वर्क", "टिकट", "रिपोर्ट"]);
 const CONFIRM_VERBS = new Set(["कन्फर्म", "कंफर्म", "कन्फ़र्म", "कंफ़र्म", "konfirm"]);
+/**
+ * Verb stems that take "दो/do" ("give") as a light verb: "भेज दो" = "send it", "कर दो" = "do it". Only right after
+ * one of these is "दो" an auxiliary rather than the number two; "प्रेस दो" keeps its number.
+ */
+const LIGHT_VERB_STEMS = new Set(["कर", "भेज", "बना", "डाल", "दे", "सबमिट", "कन्फर्म", "कंफर्म", "कन्फ़र्म", "कंफ़र्म",
+  "confirm", "submit", "kar", "bhej", "bana", "daal", "de", "konfirm"]);
+const LIGHT_VERBS = new Set(["दो", "do"]);
 
 /**
  * The part of a reply that the model classified as a confirmation which still needs checking: framing words are
@@ -44,8 +51,9 @@ const CONFIRM_VERBS = new Set(["कन्फर्म", "कंफर्म", "�
  */
 export function confirmationCore(text: string): string {
   const tokens = (text ?? "").normalize("NFKC").match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-  return tokens.flatMap(token => {
+  return tokens.flatMap((token, index) => {
     const lower = token.toLowerCase();
+    if (LIGHT_VERBS.has(lower) && index > 0 && LIGHT_VERB_STEMS.has(tokens[index - 1].toLowerCase())) return [];
     if (CONFIRM_VERBS.has(lower)) return ["confirm"];
     return CONFIRM_FRAMING.has(lower) ? [] : [token];
   }).join(" ");

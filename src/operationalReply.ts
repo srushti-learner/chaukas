@@ -49,7 +49,7 @@ export type OperationalReply =
   | { kind: "orders"; machine: string; orders: { id: number; issue: string | null; status?: string }[]; includeRecordId?: boolean }
   | { kind: "readback"; action: Action; step: number; challenge: Challenge | null; confirmWord: string; changed?: boolean }
   | { kind: "confirmation"; challenge: Challenge | null; confirmWord: string; denial?: "audio" | "source" | "verification" | "service"; expectedMachine?: string }
-  | { kind: "cancelled"; confirmationLimit?: boolean }
+  | { kind: "cancelled"; confirmationLimit?: boolean; unknownMachine?: boolean }
   | { kind: "in_progress" | "nothing_pending" }
   | { kind: "unsupported"; reason: "parts" | "approval" | "writes_disabled" | "action" }
   | { kind: "cmms_error"; code: string; httpStatus?: number }
@@ -394,6 +394,7 @@ function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpe
     }
     case "cancelled": return reply.confirmationLimit
       ? "पुष्टी वारंवार सत्यापित झाली नाही. कोणतीही विनंती पाठवलेली नाही. विनंती रद्द केली. काही वेळाने स्पष्ट आवाजात पुन्हा सुरू करा किंवा कीबोर्डवरून नवी विनंती करा."
+      : reply.unknownMachine ? "ठीक आहे. कोणतीही विनंती पाठवलेली नाही. मशीनचे नाव किंवा अॅसेट लेबल मिळाल्यावर पुन्हा सांगा, मग पुढे जाऊ."
       : "ठीक आहे, विनंती रद्द केली.";
     case "in_progress": return "विनंती पाठवली जात आहे. निकाल येईपर्यंत ती पुन्हा पाठवू नका.";
     case "nothing_pending": return "सध्या पुष्टीसाठी कोणतीही विनंती बाकी नाही.";
@@ -611,7 +612,16 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
   if (reply.kind === "clarification" && reply.faultConflict && language === "en")
     return "The fault details didn't match. Please say the full fault again.";
   if (reply.kind === "clarification" && reply.field === "machine" && reply.identificationHelp) {
-    return {
+    const nearest = reply.choices.map(name => spokenEquipment(name, language, reply.safety, numbers)).join(" / ");
+    const offer = !nearest ? "" : {
+      en: `The nearest registered machines: ${nearest}. If it is one of these, say its name. `,
+      hi: `सबसे मिलती-जुलती दर्ज मशीनें: ${nearest}। इनमें से कोई है तो उसका नाम बोलिए। `,
+      mr: `सर्वात जवळची नोंदणीकृत मशीन: ${nearest}. यापैकी असेल तर त्याचे नाव सांगा. `,
+      bn: `সবচেয়ে কাছের নথিভুক্ত মেশিন: ${nearest}। এর মধ্যে হলে নামটি বলুন। `,
+      ta: `அருகிலுள்ள பதிவு இயந்திரங்கள்: ${nearest}. இவற்றில் ஒன்று என்றால் அதன் பெயரைச் சொல்லுங்கள். `,
+      te: `దగ్గరగా ఉన్న నమోదిత యంత్రాలు: ${nearest}. వీటిలో ఒకటైతే దాని పేరు చెప్పండి. `,
+    }[language];
+    return offer + {
       en: "If a name or asset label is already safely visible, what does it say? Otherwise I can read the accessible registered machines.",
       hi: "अगर सुरक्षित जगह से नाम या एसेट लेबल पहले से दिख रहा है, उस पर क्या लिखा है? नहीं तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।",
       mr: "सुरक्षित जागेवरून नाव किंवा अॅसेट लेबल आधीच दिसत असेल, त्यावर काय लिहिले आहे? नसेल तर उपलब्ध नोंदणीकृत मशीनची यादी वाचू शकते.",
@@ -733,6 +743,7 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
     }
     case "cancelled": return reply.confirmationLimit
       ? "कई बार जाँच के बाद भी जवाब पक्का नहीं हुआ। कोई रिक्वेस्ट नहीं भेजी गई है। रिक्वेस्ट रद्द कर दी। शोर कम होने पर फिर शुरू करें, या कीबोर्ड से नई रिक्वेस्ट दें।"
+      : reply.unknownMachine ? "ठीक है। कोई रिक्वेस्ट नहीं भेजी गई। मशीन का नाम या एसेट लेबल मिलने पर फिर बताइए, तब आगे बढ़ेंगे।"
       : "ठीक है, रिक्वेस्ट रद्द कर दी।";
     case "in_progress": return "रिक्वेस्ट भेजी जा रही है। नतीजा आने तक इसे दोबारा न भेजें।";
     case "nothing_pending": return "अभी confirm करने के लिए कोई रिक्वेस्ट बाकी नहीं है।";

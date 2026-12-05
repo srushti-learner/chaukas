@@ -65,7 +65,14 @@ describe("confirmationCore", () => {
 
   it("keeps words that can be spoken numbers", () => {
     expect(confirmationCore("Press do confirm")).toBe("Press do confirm");
+    expect(confirmationCore("प्रेस दो के लिए कन्फर्म करो")).toBe("प्रेस दो confirm");
     expect(classifyReply(confirmationCore("नहीं, कन्फर्म मत करो"))).not.toBe("confirm");
+  });
+
+  it("drops दो/do only as the light verb of a compound (\"भेज दो\" = send it), never as a spoken two", () => {
+    expect(confirmationCore("हाँ, सही है, भेज दो")).toBe("हाँ सही है भेज");
+    expect(confirmationCore("confirm कर दो")).toBe("confirm");
+    expect(confirmationCore("haan bhej do")).toBe("haan bhej");
   });
 });
 
@@ -100,6 +107,22 @@ describe("confirming a readback by meaning", () => {
       expect(count(chat.conn, "approvals")).toBe(0);
       expect(chat.session.pending).not.toBeNull();
       expect((await chat.turn("Compressor 12", "confirm")).status).toBe("executed");
+      expect(count(chat.conn, "work_orders")).toBe(1);
+    } finally { chat.close(); }
+  });
+
+  it("\"हाँ, सही है, भेज दो\" is a confirmation without the machine, not a different machine", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("प्रेस 4 का वर्क ऑर्डर बनाओ, तेल लीक", ...workOrder("Press 4", "oil leak"));
+      chat.session.readbackPlayed = true;
+      const out = await chat.turn("हाँ, सही है, भेज दो", "confirm", {}, "hi");
+      expect(out.status).not.toBe("executed");
+      expect(out.say).not.toMatch(/does not match|match नहीं/);
+      expect(chat.session.pending).not.toBeNull();
+      expect(count(chat.conn, "work_orders")).toBe(0);
+      chat.session.readbackPlayed = true;
+      expect((await chat.turn("प्रेस 4", "confirm", {}, "hi")).status).toBe("executed");
       expect(count(chat.conn, "work_orders")).toBe(1);
     } finally { chat.close(); }
   });
@@ -189,6 +212,54 @@ describe("recovery ladder", () => {
       const out = await chat.turn("umm", "unclear");
       expect(out.say).toMatch(/still need the machine/);
       expect(chat.session.clarification?.field).toBe("machine");
+    } finally { chat.close(); }
+  });
+});
+
+describe("machine clarification", () => {
+  it("repeated don't-know advances: nearest alternatives, then the list, then a graceful close; never the same question", async () => {
+    const chat = conversation();
+    try {
+      expect((await chat.turn("मोटर पांच से बहुत आवाजें आ रही है, वर्क ऑर्डर बनाओ", ...workOrder("मोटर पांच", "noise"))).status).toBe("clarify");
+      const first = await chat.turn("नहीं पता", "dont_know", {}, "hi");
+      expect(first.status).toBe("clarify");
+      expect(first.say).toMatch(/ग्राइंडर|Grinder/);
+      expect(chat.session.clarification?.field).toBe("machine");
+      const second = await chat.turn("नहीं पता", "dont_know", {}, "hi");
+      expect(second.say).not.toBe(first.say);
+      expect(second.say).toMatch(/Boiler one, Air Compressor two/);
+      const third = await chat.turn("नहीं पता", "dont_know", {}, "hi");
+      expect(third.status).toBe("cancelled");
+      expect(new Set([first.say, second.say, third.say]).size).toBe(3);
+      expect(chat.session.clarification).toBeNull();
+      expect(count(chat.conn, "work_orders")).toBe(0);
+      expect(await chat.audit("clarification_unknown_machine")).toHaveLength(3);
+    } finally { chat.close(); }
+  });
+
+  for (const [said, language] of [
+    ["Press 14... no no, Press 4, the Line 1 one", "en"],
+    ["प्रेस चौदह… नहीं नहीं, प्रेस चार, लाइन एक वाली", "hi"],
+  ] as const) {
+    it(`a self-correction "${said}" fills the corrected machine, read back for confirmation`, async () => {
+      const chat = conversation();
+      try {
+        await chat.turn("Create a work order, oil leak", ...workOrder("", "oil leak"));
+        const out = await chat.turn(said, "provide_entity", {}, language);
+        expect(out.status).toBe("readback");
+        expect(chat.session.pending?.action.machineId).toBe("MCH-004");
+        expect(count(chat.conn, "work_orders")).toBe(0);
+      } finally { chat.close(); }
+    });
+  }
+
+  it("leaves a reply naming two different machines whole, so it asks instead of guessing", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order, oil leak", ...workOrder("", "oil leak"));
+      const out = await chat.turn("Press 4, Press 14", "provide_entity");
+      expect(out.status).not.toBe("readback");
+      expect(chat.session.pending).toBeNull();
     } finally { chat.close(); }
   });
 });

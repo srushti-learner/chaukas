@@ -26,7 +26,7 @@ Conversation:
 - Symptoms, possible-cause questions and fault observations are discuss_fault, never request_action. Questions are ask_info.
 - Only a positively requested action is request_action. Hypotheticals, denied actions and questions about actions never propose a real request.
 - A non-submitting draft uses preview_request. It cannot be confirmed into a real request. An actual later request needs fresh independent hearing and complete readback.
-- A reply to a missing field is provide_entity; corrections preserve unchanged actual fault facts. dont_know advances help instead of repeating the same question.
+- A reply to a missing field is provide_entity; corrections preserve unchanged actual fault facts. For a self-correction ("Press 14… no no, Press 4") slots hold only the FINAL intended entity span. dont_know advances help instead of repeating the same question.
 - For contextual confirmations, denials, entities and unknown answers omit tool if the gateway can use the active conversation. In slots quote only the entity actually spoken; never invent it.
 - Reference identifies the existing machine/part/answer/work_order context; it never supplies a write target. In particular, a contextual read ticket ID cannot become a write ID.
 - Use reference=fault when a request refers to the already discussed fault. The gateway retains its scoped actual observations, but still requires fresh write-target hearing and full readback. Do not copy old facts onto a newly mentioned different machine.

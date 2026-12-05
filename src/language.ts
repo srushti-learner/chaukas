@@ -85,6 +85,13 @@ export const NATIVE_TERMS = nativeWords({
   "कंप्रेसर": "compressor", "कॉम्प्रेसर": "compressor", "कम्प्रेसर": "compressor", "एयर": "air", "एअर": "air",
   "लेथ": "lathe", "लॅथ": "lathe", "मिल": "mill", "सीएनसी": "cnc", "पंप": "pump", "प्रोसेस": "process",
   "सील": "seal", "फिल्टर": "filter", "तेल": "oil", "बेल्ट": "belt",
+  "कन्वेयर": "conveyor", "कनवेयर": "conveyor", "कंवेयर": "conveyor", "कन्वेयॉर": "conveyor", "कन्वेअर": "conveyor",
+  "बॉयलर": "boiler", "बोयलर": "boiler", "बायलर": "boiler", "ग्राइंडर": "grinder", "ग्राईंडर": "grinder",
+  "ड्रिल": "drill", "कूलिंग": "cooling", "टावर": "tower", "टॉवर": "tower", "पैकिंग": "packing", "पेकिंग": "packing",
+  "फोर्कलिफ्ट": "forklift", "फ़ोर्कलिफ्ट": "forklift", "फोर्कलिफ़्ट": "forklift", "मोटर": "motor", "लाइन": "line",
+  "कंप्रेशर": "compressor", "कम्प्रेशर": "compressor", "मिलिंग": "mill",
+  // Spoken Latin letter names, as used in equipment names such as "Conveyor A".
+  "ए": "a", "बी": "b", "डी": "d",
   "প্রেস": "press", "পাম্প": "pump", "মোটর": "motor", "কম্প্রেসার": "compressor", "বেয়ারিং": "bearing",
   "মেশিন": "machine", "যন্ত্র": "machine", "নম্বর": "number", "লাইন": "line", "তেল": "oil", "ফিল্টার": "filter", "বেল্ট": "belt",
   "பிரஸ்": "press", "பம்ப்": "pump", "மோட்டார்": "motor", "கம்ப்ரசர்": "compressor", "பேரிங்": "bearing",
