@@ -365,6 +365,41 @@ describe("machine clarification", () => {
 describe("machine identity during a fault discussion", () => {
   const fault = ["discuss_fault", { slots: { action: "observe", symptom_type: "sound" } }] as const;
 
+  // Recorded live failure (d65b4d9): the act was right both times, but the model wrote "Line 2 press" for
+  // "Line 2 pe ek press se ...". Rejecting the whole turn for that slot answered a clear fault with "I didn't understand".
+  const said = "Line 2 pe ek press se zor ki khatkhat aawaz aa rahi hai aur niche oil bhi tapak raha is.";
+  const invented = ["discuss_fault", { slots: { action: "observe", symptom_type: "sound", machine: "Line 2 press" } }] as const;
+
+  it("a machine name the worker did not say word for word is grounded to the words they did say", async () => {
+    const chat = conversation();
+    try {
+      const out = await chat.turn(said, ...invented, "hi");
+      expect(out.status).not.toMatch(/repair_required|error|failed/);
+      expect(out.say).not.toMatch(/समझ नहीं पाई|did not understand|Boiler one/i);
+      expect(chat.session.symptom?.machine).toBeUndefined();
+      expect(chat.session.symptom?.machineChoices).toEqual(["Drill Press 9", "Drill Press 19", "Hydraulic Press 4", "Hydraulic Press 14"]);
+      expect(out.say).toMatch(/Hydraulic Press four.*Hydraulic Press fourteen — किसमें आवाज आ रही है\?/);
+      expect(out.say).not.toMatch(/नहीं मिला/);
+      expect(await chat.audit("voice_slot_grounded")).toEqual([{ field: "machine", grounded: "press" }]);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("an invented machine name with nothing the worker said behind it is dropped on the retry, not answered with a failure", async () => {
+    const chat = conversation();
+    const plain = "zor ki khatkhat aawaz aa rahi hai aur niche oil tapak raha hai";
+    const made = ["discuss_fault", { slots: { action: "observe", symptom_type: "sound", machine: "Hydraulic Press 14" } }] as const;
+    try {
+      expect((await chat.turn(plain, ...made, "hi")).status).toBe("repair_required");
+      const out = await chat.repair(...made, "hi");
+      expect(out.say).not.toMatch(/समझ नहीं पाई|did not understand/i);
+      expect(chat.session.symptom?.machine).toBeUndefined();
+      expect(chat.session.symptom?.machineChoices).toBeUndefined();
+      expect(await chat.audit("voice_slot_grounded")).toEqual([{ field: "machine", grounded: null }]);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
   for (const spoken of ["प्रेस चार लाइन एक", "प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक"]) {
     it(`narrows "${spoken}" to the one registered machine it names`, async () => {
       const chat = conversation();
@@ -453,11 +488,11 @@ describe("machine identity during a fault discussion", () => {
       await chat.turn("मशीन से तेज खटखट की आवाज आ रही है", ...fault, "hi");
       await chat.turn("कल से", "provide_entity", {}, "hi");
       expect((await chat.turn("लगातार", "provide_entity", {}, "hi")).say).toMatch(/लिस्ट सुना सकती हूँ/);
-      expect(chat.session.symptom?.phase).toBe("machine");
+      expect(chat.session.symptom?.machineChoices).toBeUndefined();
       const out = await chat.turn("हाँ।", "ask_info", {}, "hi");
       expect(out.status).toBe("answer");
       expect(out.say).toMatch(/Hydraulic Press four/);
-      expect(chat.session.symptom?.phase).toBe("machine");
+      expect(chat.session.symptom?.machineChoices).toBeUndefined();
       expect(chat.session.symptom?.machine).toBeUndefined();
       expect(count(chat.conn, "work_orders")).toBe(0);
     } finally { chat.close(); }

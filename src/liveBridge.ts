@@ -200,6 +200,9 @@ const READBACK_STATUSES = new Set(["readback", "readback_again"]);
 const PROGRESS_STAGES = new Set<WorkStage>(["processing", "resolving", "verifying_speech", "fetching_live_data",
   "retrieving_documents", "generating_answer", "submitting", "reconciling"]);
 
+/** Most machines read aloud as choices when a spoken type word spans several registered groups. */
+const MAX_SPOKEN_GROUP_CHOICES = 6;
+
 export class LiveBridge implements Bridge {
   live: LiveLike | null = null;
   private semanticContractAdvertised = false;
@@ -1714,6 +1717,23 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       instruction: "This is not a request readback and cannot be confirmed or submitted. A real request requires a separate fresh proposal and all existing hearing/confirmation/approval gates." };
   }
 
+  /**
+   * The longest run of a model-supplied equipment name that the worker actually said and that names equipment: a
+   * registered name, a registered type ("press"), or a generic equipment word. "Line 2 press" against "Line 2 pe ek
+   * press se ..." gives "press"; "Line 2" alone names nothing in the registry.
+   */
+  private groundedEquipment(text: string, supplied: string): string | undefined {
+    const words = supplied.split(/\s+/u).filter(Boolean);
+    const runs = words.flatMap((_, start) => words.slice(start).map((__, n) => words.slice(start, start + n + 1).join(" ")))
+      .sort((a, b) => b.length - a.length);
+    for (const run of runs) {
+      const said = turnSpan(text, run);
+      if (!said || /^\d+$/u.test(normalize(said))) continue;
+      if (this.chaukas.index.resolve("machine", said).status !== "unknown" || genericEquipment(said)
+        || assetNameCategory(normalize(said))) return said;
+    }
+  }
+
   private async handleFaultDiscussion(text: string, args: Record<string, unknown>, language: Language,
     trace: TurnTrace, signal: AbortSignal, identityReply = false, turn?: VoiceTurn): Promise<Out> {
     const generation = this.session.requestGeneration;
@@ -1762,7 +1782,19 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const edges = equipmentSpan(typeof args.machine === "string" ? args.machine : "");
     // Trailing qualifiers and a spoken self-correction ("प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक") narrow to the one
     // registered name they contain; a span naming two different machines stays whole and is asked about.
-    const quoted = edges.span ? turnSpan(text, edges.span) : undefined;
+    let quoted = edges.span ? turnSpan(text, edges.span) : undefined;
+    if (turn && edges.span && !quoted) {
+      // The model's name is not the worker's words ("Line 2 press" for "Line 2 pe ek press se"). Keep only words the
+      // worker said that name equipment; with none, let the model retry once, then drop the name instead of failing a
+      // correctly understood fault. Nothing the worker did not say can become a machine.
+      const grounded = this.groundedEquipment(text, edges.span);
+      const inputIdentity = this.session.requireAudioEvidence ? this.nativeInput ?? this.typedTurn : this.typedTurn;
+      if (!grounded && this.repairedInput !== inputIdentity)
+        throw new VoiceIntentError("Extract only a machine span from this worker's words; do not invent or inherit a name.");
+      this.chaukas.recordAudit(trace.turnId, "voice_slot_grounded", { field: "machine", grounded: grounded ?? null });
+      quoted = grounded;
+      if (!grounded) edges.span = "";
+    }
     const machineQuote = quoted && this.chaukas.spokenEntity("machine", quoted);
     // A bare category word the worker actually said is a category mention: never an invented name or a selected machine.
     const genericMention = !!machineQuote && genericEquipment(machineQuote);
@@ -1891,11 +1923,12 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       state.missingMachineCategory = sameCategory.length ? undefined : category;
       if (numberReply && choices.length === 1 && offerable(choices[0][1])) state.machineCandidate = choices[0][1];
       // A registered group name (e.g. "Hydraulic Press") is not a missing machine: offer every member, never auto-select.
+      // A bare type word shared by a few groups ("press": Hydraulic Press and Drill Press) offers all of their members.
       const groups = /\d/u.test(normalize(spokenName)) ? []
         : registryGroups(options.map(([, label]) => label)).filter(group => registryGroupMatches(group, spokenName));
-      const members = groups.length === 1
-        ? groups[0].labels.filter(offerable).sort((a, b) => a.localeCompare(b, "en", { numeric: true })) : [];
-      state.machineGroup = members.length > 1 ? groups[0].name : undefined;
+      const grouped = groups.flatMap(group => group.labels).filter(offerable).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+      const members = groups.length === 1 || grouped.length <= MAX_SPOKEN_GROUP_CHOICES ? grouped : [];
+      state.machineGroup = members.length > 1 ? groups.length === 1 ? groups[0].name : spokenName : undefined;
       if (members.length) {
         state.missingMachineCategory = undefined;
         state.machineChoices = members.length > 1 ? members : [];

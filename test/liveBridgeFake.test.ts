@@ -312,7 +312,7 @@ test.each([false, true])("AUDIO a spoken generic motor with an observation asks 
   } finally { b.close(); conn.close(); }
 });
 
-test("AUDIO a rejected first plan leaves no half-created discussion and the next greeting is normal", async () => {
+test("AUDIO a rejected first plan leaves no half-created discussion, the retry drops the invented name, and the next greeting is normal", async () => {
   const { b, s, live, conn } = makeBridge();
   s.requireAudioEvidence = true; s.utterance = null;
   const invented = { action: "observe", symptom_type: "sound", machine: "Press 99", reply_language: "hi",
@@ -324,15 +324,17 @@ test("AUDIO a rejected first plan leaves no half-created discussion and the next
     expect(s.symptom).toBeUndefined();
     await b.onMessage(content({ turnComplete: true }));
     await b.onMessage(call("invented-repair", "discuss_fault", invented)); await settle(b);
-    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: recoveryReply("hi", 1, true).say });
-    expect(s.symptom).toBeUndefined(); expect(snapshot(s).symptom).toBeUndefined();
+    // On the retry the invented name is dropped; the fault the worker described continues without any machine.
+    expect(live.toolResponses.at(-1)?.response.status).not.toMatch(/error|repair_required/);
+    expect(s.symptom?.machine).toBeUndefined(); expect(s.symptom?.unresolvedMachine).toBeUndefined();
     await b.onMessage(content({ turnComplete: true }));
     await nativeWorker(b, "Hello.");
     await b.onMessage(call("greeting", "converse", { topic: "greeting", reply_language: "en",
       turn: { kind: "question", purpose: "information" } })); await settle(b);
     expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "conversation",
       say: renderOperationalReply({ kind: "greeting" }, "en") });
-    expect(s.symptom).toBeUndefined(); expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+    // The greeting does not erase the fault already described, and no invented machine ever entered it.
+    expect(s.symptom?.machine).toBeUndefined(); expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });
 
@@ -942,10 +944,8 @@ test("a rejected fault machine span remains repairable on the same input with a 
     b.onPlaybackDone(); b.sendText(second);
     await b.onMessage(call("invented-full-name", "discuss_fault", { action: "observe", symptom_type: "sound",
       machine: "Hydraulic Press 4", machine_relation: "confirm", turn: observation })); await settle(b);
-    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
-    expect(s.symptom?.lastInput).toBe(first);
-    await b.onMessage(call("quoted-name-confirmation", "discuss_fault", { action: "observe", symptom_type: "sound",
-      machine: "Press 4", machine_relation: "confirm", turn: observation })); await settle(b);
+    // The full name was not said, but "Press 4" was: it is grounded to the worker's words without a repair round trip.
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
     expect(s.symptom).toMatchObject({ machine: "Hydraulic Press 4", description: "rattling jaisi", phase: "onset" });
     b.onPlaybackDone(); b.sendText(third);
     await b.onMessage(call("timing-and-pattern", "discuss_fault", { action: "observe", symptom_type: "sound",
@@ -3531,11 +3531,13 @@ test("new speech during interpretation-recovery second listen drops the stale tu
     await b.onMessage(call("no-motors", "discuss_fault", observe("मोटर पांच"))); await settle(b);
     expect(s.symptom?.phase).toBe("machine");
     b.sendText("बहुत आवाजें आ रही है।");
-    await b.onMessage(call("invented-1", "discuss_fault", observe("Press 99"))); await settle(b);
+    // An unsupported relation fails validation on both attempts, so the turn reaches interpretation recovery.
+    const invalid = { ...observe("Press 99"), machine_relation: "maybe" };
+    await b.onMessage(call("invented-1", "discuss_fault", invalid)); await settle(b);
     expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
     vi.spyOn(c, "discussionMachineHint").mockImplementation(async () => { b.sendText("अगला सवाल।"); return undefined; });
     const before = live.toolResponses.length;
-    await b.onMessage(call("invented-2", "discuss_fault", observe("Press 99")));
+    await b.onMessage(call("invented-2", "discuss_fault", invalid));
     await expect(settle(b)).resolves.toBeDefined();
     expect(live.toolResponses.length).toBe(before);
     expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
