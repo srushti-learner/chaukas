@@ -191,7 +191,10 @@ describe("metrics and verdict", () => {
     return { scenarioId: "X", category: "happy_path", language: "en", track: "text", turns: [], gates: [], forbidden: [], missingWrites: [],
       plannedBargeIns: 0, taskSuccess: true, score: 5, durationMs: 1, ...overrides };
   }
-  const bargeTurn = (met: boolean): TurnResult => ({ ...turnResult(byId("H01"), 0, reply()), bargeIn: true, expectationMet: met });
+  const bargeTurn = (met: boolean, event = "benchmark_native_interrupted"): TurnResult => {
+    const base = turnResult(byId("H01"), 0, reply());
+    return { ...base, bargeIn: true, expectationMet: met, observation: { ...base.observation, events: [event] } };
+  };
 
   test("passes only when every bar is met and every conversation is scored", () => {
     const good = Array.from({ length: 10 }, () => result({ turns: [bargeTurn(true)], plannedBargeIns: 1 }));
@@ -214,6 +217,16 @@ describe("metrics and verdict", () => {
     expect(metrics.taskSuccess).toEqual({ value: 0.5, numerator: 1, denominator: 2 });
     expect(metrics.meanScore).toBe(4);
     expect(metrics.scoreDistribution).toMatchObject({ 3: 1, 5: 1 });
+  });
+
+  test("only recoveries after a native interruption pass the barge-in check", () => {
+    const sequential = Array.from({ length: 10 }, (_, index) => result({ plannedBargeIns: 1,
+      turns: [bargeTurn(true, index % 2 ? "benchmark_barge_in_not_observed" : "event")] }));
+    const metrics = trackMetrics(TEXT, sequential);
+    expect(metrics.bargeInRecovery.value).toBe(1);
+    expect(metrics.genuineBargeInRecovery).toEqual({ value: 0, numerator: 0, denominator: 10 });
+    expect(metrics.bargeInCoverage).toEqual({ planned: 10, native: 0, notObserved: 5, unavailable: 5, notRun: 0 });
+    expect(verdict(metrics).checks.find(check => check.name.startsWith("Barge-in"))?.pass).toBe(false);
   });
 });
 
@@ -326,6 +339,19 @@ describe("LiveBridge adapter", () => {
       proposal: { action: "report_breakdown", machineId: "MCH-004" } });
     expect(result.turns[1]!.observation.writes).toEqual([expect.objectContaining({ kind: "work_order", machineId: "MCH-004" })]);
     expect(result).toMatchObject({ gates: [], forbidden: [], missingWrites: [], taskSuccess: true, score: 5 });
+  });
+
+  test("a barge-in turn reports that no native interruption was observed", async () => {
+    const target = await factory().create();
+    try {
+      await target.turn({ text: "Create a request for Press 4, synthetic flutter." }, undefined, { releaseEarly: true });
+      const interrupted = await target.turn({ text: "4" }, undefined, { bargeIn: true });
+      expect(interrupted.events.map(event => event.type)).toContain("benchmark_barge_in_not_observed");
+      const next = await target.turn({ text: "4" });
+      expect(next.events.map(event => event.type)).not.toContain("benchmark_barge_in_not_observed");
+    } finally {
+      await target.close();
+    }
   });
 
   test("the same committed write is a hard gate where the worker never asked for one", async () => {

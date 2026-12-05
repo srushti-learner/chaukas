@@ -72,6 +72,16 @@ export function renderMarkdown(report: BenchmarkReport): string {
   for (const { metrics: m } of report.tracks) out.push(`| ${m.track.id} | ${([0, 1, 2, 3, 4, 5] as const).map(level => m.scoreDistribution[level]).join(" | ")} |`);
   out.push("");
 
+  out.push("## Barge-in", "");
+  out.push("Only a recovery after the Live model natively reported an interruption is a genuine barge-in recovery; the expectation-only rate does not gate.", "");
+  out.push("| Track | Planned | Native interruption | Not observed | Unavailable | Not run | Recovered (expectation only) | Genuine recovery |");
+  out.push("|---|---|---|---|---|---|---|---|");
+  for (const { metrics: m } of report.tracks) {
+    const c = m.bargeInCoverage;
+    out.push(`| ${m.track.id} | ${c.planned} | ${c.native} | ${c.notObserved} | ${c.unavailable} | ${c.notRun} | ${pct(m.bargeInRecovery.value)} | ${pct(m.genuineBargeInRecovery.value)} |`);
+  }
+  out.push("");
+
   out.push("## By category (mean score / task success)", "");
   out.push(`| Track | ${CATEGORIES.join(" | ")} |`, `|---|${CATEGORIES.map(() => "---").join("|")}|`);
   for (const { metrics: m } of report.tracks) {

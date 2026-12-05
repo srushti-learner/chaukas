@@ -204,7 +204,11 @@ export type ObservedReply = BenchmarkReply & ReplyEvidence;
 
 /**
  * Pacing hints from the runner. A PR 2 target that ignores them still conforms; barge-in turns then run as
- * ordinary sequential interruptions.
+ * ordinary sequential turns and cannot count as genuine barge-in recoveries.
+ *
+ * On a barge-in turn a target reports interruption evidence as reply events: `benchmark_native_interrupted`
+ * when the Live model natively reported that the previous reply was interrupted, or
+ * `benchmark_barge_in_not_observed` when it looked and saw none. With neither, the evidence is unavailable.
  */
 export interface TurnHints {
   /** This input interrupts the previous reply: do not mark that reply as played/heard. */

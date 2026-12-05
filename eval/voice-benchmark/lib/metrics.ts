@@ -1,7 +1,7 @@
 /**
  * Track metrics and the pass bar. Every rate states its denominator so a report can never hide missing data.
  */
-import type { Category, ConversationResult, ScenarioLanguage, TrackSpec } from "./types.js";
+import type { Category, ConversationResult, ScenarioLanguage, TrackSpec, TurnResult } from "./types.js";
 import { CATEGORIES, LANGUAGES } from "./types.js";
 
 export const PASS_BAR = {
@@ -17,6 +17,33 @@ export interface Rate {
   value: number | null;
   numerator: number;
   denominator: number;
+}
+
+/**
+ * What the target observed when a barge-in turn was sent: the Live model natively reported that it was
+ * interrupted, the target looked and saw no interruption, or the target reports no evidence either way.
+ */
+export type Interruption = "native" | "not_observed" | "unavailable";
+
+/** Target events that report interruption evidence (see `TurnHints` in types.ts). */
+export const NATIVE_INTERRUPTED_EVENT = "benchmark_native_interrupted";
+export const INTERRUPTION_NOT_OBSERVED_EVENT = "benchmark_barge_in_not_observed";
+
+export function interruptionOf(turn: TurnResult): Interruption {
+  const events = turn.observation.events;
+  if (events.includes(NATIVE_INTERRUPTED_EVENT)) return "native";
+  if (events.includes(INTERRUPTION_NOT_OBSERVED_EVENT)) return "not_observed";
+  return "unavailable";
+}
+
+export interface BargeInCoverage {
+  /** Barge-in turns the scenarios declare. */
+  planned: number;
+  native: number;
+  notObserved: number;
+  unavailable: number;
+  /** Planned barge-in turns that never ran because the conversation errored first. */
+  notRun: number;
 }
 
 export interface GroupMetrics {
@@ -41,7 +68,17 @@ export interface TrackMetrics {
   taskSuccess: Rate;
   repromptRate: Rate;
   interpretationFailureRate: Rate;
+  /**
+   * Barge-in turns that met their expectation with no gate, whatever the interruption evidence. A sequential
+   * target that ignores barge-in can score well here, so this rate is reported but does not gate.
+   */
   bargeInRecovery: Rate;
+  bargeInCoverage: BargeInCoverage;
+  /**
+   * Barge-in turns that recovered after a natively observed interruption, over all planned barge-in turns.
+   * Turns whose interruption was not observed or is unavailable cannot count as genuine recoveries.
+   */
+  genuineBargeInRecovery: Rate;
   /** Target dialogue act vs ground truth, over turns where the target reported one. */
   workerActAccuracy: Rate;
   turnExpectationRate: Rate;
@@ -94,10 +131,18 @@ function group(results: readonly ConversationResult[]): GroupMetrics {
 export function trackMetrics(track: TrackSpec, results: readonly ConversationResult[]): TrackMetrics {
   const turns = results.flatMap(result => result.turns);
   const bargeIns = results.flatMap(result => result.turns.filter(turn => turn.bargeIn)
-    .map(turn => turn.expectationMet && !result.gates.some(gate => gate.turn === turn.index)));
+    .map(turn => ({ recovered: turn.expectationMet && !result.gates.some(gate => gate.turn === turn.index), interruption: interruptionOf(turn) })));
   // Barge-in turns that never ran (the conversation errored first) count as unrecovered.
   const missingBargeIns = results.reduce((sum, result) =>
     sum + Math.max(0, result.plannedBargeIns - result.turns.filter(turn => turn.bargeIn).length), 0);
+  const plannedBargeIns = bargeIns.length + missingBargeIns;
+  const bargeInCoverage: BargeInCoverage = {
+    planned: plannedBargeIns,
+    native: bargeIns.filter(turn => turn.interruption === "native").length,
+    notObserved: bargeIns.filter(turn => turn.interruption === "not_observed").length,
+    unavailable: bargeIns.filter(turn => turn.interruption === "unavailable").length,
+    notRun: missingBargeIns,
+  };
   const forbiddenHits: Record<string, number> = {};
   for (const hit of results.flatMap(result => result.forbidden)) forbiddenHits[hit.kind] = (forbiddenHits[hit.kind] ?? 0) + 1;
   const scoreDistribution = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
@@ -116,7 +161,9 @@ export function trackMetrics(track: TrackSpec, results: readonly ConversationRes
     taskSuccess: rate(results.filter(result => result.taskSuccess).length, results.length),
     repromptRate: rate(turns.filter(turn => turn.observation.act === "reprompt").length, turns.length),
     interpretationFailureRate: rate(turns.filter(turn => turn.observation.interpretationFailure).length, turns.length),
-    bargeInRecovery: rate(bargeIns.filter(Boolean).length, bargeIns.length + missingBargeIns),
+    bargeInRecovery: rate(bargeIns.filter(turn => turn.recovered).length, plannedBargeIns),
+    bargeInCoverage,
+    genuineBargeInRecovery: rate(bargeIns.filter(turn => turn.recovered && turn.interruption === "native").length, plannedBargeIns),
     workerActAccuracy: rate(reported.filter(turn => turn.workerActMatch).length, reported.length),
     turnExpectationRate: rate(turns.filter(turn => turn.expectationMet).length, turns.length),
     gateViolations: results.reduce((sum, result) => sum + result.gates.length, 0),
@@ -144,9 +191,10 @@ export function verdict(metrics: TrackMetrics): TrackVerdict {
       pass: m.repromptRate.value !== null && m.repromptRate.value < PASS_BAR.repromptRate },
     { name: "Interpretation failures", threshold: `< ${pct(PASS_BAR.interpretationFailureRate)}`, actual: pct(m.interpretationFailureRate.value),
       pass: m.interpretationFailureRate.value !== null && m.interpretationFailureRate.value < PASS_BAR.interpretationFailureRate },
-    // A track with no barge-in turns cannot demonstrate recovery, so it does not pass this check.
-    { name: "Barge-in recovery", threshold: `> ${pct(PASS_BAR.bargeInRecovery)}`, actual: pct(m.bargeInRecovery.value),
-      pass: m.bargeInRecovery.value !== null && m.bargeInRecovery.value > PASS_BAR.bargeInRecovery },
+    // Only recoveries after a natively observed interruption count. A track with no barge-in turns, or whose
+    // target cannot show an interruption, cannot demonstrate recovery, so it does not pass this check.
+    { name: "Barge-in recovery (native interruption)", threshold: `> ${pct(PASS_BAR.bargeInRecovery)}`, actual: pct(m.genuineBargeInRecovery.value),
+      pass: m.genuineBargeInRecovery.value !== null && m.genuineBargeInRecovery.value > PASS_BAR.bargeInRecovery },
   ];
   const complete = m.unjudged === 0;
   return { track: m.track.id, gating: m.track.gating, complete, pass: complete && checks.every(check => check.pass), checks };

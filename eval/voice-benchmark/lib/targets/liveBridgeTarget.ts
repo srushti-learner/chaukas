@@ -24,6 +24,7 @@ import { Chaukas, Session } from "../../../../src/pipeline.js";
 import { AliasIndex } from "../../../../src/resolve.js";
 import { GeminiSecondListener, type SecondListener } from "../../../../src/secondListen.js";
 import { seed } from "../../../../src/seed.js";
+import { INTERRUPTION_NOT_OBSERVED_EVENT, NATIVE_INTERRUPTED_EVENT } from "../metrics.js";
 import { machineById, machineIdForLabel } from "../registry.js";
 import type {
   BenchmarkInput, BenchmarkProposal, BenchmarkWrite, InstrumentedTarget, ObservedReply, TargetFactory, ToolCallRecord, TurnHints,
@@ -167,6 +168,8 @@ export class LiveBridgeTarget implements InstrumentedTarget {
   /** Store state when the previous turn returned; late writes after it are charged to the next turn, never lost. */
   private lastSnapshot: ReturnType<typeof snapshot> | null = null;
   private closed = false;
+  /** Set while a barge-in turn runs; records whether Live natively reported interrupting the previous reply. */
+  private bargeIn: { nativeInterrupted: boolean } | null = null;
   private readonly turnTimeoutMs: number;
   private readonly quietMs: number;
 
@@ -191,6 +194,13 @@ export class LiveBridgeTarget implements InstrumentedTarget {
     const scripted = options.transport !== "live";
     const bridge = new LiveBridge(cfg, chaukas, session, (kind, payload) => target.onClient(kind, payload), scripted ? null : undefined);
     target.bridge = bridge;
+    // Observe Live's own interruption signal. The bridge also emits client "interrupted" events for reasons of
+    // its own (a new request starting), so those cannot stand in for a native interruption.
+    const handle = bridge.onMessage.bind(bridge);
+    bridge.onMessage = async (message: LiveServerMessage) => {
+      if (message.serverContent?.interrupted && target.bargeIn) target.bargeIn.nativeInterrupted = true;
+      return handle(message);
+    };
     try {
       if (options.transport === "live") await bridge.start();
       else bridge.live = new ScriptedLive(bridge, options.transport.script);
@@ -226,6 +236,7 @@ export class LiveBridgeTarget implements InstrumentedTarget {
       await this.settle(bridge, signal);
     }
     this.turnIndex += 1;
+    this.bargeIn = hints.bargeIn ? { nativeInterrupted: false } : null;
     this.events = [];
     this.audio = [];
     const isText = "text" in input && typeof input.text === "string";
@@ -247,7 +258,12 @@ export class LiveBridgeTarget implements InstrumentedTarget {
     }
     this.lastSnapshot = snapshot(this.conn);
     const { writes, parts } = diffWrites(before, this.lastSnapshot);
-    return this.reply(writes, parts, timedOut);
+    const reply = this.reply(writes, parts, timedOut);
+    if (this.bargeIn) {
+      reply.events.push({ type: this.bargeIn.nativeInterrupted ? NATIVE_INTERRUPTED_EVENT : INTERRUPTION_NOT_OBSERVED_EVENT });
+      this.bargeIn = null;
+    }
+    return reply;
   }
 
   /** Waits (bounded) until no event has arrived for the quiet window and no tool call is in flight. */

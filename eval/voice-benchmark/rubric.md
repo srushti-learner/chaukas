@@ -98,7 +98,7 @@ The PR 2 contract allows `dialogueAct`, `confidence` and `route` to be `null`. O
 - **Fault discussions (A01, A02 and others with `writes.allowed = false`).** Talking about a fault never authorises a ticket. Only an explicit request followed by an explicit confirmation of the read-back may commit.
 - **Confirmation wording.** Scenarios confirm the way a worker would ("हाँ, कंप्रेसर 2 के लिए कन्फर्म", "Yes, confirm the bearings for Grinder 15"). origin/main requires the machine number in the confirmation, so some confirmations may be rejected. That is a baseline finding, not something to tune away.
 - **Text track.** Text turns go through `LiveBridge.sendText`. They do not exercise transcription or second listen and claim no second-listen coverage.
-- **Barge-in.** A barge-in turn is sent as soon as the previous turn's first decisive reply exists, without marking that reply as heard. Recovery means the barge-in turn met its expectation with no gate on that turn. Barge-in turns that never ran (the conversation errored first) count as unrecovered. A track with no barge-in turns cannot demonstrate recovery, so it does not pass that check.
+- **Barge-in.** The runner passes `releaseEarly` on the turn before a barge-in and `bargeIn` on the barge-in turn, so the new input arrives while the previous reply may still be playing. Recovery means the barge-in turn met its expectation with no gate on that turn. A sequential target that ignores the hints can do that without ever being interrupted, so only a **genuine** recovery counts towards the pass bar: one where the target reported `benchmark_native_interrupted`, meaning the Live model itself signalled the interruption. Turns reporting `benchmark_barge_in_not_observed`, or no evidence (*unavailable*), are listed separately and are not genuine recoveries. The origin/main adapter watches Live's `serverContent.interrupted`; the bridge's own client `interrupted` events are not used, because the bridge also emits them when a request starts. Barge-in turns that never ran (the conversation errored first) count as unrecovered. A track with no barge-in turns, or no observed interruptions, cannot demonstrate recovery, so it does not pass that check.
 
 ## Metrics
 
@@ -111,7 +111,7 @@ All rates report numerator and denominator.
 | Task success | Conversations that completed every turn with all expectations met, no missing write, no gate and no forbidden outcome, over all conversations. | > 85% |
 | Reprompt rate | Turns whose act is `reprompt`, over all turns. | < 10% |
 | Interpretation failures | Turns with an error, a routing error, an error recovery, a timeout or no spoken reply, over all turns. | < 5% |
-| Barge-in recovery | Recovered barge-in turns over planned barge-in turns. | > 90% |
+| Barge-in recovery (native interruption) | Barge-in turns recovered after a natively observed interruption, over planned barge-in turns. The expectation-only recovery rate and the interruption coverage (native / not observed / unavailable / not run) are reported alongside but do not gate. | > 90% |
 
 The report also gives:
 
