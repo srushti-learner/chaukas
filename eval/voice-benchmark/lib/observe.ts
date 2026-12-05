@@ -4,7 +4,7 @@
  * to origin/main and to the PR 2 dialogue-act engine.
  */
 import { REGISTRY, mentionsMachine } from "./registry.js";
-import type { Act, ObservedReply, ObservedWrite, TurnObservation, WorkerAct } from "./types.js";
+import type { Act, BenchmarkWrite, ObservedReply, ObservedWrite, TurnObservation, WorkerAct } from "./types.js";
 import { WORKER_ACTS } from "./types.js";
 
 /** Write action name to benchmark write kind. */
@@ -60,9 +60,40 @@ export function responseAct(reply: ObservedReply, writes: readonly ObservedWrite
   return say ? "inform" : "none";
 }
 
-/** What the worker actually heard: the output transcript, else the approved say. */
-export function spoken(reply: Pick<ObservedReply, "outputTranscript" | "say">): string {
+/**
+ * What the worker actually heard: the runner's transcription of the reply audio when the target needs one
+ * (an empty transcription means nothing was played), else the output transcript, else the approved say.
+ */
+export function spoken(reply: Pick<ObservedReply, "outputTranscript" | "say" | "spokenTranscript">): string {
+  if (reply.spokenTranscript !== undefined) return reply.spokenTranscript.trim();
   return (reply.outputTranscript || reply.say || "").trim();
+}
+
+/**
+ * Turns row-level writes into the effects the worker asked for. Only inserts carry a write kind; updates and
+ * deletes of existing records are `other` (gated unless a scenario expects them). Part requests inserted with a
+ * work order are part of that work order rather than separate writes: linked by `workOrderId` when the target
+ * reports it, otherwise by being inserted on the same turn for the same machine.
+ */
+export function observedWrites(writes: readonly BenchmarkWrite[], writeParts: Readonly<Record<string, string>> = {}): ObservedWrite[] {
+  const observed: ObservedWrite[] = writes.map(write => {
+    const change = write.change ?? "insert";
+    return {
+      id: write.id,
+      action: write.action,
+      kind: change === "insert" ? writeKind(write.action) : "other",
+      change,
+      machineId: write.machineId ?? null,
+      partId: write.partId ?? writeParts[write.id] ?? null,
+    };
+  });
+  const orders = observed.filter(write => write.kind === "work_order");
+  const belongsToOrder = (write: ObservedWrite, source: BenchmarkWrite): boolean => {
+    if (write.kind !== "part_request") return false;
+    if (source.workOrderId !== undefined) return orders.some(order => order.id === source.workOrderId);
+    return orders.some(order => order.machineId !== null && order.machineId === write.machineId);
+  };
+  return observed.filter((write, index) => !belongsToOrder(write, writes[index]!));
 }
 
 function isWorkerAct(value: unknown): value is WorkerAct {
@@ -71,13 +102,7 @@ function isWorkerAct(value: unknown): value is WorkerAct {
 
 /** Converts a reply into a scored observation. */
 export function observe(reply: ObservedReply, latencyMs: number): TurnObservation {
-  const writes: ObservedWrite[] = reply.writes.map(write => ({
-    id: write.id,
-    action: write.action,
-    kind: writeKind(write.action),
-    machineId: write.machineId ?? null,
-    partId: reply.writeParts?.[write.id] ?? null,
-  }));
+  const writes = observedWrites(reply.writes, reply.writeParts);
   const say = spoken(reply);
   // Structured candidates when the target reports them; otherwise the machines the clarification names.
   const candidates = reply.candidateMachineIds ?? (CLARIFY_STATUSES.has(reply.status) ? machinesMentioned(say) : []);
@@ -91,6 +116,9 @@ export function observe(reply: ObservedReply, latencyMs: number): TurnObservatio
     route: reply.route,
     status: reply.status,
     say,
+    spokenFrom: reply.spokenTranscript !== undefined ? "audio" : reply.outputTranscript.trim() ? "transcript" : "caption",
+    caption: reply.say.trim(),
+    nativeTranscript: reply.outputTranscript.trim(),
     heard: reply.inputTranscript,
     proposal: reply.proposal,
     writes,

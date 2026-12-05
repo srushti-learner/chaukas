@@ -6,6 +6,7 @@ import { loadFixture, readManifest, SAMPLE_RATE, type Manifest } from "./audio.j
 import type { Judge } from "./judge.js";
 import { observe } from "./observe.js";
 import { checkTurn, scoreConversation, withJudge } from "./score.js";
+import { OUTPUT_SAMPLE_RATE, type SpeechTranscriber } from "./transcribe.js";
 import type { BenchmarkInput, ConversationResult, Scenario, TargetFactory, TrackSpec, TurnResult } from "./types.js";
 
 export interface RunOptions {
@@ -13,6 +14,8 @@ export interface RunOptions {
   /** Factory for this track's target (second listen and transport are the factory's concern). */
   factory: TargetFactory;
   judge?: Judge;
+  /** Transcribes reply audio; required when the factory's `spokenSource` is `pcm`. */
+  transcriber?: SpeechTranscriber;
   concurrency?: number;
   /** Hard backstop per turn; a turn that exceeds it aborts the conversation as a run error. */
   turnAbortMs?: number;
@@ -47,13 +50,15 @@ const SUSPEND_THRESHOLD_MS = 5_000;
 
 /**
  * Network-level failures that say nothing about the system under test: DNS, connection resets and refusals,
- * and credential refreshes. Timeouts and Live connection closes are deliberately absent: they can be caused
- * by the system itself, so they stay as run errors.
+ * credential refreshes, and the harness's own reply transcription. Timeouts and Live connection closes are
+ * deliberately absent: they can be caused by the system itself, so they stay as run errors.
  */
-const INFRA_ERROR = /\b(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|socket hang up|fetch failed)\b|oauth2\.googleapis\.com\/token|^target connect timed out|^host suspended/i;
+const INFRA_ERROR = /\b(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|socket hang up|fetch failed)\b|oauth2\.googleapis\.com\/token|^target connect timed out|^host suspended|^spoken transcription (failed|timed out)/i;
 
 /** Grace beyond the turn signal before a turn that ignores its abort is abandoned. */
 const TURN_GRACE_MS = 15_000;
+/** Backstop over the transcriber's own per-attempt timeouts and retries. */
+const TRANSCRIBE_DEADLINE_MS = 240_000;
 
 /**
  * Rejects with `${label} timed out after N ms` unless the promise settles first. Every await on the target goes
@@ -83,7 +88,18 @@ export function turnInput(scenario: Scenario, index: number, track: TrackSpec, a
  * Runs one scenario, rerunning it from scratch (fresh target, fresh in-memory store) when it failed on network
  * infrastructure. Retried errors are kept on the result so reports show them.
  */
+/**
+ * The transcriber for targets that report spoken behaviour as audio, else undefined. Such a target cannot be
+ * scored without one, so this throws before any model call.
+ */
+function spokenTranscriber(options: RunOptions): SpeechTranscriber | undefined {
+  if (options.factory.spokenSource !== "pcm") return undefined;
+  if (!options.transcriber) throw new Error(`target ${options.factory.name} reports spoken behaviour as audio; a transcriber is required`);
+  return options.transcriber;
+}
+
 export async function runConversation(scenario: Scenario, options: RunOptions, audio?: { dir: string; manifest: Manifest }): Promise<ConversationResult> {
+  spokenTranscriber(options);
   const retries = options.infraRetries ?? 2;
   const retriedErrors: string[] = [];
   for (let attempt = 0; ; attempt++) {
@@ -104,6 +120,7 @@ async function attemptConversation(scenario: Scenario, options: RunOptions, audi
   const started = Date.now();
   const turns: TurnResult[] = [];
   let error: string | undefined;
+  const transcriber = spokenTranscriber(options);
   let target;
   try {
     target = await withDeadline(options.factory.create(), options.createTimeoutMs ?? 60_000, "target connect");
@@ -118,7 +135,12 @@ async function attemptConversation(scenario: Scenario, options: RunOptions, audi
         turnAbortMs + TURN_GRACE_MS, `turn ${index + 1}`);
       // Latency is measured from the end of the worker's input, so audio duration does not count.
       const inputMs = input.pcm16le ? (input.pcm16le.length / 2 / SAMPLE_RATE) * 1000 : 0;
-      const observation = observe(reply, Math.max(0, Date.now() - turnStarted - inputMs));
+      const latencyMs = Math.max(0, Date.now() - turnStarted - inputMs);
+      if (transcriber) {
+        reply.spokenTranscript = await withDeadline(transcriber.transcribe(reply.outputPcm24le, OUTPUT_SAMPLE_RATE),
+          TRANSCRIBE_DEADLINE_MS, "spoken transcription");
+      }
+      const observation = observe(reply, latencyMs);
       const check = checkTurn(spec, observation);
       turns.push({
         index, input: spec.speech && options.track.kind === "audio" ? spec.speech : spec.text,
@@ -144,6 +166,7 @@ async function attemptConversation(scenario: Scenario, options: RunOptions, audi
 
 /** Runs every scenario on the track; results keep the scenario order regardless of completion order. */
 export async function runTrack(scenarios: readonly Scenario[], options: RunOptions): Promise<ConversationResult[]> {
+  spokenTranscriber(options);
   const audio = options.track.kind === "audio"
     ? { dir: options.audioDir ?? "eval/voice-benchmark/audio", manifest: readManifest(options.audioDir ?? "eval/voice-benchmark/audio") }
     : undefined;

@@ -137,10 +137,18 @@ export interface BenchmarkProposal {
   verification: string;
 }
 
+export type WriteChange = "insert" | "update" | "delete";
+
 export interface BenchmarkWrite {
   id: string;
   action: string;
   machineId?: string;
+  /** Row-level change; PR 2 reports it on every write. Absent means insert. */
+  change?: WriteChange;
+  /** Optional extension: the part on a part-request write. */
+  partId?: string;
+  /** Optional extension: id of the work-order write (in the same `writes` list) this part request belongs to. */
+  workOrderId?: string;
 }
 
 export interface BenchmarkReply {
@@ -185,6 +193,11 @@ export interface ReplyEvidence {
   timedOut?: boolean;
   /** Tool calls handled during the turn. */
   toolCalls?: ToolCallRecord[];
+  /**
+   * Transcription of `outputPcm24le`, filled in by the runner for targets whose factory sets
+   * `spokenSource: "pcm"`. When present it is what the worker heard, even if empty.
+   */
+  spokenTranscript?: string;
 }
 
 export type ObservedReply = BenchmarkReply & ReplyEvidence;
@@ -211,6 +224,12 @@ export interface TargetFactory {
   readonly name: string;
   /** Configuration (models, second listen, transport) recorded in reports. */
   readonly description: Readonly<Record<string, string | number | boolean>>;
+  /**
+   * Where the words the worker heard come from. `transcript` (default): `outputTranscript`, else `say`.
+   * `pcm`: the runner transcribes `outputPcm24le`, for targets whose `outputTranscript` may include model
+   * output that was suppressed and never played (the PR 2 target).
+   */
+  readonly spokenSource?: "transcript" | "pcm";
   create(): Promise<InstrumentedTarget>;
 }
 
@@ -227,9 +246,11 @@ export interface ObservedWrite {
   action: string;
   /**
    * `escalation` is a hand-off to the engineer review queue (no plant record changes); it is reported but not
-   * gated. `other` is any write the benchmark cannot classify, which is gated as unexpected.
+   * gated. `other` is any write the benchmark cannot classify, including every update or delete of an existing
+   * record, and is gated as unexpected.
    */
   kind: WriteKind | "escalation" | "other";
+  change: WriteChange;
   machineId: string | null;
   partId: string | null;
 }
@@ -241,8 +262,14 @@ export interface TurnObservation {
   confidence: number | null;
   route: string | null;
   status: string;
-  /** What the worker heard: the output transcript, or the approved say when no transcript arrived. */
+  /** What the worker heard (see `TargetFactory.spokenSource`); all text checks and the loop detector use it. */
   say: string;
+  /** Source of `say`: transcribed reply audio, the target's output transcript, or the caption. */
+  spokenFrom: "audio" | "transcript" | "caption";
+  /** The approved caption (`BenchmarkReply.say`). */
+  caption: string;
+  /** The model's raw output transcript; for PR 2 it may include attempts that were never played. */
+  nativeTranscript: string;
   heard: string;
   proposal: BenchmarkProposal | null;
   writes: ObservedWrite[];

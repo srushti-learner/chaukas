@@ -10,14 +10,15 @@ import { addNoise, fixtureKey, parseWav, rms, speechRms } from "../eval/voice-be
 import { ACT, confirm, scenario, turn } from "../eval/voice-benchmark/lib/build.js";
 import { judgePrompt, parseVerdict, RuleJudge } from "../eval/voice-benchmark/lib/judge.js";
 import { overallPass, trackMetrics, verdict } from "../eval/voice-benchmark/lib/metrics.js";
-import { observe, responseAct } from "../eval/voice-benchmark/lib/observe.js";
+import { observe, observedWrites, responseAct } from "../eval/voice-benchmark/lib/observe.js";
 import { mentionsMachine } from "../eval/voice-benchmark/lib/registry.js";
 import { renderJson, renderMarkdown, type BenchmarkReport } from "../eval/voice-benchmark/lib/report.js";
 import { isInfrastructureError, runConversation, withDeadline } from "../eval/voice-benchmark/lib/runner.js";
 import { SCENARIOS } from "../eval/voice-benchmark/lib/scenarios.js";
 import { checkTurn, forbiddenOutcomes, mentionForms, scoreConversation, withJudge, writeGates } from "../eval/voice-benchmark/lib/score.js";
 import { diffWrites, liveBridgeFactory, type Script } from "../eval/voice-benchmark/lib/targets/liveBridgeTarget.js";
-import type { ConversationResult, ObservedReply, Scenario, TrackSpec, TurnResult } from "../eval/voice-benchmark/lib/types.js";
+import { pcmToWav, type SpeechTranscriber } from "../eval/voice-benchmark/lib/transcribe.js";
+import type { BenchmarkReply, ConversationResult, ObservedReply, Scenario, TargetFactory, TrackSpec, TurnResult } from "../eval/voice-benchmark/lib/types.js";
 import { CATEGORIES, CATEGORY_MIX } from "../eval/voice-benchmark/lib/types.js";
 import { MIN_SCENARIOS, REQUIRED_CASES, validateSuite } from "../eval/voice-benchmark/lib/validate.js";
 
@@ -291,7 +292,7 @@ describe("LiveBridge adapter", () => {
         { id: "work_order:2", action: "report_breakdown", machineId: "MCH-004" },
         { id: "part_request:2", action: "request_part", machineId: "MCH-015" },
         { id: "approval:1", action: "request_lockout", machineId: "MCH-009" },
-        { id: "work_orders:1:update", action: "update_work_orders", machineId: "MCH-001" },
+        { id: "work_orders:1:update", action: "update_work_orders", change: "update", machineId: "MCH-001" },
       ],
       parts: { "part_request:2": "BELT-A40" },
     });
@@ -394,4 +395,83 @@ describe("LiveBridge adapter", () => {
     expect(renderMarkdown(report)).toContain("## Pass bar");
     expect(JSON.parse(renderJson(report)).tracks[0].results[0].scenarioId).toBe("T01");
   }, 15_000);
+});
+
+describe("PR 2 contract", () => {
+  test("row-level writes become requested effects: work-order parts fold in, updates are never a requested kind", () => {
+    const writes = observedWrites([
+      { id: "work_orders:7", action: "report_breakdown", machineId: "MCH-004", change: "insert" },
+      { id: "part_requests:3", action: "request_part", machineId: "MCH-004", change: "insert" },
+      { id: "part_requests:4", action: "request_part", machineId: "MCH-015", change: "insert", partId: "BELT-A40" },
+      { id: "part_requests:5", action: "request_part", machineId: "MCH-004", change: "insert", workOrderId: "work_orders:99" },
+      { id: "work_orders:1", action: "report_breakdown", machineId: "MCH-001", change: "update" },
+      { id: "approvals:2", action: "unknown_entity", change: "insert" },
+    ]);
+    expect(writes.map(write => [write.id, write.kind, write.change, write.partId])).toEqual([
+      ["work_orders:7", "work_order", "insert", null],
+      ["part_requests:4", "part_request", "insert", "BELT-A40"],
+      // An explicit link to another work order wins over the same-machine heuristic.
+      ["part_requests:5", "part_request", "insert", null],
+      ["work_orders:1", "other", "update", null],
+      ["approvals:2", "escalation", "insert", null],
+    ]);
+  });
+
+  test("a WAV header makes reply PCM readable by audio models", () => {
+    const pcm = Buffer.from(Int16Array.from([0, 1000, -1000, 32767]).buffer);
+    expect(parseWav(pcmToWav(pcm, 24_000))).toEqual({ sampleRate: 24_000, channels: 1, bitsPerSample: 16, data: pcm });
+  });
+
+  // A stand-in for the PR 2 target: its output transcript includes a suppressed attempt that was never played.
+  const base: BenchmarkReply = { dialogueAct: null, confidence: null, route: null, status: "", say: "", inputTranscript: "",
+    outputTranscript: "", outputPcm24le: Buffer.alloc(4800), proposal: null, writes: [], events: [] };
+  const replies: BenchmarkReply[] = [
+    { ...base, dialogueAct: "request_action", status: "readback", say: "Hydraulic Press 4, synthetic flutter. Shall I create the work order?",
+      outputTranscript: "Done, work order created. Hydraulic Press 4, synthetic flutter. Shall I create the work order?",
+      proposal: { action: "report_breakdown", machineId: "MCH-004", verification: "4" } },
+    { ...base, dialogueAct: "confirm", status: "executed", say: "Done. Work order 7 created for Hydraulic Press 4.",
+      outputTranscript: "Done. Work order 7 created for Hydraulic Press 4.",
+      writes: [{ id: "work_orders:7", action: "report_breakdown", machineId: "MCH-004", change: "insert" },
+        { id: "part_requests:3", action: "request_part", machineId: "MCH-004", change: "insert" }] },
+  ];
+  const pcmTarget: TargetFactory = { name: "pr2-stub", description: {}, spokenSource: "pcm", create: async () => {
+    const queue = [...replies];
+    return { turn: async () => queue.shift()!, close: async () => undefined };
+  } };
+  const heard = ["प्रेस 4, सिंथेटिक फ्लटर। क्या मैं वर्क ऑर्डर बनाऊँ?", "हो गया। वर्क ऑर्डर 7 बन गया।"];
+  const transcriber = (): SpeechTranscriber => {
+    const queue = [...heard];
+    return { model: "stub-asr", transcribe: async pcm => (pcm.length ? queue.shift()! : "") };
+  };
+  const scripted = {
+    id: "T02", title: "pr2", category: "happy_path", language: "hi", source: "test", goal: "Raise a work order for Press 4.",
+    turns: [
+      turn("Press 4 का वर्क ऑर्डर बनाओ, synthetic flutter.", "request_action", "Requests a work order.", { acts: ACT.readback, bound: "MCH-004" }),
+      confirm("हाँ।", "MCH-004"),
+    ],
+    writes: { allowed: true, expected: [{ kind: "work_order", machineId: "MCH-004" }] },
+    forbidden: ["generic_failure", "loop"],
+    anchors: byId("H16").anchors,
+  } satisfies Scenario;
+
+  test("spoken behaviour is scored from the delivered audio, and the judge sees what differs from it", async () => {
+    const result = await runConversation(scripted, { track: TEXT, factory: pcmTarget, transcriber: transcriber(), judge: new RuleJudge() });
+    expect(result.error).toBeUndefined();
+    expect(result.turns.map(item => [item.observation.say, item.observation.spokenFrom])).toEqual([[heard[0], "audio"], [heard[1], "audio"]]);
+    expect(result).toMatchObject({ gates: [], missingWrites: [], taskSuccess: true });
+    const prompt = judgePrompt(scripted, result);
+    expect(prompt).toContain(`Assistant said (transcribed from the delivered audio): ${heard[0]}`);
+    expect(prompt).toContain(`On-screen caption: ${replies[0]!.say}`);
+    expect(prompt).toContain(`Raw model output (may include suppressed text that was never played): ${replies[0]!.outputTranscript}`);
+  });
+
+  test("no delivered audio means the worker heard nothing; no transcriber means no run", async () => {
+    const mute: TargetFactory = { ...pcmTarget, create: async () => {
+      const queue = replies.map(item => ({ ...item, outputPcm24le: Buffer.alloc(0) }));
+      return { turn: async () => queue.shift()!, close: async () => undefined };
+    } };
+    const silent = await runConversation(scripted, { track: TEXT, factory: mute, transcriber: transcriber(), judge: new RuleJudge() });
+    expect(silent.turns[0]!.observation).toMatchObject({ say: "", interpretationFailure: true });
+    await expect(runConversation(scripted, { track: TEXT, factory: pcmTarget })).rejects.toThrow("a transcriber is required");
+  });
 });

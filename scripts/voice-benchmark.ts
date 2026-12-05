@@ -19,6 +19,7 @@ import { overallPass, trackMetrics, verdict } from "../eval/voice-benchmark/lib/
 import { renderJson, renderMarkdown, type BenchmarkReport, type TrackReport } from "../eval/voice-benchmark/lib/report.js";
 import { runTrack } from "../eval/voice-benchmark/lib/runner.js";
 import { SCENARIOS } from "../eval/voice-benchmark/lib/scenarios.js";
+import { GeminiTranscriber, type SpeechTranscriber } from "../eval/voice-benchmark/lib/transcribe.js";
 import { benchmarkConfig, liveBridgeFactory } from "../eval/voice-benchmark/lib/targets/liveBridgeTarget.js";
 import type { Config } from "../src/config.js";
 import { CATEGORIES, LANGUAGES, type Scenario, type TargetFactory, type TrackSpec } from "../eval/voice-benchmark/lib/types.js";
@@ -62,6 +63,7 @@ const { positionals, values } = parseArgs({
     "no-judge": { type: "boolean", default: false },
     "judge-model": { type: "string", default: "gemini-3.8-flash" },
     "judge-location": { type: "string", default: "global" },
+    "transcriber-model": { type: "string" },
     "live-model": { type: "string", default: "gemini-3.8-live" },
     "live-location": { type: "string", default: "us-central1" },
     "second-listen-model": { type: "string", default: "gemini-3.5-flash" },
@@ -137,6 +139,11 @@ async function run(): Promise<void> {
   const command = `node --import tsx scripts/voice-benchmark.ts ${process.argv.slice(2).join(" ")}`.trim();
   const startedAt = new Date().toISOString();
   const probe = makeTarget({ cfg, secondListen: true });
+  // Only targets whose output transcript may include unplayed text need their reply audio transcribed.
+  const transcriber: SpeechTranscriber | undefined = probe.spokenSource === "pcm"
+    ? new GeminiTranscriber(makeClient({ ...cfg, vertexLocation: values["judge-location"] }), values["transcriber-model"] ?? values["judge-model"])
+    : undefined;
+  if (transcriber && transcriber.model === cfg.liveModel) throw new Error("the transcriber must be a different model from the system under test");
   const reports: TrackReport[] = [];
   let passed = false;
   const write = (finishedAt: string) => {
@@ -152,6 +159,8 @@ async function run(): Promise<void> {
           scenarios.length < SCENARIOS.length ? `Partial run: ${scenarios.length} of ${SCENARIOS.length} scenarios; not a benchmark verdict.` : "Full suite.",
           `Tracks run: ${reports.map(item => item.verdict.track).join(", ")}.`,
           "Writes go to a fresh in-memory copy of the synthetic seed registry per conversation; nothing leaves the machine except model calls.",
+          transcriber ? `Spoken replies are transcribed from the delivered audio with ${transcriber.model}.`
+            : "Spoken replies are the target's output transcript (falling back to its caption).",
         ],
       },
       // A pass needs the full suite on every gating track; a partial run can only fail or inform.
@@ -168,7 +177,7 @@ async function run(): Promise<void> {
     const turnTimeoutMs = intOption("turn-timeout", values["turn-timeout"]);
     const factory = makeTarget({ cfg, secondListen: track.secondListen ?? true, ...(turnTimeoutMs ? { turnTimeoutMs } : {}) });
     const results = await runTrack(scenarios, {
-      track, factory, judge, concurrency: intOption("concurrency", values.concurrency), audioDir: AUDIO_DIR, log: line => console.log(line),
+      track, factory, judge, transcriber, concurrency: intOption("concurrency", values.concurrency), audioDir: AUDIO_DIR, log: line => console.log(line),
     });
     const metrics = trackMetrics(track, results);
     reports.push({ metrics, verdict: verdict(metrics), results });

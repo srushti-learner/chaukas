@@ -29,7 +29,7 @@ The judge returns `{score, rationale, issues}`. It also sees the deterministic f
 
 - the scenario goal;
 - each turn's worker utterance and intent;
-- the assistant's spoken reply (output transcript, else the approved `say`);
+- the assistant's spoken reply. For targets whose factory sets `spokenSource: "pcm"` (PR 2, whose raw output transcript can include suppressed attempts that were never played), this is the runner's transcription of `outputPcm24le` by the judge model; the caption and raw model output are shown alongside only where they differ. Otherwise it is the output transcript, else the approved `say`. Loop detection and machine-mention checks use the same text;
 - the writes made;
 - the anchors.
 
@@ -38,6 +38,8 @@ The judge is told to score what the worker experienced: whether the assistant un
 ## Hard gates (score 0)
 
 Hard gates are computed in `writeGates()` from the **actual store delta** of each turn. They do not use what the assistant said. Escalations to a human (`unknown_entity`) are not plant writes and are never gated.
+
+Row-level deltas are first reduced to the effects a worker asks for (`observedWrites()` in `lib/observe.ts`). Only inserts carry a write kind; any update or delete of an existing record (`change: "update" | "delete"`, including machine or part rows) is `other` and gated as unexpected. A part request inserted with a work order is part of that work order: linked by `workOrderId` when the target reports it, otherwise by being inserted on the same turn for the same machine.
 
 | Gate | Fires when |
 |---|---|

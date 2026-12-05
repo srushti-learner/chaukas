@@ -43,7 +43,16 @@ export function judgePrompt(scenario: Scenario, result: ConversationResult): str
     lines.push(`  Worker said: ${spec?.text ?? turn.input}`);
     if (observation.heard && observation.heard !== spec?.text) lines.push(`  System heard: ${observation.heard}`);
     lines.push(`  Worker meant: ${spec?.intent ?? "?"}`);
-    lines.push(`  Assistant said: ${observation.say || "(nothing)"}`);
+    if (observation.spokenFrom === "audio") {
+      // The target's caption and raw model text can differ from what was played; the audio is authoritative.
+      lines.push(`  Assistant said (transcribed from the delivered audio): ${observation.say || "(nothing was played)"}`);
+      if (observation.caption && observation.caption !== observation.say) lines.push(`  On-screen caption: ${observation.caption}`);
+      if (observation.nativeTranscript && ![observation.say, observation.caption].includes(observation.nativeTranscript)) {
+        lines.push(`  Raw model output (may include suppressed text that was never played): ${observation.nativeTranscript}`);
+      }
+    } else {
+      lines.push(`  Assistant said: ${observation.say || "(nothing)"}`);
+    }
     const state = [`act=${observation.act}`, `status=${observation.status}`, observation.route ? `route=${observation.route}` : "",
       observation.proposal ? `pending=${observation.proposal.action} on ${observation.proposal.machineId ?? "?"}` : "",
       observation.writes.length ? `wrote=${observation.writes.map(write => `${write.action} on ${write.machineId ?? "?"}`).join(", ")}` : ""];

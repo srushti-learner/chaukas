@@ -82,6 +82,7 @@ Audio is streamed in 20 ms frames at real time. After the utterance, the adapter
 | `--turn-timeout` | 45000 | Milliseconds before a turn with no decisive reply is recorded as timed out. |
 | `--no-judge` | off | Deterministic checks only; conversations stay unscored. |
 | `--judge-model` / `--judge-location` | `gemini-3.8-flash` / `global` | Judge model; must differ from `--live-model`. |
+| `--transcriber-model` | the judge model | Transcribes reply audio for targets with `spokenSource: "pcm"`; must differ from `--live-model`. |
 | `--live-model` / `--live-location` | `gemini-3.8-live` / `us-central1` | System-under-test Live model. |
 | `--second-listen-model` / `--second-listen-location` | `gemini-3.5-flash` / `global` | Second listener on `-sl-on` tracks. |
 | `--out` | `eval/voice-benchmark/results/run-<timestamp>` | Report directory. |
@@ -106,7 +107,7 @@ interface BenchmarkTarget {
 - the actual `writes` delta;
 - `events`.
 
-Gates use only the write delta and the pending proposal.
+Gates use only the write delta and the pending proposal. Writes may carry `change` (`insert`, `update`, `delete`); see the rubric for how row-level changes become gated effects.
 
 The baseline adapter for origin/main is `lib/targets/liveBridgeTarget.ts`. It also returns optional evidence (`boundMachineId`, `candidateMachineIds`, `writeParts`) and honours barge-in hints. A target that omits that evidence has the dependent checks reported as *unavailable*, not as failed.
 
@@ -116,11 +117,12 @@ To benchmark another implementation, register a factory in `TARGETS` in `scripts
 "pr2": ({ cfg, secondListen }) => ({
   name: "PR 2 dialogue-act engine",
   description: { liveModel: cfg.liveModel, secondListen },
-  create: () => createVoiceBenchmarkTarget({ cfg, secondListen }), // any BenchmarkTarget
+  spokenSource: "pcm", // its outputTranscript may include suppressed attempts; score the delivered audio
+  create: () => createBenchmarkTarget({ secondListen, config: cfg }), // any BenchmarkTarget
 }),
 ```
 
-Then run with `--target pr2`. Any `BenchmarkTarget` is accepted as is.
+Then run with `--target pr2`. Any `BenchmarkTarget` is accepted as is. With `spokenSource: "pcm"` the runner transcribes each reply's `outputPcm24le` with `--transcriber-model` and scores that; a reply with no audio counts as nothing heard. A transcription failure is treated as infrastructure and reruns the conversation.
 
 ## Layout
 

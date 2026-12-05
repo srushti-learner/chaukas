@@ -140,7 +140,7 @@ export function diffWrites(before: Snapshot, after: Snapshot): { writes: Benchma
   }
   // Updates to existing plant records (status changes, closures) are writes too; nothing in the suite asks for one.
   for (const table of ["work_orders", "part_requests", "approvals"] as const) {
-    for (const [id, row] of changed(table)) writes.push({ id: `${table}:${id}:update`, action: `update_${table}`, ...(toMachineId(row.machine_id) ? { machineId: toMachineId(row.machine_id)! } : {}) });
+    for (const [id, row] of changed(table)) writes.push({ id: `${table}:${id}:update`, action: `update_${table}`, change: "update", ...(toMachineId(row.machine_id) ? { machineId: toMachineId(row.machine_id)! } : {}) });
   }
   return { writes, parts };
 }
