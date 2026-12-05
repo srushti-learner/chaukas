@@ -16,6 +16,7 @@
 import {
   AudioTranscriptionConfigMode, EndSensitivity, type GoogleGenAI, type LiveConnectConfig, type LiveServerMessage, Modality, StartSensitivity,
 } from "@google/genai";
+import { createHash } from "node:crypto";
 import type { Config } from "./config.js";
 import { makeClient } from "./genai.js";
 import { Cancelled, type Chaukas, type NativeReplyEvidence, type Out, type Session, newId } from "./pipeline.js";
@@ -150,7 +151,7 @@ export const TOOLS: [string, string, Record<string, unknown>][] = [
       issue: { type: "string", description: "Only the worker's actual fault description, preserving exact negation and actually spoken synthetic/demo/microphone/test qualifiers; empty if not supplied. Never add qualifiers or a fault/component from an equipment name, number, navigation or background conversation." }, parts: PARTS }, ["machine", "issue"])],
   ["discuss_fault", "Read-only symptom discussion, NOT a maintenance request. Use for bare symptoms, possible-cause questions and answers to its one-at-a-time questions. Pass exact worker text and only a machine the worker actually named. No diagnosis or action authority.",
     obj({ text: S, machine: { type: "string", description: "Only the actual equipment-name span from this worker turn; omit if absent. Never include trailing questions or work-order references." },
-      machine_relation: { type: "string", enum: ["mention", "not_present", "confirm", "reject"], description: "not_present rejects an explicitly named machine. confirm can positively identify an exact current-turn machine span, or acknowledge the single offered candidate without a name. Nameless reject answers only that offered candidate. This is read-only identification, never write confirmation." },
+      machine_relation: { type: "string", enum: ["mention", "not_present", "confirm", "reject", "unknown"], description: "unknown means the worker cannot identify the machine; advance identification help. Quote a new name or bare equipment number in machine when answering the pending machine question. not_present rejects an explicitly named machine. confirm can positively identify an exact current-turn machine span, or acknowledge the single offered candidate without a name. Nameless reject answers only that offered candidate. This is read-only identification, never write confirmation." },
       action: { type: "string", enum: ["observe", "history", "summary"] },
       task_relation: { type: "string", enum: ["continue", "new_fault"],
         description: "new_fault starts a distinct fault episode and discards prior symptom/timing/pattern, not a mere equipment identity correction." },
@@ -213,7 +214,7 @@ export class LiveBridge implements Bridge {
   private nativeInput?: { text: string; clipSeq?: number; used: boolean; disputed: boolean; complete?: boolean };
   private readSpeech?: { turnId: string; operationStatus: Out["status"]; started: number; rawAudio: number; forwardedAudio: number;
     rawText: number; forwardedText: number; expected: string; heard: string; truncated: boolean;
-    matches?: (heard: string) => boolean; complete?: () => void; timer?: ReturnType<typeof setTimeout> };
+    matches?: (heard: string) => boolean; complete?: () => void; recovery?: { audio: Buffer[]; bytes: number }; timer?: ReturnType<typeof setTimeout> };
   private pricingLocation?: string;
   private awaitingReadbackAudio = false;
   private readbackAudioStarted = false;
@@ -253,6 +254,7 @@ export class LiveBridge implements Bridge {
   private typedInput = "";
   private typedTurn = 0;
   private faultInput?: object | number;
+  private discussionClip?: { input: object | number; owner: string; clip: NonNullable<Session["utterance"]> };
   private publicInput?: object | number;
   private publicSearchCount = 0;
   private rememberedInput?: object | number;
@@ -520,6 +522,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const generation = this.vad.generation;
     const utt = this.vad.feedPaired(chunk, raw);
     if (this.vad.generation !== generation) {
+      this.discussionClip = undefined;
       this.nativeInput = { text: "", used: false, disputed: false };
       if (this.semanticRepair) this.userText = "";
       this.semanticRepair = undefined;
@@ -547,6 +550,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (!text.trim() || text.length > 3000) throw new Error("Supply a text question of at most 3000 characters.");
     if (!this.live?.sendClientContent) throw new Error("Gemini Live is not ready for text questions.");
     this.session.requireAudioEvidence = false;
+    this.discussionClip = undefined;
     this.semanticRepair = undefined;
     this.typedInput = text;
     this.typedTurn++;
@@ -629,12 +633,18 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const read = this.readSpeech;
     if (!read) return;
     clearTimeout(read.timer);
+    if (read.recovery && outcome === "complete") {
+      for (const audio of read.recovery.audio) this.toClient("audio", audio);
+      read.forwardedAudio = read.recovery.bytes;
+    }
     this.chaukas.recordAudit(read.turnId, "voice_read_speech", { outcome, elapsed_ms: Date.now() - read.started,
       received_audio_bytes: read.rawAudio, forwarded_audio_bytes: read.forwardedAudio,
       received_transcript_fragments: read.rawText, forwarded_transcript_fragments: read.forwardedText,
       approved_words_match: !read.truncated && (read.matches ? read.matches(read.heard) : normalize(read.heard) === normalize(read.expected)),
       source_ready: this.replySourceReady, transcript_ready: this.replyTranscriptReady });
     this.readSpeech = undefined;
+    if (read.recovery) this.toClient("event", { type: "error_recovery_delivery", turn_id: read.turnId,
+      authority: "error_only", status: outcome, voice: "live" });
     if (outcome === "complete") {
       if (this.cfg.automaticProgressInterruptionEnabled) this.pendingReadDelivery = read.complete;
       else read.complete?.();
@@ -648,7 +658,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
     this.sourceRetryAttempted = true;
     this.toClient("event", { type: "error", operation_status: read.operationStatus, reply_status: "incomplete",
-      message: "The voice reply was interrupted or incomplete. Ask to repeat it before continuing. No action was submitted." });
+      message: read.recovery ? "Recovery voice was incomplete. The recovery remains visible; check request status before retrying."
+        : "The voice reply was interrupted or incomplete. Ask to repeat it before continuing. No action was submitted." });
+    if (read.recovery) this.toClient("event", { type: "turn_complete", final: true, output: "recovery_error" });
   }
 
   private armReadSpeech(): void {
@@ -663,6 +675,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
   }
 
   close(): void {
+    this.discussionClip = undefined;
     this.finishReadSpeech("incomplete");
     this.pendingReadDelivery = undefined;
     this.closed = true;
@@ -703,6 +716,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const sc = msg.serverContent;
     if (sc) {
       if (sc.interrupted) {
+        this.failReadSpeech();
         if (this.semanticRepair) this.userText = "";
         this.semanticRepair = undefined;
         this.cancelProgress();
@@ -750,13 +764,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           this.readSpeech.heard = (this.readSpeech.heard + sc.outputTranscription.text).slice(0, 8192);
           this.armReadSpeech();
         }
-        if (this.replyTranscriptReady) {
+        if (this.replyTranscriptReady && !this.readSpeech?.recovery) {
           if (this.readSpeech) this.readSpeech.forwardedText++;
           this.toClient("event", { type: "assistant_text", text: sc.outputTranscription.text });
         }
-        else this.unverifiedOutput = true;
+        else if (!this.replyTranscriptReady) this.unverifiedOutput = true;
       }
       if (sc.turnComplete && !this.progressReplyInterrupted && !this.calls.size && !msg.toolCall?.functionCalls?.length) {
+        const recovery = !!this.readSpeech?.recovery;
         // Live can finish the tool-call turn before it starts speaking the tool response.
         const readStarted = this.readSpeech && (this.readSpeech.rawAudio > 0 || this.readSpeech.rawText > 0);
         if (readStarted && this.readSpeech && (!this.replyAudioStarted || !this.replyTranscriptReady || this.readSpeech.truncated
@@ -765,7 +780,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         else if (readStarted) this.finishReadSpeech("complete");
         if (this.replyAudioStarted) {
           this.replySourceReady = this.replyAudioStarted = false;
-          this.toClient("event", { type: "turn_complete", final: true, output: "audio" });
+          this.toClient("event", { type: "turn_complete", final: true, output: recovery ? "error_recovery" : "audio" });
         } else if (this.unverifiedOutput && !this.replyTranscriptReady && !this.calls.size && !msg.toolCall) {
           if (!this.sourceRetryAttempted && this.live?.sendClientContent) {
             this.sourceRetryAttempted = true;
@@ -811,6 +826,12 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return;
     }
     this.replyAudioStarted = true;
+    if (this.readSpeech?.recovery) {
+      this.readSpeech.recovery.bytes += data.length;
+      if (this.readSpeech.recovery.bytes > 2880000) { this.failReadSpeech(); return; }
+      this.readSpeech.recovery.audio.push(data);
+      return;
+    }
     if (this.awaitingReadbackAudio) {
       this.awaitingReadbackAudio = false;
       this.readbackAudioStarted = true;
@@ -1031,9 +1052,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       } else if (turn && name === "read_cmms" && turn.fields?.length) {
         out = await this.handleSources({ action: "ask", requests: [{ ...args, source: "cmms", question: workerText }] },
           language, trace, parentSignal, workerText, true, turn);
-      } else if (!turn && this.session.symptom && !this.session.pending && !this.session.executing && !this.session.clarification
+      } else if (this.session.symptom && !this.session.pending && !this.session.executing && !this.session.clarification
         && faultIdentityReply) {
-        out = await this.handleFaultDiscussion(workerText, args, language, trace, parentSignal, true);
+        out = await this.handleFaultDiscussion(workerText, args, language, trace, parentSignal, true, turn);
       } else if (assetRequest || name === "query_assets") {
         out = await this.chaukas.propose(this.session, "query_assets", {
           question: workerText || (!this.session.requireAudioEvidence ? args.question : ""),
@@ -1132,6 +1153,15 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           : name === "answer_with_sources" ? "mixed" : name === "ask_general_question" ? "general" : "unresolved",
           status: "error", text: "The source request failed. No fallback answer was guessed." } }
         : { status: "error", say: "Sorry, something went wrong. Please say that again." };
+      if (interpretationRecovery && this.session.symptom && !this.session.pending && !this.session.executing && !this.session.clarification) {
+        await this.chaukas.authoriseSession(this.session);
+        await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn));
+        if (this.session.symptom.scope === await this.sourceScope()) {
+          if (this.session.symptom.phase === "machine") await this.offerDiscussionHint(this.session.symptom, trace, signal);
+          const prompt = this.faultPrompt(this.session.symptom.phase, { fragment: true });
+          out = { ...prompt, status: "error" };
+        } else this.session.symptom = undefined;
+      }
       this.toClient("event", { type: "error", message: e instanceof VoiceIntentError ? out.say : "The information source could not be reached. Please ask again.",
         turn_id: trace.turnId, failure });
     }
@@ -1241,11 +1271,12 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (interpretationRecovery) {
       this.awaitingReadbackAudio = this.readbackAudioStarted = false;
       this.session.readbackPlayed = false;
-      this.replySourceReady = this.replyTranscriptReady = false;
       this.toClient("event", { type: "error_recovery", reason: "interpretation", language,
-        text: out.say, turn_id: trace.turnId, authority: "error_only" });
-      response.say = "";
-      response.instruction = "The separate error-only channel displays/speaks the authoritative recovery. Do not speak a plant answer or acknowledge a request readback. Wait for new worker input.";
+        text: response.say, turn_id: trace.turnId, authority: "error_only", voice: "live" });
+      response.instruction = "Speak ONLY the gateway's error-only say using the same selected voice. This is not a plant answer or request readback. Do not create, confirm or execute a request. Wait for new worker input.";
+      this.readSpeech = { turnId: trace.turnId, operationStatus: "error", started: Date.now(), rawAudio: 0,
+        forwardedAudio: 0, rawText: 0, forwardedText: 0, expected: String(response.say), heard: "", truncated: false, recovery: { audio: [], bytes: 0 } };
+      this.armReadSpeech();
     }
     this.replyAudioStarted = this.unverifiedOutput = false;
     if (out.requestNoticeIds || out.operation?.kind === "stock" || out.operation?.kind === "orders" || out.operation?.kind === "cmms" || out.operation?.kind === "record_read" || out.operation?.kind === "sourced_answer") {
@@ -1348,16 +1379,29 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     for (const citation of result.evidence) await this.chaukas.knowledge.source(identity, citation.chunk_id);
   }
 
-  private faultPrompt(phase: FaultPhase, options: { fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean } = {}): Out {
+  private faultPrompt(phase: FaultPhase, options: { fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean } = {}): Out {
     const state = this.session.symptom;
+    const nextHelp = (): NonNullable<NonNullable<Session["symptom"]>["machineHelp"]> => state?.machineHelp === "list" ? "supervisor"
+      : state?.machineHelp === "supervisor" ? "paused" : state?.machineHelp === "paused" ? "supervisor" : "list";
+    if (state && options.identityUnknown) state.machineHelp = nextHelp();
     const operation = { kind: "fault_help" as const, phase, noise: state?.noise ?? false, ...options,
       canReadHistory: !!this.chaukas.executor.cmmsRead,
       heardMachine: state?.unresolvedMachine, machineChoices: state?.machineChoices, machineCandidate: state?.machineCandidate,
+      missingMachineCategory: state?.missingMachineCategory, machineHelp: state?.machineHelp,
       ...(options.includeFacts && state ? {
         facts: { machine: state.machine, description: state.description, onset: state.onset, pattern: state.pattern },
         noGuidance: state.evidence === "missing",
       } : {}) };
-    return { status: "clarify", say: renderOperationalReply(operation, "en", this.session.numberSpeech)!, operation,
+    let say = renderOperationalReply(operation, "en", this.session.numberSpeech)!;
+    const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
+    if (state && phase === "machine") {
+      if (state.machinePromptFingerprint === fingerprint(say)) {
+        state.machineHelp = nextHelp(); operation.machineHelp = state.machineHelp;
+        say = renderOperationalReply(operation, "en", this.session.numberSpeech)!;
+      }
+      state.machinePromptFingerprint = fingerprint(say);
+    } else if (state) state.machinePromptFingerprint = undefined;
+    return { status: "clarify", say, operation,
       instruction: "Read-only symptom discussion. Wait for one worker answer. Do not create, confirm or escalate a request." };
   }
 
@@ -1490,6 +1534,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return { status: "in_progress", say: "", instruction: "Retain the active request. Symptom discussion cannot replace or confirm it." };
     this.chaukas.beginRequest(this.session, trace);
     let state = this.session.symptom;
+    const input = this.nativeInput ?? this.typedTurn;
+    if (this.session.requireAudioEvidence && this.session.utterance)
+      this.discussionClip = { input, owner: this.session.user, clip: this.session.utterance };
     this.session.consumeSpeech(this.session.utterance);
     if (turn?.kind === "cancel" || !turn && /^(?:cancel|stop|रद्द(?: कर(?:ो| दें))?)[.!?।]*$/iu.test(text.trim())) {
       this.session.symptom = undefined;
@@ -1500,7 +1547,6 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return this.faultPrompt("changed");
     }
     if (!text.trim()) return this.faultPrompt("sound");
-    const input = this.nativeInput ?? this.typedTurn;
     if (state?.lastInput === text && this.faultInput === input) return this.faultPrompt(state.phase);
     let initial = false;
     if (!state) {
@@ -1509,29 +1555,35 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       initial = true;
     }
     if (turn && args.machine_relation !== undefined
-      && !["mention", "not_present", "confirm", "reject"].includes(String(args.machine_relation)))
+      && !["mention", "not_present", "confirm", "reject", "unknown"].includes(String(args.machine_relation)))
       throw new VoiceIntentError("Use a supported equipment-reference relation.");
     if (turn && args.task_relation !== undefined && args.task_relation !== "continue" && args.task_relation !== "new_fault")
       throw new VoiceIntentError("Use continue or new_fault for the fault episode.");
     if (turn && args.action === "summary") return this.faultPrompt(state.phase, { includeFacts: true });
-    if (uncertainAssetIdentity(text) && (identityReply || state.phase === "machine" || missingAssetId(text))) {
+    if ((args.machine_relation === "unknown" || uncertainAssetIdentity(text)) && (identityReply || state.phase === "machine" || missingAssetId(text))) {
       if (state.machine) return this.faultPrompt(state.phase, { knownMachine: state.machine });
       state.phase = "machine";
-      if (state.unresolvedMachine) return this.faultPrompt("machine");
-      return { status: "clarify", say: "A name or existing visible label can help.",
-        operation: { kind: "clarification", field: "machine", choices: [], identificationHelp: true } };
+      this.faultInput = input; state.lastInput = text;
+      return this.faultPrompt("machine", { identityUnknown: true });
     }
-    const proposedName = typeof args.machine === "string" && args.machine.trim()
+    let proposedName = typeof args.machine === "string" && args.machine.trim()
       && !/^(?:machine|equipment|pump|motor|मशीन|पंप|मोटर)$/iu.test(args.machine.trim())
       && ` ${normalize(text)} `.includes(` ${normalize(args.machine)} `) ? args.machine.trim() : undefined;
     if (turn && args.machine && !proposedName)
       throw new VoiceIntentError("Extract only a machine span from this worker's words; do not invent or inherit a name.");
+    if (!proposedName && state.phase === "machine") {
+      const names = this.chaukas.index.exactMentions("machine", text);
+      if (names.length === 1) proposedName = names[0];
+      else if (turn?.reference === "machine" && !Object.keys(turn.observations ?? {}).length && /^\d+$/.test(numbers(normalize(text))))
+        proposedName = numbers(normalize(text));
+    }
     if (turn && args.machine_relation === "not_present") {
       if (!proposedName) throw new VoiceIntentError("Quote the equipment name that the worker is rejecting.");
       const rejected = this.chaukas.index.resolveReadMachine(proposedName);
       if (!state.machine || rejected.status === "resolved" && rejected.candidates[0].label === state.machine) {
         state.machine = undefined; state.evidence = undefined;
         state.unresolvedMachine = undefined; state.machineChoices = undefined; state.machineCandidate = undefined; state.phase = "machine";
+        state.machineHelp = undefined; state.missingMachineCategory = undefined; state.machinePromptFingerprint = undefined;
       }
       this.faultInput = input; state.lastInput = text;
       return this.faultPrompt(state.phase);
@@ -1549,6 +1601,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           throw new VoiceIntentError("A nameless confirmation or rejection requires the single currently offered equipment candidate.");
         if (args.machine_relation === "reject") {
           state.unresolvedMachine = undefined; state.machineChoices = undefined; state.machineCandidate = undefined;
+          state.machineHelp = undefined; state.missingMachineCategory = undefined; state.machinePromptFingerprint = undefined;
           if (args.task_relation === "new_fault") {
             state = this.session.symptom = { symptom: text, noise: args.symptom_type === "sound", details: [],
               phase: "sound", scope, observedAt: Date.now() };
@@ -1562,9 +1615,11 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     }
     this.faultInput = input; state.lastInput = text;
     const mentions = !spokenName ? this.chaukas.index.exactMentions("machine", text) : [];
+    const numberReply = !!spokenName && /^\d+$/.test(normalize(spokenName));
+    const referenceCategory = assetNameCategory(normalize(spokenName ?? "")) ?? assetNameCategory(normalize(state.unresolvedMachine ?? ""));
     const match = this.chaukas.index.resolveReadMachine(spokenName ?? (mentions.length === 1 ? mentions[0] : ""));
     if (match.status === "resolved" && match.candidates[0].score === 1 && (!match.readShorthand || candidateConfirmed)
-      && match.candidates[0].alias === normalize(spokenName ?? mentions[0] ?? "")) {
+      && !numberReply && match.candidates[0].alias === normalize(spokenName ?? mentions[0] ?? "")) {
       if (state.machine && state.machine !== match.candidates[0].label && turn?.kind !== "correction") {
         state.description = state.onset = state.pattern = undefined;
         state.details = []; state.symptom = text; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
@@ -1572,6 +1627,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       if (state.machine !== match.candidates[0].label) state.evidence = undefined;
       state.machine = match.candidates[0].label;
       state.unresolvedMachine = undefined; state.machineChoices = undefined; state.machineCandidate = undefined;
+      state.machineHelp = undefined; state.missingMachineCategory = undefined; state.machinePromptFingerprint = undefined;
     } else if (spokenName) {
       if (state.machine && state.machine !== match.candidates[0]?.label && turn?.kind !== "correction") {
         state.description = state.onset = state.pattern = undefined;
@@ -1579,14 +1635,31 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       }
       state.machine = undefined;
       state.evidence = undefined;
+      if (normalize(state.unresolvedMachine ?? "") !== normalize(spokenName)) {
+        state.machineHelp = undefined; state.machinePromptFingerprint = undefined;
+      }
       state.unresolvedMachine = spokenName;
       state.machineCandidate = match.readShorthand && match.status === "resolved" ? match.candidates[0].label : undefined;
       // These are alternative scoped names, not a brand/model match or a selected machine.
-      const category = assetNameCategory(normalize(spokenName)), number = numbers(normalize(spokenName));
-      state.machineChoices = category ? this.chaukas.index.options("machine")
-        .filter(([, label]) => categoryNameMatches(category, normalize(label)) && (!number || numbers(normalize(label)) === number))
-        .slice(0, 3).map(([, label]) => label) : [];
+      const category = referenceCategory, signature = numbers(normalize(spokenName));
+      const number = /^\d+$/.test(signature) ? Number(signature) : undefined;
+      const options = this.chaukas.index.options("machine");
+      const sameNumber = numberReply ? options.filter(([, label]) => numbers(normalize(label)) === signature) : [];
+      const sameCategory = category ? options.filter(([, label]) => categoryNameMatches(category, normalize(label))) : [];
+      const preferred = numberReply ? sameNumber.filter(([, label]) => !category || categoryNameMatches(category, normalize(label))) : sameCategory;
+      const choices = preferred.length ? preferred : numberReply ? sameNumber
+        : !category && match.status === "ambiguous" ? match.candidates.map(candidate => [candidate.id, candidate.label] as [string, string]) : [];
+      const distance = (label: string) => {
+        const value = numbers(normalize(label));
+        return number !== undefined && /^\d+$/.test(value) ? Math.abs(Number(value) - number) : Infinity;
+      };
+      choices.sort((a, b) => distance(a[1]) - distance(b[1]) || a[1].localeCompare(b[1]));
+      state.machineChoices = choices.slice(0, 3).map(([, label]) => label);
+      state.missingMachineCategory = sameCategory.length ? undefined : category;
+      if (numberReply && choices.length === 1) state.machineCandidate = choices[0][1];
+      await this.offerDiscussionHint(state, trace, signal);
     }
+
     if (state.machine && this.chaukas.executor.cmmsRead && (turn ? args.action === "history"
       : state.phase === "history" && /^(?:yes|sure|please|yes please|हाँ|हां|जी|सुनाइए|सुनाओ)[.!?।]*$/iu.test(text.trim()))) {
       return this.chaukas.propose(this.session, "read_cmms", { operation: "asset_history", machine: state.machine }, trace, signal);
@@ -1634,6 +1707,27 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       out.operation.text = out.say;
     }
     return out;
+  }
+
+  private async offerDiscussionHint(state: NonNullable<Session["symptom"]>, trace: TurnTrace, signal: AbortSignal): Promise<void> {
+    const input = this.nativeInput ?? this.typedTurn;
+    const saved = this.discussionClip;
+    const clip = this.session.requireAudioEvidence ? this.session.utterance
+      ?? (saved?.input === input && saved.owner === this.session.user ? saved.clip : null) : null;
+    const label = await this.chaukas.discussionMachineHint(this.session, clip, trace, signal);
+    if (this.cfg.secondListenHintDiagnosticsEnabled) this.toClient("event", { type: "trace", call: "second_listen_hint",
+      trace: { notes: { second_listen_hint: trace.notes.second_listen_hint } } });
+    await this.chaukas.authoriseSession(this.session);
+    if (signal.aborted || this.closed || this.session.symptom !== state || input !== (this.nativeInput ?? this.typedTurn)
+      || state.scope !== await this.sourceScope()) throw new Cancelled();
+    if (label) {
+      state.machineHelp = undefined;
+      if (state.machineCandidate && state.machineCandidate !== label) {
+        state.machineChoices = [...new Set([state.machineCandidate, label, ...(state.machineChoices ?? [])])].slice(0, 3);
+        state.machineCandidate = undefined;
+      } else state.machineCandidate = label;
+    }
+    this.session.consumeSpeech(clip);
   }
 
   private publicSource(web: SourcePiece, language: Language): SourcePiece {

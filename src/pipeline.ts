@@ -98,7 +98,7 @@ interface Clarification {
   attempts: number;
   blocked: boolean;
   lastSeq?: number;
-  candidate?: { id: string; label: string; scope: string };
+  candidate?: { id: string; label: string; scope: string; source?: "second_listen" };
 }
 
 export function isReadbackQuestion(text: string): boolean {
@@ -495,9 +495,23 @@ export class Chaukas {
       && this.cfg.secondListenCandidates === "full" && this.sl !== null;
   }
 
-  private async secondListenResult(session: Session, args: Args, hint: Hint, trace: TurnTrace, signal?: AbortSignal):
+  /** Read-only hint. The retained clip is never restored to a later write's hearing evidence. */
+  async discussionMachineHint(session: Session, clip: Clip | null, trace: TurnTrace, signal: AbortSignal): Promise<string | undefined> {
+    const [heard, state]: [SecondListenResult | null, string] = this.cfg.secondListenEnabled ? await trace.stageAsync("discussion_second_listen_wait",
+      () => this.secondListenResult(session, {}, {}, trace, signal, clip, false)) : [null, "disabled"];
+    const label = state === "ok" && heard?.machineId && (heard.confidence ?? 0) >= .5 && !heard.dropped?.length
+      ? this.index.options("machine").find(([id]) => id === heard.machineId)?.[1] : undefined;
+    if (this.cfg.secondListenHintDiagnosticsEnabled) {
+      const note = { status: label ? "ok" : state === "ok" ? "none" : state === "timeout" || state === "error" ? state : "not_started",
+        candidate_offered: !!label };
+      trace.notes.second_listen_hint = note;
+      this.recordAudit(trace.turnId, "second_listen_hint", note);
+    }
+    return label;
+  }
+
+  private async secondListenResult(session: Session, args: Args, hint: Hint, trace: TurnTrace, signal?: AbortSignal, clip = session.utterance, logError = true):
     Promise<[SecondListenResult | null, string]> {
-    const clip = session.utterance;
     if (!clip) return [null, "no_audio"];
     if (clip.quality?.usable === false) return [null, "audio_unusable"];
     let task = clip.task;
@@ -514,7 +528,7 @@ export class Chaukas {
     if (r === ABORTED) throw new Cancelled();
     if (r === TIMEOUT) return [null, "timeout"];
     trace.notes.second_listen_model_ms = Math.round(r.latencyMs * 10) / 10;
-    if (r.error) trace.notes.second_listen_error = r.error;
+    if (r.error && logError) trace.notes.second_listen_error = r.error;
     return [r, r.error ? "error" : "ok"];
   }
 
@@ -639,8 +653,9 @@ export class Chaukas {
     if (context.candidate && classifyReply(text) === "confirm") {
       if (await this.recordScope(session) !== context.candidate.scope) throw new Cancelled();
       await this.index.refreshFromStorage(asStorage(this.conn));
-      const fresh = this.index.resolveReadMachine(str(context.args.machine));
-      if (!fresh.readShorthand || fresh.status !== "resolved" || fresh.candidates[0].id !== context.candidate.id
+      const readHint = context.name === "read_cmms" && context.candidate.source === "second_listen";
+      const fresh = this.index.resolveReadMachine(readHint ? context.candidate.label : str(context.args.machine));
+      if ((!readHint && !fresh.readShorthand) || fresh.status !== "resolved" || fresh.candidates[0].score !== 1 || fresh.candidates[0].id !== context.candidate.id
         || fresh.candidates[0].label !== context.candidate.label)
         return this.awaitField(session, context.name, context.args, "machine", context);
       return this.propose(session, context.name, { ...context.args, machine: context.candidate.label }, trace, signal);
@@ -1219,10 +1234,25 @@ export class Chaukas {
         source = "fresh_cmms";
         out = await this.propose(session, "read_cmms", { operation: "asset_details", machine: exact[0].label }, trace, signal);
       } else {
-        const text = assetNotice(exact.length > 1 ? "ambiguous" : "unknown", session.language)
-          + (exact.length > 1 ? " " + exact.slice(0, 3).map(candidate =>
-            spokenEquipment(candidate.label, session.language, false, session.numberSpeech)).join("; ") : "");
-        out = operational("clarify", text, { kind: "record_read", text });
+        const scope = await this.recordScope(session), clip = session.utterance;
+        const hint = !session.clarification && !session.pending && !session.executing
+          ? await this.discussionMachineHint(session, clip, trace, signal ?? new AbortController().signal) : undefined;
+        await this.authoriseSession(session);
+        if (scope !== await this.recordScope(session)) throw new Cancelled();
+        if (hint) {
+          const id = this.index.options("machine").find(([, label]) => label === hint)?.[0];
+          if (!id) throw new Cancelled();
+          session.clarification = { name: "read_cmms", args: { operation: "asset_details", machine: hint }, field: "machine",
+            attempts: 1, blocked: false, candidate: { id, label: hint, scope, source: "second_listen" } };
+          out = operational("clarify", "Confirm the suggested registered machine.",
+            { kind: "clarification", field: "machine", choices: [], candidate: hint });
+        } else {
+          const text = assetNotice(exact.length > 1 ? "ambiguous" : "unknown", session.language)
+            + (exact.length > 1 ? " " + exact.slice(0, 3).map(candidate =>
+              spokenEquipment(candidate.label, session.language, false, session.numberSpeech)).join("; ") : "");
+          out = operational("clarify", text, { kind: "record_read", text });
+        }
+        session.consumeSpeech(clip);
       }
     }
     this.recordAudit(trace.turnId, "asset_query_route", { tool: "query_assets", requested_tool: requestedTool, source,

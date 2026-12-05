@@ -56,6 +56,203 @@ async function nativeWorker(b: LiveBridge, text: string) {
   await b.onMessage(content({ inputTranscription: { text, finished: true } }));
 }
 
+function syntheticMotors(conn: ReturnType<typeof freshDb>) {
+  for (const number of [3, 8, 13, 18]) {
+    const id = `SYN-MOTOR-${number}`, label = `Drive Motor ${number}`;
+    conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run(id, label, "motor");
+    conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run(id, label);
+  }
+  bumpDataVersion(conn);
+}
+
+test.each(["hi", "en", "mr"] as const)("unresolved identity advances without repeated prompts or selection (%s)", async language => {
+  const { b, s, live, conn } = makeBridge();
+  syntheticMotors(conn);
+  const speak = async (text: string, args: Record<string, unknown>) => {
+    b.sendText(text);
+    await b.onMessage(call(text, "discuss_fault", { action: "observe", reply_language: language, ...args,
+      turn: { kind: "follow_up", purpose: "information", reference: "machine", observations: {} } }));
+    await settle(b);
+    return String(live.toolResponses.at(-1)!.response.say);
+  };
+  try {
+    const first = await speak("मोटर पांच से बहुत आवाजें आ रही है।", { machine: "मोटर पांच" });
+    expect(s.symptom?.machineChoices).toEqual(["Drive Motor 3", "Drive Motor 8", "Drive Motor 13"]);
+    expect(first).toContain("Drive Motor three");
+    const second = await speak("नहीं पता।", { machine_relation: "unknown" });
+    expect(s.symptom?.machineHelp).toBe("list");
+    const third = await speak("नहीं पता मुझे।", { machine_relation: "unknown" });
+    expect(s.symptom?.machineHelp).toBe("supervisor");
+    const fourth = await speak("नहीं पता मुझे।", {});
+    expect(new Set([first, second, third, fourth]).size).toBe(4);
+    expect(s.symptom?.machine).toBeUndefined(); expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0);
+    expect(snapshot(s).symptom?.machineHelp).toBe(s.symptom?.machineHelp);
+  } finally { b.close(); conn.close(); }
+});
+
+test("missing registered category is stated rather than inventing alternatives", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("मोटर पांच से बहुत आवाजें आ रही है।");
+    await b.onMessage(call("no-motors", "discuss_fault", { machine: "मोटर पांच", reply_language: "hi",
+      action: "observe", turn: { kind: "observation", purpose: "information", observations: { description: "बहुत आवाजें आ रही है" } } }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("मोटर का कोई दर्ज नाम नहीं मिला");
+    expect(s.symptom?.machineChoices).toEqual([]); expect(s.symptom?.machine).toBeUndefined();
+    expect(live.toolResponses.at(-1)?.response.say).toContain("लिस्ट");
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["कंप्रेसर 12 है।", "Compressor 12 hai."])("a named pending-machine answer survives an omitted plan name (%s)", async text => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("Motor 5 makes noise");
+    await b.onMessage(call("unknown-first", "discuss_fault", { machine: "Motor 5", action: "observe",
+      turn: { kind: "observation", purpose: "information", observations: { description: "noise" } } })); await settle(b);
+    b.sendText(text);
+    await b.onMessage(call("named-answer", "discuss_fault", { action: "observe", machine_relation: "confirm",
+      turn: { kind: "follow_up", purpose: "information", reference: "machine", observations: {} } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(s.symptom).toMatchObject({ machine: "Air Compressor 12", description: "noise", phase: "onset" });
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["confirm", "reject"] as const)("a bare number produces one actual candidate, then explicit %s", async relation => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("Motor 5 makes noise");
+    await b.onMessage(call("unknown", "discuss_fault", { machine: "Motor 5", action: "observe",
+      turn: { kind: "observation", purpose: "information", observations: { description: "noise" } } })); await settle(b);
+    b.sendText("सर 12 है क्या?");
+    await b.onMessage(call("number", "discuss_fault", { action: "observe", machine: "12", reply_language: "hi",
+      turn: { kind: "question", purpose: "information", reference: "machine", observations: {} } })); await settle(b);
+    expect(s.symptom?.machineCandidate).toBe("Air Compressor 12");
+    expect(s.symptom?.machine).toBeUndefined();
+    expect(live.toolResponses.at(-1)?.response.say).toContain("Air Compressor twelve");
+    b.sendText(relation === "confirm" ? "हाँ" : "नहीं");
+    await b.onMessage(call("choice", "discuss_fault", { action: "observe", machine_relation: relation,
+      turn: { kind: "follow_up", purpose: "information", reference: "machine", observations: {} } })); await settle(b);
+    expect(s.symptom?.machine).toBe(relation === "confirm" ? "Air Compressor 12" : undefined);
+    expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["candidate", "none", "timeout", "disabled"] as const)("audio second listen is a bounded suggestion only (%s)", async outcome => {
+  const listener = new MockSecondListener({ delayS: outcome === "timeout" ? .05 : 0,
+    fn: () => result({ machineId: outcome === "none" ? null : "MCH-012", confidence: .9, transcript: "private clip words" }) });
+  const { b, c, s, live, conn } = makeBridge(listener);
+  c.cfg.secondListenEnabled = outcome !== "disabled"; c.cfg.secondListenTimeoutS = .005;
+  c.cfg.secondListenHintDiagnosticsEnabled = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "Motor 5 makes noise");
+    await b.onMessage(call("garbled-audio", "discuss_fault", { action: "observe", machine: "Motor 5",
+      turn: { kind: "observation", purpose: "information", observations: { description: "noise" } } })); await settle(b);
+    expect(s.symptom?.machine).toBeUndefined();
+    expect(s.symptom?.machineCandidate).toBe(outcome === "candidate" ? "Air Compressor 12" : undefined);
+    if (outcome === "candidate") expect(live.toolResponses.at(-1)?.response.say).toContain("Do you mean Air Compressor twelve");
+    const row = conn.prepare("SELECT payload FROM audit WHERE kind='second_listen_hint' ORDER BY id DESC LIMIT 1").get();
+    expect(JSON.parse(String(row?.payload))).toEqual({ status: outcome === "candidate" ? "ok" : outcome === "disabled" ? "not_started" : outcome,
+      candidate_offered: outcome === "candidate" });
+    expect(JSON.stringify(row)).not.toContain("private clip words");
+    expect(s.utterance).toBeNull(); expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a confirmed discussion hint cannot supply the next write's clip or independent vote", async () => {
+  const listener = new MockSecondListener({ fn: () => result({ machineId: "MCH-012", confidence: .9 }) });
+  const { b, c, s, conn } = makeBridge(listener);
+  s.utterance = null;
+  try {
+    await nativeWorker(b, "Motor 5 makes noise");
+    await b.onMessage(call("hint", "discuss_fault", { action: "observe", machine: "Motor 5",
+      turn: { kind: "observation", purpose: "information", observations: { description: "noise" } } })); await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    await nativeWorker(b, "हाँ");
+    await b.onMessage(call("identify-only", "discuss_fault", { action: "observe", machine_relation: "confirm",
+      turn: { kind: "follow_up", purpose: "information", reference: "machine", observations: {} } })); await settle(b);
+    expect(s.symptom?.machine).toBe("Air Compressor 12"); expect(s.utterance).toBeNull();
+    const noClip = await c.propose(s, "report_breakdown", { machine: "Air Compressor 12", issue: "synthetic rattling" });
+    expect(noClip.status).not.toBe("executed"); expect(s.pending?.check).toBe("unverified");
+    expect(["unclear", "ignored_early"]).toContain((await c.handleReply(s, "yes")).status);
+    expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+    c.invalidate(s, "test_new_proposal");
+    const before = listener.calls;
+    listener.opts.fn = () => result({ machineId: "MCH-002", confidence: .9 });
+    await nativeWorker(b, "Report a synthetic rattling breakdown for Air Compressor 12");
+    const split = await c.propose(s, "report_breakdown", { machine: "Air Compressor 12", issue: "synthetic rattling" });
+    expect(listener.calls).toBeGreaterThan(before);
+    expect(split.status).toBe("clarify"); expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("exhausted semantic repair uses the pending phase and second-listen hint, not a generic dead end", async () => {
+  const { b, c, s, live, conn } = makeBridge(new MockSecondListener({ fn: () => result({ machineId: "MCH-012", confidence: .9 }) }));
+  s.utterance = null; c.cfg.secondListenEnabled = false;
+  try {
+    b.sendText("Motor 5 makes noise");
+    await b.onMessage(call("start-fault", "discuss_fault", { action: "observe", machine: "Motor 5",
+      turn: { kind: "observation", purpose: "information", observations: { description: "noise" } } })); await settle(b);
+    c.cfg.secondListenEnabled = true;
+    await nativeWorker(b, "सर 12 है क्या?");
+    const invalid = { action: "observe", turn: { kind: "follow_up", purpose: "information", observations: { description: "invented" } } };
+    await b.onMessage(call("bad-first", "discuss_fault", invalid)); await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("bad-repair", "discuss_fault", invalid)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("error");
+    expect(live.toolResponses.at(-1)?.response.say).toContain("Air Compressor twelve");
+    expect(s.symptom?.machine).toBeUndefined(); expect(s.pending).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("an unclear read can offer second hearing and read only after explicit candidate confirmation", async () => {
+  const { b, c, s, live, conn } = makeBridge(new MockSecondListener({ fn: () => result({ machineId: "MCH-012", confidence: .9 }) }));
+  const read = vi.fn(async () => ({ kind: "cmms" as const, title: "asset", subject: "Air Compressor 12", headline: "Recorded label", fields: [], rows: [] }));
+  c.executor.cmmsRead = read; s.utterance = null;
+  try {
+    await nativeWorker(b, "सर 12 है क्या?");
+    await b.onMessage(call("unclear-read", "query_assets", { intent: "lookup", name: "Unregistered 12",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("Air Compressor twelve");
+    expect(read).not.toHaveBeenCalled();
+    expect(s.clarification?.candidate).toMatchObject({ label: "Air Compressor 12", source: "second_listen" });
+    b.sendText("Yes");
+    await b.onMessage(call("accept-read-candidate", "clarify_request", { text: "Yes" })); await settle(b);
+    expect(read).toHaveBeenCalledExactlyOnceWith({ operation: "asset_details", machineId: "MCH-012", includeRecordId: false });
+    expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("unapproved second-listen IDs and disabled hint diagnostics never leak into the reply", async () => {
+  const { b, s, conn } = makeBridge(new MockSecondListener({ fn: () => result({ machineId: "FOREIGN-ASSET", confidence: .99 }) }));
+  s.utterance = null;
+  try {
+    await nativeWorker(b, "Motor 5 makes noise");
+    await b.onMessage(call("foreign-hint", "discuss_fault", { machine: "Motor 5", action: "observe",
+      turn: { kind: "observation", purpose: "information", observations: { description: "noise" } } })); await settle(b);
+    expect(s.symptom?.machineCandidate).toBeUndefined(); expect(s.symptom?.machine).toBeUndefined();
+    expect(conn.prepare("SELECT count(*) AS n FROM audit WHERE kind='second_listen_hint'").get()?.n).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a wrong recovery transcription discards buffered native audio instead of playing a guessed answer", async () => {
+  const { b, s, sent, conn } = makeBridge();
+  try {
+    b.sendText("noise");
+    const invalid = { action: "observe", turn: { kind: "observation", purpose: "information", observations: { description: "invented" } } };
+    await b.onMessage(call("bad-one", "discuss_fault", invalid)); await settle(b);
+    await b.onMessage(call("bad-two", "discuss_fault", invalid)); await settle(b);
+    await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+      outputTranscription: { text: "Invented plant answer and approval." }, turnComplete: true }));
+    expect(sent.filter(([kind]) => kind === "audio")).toEqual([]);
+    expect(sent).toContainEqual(["event", expect.objectContaining({ type: "turn_complete", final: true, output: "recovery_error" })]);
+    b.onPlaybackDone(); expect(s.readbackPlayed).toBe(false); expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
 test.each([
   ["चार नंबर वाला प्रेस लोड के टाइम खरखर करता है। मुझे नहीं पता क्या हुआ।",
     { description: "खरखर करता है", onset: "लोड के टाइम" }],
@@ -352,7 +549,7 @@ test("opt-in diagnostics preserve selected enum/spans without raw private fields
   } finally { b.close(); conn.close(); }
 });
 
-test("handled interpretation failure uses the separate error-only channel, never native answer or readback authority", async () => {
+test("handled interpretation recovery uses the same Live voice, buffered until verified, never readback authority", async () => {
   const { b, s, live, sent, conn } = makeBridge();
   const invalid = { action: "observe", symptom_type: "sound",
     turn: { kind: "observation", purpose: "information", observations: { description: "invented" } } };
@@ -365,10 +562,13 @@ test("handled interpretation failure uses the separate error-only channel, never
     expect(recovery).toBeGreaterThan(events.findIndex(value => value.type === "error"));
     expect(events[recovery]).toMatchObject({ authority: "error_only", reason: "interpretation",
       text: "I couldn't interpret that turn reliably. No request was submitted." });
-    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: "" });
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: events[recovery].text });
     await b.onMessage(Object.assign(new LiveServerMessage(), { serverContent: { modelTurn: {
       parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } }));
     expect(sent.filter(([kind]) => kind === "audio")).toEqual([]);
+    await b.onMessage(content({ outputTranscription: { text: String(events[recovery].text) }, turnComplete: true }));
+    expect(sent.filter(([kind]) => kind === "audio")).toHaveLength(1);
+    expect(sent).toContainEqual(["event", expect.objectContaining({ type: "turn_complete", final: true, output: "error_recovery" })]);
     b.onPlaybackDone(); expect(s.readbackPlayed).toBe(false); expect(s.pending).toBeNull();
   } finally { b.close(); conn.close(); }
 });
@@ -1456,11 +1656,10 @@ test.each([
       expect(s.machineBrowse).toBeUndefined();
       expect(uncertain.say).not.toMatch(/CMMS|Registered ID|Hydraulic|पंजीकृत मशीनें/);
       expect(s.symptom?.machineChoices).not.toContain("Foreign Pump 1");
-      if (heard.endsWith("99")) expect(uncertain.say).not.toContain("Process");
-      if (heard.endsWith("12")) expect(uncertain.say).not.toMatch(/Pump one(?:[^\p{L}]|$)/u);
-      else expect(uncertain.say).not.toContain("Pump twelve");
+      expect(s.symptom?.machineChoices).toEqual(heard.endsWith("1") ? ["Process Pump 1", "Process Pump 12"] : ["Process Pump 12", "Process Pump 1"]);
+      expect(uncertain.say).toContain("लिस्ट");
       if (heard === "Kirloskar pump 1") {
-        expect(uncertain.say).toContain("Process Pump one");
+        expect(initial.say).toContain("Process Pump one");
         await turn("Yes", "clarify_request");
         expect(s.symptom?.machine).toBeUndefined();
         await turn("Process Pump 1", "clarify_request");

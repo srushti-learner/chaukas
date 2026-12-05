@@ -1049,6 +1049,7 @@ const sources = new Set(); const lats = [];
 const progressSources = new Set();
 let progressRequest, currentWork, workSequence = 0, progressQuietUntil = 0;
 let recoveryUtterance, recoveryPending = false, recoverySequence = 0, audioEvaluationEnabled = false, audioEvaluationPlaying = false;
+let recoveryVoice, approvedReply;
 let conversationLanguage = "en";
 const progressAvailability = new Map();
 let folderPlan;
@@ -3098,6 +3099,7 @@ $("progress-interrupt").onclick = () => {
   if (voiceWanted) setVoiceState("listening");
 };
 function stopPlayback(clearPending = true) {
+  recoveryVoice = undefined;
   recoverySequence++; recoveryPending = false;
   if (recoveryUtterance) { recoveryUtterance = undefined; globalThis.speechSynthesis?.cancel(); }
   audioEvaluationPlaying = false;
@@ -3112,7 +3114,11 @@ function checkDrain() {   // the read-back counts as played only when the audio 
     setVoiceState("paused"); return;
   }
   if (turnDone && sources.size === 0) {
-    turnDone = false; if (ws?.readyState === 1) ws.send(JSON.stringify({ type: "playback_done" }));
+    turnDone = false;
+    if (ws?.readyState === 1) ws.send(JSON.stringify(recoveryVoice
+      ? { type: "error_recovery_done", turn_id: recoveryVoice.turn_id, status: recoveryVoice.complete ? "played" : "unavailable" }
+      : { type: "playback_done" }));
+    recoveryVoice = undefined;
     setVoiceState(stream ? "listening" : "paused", stream ? undefined : "Ready for your next question");
   }
 }
@@ -3148,7 +3154,27 @@ function onServer(e) {
     stopProgress(); playPcm(e.data); return;
   }
   const m = JSON.parse(e.data);
-  if (m.type === "error_recovery") { playRecoveryNotice(m); return; }
+  if (m.type === "error_recovery") {
+    if (m.authority !== "error_only" || m.voice !== "live" || typeof m.text !== "string" || m.text.length > 3000) return;
+    stopPlayback(); recoveryVoice = { turn_id: m.turn_id, complete: false };
+    if (approvedReply !== m.text) {
+      say("chaukas", m.text);
+      lastMessage.textContent = m.text;
+    }
+    approvedReply = m.text; replyCaption = m.text; $("voice-caption").textContent = m.text;
+    return;
+  }
+  if (m.type === "error_recovery_delivery") {
+    if (recoveryVoice?.turn_id === m.turn_id) recoveryVoice.complete = m.status === "complete";
+    return;
+  }
+  if (m.type === "localized_reply") {
+    if (typeof m.text !== "string" || m.text.length > 16000) return;
+    say("chaukas", m.text);
+    lastMessage.textContent = m.text;
+    approvedReply = m.text; replyCaption = m.text; $("voice-caption").textContent = m.text;
+    return;
+  }
   if (m.type === "conversation") {
     storeConversationId(m.id);
     if (Array.isArray(m.turns)) {
@@ -3309,6 +3335,7 @@ function onServer(e) {
     turnDone = true; checkDrain();
   }
   else if (m.type === "user_text") {
+    approvedReply = undefined;
     armConversationIdle();
     stopProgress();
     if (lastSpeaker !== "worker") { spokenCaption = ""; replyCaption = ""; $("knowledge-sources").textContent = ""; }
@@ -3318,6 +3345,10 @@ function onServer(e) {
   }
   else if (m.type === "assistant_text") {
     armConversationIdle();
+    if (approvedReply !== undefined) {
+      setVoiceState(receiptOnly ? "paused" : sources.size ? "speaking" : "thinking");
+      return;
+    }
     if (lastSpeaker !== "chaukas") replyCaption = "";
     replyCaption += m.text;
     $("voice-caption").textContent = replyCaption;

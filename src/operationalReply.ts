@@ -9,6 +9,7 @@ import type { RecordReply } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
 import type { SourcedRead } from "./sourceAnswers.js";
 import type { FaultPhase, FaultDiscussion } from "./faultConversation.js";
+import { registryCategoryName } from "./assetQuery.js";
 
 function assignmentReadback(edit: TicketEdit, digits: (text: string) => string): string {
   const members = (value: string) => {
@@ -35,7 +36,8 @@ export type OperationalReply =
   | { kind: "assistant_help"; topic: "identity" }
   | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
       facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
-      heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string }
+      heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string;
+      missingMachineCategory?: FaultDiscussion["missingMachineCategory"]; machineHelp?: FaultDiscussion["machineHelp"] }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
   | { kind: "clarification"; field: MissingField; choices: string[]; candidate?: string; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
   | { kind: "stock"; label: string; quantity: number; recordId?: string; includeRecordId?: boolean }
@@ -363,17 +365,35 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       changed: ["The session context changed. Please describe the symptom again.", "इस बातचीत की जानकारी बदल गई है। दिक्कत फिर बताइए।", "संभाषणातील माहिती बदलली आहे. समस्या पुन्हा सांगा."],
     };
     let prompt = prompts[reply.phase][mr ? 2 : hi ? 1 : 0];
-    if (reply.phase === "machine" && reply.heardMachine) {
-      const heard = spokenEquipment(reply.heardMachine, numbers.numberLanguage, false, numbers);
+    if (reply.phase === "machine" && reply.machineHelp) {
+      const help = {
+        list: ["I can read the registered names. Is a name or label already safely visible?",
+          "दर्ज नामों की लिस्ट सुना सकती हूँ। कोई नाम या लेबल पहले से सुरक्षित जगह से दिख रहा है?",
+          "नोंदवलेली नावे वाचू शकते. नाव किंवा लेबल आधीच सुरक्षित जागेवरून दिसत आहे का?"],
+        supervisor: ["Please ask a supervisor or engineer for the registered name. No machine is selected.",
+          "मशीन का दर्ज नाम सुपरवाइज़र या इंजीनियर से पूछिए। अभी कोई मशीन नहीं चुनी है।",
+          "नोंदवलेले नाव पर्यवेक्षक किंवा अभियंत्याला विचारा. अजून कोणतीही मशीन निवडलेली नाही."],
+        paused: ["I can't identify the machine without its registered name. We can continue when it's known.",
+          "दर्ज नाम के बिना मशीन तय नहीं कर सकती। नाम मिलने पर आगे बात कर सकते हैं।",
+          "नोंदवलेल्या नावाशिवाय मशीन ओळखता येत नाही. नाव समजल्यावर पुढे बोलू शकतो."],
+      };
+      prompt = help[reply.machineHelp][mr ? 2 : hi ? 1 : 0];
+    } else if (reply.phase === "machine" && (reply.heardMachine || reply.machineCandidate)) {
+      const heard = spokenEquipment(reply.heardMachine ?? "", numbers.numberLanguage, false, numbers);
       const names = reply.machineChoices?.map(name => spokenEquipment(name, numbers.numberLanguage, false, numbers)).join("; ");
-      prompt = reply.machineCandidate ? mr ? `${names} म्हणायचे आहे का?`
-        : hi ? `क्या ${names} की बात कर रहे हैं?` : `Do you mean ${names}?`
+      const candidate = reply.machineCandidate && spokenEquipment(reply.machineCandidate, numbers.numberLanguage, false, numbers);
+      const category = reply.missingMachineCategory && registryCategoryName(reply.missingMachineCategory, language);
+      const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}नोंदवलेल्या मशीनची यादी वाचू शकते.`
+        : hi ? `${category ? `${category} का कोई दर्ज नाम नहीं मिला। ` : ""}दर्ज मशीनों की लिस्ट सुना सकती हूँ।`
+        : `${category ? `No registered ${category} names were found. ` : ""}I can read the registered machine names.`;
+      prompt = candidate ? mr ? `${candidate} म्हणायचे आहे का?`
+        : hi ? `क्या ${candidate} की बात कर रहे हैं?` : `Do you mean ${candidate}?`
         : mr ? `"${heard}" हे नाव नोंदीत सापडले नाही. ${names ? `इतर नोंदणीकृत नावे: ${names}. यापैकी कोणते असल्यास पूर्ण नाव सांगा.`
-        : "दुसरे नोंदणीकृत नाव माहित आहे का?"}`
+        : list}`
         : hi ? `"${heard}" नाम रिकॉर्ड में नहीं मिला। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कोई है तो पूरा नाम बताइए।`
-        : "कोई दूसरा दर्ज नाम पता है?"}`
-        : `I couldn't find "${heard}" in the records. ${names ? `Did you mean ${names}?`
-          : "Do you already know another registered name?"}`;
+        : list}`
+        : `I couldn't find "${heard}" in the records. ${names ? `Other registered names: ${names}. Say the full name if it's one of these.`
+          : list}`;
     }
     if (reply.phase === "history" && reply.canReadHistory === false)
       prompt = mr ? "ही निरीक्षणे अभियंत्याला सांगू शकता. कोणतीही रिक्वेस्ट पाठवलेली नाही."

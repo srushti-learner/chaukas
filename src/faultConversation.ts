@@ -1,3 +1,5 @@
+import type { AssetCategory } from "./assetQuery.js";
+
 export type FaultPhase = "sound" | "onset" | "machine" | "pattern" | "history" | "report" | "changed";
 export interface FaultDiscussion {
   symptom: string;
@@ -7,6 +9,9 @@ export interface FaultDiscussion {
   unresolvedMachine?: string;
   machineChoices?: string[];
   machineCandidate?: string;
+  missingMachineCategory?: AssetCategory;
+  machineHelp?: "list" | "supervisor" | "paused";
+  machinePromptFingerprint?: string;
   phase: FaultPhase;
   scope: string;
   description?: string;

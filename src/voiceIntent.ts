@@ -96,7 +96,7 @@ export function voicePlanDiagnostics(args: Record<string, unknown>, actual: stri
       ...(typeof value === "string" ? { current_span: actual.indexOf(value) } : {}) };
   };
   const safe = new Set(["question", "follow_up", "observation", "create_request", "preview_request", "correction", "preference",
-    "cancel", "information", "physical_work", "mention", "not_present", "confirm", "reject", "sound", "other",
+    "cancel", "information", "physical_work", "mention", "not_present", "confirm", "reject", "unknown", "sound", "other",
     "observe", "history", "summary", "show", "confirm_machine", "reject_machine", "delete_work_order",
     "greeting", "identity", "capabilities", "language", "unsupported_operation", "list", "count", "groups", "lookup",
     "LOW", "MEDIUM", "HIGH", "NONE", "machine", "part", "answer", "work_order", "set", "remove", "continue", "new_fault",

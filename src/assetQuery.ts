@@ -24,7 +24,7 @@ export function missingAssetId(text: string): boolean {
 }
 
 export function uncertainAssetIdentity(text: string): boolean {
-  return missingAssetId(text) || /^(?:(?:uh|um|ah|अह|उह)[,\s]*)?(?:(?:मुझे\s+)?(?:आईडिया|आइडिया|पता|मालूम)\s+नहीं(?:\s+है)?|(?:I\s+)?(?:have\s+)?no idea|I don['’]t know)[।.!?]*$/iu.test(text.trim());
+  return missingAssetId(text) || /^(?:(?:uh|um|ah|अह|उह)[,\s]*)?(?:(?:मुझे\s+)?(?:आईडिया|आइडिया|पता|मालूम)\s+नहीं(?:\s+है)?|नहीं\s+(?:पता|मालूम)(?:\s+मुझे)?|(?:मला\s+)?माहित\s+नाही|(?:I\s+)?(?:have\s+)?no idea|(?:I\s+)?don['’]t know)[।.!?]*$/iu.test(text.trim());
 }
 
 export function assetIdsRequested(text: string): boolean {
@@ -138,12 +138,16 @@ export function categoryNameMatches(category: AssetCategory, label: string): boo
   return words(label).some(word => categories[category].some(alias => alias === word));
 }
 
+export function registryCategoryName(category: AssetCategory, language: Language): string {
+  return categories[category].find(alias => hasLanguageScript(alias, language)) ?? category;
+}
+
 export function registryGroupSpeech(labels: readonly string[], language: Language, exclude: readonly AssetCategory[] = [],
   numberSpeech: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
   const keys = Object.keys(categories) as AssetCategory[];
   const groups = keys
     .filter(category => !exclude.includes(category) && labels.some(label => categoryNameMatches(category, label)))
-    .map(category => categories[category].find(alias => hasLanguageScript(alias, language)) ?? category);
+    .map(category => registryCategoryName(category, language));
   const names = groups.join(", ");
   return {
     en: names ? `Registered types: ${names}.` : `No ${exclude.length ? "other " : ""}known equipment groups were found in the records.`,

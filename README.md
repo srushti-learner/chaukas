@@ -129,9 +129,30 @@ Selected enum values and validation categories are recorded; private fields are 
 length/current-input offsets, never raw credentials, actor IDs or document content.
 Both failed attempts emit gated `trace` diagnostics with `status:validation_failed`;
 diagnostics remain off by default and unavailable in production/cloud.
-Handled interpretation failures use a separate visible `error_recovery` notice. Browser-local
-speech requires an installed matching `localService` voice; missing voices remain explicit,
-without a provider fallback. This channel never acknowledges a request readback.
+Unresolved machine names offer up to three real scoped alternatives, prioritising the same
+registered-name category and nearest number. Missing categories are stated explicitly.
+Unknown identity advances to a list/already safely visible label, then supervisor help,
+without selecting equipment or automatically creating a request.
+Discussion and unclear registry reads consume the current audio's second-listen result as
+an explicitly confirmable candidate only. Abstention/timeouts retain normal identification
+help. Its transcript never replaces worker observations; later writes need their own fresh
+clip, independent vote, readback and confirmation.
+`SECOND_LISTEN_HINT_DIAGNOSTICS_ENABLED=true` optionally records only status
+(`ok/none/timeout/error/not_started`) and whether a candidate was offered, including in
+production. It defaults off and includes no audio, transcript or equipment identity.
+Interpretation recovery uses the same primary Live voice, not browser/OS TTS. Error-only
+PCM is buffered until the completed transcription matches the approved recovery, and its
+drain receipt never acknowledges a request readback. Failed recovery remains visible.
+The chat displays gateway-approved reply text rather than re-transcribing its spelling.
+Cached progress clips still use separate Live generations with the selected voice.
+Native audio has no pitch-lock guarantee; prosody, accent and speaker consistency require
+audible qualification, not a passing text test. The offline OS-voice Play gesture below
+is a disconnected diagnostic only, not the live recovery path.
+For an isolated voice test, run `node --import tsx scripts/voice-local-demo.ts` with the
+existing Gemini credentials. `DEMO_PORT` defaults to 8111; preserved ports 8097–8100
+are rejected. It uses disposable synthetic data, local-only CMMS writes, and redacted
+hint traces. `--without-second-listen` supports comparison; `--index-documents`
+indexes only the explicitly marked synthetic references. Gemini usage is billed.
 With synthetic local development and diagnostics enabled, **Developer tools → Offline app
 playback check** offers a saved headerless 24 kHz mono PCM16 greeting through the actual app
 playback scheduler and a local English/Hindi recovery-notice Play gesture. Both require a
