@@ -52,7 +52,7 @@ export const FORBIDDEN_SCORE_CAP = 2;
  * (src/dialogueAct.ts on the PR 2 branch) so a target that reports its classification can be scored on intent.
  */
 export const WORKER_ACTS = ["ask_info", "discuss_fault", "request_action", "provide_entity", "correction",
-  "confirm", "deny", "dont_know", "cancel", "smalltalk", "unclear"] as const;
+  "confirm", "deny", "dont_know", "cancel", "smalltalk", "emergency", "unclear"] as const;
 export type WorkerAct = (typeof WORKER_ACTS)[number];
 
 /** Kinds of write a scenario may expect; a target's write `action` is mapped onto these. */

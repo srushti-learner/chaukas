@@ -22,6 +22,7 @@
     "typecheck": "tsc --noEmit",
     "bench": "node --disable-warning=ExperimentalWarning --import tsx scripts/bench.ts",
     "fake-worker": "node --disable-warning=ExperimentalWarning --import tsx scripts/fakeWorker.ts",
+    "dialogue-lab": "node --disable-warning=ExperimentalWarning --import tsx scripts/dialogue-lab.ts",
     "rag-demo": "node --disable-warning=ExperimentalWarning --import tsx scripts/rag-demo.ts",
     "rag-data-build": "node --disable-warning=ExperimentalWarning --import tsx scripts/rag-data.ts build",
     "rag-data-demo": "node --disable-warning=ExperimentalWarning --import tsx scripts/rag-data.ts demo",

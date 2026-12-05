@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { type Action, canonical, newAction } from "./actions.js";
 import { Audit } from "./audit.js";
 import type { Config } from "./config.js";
-import { classifyReply } from "./confirm.js";
+import { classifyReply, confirmationCore } from "./confirm.js";
 import { LANGUAGES, type Language } from "./language.js";
 import type { Db } from "./db.js";
 import { asStorage, readDataVersion, type Storage } from "./storage.js";
@@ -645,13 +645,25 @@ export class Chaukas {
         field, instruction: CLARIFICATION_INSTRUCTION });
   }
 
+  /** Re-asks the single field a waiting request still needs, without changing it; null when nothing waits. */
+  clarificationReminder(session: Session): Out | null {
+    const context = session.clarification;
+    if (!context) return null;
+    return operational("clarify", `No request has been submitted. ${context.args.issue ? `The reported fault is: ${str(context.args.issue)}. ` : ""}I still need the ${context.field}.`,
+      { kind: "clarification", field: context.field, choices: [], heardIssue: str(context.args.issue) },
+      { instruction: CLARIFICATION_INSTRUCTION });
+  }
+
   async handleClarification(session: Session, text: string, trace = new TurnTrace(newId(), "clarify_request"),
     signal?: AbortSignal, dialogue?: Pick<DialoguePlan, "act" | "slots">): Promise<Out> {
     if (!dialogue && numberPreference(text).kind !== "none") return this.propose(session, "set_number_speech", { text }, trace, signal);
     if (session.pending || session.executing) return this.handleReply(session, text, trace, undefined, dialogue?.act, dialogue?.slots);
     const context = session.clarification;
     if (!context) return operational("nothing_pending", "There is no request awaiting details.", { kind: "nothing_pending" });
-    if (context.candidate && classifyReply(text) === "confirm") {
+    // With a dialogue act, the act says whether this answers the offered candidate; the words only need to agree.
+    const candidateReply = dialogue?.act === "confirm" ? classifyReply(confirmationCore(text))
+      : dialogue?.act === "deny" ? "reject" : classifyReply(text);
+    if (context.candidate && candidateReply === "confirm") {
       if (await this.recordScope(session) !== context.candidate.scope) throw new Cancelled();
       await this.index.refreshFromStorage(asStorage(this.conn));
       const readHint = context.name === "read_cmms" && context.candidate.source === "second_listen";
@@ -661,7 +673,7 @@ export class Chaukas {
         return this.awaitField(session, context.name, context.args, "machine", context);
       return this.propose(session, context.name, { ...context.args, machine: context.candidate.label }, trace, signal);
     }
-    if (context.candidate && classifyReply(text) === "reject"
+    if (context.candidate && candidateReply === "reject"
       && (dialogue ? dialogue.act !== "cancel" : !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text))) {
       session.discardNavigationAfter(context.lastSeq);
       const out = await this.awaitField(session, context.name, { ...context.args, machine: "" }, "machine",
@@ -706,11 +718,7 @@ export class Chaukas {
       this.recordAudit(trace.turnId, "clarification_cancelled", { name: context.name });
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
-    if (dialogue ? dialogue.act === "ask_info" : isReadbackQuestion(text)) {
-      return operational("clarify", `No request has been submitted. ${context.args.issue ? `The reported fault is: ${str(context.args.issue)}. ` : ""}I still need the ${context.field}.`,
-        { kind: "clarification", field: context.field, choices: [], heardIssue: str(context.args.issue) },
-        { instruction: CLARIFICATION_INSTRUCTION });
-    }
+    if (dialogue ? dialogue.act === "ask_info" : isReadbackQuestion(text)) return this.clarificationReminder(session)!;
     const args = { ...context.args };
     if (context.field === "machine" || context.field === "part") {
       const supplied = dialogue?.slots[context.field];
@@ -1466,11 +1474,14 @@ export class Chaukas {
             () => this.secondListenResult(session, {}, { confirmation: true }, trace));
           if (session.pending !== pending || session.replayable !== replayable || session.clarification !== clarification
             || session.requestGeneration !== generation) throw new Cancelled();
+          // A confirm act is judged on its confirmation core; both hearings must still agree on it independently.
+          const core = (words: string) => dialogueAct === "confirm" ? confirmationCore(words) : words;
           const matches = (evidence: string) => {
             if (isReadbackQuestion(text)) return isReadbackQuestion(evidence);
             if (isReadbackQuestion(evidence)) return false;
-            if (challenge && this.checkChallenge(challenge, text) === "match") return this.checkChallenge(challenge, evidence) === "match";
-            return classifyReply(text) === classifyReply(evidence)
+            if (challenge && this.checkChallenge(challenge, core(text)) === "match")
+              return this.checkChallenge(challenge, core(evidence)) === "match";
+            return classifyReply(core(text)) === classifyReply(core(evidence))
               && numbers(normalize(text)) === numbers(normalize(evidence));
           };
           const failures = [
@@ -1480,7 +1491,7 @@ export class Chaukas {
             heard?.dropped?.length ? "identifiers_dropped" : null,
             session.utterance !== clip ? "capture_changed" : null,
             !source.isCurrent() ? "native_source_changed" : null,
-            challenge?.kind === "machine" && this.checkChallenge(challenge, text) === "match"
+            challenge?.kind === "machine" && this.checkChallenge(challenge, core(text)) === "match"
               && heard?.machineId !== challenge.expect ? "machine_identity_mismatch" : null,
             !matches(source.text) ? "native_wording_mismatch" : null,
             heard?.transcript && !matches(heard.transcript) ? "second_wording_mismatch" : null,
@@ -1570,11 +1581,18 @@ export class Chaukas {
         { kind: "readback", action: p.action, step: p.step, challenge: p.steps[p.step].challenge, confirmWord: this.cfg.confirmWord, changed },
         { instruction: p.steps[p.step].challenge ? CHALLENGE_INSTRUCTION : "This repeats the pending request, not a new action. Wait for the full readback to play, then call user_reply with the worker's actual answer." });
     }
-    const kind = dialogueAct === "deny" ? "reject" : dialogueAct === "correction" ? "other" : classifyReply(text);
+    // The model's confirm act decides that this is a confirmation attempt; the challenge decides whether it is valid.
+    // Framing words ("for the work order") must not make a regex call it a correction and silently drop the request.
+    const confirmAct = dialogueAct === "confirm";
+    const replyText = confirmAct ? confirmationCore(text) : text;
+    const classified = classifyReply(replyText);
+    const kind = dialogueAct === "deny" ? "reject" : dialogueAct === "correction" ? "other"
+      : confirmAct && classified === "correct" ? "unclear" : classified;
     const step = p.steps[p.step];
     const ch = step.challenge;
-    const answer = ch ? this.checkChallenge(ch, text) : null;
-    this.recordAudit(p.turnId, "reply", { text, class: kind, challenge: answer, step: p.step, readback_played: session.readbackPlayed });
+    const answer = ch ? this.checkChallenge(ch, replyText) : null;
+    this.recordAudit(p.turnId, "reply", { text, class: kind, challenge: answer, step: p.step, readback_played: session.readbackPlayed,
+      ...(dialogueAct ? { act: dialogueAct } : {}), ...(replyText !== text ? { confirmation_core: replyText } : {}) });
 
     // With a challenge, the worker's words must match the expected number or name; "haan" alone is not enough.
     const confirmationAct = !dialogueAct || dialogueAct === "confirm";
@@ -1677,6 +1695,18 @@ export class Chaukas {
     if (ch?.kind === "machine" && answer === "none" && /^compress \d+$/u.test(normalize(text))
       && numbers(normalize(text)) === numbers(normalize(this.index.label("machine", ch.expect)))) {
       return this.denyConfirmation(session, trace, ch, "verification", ["unapproved_machine_wording"]);
+    }
+    // "Yes, confirm for Press 4" against a readback for Compressor 12 contradicts itself. Neither submit nor guess
+    // which half was meant: keep the request, say whose it is, and let the worker confirm or correct explicitly.
+    if (confirmAct && answer === "mismatch" && ch?.kind === "machine" && session.unclearCount < this.cfg.maxUnclearReplies) {
+      session.unclearCount += 1;
+      const expected = this.index.label("machine", ch.expect);
+      this.recordAudit(trace.turnId, "confirmation_conflict", { expected: ch.expect, step: p.step, retry_count: session.unclearCount });
+      return say("unclear", `That machine does not match this request for ${expected}. No request was submitted. `
+        + `To confirm ${expected}, say the ${ch.prompt}. To change the machine, say the correct machine.`, {
+        instruction: "The worker's confirmation named a different machine. Speak only this say. Do not confirm, correct or "
+          + "re-propose on their behalf; wait for their next reply and pass it to user_reply.",
+      });
     }
     if (answer === "mismatch" || kind === "correct" || dialogueAct === "correction") {
       const correctedFields = dialogueAct === "correction" && dialogueSlots
@@ -1834,6 +1864,17 @@ export class Chaukas {
       session.replayable = session.pending;
       this.dropPending(session, reason, session.pending.turnId);
     }
+  }
+
+  /**
+   * The worker withdrew the request (cancel) or something more important came up (emergency). Unlike invalidate,
+   * which keeps an already heard readback replayable after an interruption, this drops it even after playback, so a
+   * later "yes" cannot submit a request the worker was told was cancelled.
+   */
+  cancelRequest(session: Session, reason: string): void {
+    session.requestGeneration++;
+    if (session.pending) this.dropPending(session, reason, session.pending.turnId);
+    session.replayable = null;
   }
 
   private dropPending(session: Session, reason: string, turnId: string): void {

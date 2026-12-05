@@ -3,7 +3,8 @@ import { normalize } from "./normalize.js";
 import { quoteForm } from "./voiceIntent.js";
 
 const NEGATION = /^(?:नहीं|नही|नहिं|ना|nahi|nahin|nahii|nai|no|nope|not)$/iu;
-const SPAN_FILLER = /^(?:हाँ|हां|जी|haan|han|yes|yeah|ok|okay|ओके|अरे|arre|बल्कि|balki|actually|मतलब|matlab|यानी|yaani)$/iu;
+// Forms of address ("सर 12 है क्या?") frame the answer; they are never part of a registered machine name.
+const SPAN_FILLER = /^(?:हाँ|हां|जी|haan|han|yes|yeah|ok|okay|ओके|अरे|arre|बल्कि|balki|actually|मतलब|matlab|यानी|yaani|सर|sir|madam|मैडम|साहब|sahab|saab|भाई|bhai|भैया|bhaiya)$/iu;
 const SPAN_TERMS: Record<string, string> = { "पार्ट": "part", "पार्ट्स": "part", parts: "part", "equipment": "machine" };
 const GENERIC_TERMS = new Set(["machine", "motor", "pump", "part"]);
 const bare = (word: string) => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "");
@@ -74,6 +75,9 @@ export interface FaultDiscussion {
   scope: string;
   description?: string;
   onset?: string;
+  /** Onset questions asked without an answer; after two the discussion moves on instead of looping. */
+  onsetAsks?: number;
+  onsetSkipped?: boolean;
   pattern?: string;
   lastInput?: string;
   evidence?: "missing" | "answered" | "unavailable";

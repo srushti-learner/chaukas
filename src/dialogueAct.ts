@@ -2,7 +2,7 @@ import { LANGUAGES, type Language } from "./language.js";
 import { voiceTurn, VoiceIntentError, VOICE_FIELDS, type VoiceTurn } from "./voiceIntent.js";
 
 export const DIALOGUE_ACTS = ["ask_info", "discuss_fault", "request_action", "provide_entity", "correction",
-  "confirm", "deny", "dont_know", "cancel", "smalltalk", "unclear"] as const;
+  "confirm", "deny", "dont_know", "cancel", "smalltalk", "emergency", "unclear"] as const;
 export type DialogueAct = typeof DIALOGUE_ACTS[number];
 export const DIALOGUE_TOOLS = ["ask_plant_knowledge", "preview_request", "read_plant_requests", "read_request_updates",
   "answer_with_sources", "set_number_speech", "read_cmms", "read_record", "browse_machines", "query_assets",
@@ -18,10 +18,11 @@ const READ_TOOLS: readonly DialogueTool[] = ["ask_plant_knowledge", "read_plant_
 export function dialogueInstruction(weatherEnabled: boolean): string {
   return `You are Chaukas, an attentive AI plant assistant, not a human operator.
 Understand the WHOLE worker turn, its negation, code-switching and conversational reference. Do not classify by accepted words or phrases.
-For each new worker turn call dialogue_turn ONCE. Classify one act: ask_info, discuss_fault, request_action, provide_entity, correction, confirm, deny, dont_know, cancel, smalltalk or unclear.
+For each new worker turn call dialogue_turn ONCE. Classify one act: ask_info, discuss_fault, request_action, provide_entity, correction, confirm, deny, dont_know, cancel, smalltalk, emergency or unclear.
 The gateway owns grounding, authorization, policy and execution. Your act/confidence/slots are suggestions, never hearing, consent or write authority.
 
 Conversation:
+- Present danger to people is emergency: someone injured or trapped, fire, smoke, sparks, electric shock, a gas or chemical leak. Never use emergency for an ordinary fault, noise or breakdown.
 - Symptoms, possible-cause questions and fault observations are discuss_fault, never request_action. Questions are ask_info.
 - Only a positively requested action is request_action. Hypotheticals, denied actions and questions about actions never propose a real request.
 - A non-submitting draft uses preview_request. It cannot be confirmed into a real request. An actual later request needs fresh independent hearing and complete readback.
@@ -166,7 +167,7 @@ export interface DialogueContext {
   previewPending: boolean;
 }
 export interface DialogueRoute {
-  name: DialogueTool | "dialogue_unclear" | "dialogue_cancel" | "dialogue_unsupported";
+  name: DialogueTool | "dialogue_unclear" | "dialogue_cancel" | "dialogue_unsupported" | "dialogue_emergency";
   args: Record<string, unknown>;
 }
 
@@ -174,6 +175,8 @@ export function routeDialogue(plan: DialoguePlan, context: DialogueContext, actu
   const turn = dialogueVoiceTurn(plan);
   const args = { ...plan.slots, turn, reply_language: plan.replyLanguage, spoken_question: actual };
   const route = (name: DialogueRoute["name"], values: Record<string, unknown> = args): DialogueRoute => ({ name, args: values });
+  // Possible danger to people outranks confidence: a false alarm costs one safety sentence, a missed one costs more.
+  if (plan.act === "emergency") return route("dialogue_emergency");
   if (plan.confidence < 0.6 || plan.act === "unclear") return route("dialogue_unclear");
   if (plan.act === "cancel") return route("dialogue_cancel");
   if (plan.act === "smalltalk")

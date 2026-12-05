@@ -23,6 +23,7 @@ import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
 import type { GroundedAnswerer } from "../src/groundedAnswer.js";
 import { voiceIntentFailure } from "../src/voiceIntent.js";
+import { recoveryReply } from "../src/intentRecovery.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -323,7 +324,7 @@ test("AUDIO a rejected first plan leaves no half-created discussion and the next
     expect(s.symptom).toBeUndefined();
     await b.onMessage(content({ turnComplete: true }));
     await b.onMessage(call("invented-repair", "discuss_fault", invented)); await settle(b);
-    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: voiceIntentFailure("hi") });
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: recoveryReply("hi", 1, true).say });
     expect(s.symptom).toBeUndefined(); expect(snapshot(s).symptom).toBeUndefined();
     await b.onMessage(content({ turnComplete: true }));
     await nativeWorker(b, "Hello.");
@@ -870,7 +871,7 @@ test("handled interpretation recovery uses the same Live voice, buffered until v
     const recovery = events.findIndex(value => value.type === "error_recovery");
     expect(recovery).toBeGreaterThan(events.findIndex(value => value.type === "error"));
     expect(events[recovery]).toMatchObject({ authority: "error_only", reason: "interpretation",
-      text: "I couldn't interpret that turn reliably. No request was submitted." });
+      text: recoveryReply("en", 1, true).say });
     expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: events[recovery].text });
     await b.onMessage(Object.assign(new LiveServerMessage(), { serverContent: { modelTurn: {
       parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64"), mimeType: "audio/pcm;rate=24000" } }] } } }));

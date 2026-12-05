@@ -25,6 +25,32 @@ const NUMBER_WORDS = new Set([...Object.keys(DIGIT_WORDS), ...Object.keys(TEEN_W
 
 const isDigits = (t: string) => /^[0-9]+$/.test(t);
 
+/**
+ * Words that only frame a confirmation ("yes, confirm THE WORK ORDER FOR compressor 12", "प्रेस 4 के लिए कन्फर्म करो").
+ * They carry no identifier, quantity, negation or new fault content, so dropping them cannot turn a different
+ * machine or a refusal into a match. "do"/"ek" are excluded because they can be spoken numbers.
+ */
+const CONFIRM_FRAMING = new Set(["for", "of", "the", "a", "an", "this", "that", "it", "please", "go", "ahead", "submit",
+  "create", "raise", "make", "work", "order", "request", "report", "ticket", "same", "ke", "liye", "lie", "ki",
+  "ka", "ko", "kar", "karo", "kardo", "kariye", "kijiye", "karein", "kare", "karna", "wahi", "vahi", "yahi", "wala", "wali", "wale",
+  "के", "लिए", "की", "का", "को", "कर", "करो", "करना", "करें", "कीजिए", "करिए", "दीजिए", "वही", "यही", "वाला", "वाली", "वाले",
+  "रिक्वेस्ट", "ऑर्डर", "वर्क", "टिकट", "रिपोर्ट"]);
+const CONFIRM_VERBS = new Set(["कन्फर्म", "कंफर्म", "कन्फ़र्म", "कंफ़र्म", "konfirm"]);
+
+/**
+ * The part of a reply that the model classified as a confirmation which still needs checking: framing words are
+ * removed and spelling variants of "confirm" are canonicalised. Everything else (names, numbers, negations, new
+ * details) is kept verbatim so the deterministic readback challenge still decides.
+ */
+export function confirmationCore(text: string): string {
+  const tokens = (text ?? "").normalize("NFKC").match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  return tokens.flatMap(token => {
+    const lower = token.toLowerCase();
+    if (CONFIRM_VERBS.has(lower)) return ["confirm"];
+    return CONFIRM_FRAMING.has(lower) ? [] : [token];
+  }).join(" ");
+}
+
 export function classifyReply(text: string): ReplyKind {
   const toks = asciiDigits(text ?? "").normalize("NFKC").toLowerCase().match(/[\p{L}\p{M}0-9]+/gu) ?? [];
   if (!toks.length) return "unclear";

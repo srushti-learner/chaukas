@@ -1,0 +1,233 @@
+/**
+ * Intent reliability: Chaukas acts on what a turn means, not on which words it happens to contain.
+ * The Live model is replaced by a fake that supplies the dialogue act, so these tests pin down how the
+ * deterministic layer responds once a turn has been classified.
+ */
+import type { LiveServerMessage } from "@google/genai";
+import { describe, expect, it } from "vitest";
+import { classifyReply, confirmationCore } from "../src/confirm.js";
+import { count } from "../src/db.js";
+import { routeDialogue, type DialoguePlan } from "../src/dialogueAct.js";
+import { emergencyReply, recoveryReply, recoveryStep } from "../src/intentRecovery.js";
+import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
+import { setup } from "./helpers.js";
+
+type ToolResponse = { id?: string; name?: string; response: Record<string, unknown> };
+
+class FakeLive implements LiveLike {
+  toolResponses: ToolResponse[] = [];
+  sendClientContent() {}
+  sendToolResponse(payload: { functionResponses: ToolResponse[] }) { this.toolResponses.push(...payload.functionResponses); }
+  sendRealtimeInput() {}
+  close() {}
+}
+
+const call = (id: string, args: Record<string, unknown>) =>
+  ({ toolCall: { functionCalls: [{ id, name: "dialogue_turn", args }] } }) as unknown as LiveServerMessage;
+
+/** A bridge on the seeded registry with typed turns, no second listen and an identity translator. */
+function conversation() {
+  const env = setup();
+  const { c, s } = env.make(null);
+  c.cfg.secondListenEnabled = false;
+  s.utterance = null;
+  const bridge = new LiveBridge(c.cfg, c, s, () => {}, null, async (text: string) => text);
+  const live = new FakeLive();
+  bridge.live = live;
+  bridge.liveConfig();
+  let turns = 0;
+  const turn = async (text: string, act: string, extra: Record<string, unknown> = {}, language = "en") => {
+    bridge.sendText(text);
+    await bridge.onMessage(call(`t${++turns}`, { act, confidence: 0.9, reply_language: language, purpose: "information",
+      observations: {}, slots: {}, ...extra }));
+    await Promise.all([...bridge.calls.values()].map(pending => pending.done));
+    return live.toolResponses.at(-1)!.response as { status: string; say: string };
+  };
+  const audit = async (kind: string) => {
+    await c.flushAudit();
+    return env.conn.prepare("SELECT payload FROM audit WHERE kind=? ORDER BY id").all(kind)
+      .map(row => JSON.parse(String((row as { payload: unknown }).payload)) as Record<string, unknown>);
+  };
+  const close = () => { bridge.close(); env.conn.close(); };
+  return { session: s, conn: env.conn, turn, audit, close };
+}
+
+const workOrder = (machine: string, issue = "air leak") =>
+  ["request_action", { tool: "report_breakdown", slots: { machine, issue } }] as const;
+
+describe("confirmationCore", () => {
+  it("drops request framing but keeps names, numbers and negation", () => {
+    expect(confirmationCore("Yes, confirm the work order for Compressor 12")).toBe("Yes confirm Compressor 12");
+    expect(confirmationCore("हाँ, प्रेस 4 के लिए कन्फर्म करो")).toBe("हाँ प्रेस 4 confirm");
+    expect(confirmationCore("Haan, Lathe 13 ke liye confirm")).toBe("Haan Lathe 13 confirm");
+    expect(confirmationCore("no, not for Press 4")).toBe("no not Press 4");
+  });
+
+  it("keeps words that can be spoken numbers", () => {
+    expect(confirmationCore("Press do confirm")).toBe("Press do confirm");
+    expect(classifyReply(confirmationCore("नहीं, कन्फर्म मत करो"))).not.toBe("confirm");
+  });
+});
+
+describe("confirming a readback by meaning", () => {
+  const cases = [
+    ["Compressor 12", "Yes, confirm the work order for Compressor 12", "en"],
+    ["Press 4", "हाँ, प्रेस 4 के लिए कन्फर्म करो", "hi"],
+    ["Lathe 13", "Haan, Lathe 13 ke liye confirm", "hi"],
+  ] as const;
+  for (const [machine, reply, language] of cases) {
+    it(`a framed confirmation "${reply}" submits exactly once`, async () => {
+      const chat = conversation();
+      try {
+        expect((await chat.turn(`Create a work order for ${machine}, air leak`, ...workOrder(machine))).status).toBe("readback");
+        chat.session.readbackPlayed = true;
+        expect((await chat.turn(reply, "confirm", {}, language)).status).toBe("executed");
+        expect(count(chat.conn, "work_orders")).toBe(1);
+        expect(chat.session.pending).toBeNull();
+      } finally { chat.close(); }
+    });
+  }
+
+  it("a framed confirmation naming another machine neither writes nor silently drops the request", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order for Compressor 12, air leak", ...workOrder("Compressor 12"));
+      chat.session.readbackPlayed = true;
+      const out = await chat.turn("Yes, confirm the work order for Press 4", "confirm");
+      expect(out).toMatchObject({ status: "unclear" });
+      expect(out.say).toMatch(/does not match this request for Air Compressor 12\. No request was submitted/);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+      expect(count(chat.conn, "approvals")).toBe(0);
+      expect(chat.session.pending).not.toBeNull();
+      expect((await chat.turn("Compressor 12", "confirm")).status).toBe("executed");
+      expect(count(chat.conn, "work_orders")).toBe(1);
+    } finally { chat.close(); }
+  });
+
+  it("a confirmation with the wrong number of the same machine type does not write", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order for Press 4, oil leak", ...workOrder("Press 4", "oil leak"));
+      chat.session.readbackPlayed = true;
+      expect((await chat.turn("Yes, confirm for Press 14", "confirm")).status).not.toBe("executed");
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("records what the model understood for every classified turn", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order for Compressor 12, air leak", ...workOrder("Compressor 12"));
+      const [record] = await chat.audit("dialogue_act");
+      expect(record).toMatchObject({ act: "request_action", confidence: 0.9, route: "report_breakdown", tool: "report_breakdown" });
+    } finally { chat.close(); }
+  });
+});
+
+describe("fault discussion", () => {
+  it("treats a form of address as framing, so \"सर 12\" offers Air Compressor 12 without selecting it", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("कंप्रेसर से आवाज़ आ रही है", "discuss_fault", { observations: { description: "आवाज़ आ रही है" } }, "hi");
+      const out = await chat.turn("सर 12 है क्या?", "provide_entity", { slots: { machine: "सर 12" } }, "hi");
+      expect(out.status).toBe("clarify");
+      expect(out.say).toMatch(/क्या Air Compressor twelve की बात/u);
+      expect(chat.session.symptom?.machine).toBeUndefined();
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("acknowledges a newly named machine and does not ask the onset question a third time", async () => {
+    const chat = conversation();
+    try {
+      const first = await chat.turn("मशीन से आवाज़ आ रही है", "discuss_fault", { observations: { description: "आवाज़ आ रही है" } }, "hi");
+      expect(first.say).toMatch(/कब/u);
+      const second = await chat.turn("कंप्रेसर 12 है", "provide_entity", { slots: { machine: "कंप्रेसर 12" } }, "hi");
+      expect(second.say).toContain("Air Compressor");
+      expect(second.say).toMatch(/कब/u);
+      const third = await chat.turn("हाँ, वही", "confirm", {}, "hi");
+      expect(third.say).not.toMatch(/कब से|पहली बार कब/u);
+      expect(await chat.audit("fault_question_skipped")).toEqual([{ field: "onset", asks: 2 }]);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+});
+
+describe("recovery ladder", () => {
+  it("climbs rephrase, choices, handoff and stays on handoff", () => {
+    expect([1, 2, 3, 4, 9].map(recoveryStep)).toEqual(["rephrase", "choices", "handoff", "handoff", "handoff"]);
+  });
+
+  it("keeps the status-check wording when a submission may be in flight, and translates other languages", () => {
+    expect(recoveryReply("en", 1, false).say).not.toMatch(/No request was submitted/);
+    expect(recoveryReply("ta", 2, true)).toMatchObject({ step: "choices", localized: false });
+    expect(recoveryReply("hi", 3, true)).toMatchObject({ step: "handoff", localized: true });
+  });
+
+  it("escalates on consecutive unclear turns, never repeats one sentence, and resets after an understood turn", async () => {
+    const chat = conversation();
+    try {
+      const replies = [];
+      for (let i = 0; i < 3; i++) replies.push((await chat.turn("umm the thing", "unclear")).say);
+      expect(new Set(replies).size).toBe(3);
+      expect(replies[0]).toMatch(/machine and what is wrong/);
+      expect(replies[1]).toMatch(/report a fault/);
+      expect(replies[2]).toMatch(/supervisor/);
+      for (const say of replies) expect(say).toMatch(/No request was submitted/);
+      expect((await chat.audit("intent_recovery")).map(row => row.step)).toEqual(["rephrase", "choices", "handoff"]);
+
+      expect((await chat.turn("Hello", "smalltalk", { slots: { topic: "greeting" } })).status).toBe("conversation");
+      expect((await chat.turn("umm", "unclear")).say).toMatch(/machine and what is wrong/);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("re-asks the missing field instead of a generic failure while a request waits for details", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order, air leak", ...workOrder(""));
+      const out = await chat.turn("umm", "unclear");
+      expect(out.say).toMatch(/still need the machine/);
+      expect(chat.session.clarification?.field).toBe("machine");
+    } finally { chat.close(); }
+  });
+});
+
+describe("cancel", () => {
+  it("cancelling after the readback was heard means a later confirmation cannot submit it", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order for Compressor 12, air leak", ...workOrder("Compressor 12"));
+      chat.session.readbackPlayed = true;
+      expect((await chat.turn("cancel it", "cancel")).status).toBe("cancelled");
+      expect(chat.session.pending).toBeNull();
+      expect((await chat.turn("Compressor 12", "confirm")).status).not.toBe("executed");
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+});
+
+describe("emergency act", () => {
+  const plan = (confidence: number): DialoguePlan => ({ act: "emergency", confidence, replyLanguage: "hi", purpose: "information",
+    observations: {}, slots: {} } as unknown as DialoguePlan);
+
+  it("routes to safety even at low confidence", () => {
+    expect(routeDialogue(plan(0.3), { requestPending: true, clarificationPending: false, previewPending: false }, "आग लग गई").name)
+      .toBe("dialogue_emergency");
+  });
+
+  it("gives a fixed safety reply, cancels the pending request and writes nothing", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order for Compressor 12, air leak", ...workOrder("Compressor 12"));
+      chat.session.readbackPlayed = true;
+      const out = await chat.turn("कंप्रेसर में आग लग गई है, एक आदमी को चोट लगी है", "emergency", {}, "hi");
+      expect(out).toMatchObject({ status: "safety", say: emergencyReply("hi", false).say });
+      expect(chat.session.pending).toBeNull();
+      expect(await chat.audit("safety_emergency")).toHaveLength(1);
+      await chat.turn("Yes, confirm Compressor 12", "confirm");
+      expect(count(chat.conn, "work_orders")).toBe(0);
+      expect(count(chat.conn, "approvals")).toBe(0);
+    } finally { chat.close(); }
+  });
+});

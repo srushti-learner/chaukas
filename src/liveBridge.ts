@@ -36,6 +36,7 @@ import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
 import { equipmentSpan, faultMachineName, genericEquipment, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
+import { emergencyReply, recoveryReply } from "./intentRecovery.js";
 import { SEMANTIC_TOOLS, VOICE_TURN_SCHEMA, quotedInTurn, voiceTurn, voicePlanDiagnostics, VoiceIntentError, voiceIntentFailure, quotedEntity, type VoiceTurn } from "./voiceIntent.js";
 import { DIALOGUE_TOOLS, dialogueInstruction, dialogueSchema, parseDialoguePlan, routeDialogue, type DialoguePlan } from "./dialogueAct.js";
 import { groundedAnswerer, groundedNotice, type GroundedAnswerer } from "./groundedAnswer.js";
@@ -264,6 +265,8 @@ export class LiveBridge implements Bridge {
   private publicSearchCount = 0;
   private rememberedInput?: object | number;
   private repairedInput?: object | number;
+  /** Consecutive turns Chaukas could not interpret with nothing waiting; drives the recovery ladder. */
+  private intentRecoveries = 0;
   private semanticRepair?: { input: object | number; owner: string; text: string };
   private awaitingResumeInput: boolean;
   private preview?: { scope: string; owner: string; machine?: string; issue?: string; priority?: string; candidate?: { id: string; label: string } };
@@ -973,6 +976,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     }
     let out: Out;
     let interpretationRecovery = false;
+    let laddered = false;
     let language = this.session.language;
     const symptomBeforePlan = this.session.symptom;
     const symptomSnapshot = symptomBeforePlan && structuredClone(symptomBeforePlan);
@@ -1012,8 +1016,12 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           && !/^(?:next(?: machines)?|repeat|अगली(?: मशीनें)?|दोहराओ)[.!?।]*$/iu.test(workerText.trim()));
     try {
       if (dialogueError) throw dialogueError;
-      if (dialoguePlan) this.toClient("event", { type: "dialogue_act", act: dialoguePlan.act,
-        confidence: dialoguePlan.confidence, reference: dialoguePlan.reference ?? null, route: name });
+      if (dialoguePlan) {
+        const record = { act: dialoguePlan.act, confidence: dialoguePlan.confidence, reference: dialoguePlan.reference ?? null, route: name };
+        this.toClient("event", { type: "dialogue_act", ...record });
+        // Keep the interpretation with the turn so a reviewer can see what Chaukas understood, not only what it did.
+        this.chaukas.recordAudit(trace.turnId, "dialogue_act", { ...record, tool: dialoguePlan.tool ?? null });
+      }
       if (this.cfg.voicePlanDiagnosticsEnabled && this.cfg.environment === "development" && this.cfg.deploymentMode === "local") {
         const diagnostics = voicePlanDiagnostics(args, workerText);
         diagnostics.input_context = { mode: this.session.requireAudioEvidence ? "audio" : "text",
@@ -1064,11 +1072,21 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       } else if (name === "dialogue_cancel") {
         if (this.session.executing) out = { status: "in_progress", say: "The submission is already in progress. Check its status before retrying." };
         else {
-          this.chaukas.invalidate(this.session, "dialogue_cancel");
+          this.chaukas.cancelRequest(this.session, "dialogue_cancel");
           this.session.clarification = null; this.session.symptom = undefined; this.preview = undefined;
           this.session.consumeSpeech(this.session.utterance);
           out = { status: "cancelled", say: "Okay, cancelled.", operation: { kind: "cancelled" } };
         }
+      } else if (name === "dialogue_emergency") {
+        // Safety first: never start, confirm or continue a plant request while someone may be in danger.
+        const inProgress = !!this.session.executing;
+        if (!inProgress) {
+          this.chaukas.cancelRequest(this.session, "dialogue_emergency");
+          this.session.clarification = null; this.session.symptom = undefined; this.preview = undefined;
+          this.session.consumeSpeech(this.session.utterance);
+        }
+        this.chaukas.recordAudit(trace.turnId, "safety_emergency", { confidence: dialoguePlan?.confidence, request_in_progress: inProgress });
+        out = emergencyReply(language, inProgress);
       } else if (name === "dialogue_unsupported") {
         out = { status: "blocked", say: dialoguePlan?.act === "request_action"
           ? "That action is not available here. I have not started it."
@@ -1079,7 +1097,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         else if (this.session.symptom) {
           if (this.session.symptom.phase === "machine") await this.offerDiscussionHint(this.session.symptom, trace, parentSignal);
           out = this.faultPrompt(this.session.symptom.phase, { fragment: true });
-        } else out = { status: "clarify", say: "What would you like to know or change? No request was submitted." };
+        } else if (this.session.clarification) out = this.chaukas.clarificationReminder(this.session)!;
+        else { out = this.recoveryOut(language, true, trace.turnId, "dialogue_unclear"); laddered = true; }
       } else if (name === "get_weather" && !this.weatherEnabled) {
         out = { status: "blocked", say: "Weather and browser location are disabled in this plant workspace." };
       } else if (this.session.symptom && explicitReport !== undefined && !this.session.pending && !this.session.executing
@@ -1235,7 +1254,13 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       const noSubmissionVerified = !this.session.executing
         && !["user_reply", "manage_cmms", "request_part", "request_lockout"].includes(name);
       interpretationRecovery = e instanceof VoiceIntentError;
-      out = e instanceof VoiceIntentError ? { status: "error", say: voiceIntentFailure(language, noSubmissionVerified), localized: true }
+      const idle = !this.session.pending && !this.session.executing && !this.session.symptom;
+      if (interpretationRecovery && idle) laddered = true;
+      out = interpretationRecovery && idle && this.session.clarification && noSubmissionVerified
+        ? { ...this.chaukas.clarificationReminder(this.session)!, status: "error" }
+        : interpretationRecovery && idle && !this.session.clarification
+          ? { ...this.recoveryOut(language, noSubmissionVerified, trace.turnId, "interpretation_failed"), status: "error" }
+        : e instanceof VoiceIntentError ? { status: "error", say: voiceIntentFailure(language, noSubmissionVerified), localized: true }
         : sourceTool ? { status: "error", say: sourceFailureSpeech(language), localized: true,
         answerSource: { workflow: name === "get_weather" ? "weather" : name === "get_current_datetime" ? "clock"
           : name === "answer_with_sources" ? "mixed" : name === "ask_general_question" ? "general" : "unresolved",
@@ -1260,6 +1285,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       this.toClient("event", { type: "error", message: e instanceof VoiceIntentError ? out.say : "The information source could not be reached. Please ask again.",
         turn_id: trace.turnId, failure });
     }
+    if (!laddered) this.intentRecoveries = 0;
     if (signal.aborted || !this.live) {
       if (out.result && item && this.work.active === item) {
         this.toClient("event", receipt(item, out));
@@ -1475,6 +1501,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const identity = await this.chaukas.authoriseSession(this.session);
     if (!identity || !this.chaukas.knowledge) throw new Error("Document authority is no longer available.");
     for (const citation of result.evidence) await this.chaukas.knowledge.source(identity, citation.chunk_id);
+  }
+
+  /** Climbs the recovery ladder one step for a turn that could not be understood while nothing was waiting. */
+  private recoveryOut(language: Language, noSubmissionVerified: boolean, turnId: string, cause: string): Out {
+    this.intentRecoveries++;
+    const reply = recoveryReply(language, this.intentRecoveries, noSubmissionVerified);
+    this.chaukas.recordAudit(turnId, "intent_recovery", { step: reply.step, failures: this.intentRecoveries, cause });
+    return { status: "clarify", say: reply.say, localized: reply.localized, recovery: reply.step };
   }
 
   private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean } = {}): Out {
@@ -1787,6 +1821,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       }
     }
     this.faultInput = input; state.lastInput = text;
+    const machineBefore = state.machine;
     const mentions = !spokenName ? this.chaukas.index.exactMentions("machine", text) : [];
     const numberReply = !!spokenName && /^\d+$/.test(normalize(spokenName));
     const referenceCategory = assetNameCategory(normalize(spokenName ?? "")) ?? assetNameCategory(normalize(state.unresolvedMachine ?? ""));
@@ -1794,7 +1829,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (match.status === "resolved" && match.candidates[0].score === 1 && (!match.readShorthand || candidateConfirmed)
       && !numberReply && match.candidates[0].alias === normalize(spokenName ?? mentions[0] ?? "")) {
       if (state.machine && state.machine !== match.candidates[0].label && turn?.kind !== "correction") {
-        state.description = state.onset = state.pattern = undefined;
+        state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = undefined;
         state.details = []; state.symptom = text; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
       }
       if (state.machine !== match.candidates[0].label) state.evidence = undefined;
@@ -1803,7 +1838,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       state.machineHelp = undefined; state.missingMachineCategory = undefined; state.machinePromptFingerprint = undefined;
     } else if (spokenName) {
       if (state.machine && state.machine !== match.candidates[0]?.label && turn?.kind !== "correction") {
-        state.description = state.onset = state.pattern = undefined;
+        state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = undefined;
         state.details = []; state.symptom = text; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
       }
       state.machine = undefined;
@@ -1863,16 +1898,24 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         acknowledgedObservation: !initial && state.description === text ? text : undefined,
       });
     }
+    // A machine named in this turn is acknowledged, so the worker hears that the name landed.
+    const knownMachine = state.machine && state.machine !== machineBefore ? state.machine : undefined;
     if (!state.description) {
       state.phase = "sound";
-      return prompt("sound", { fragment: !initial && !observation?.accepted,
+      return prompt("sound", { fragment: !initial && !observation?.accepted, knownMachine,
         acknowledged: observation?.timingOnly ? state.onset : undefined });
     }
-    if (!state.onset) { state.phase = "onset"; return prompt("onset"); }
+    if (!state.onset && !state.onsetSkipped) {
+      // Two unanswered onset questions are enough: move on rather than asking the same thing a third time.
+      state.onsetAsks = (state.onsetAsks ?? 0) + 1;
+      if (state.onsetAsks <= 2) { state.phase = "onset"; return prompt("onset", { knownMachine }); }
+      state.onsetSkipped = true;
+      this.chaukas.recordAudit(trace.turnId, "fault_question_skipped", { field: "onset", asks: state.onsetAsks - 1 });
+    }
     if (!state.machine) { state.phase = "machine"; return prompt("machine"); }
     if (state.evidence) {
       state.phase = state.evidence === "missing" && !state.pattern ? "pattern" : "history";
-      return prompt(state.phase);
+      return prompt(state.phase, { knownMachine });
     }
     state.phase = "history";
     const question = [...new Set([state.symptom, ...state.details])].join("\n");
