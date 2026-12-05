@@ -10,6 +10,7 @@ import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
 import type { SourcedRead } from "./sourceAnswers.js";
 import type { FaultPhase, FaultDiscussion } from "./faultConversation.js";
 import { registryCategoryName } from "./assetQuery.js";
+import { offerOnce, phrased, sessionReplyMemory, vary, type Phrase, type PhrasedLanguage, type ReplyMemory, type Variants } from "./replyPhrasing.js";
 
 function assignmentReadback(edit: TicketEdit, digits: (text: string) => string): string {
   const members = (value: string) => {
@@ -38,7 +39,9 @@ export type OperationalReply =
       facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
       heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string;
       rejectedCandidate?: string;
-      missingMachineCategory?: FaultDiscussion["missingMachineCategory"]; machineHelp?: FaultDiscussion["machineHelp"] }
+      missingMachineCategory?: FaultDiscussion["missingMachineCategory"]; machineHelp?: FaultDiscussion["machineHelp"];
+      /** Defaults to true. False suppresses any suggestion to raise a request, e.g. after the bridge already offered once. */
+      offerRequest?: boolean }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
   | { kind: "clarification"; field: MissingField; choices: string[]; candidate?: string; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
   | { kind: "stock"; label: string; quantity: number; recordId?: string; includeRecordId?: boolean }
@@ -141,6 +144,182 @@ const MARATHI_STATUS: Record<string, string> = {
   DONE: "पूर्ण झाला आहे", CANCELED: "रद्द झाला आहे", SKIPPED: "वगळला आहे",
 };
 
+/*
+ * Reviewed conversational scaffolding. Every variant carries the same meaning and safety boundary; only the wording
+ * rotates so a listening worker does not hear the same sentence twice in a row. Facts are interpolated by callers
+ * from records only. Questions about what the worker already noticed never invite them to approach equipment.
+ */
+const GREETINGS: Variants<Phrase> = [
+  { en: GREETING.en, hi: GREETING.hi, mr: GREETING.mr },
+  { en: "Hello! What can I do for you?", hi: "नमस्ते! बताइए, क्या देखना है?", mr: "नमस्कार! सांगा, काय पाहायचे आहे?" },
+  { en: "Hi there! What do you need?", hi: "नमस्ते जी! बताइए, क्या मदद चाहिए?", mr: "नमस्कार! कशात मदत करू?" },
+];
+const DELETE_UNSUPPORTED: Variants<Phrase> = [
+  { en: "I can't delete work orders in Chaukas. I can read their details.",
+    hi: "चौकस में वर्क ऑर्डर डिलीट नहीं कर सकती। उसकी जानकारी पढ़ सकती हूँ।",
+    mr: "चौकसमध्ये कार्य आदेश हटवता येत नाही. त्याचे तपशील वाचू शकते." },
+  { en: "Deleting work orders isn't something I can do here, but I can read one out for you.",
+    hi: "वर्क ऑर्डर डिलीट करना मेरे बस में नहीं है, पर उसकी जानकारी सुना सकती हूँ।",
+    mr: "कार्य आदेश हटवणे मला जमत नाही, पण त्याचे तपशील वाचून दाखवू शकते." },
+];
+const FAULT_ACK: Variants<Phrase> = [
+  { en: "Okay.", hi: "अच्छा।", mr: "बरं." },
+  { en: "Got it.", hi: "ठीक है।", mr: "ठीक आहे." },
+  { en: "I see.", hi: "समझ गई।", mr: "समजले." },
+];
+const FAULT_QUESTIONS: Record<Exclude<FaultPhase, "machine" | "history">, Variants<Phrase>> = {
+  sound: [
+    { en: "What did it sound like: rattling, grinding, or something else you already heard?",
+      hi: "पहले सुनी आवाज़ कैसी थी: खड़खड़ाहट, घिसने जैसी, या कुछ और?",
+      mr: "आधी ऐकलेला आवाज कसा होता: खडखड, घासल्यासारखा, की आणखी काही?" },
+    { en: "What did the sound you heard sound like to you: a rattle, a grind, or something different?",
+      hi: "आपने जो आवाज़ सुनी, वो किस तरह की थी: खड़खड़, घिसने जैसी, या कुछ और?",
+      mr: "तुम्ही ऐकलेला आवाज कसा वाटला: खडखड, घासल्यासारखा, की वेगळा?" },
+    { en: "Was the sound you noticed more of a rattle, a grind, or something else?",
+      hi: "जो आवाज़ सुनाई दी थी, वो खड़खड़ जैसी थी, घिसने जैसी, या कुछ और?",
+      mr: "जो आवाज ऐकला तो खडखडीसारखा होता, घासल्यासारखा, की आणखी काही?" },
+  ],
+  onset: [
+    { en: "When did you first notice that sound?", hi: "यह आवाज़ पहली बार कब सुनी थी?", mr: "हा आवाज पहिल्यांदा कधी ऐकला?" },
+    { en: "Since when has it been making that sound?", hi: "ये आवाज़ कब से आ रही है?", mr: "हा आवाज कधीपासून येत आहे?" },
+    { en: "When did that sound first start?", hi: "पहली बार ये आवाज़ कब सुनाई दी?", mr: "हा आवाज पहिल्यांदा कधी जाणवला?" },
+  ],
+  pattern: [
+    { en: "From what you already noticed, was it continuous or intermittent?",
+      hi: "पहले जो महसूस हुआ था, वह लगातार था या रुक-रुककर?", mr: "आधी जाणवलेला आवाज सतत होता की मधूनमधून?" },
+    { en: "From what you noticed, was it constant or on and off?",
+      hi: "जितना आपने नोटिस किया, वो लगातार था या बीच-बीच में?", mr: "तुम्हाला जे जाणवले, ते सतत होते की मधूनमधून?" },
+    { en: "As far as you noticed, did it keep going steadily or come and go?",
+      hi: "आपने जितना देखा-सुना, वो लगातार चल रहा था या रुक-रुककर?", mr: "जितके लक्षात आले, ते सतत चालू होते की थांबून थांबून?" },
+  ],
+  report: [
+    { en: "Sure. Tell me the machine and the full fault, and I'll read the request back before anything is sent.",
+      hi: "ठीक है। मशीन का नाम और पूरी समस्या बताइए, भेजने से पहले मैं पूरी रिक्वेस्ट पढ़कर सुनाऊँगी।",
+      mr: "ठीक आहे. मशीनचे नाव आणि संपूर्ण समस्या सांगा, पाठवण्यापूर्वी मी रिक्वेस्ट वाचून दाखवेन." },
+    { en: "Okay. Which machine is it, and what's the full fault? Nothing is sent until you confirm.",
+      hi: "ज़रूर। किस मशीन में, और क्या दिक्कत है? आपके confirm करने तक कुछ नहीं भेजा जाएगा।",
+      mr: "नक्की. कोणती मशीन, आणि नेमकी काय समस्या आहे? तुमच्या पुष्टीशिवाय काहीही पाठवले जाणार नाही." },
+  ],
+  changed: [
+    { en: "The conversation context changed. Could you describe the problem again?",
+      hi: "इस बातचीत की जानकारी बदल गई है। दिक्कत फिर से बताइए?",
+      mr: "संभाषणातील माहिती बदलली आहे. समस्या पुन्हा सांगाल का?" },
+    { en: "The context changed, so could you tell me the problem once more?",
+      hi: "बातचीत में कुछ बदल गया है। एक बार फिर बताइए, क्या दिक्कत है?",
+      mr: "संभाषणात काही बदलले आहे. समस्या एकदा पुन्हा सांगाल का?" },
+  ],
+};
+const QUIET_QUESTIONS: Record<"sound" | "onset", Variants<Phrase>> = {
+  sound: [
+    { en: "What have you already noticed about the problem?", hi: "समस्या के बारे में अब तक क्या देखा या सुना था?",
+      mr: "समस्येबद्दल आतापर्यंत काय पाहिले किंवा ऐकले होते?" },
+    { en: "Tell me what you've noticed so far.", hi: "अब तक क्या-क्या नोटिस किया, बताइए?",
+      mr: "आतापर्यंत काय लक्षात आले ते सांगा." },
+  ],
+  onset: [
+    { en: "When did you first notice it?", hi: "यह पहली बार कब महसूस हुआ था?", mr: "हे पहिल्यांदा कधी जाणवले?" },
+    { en: "Since when has this been happening?", hi: "ये दिक्कत कब से है?", mr: "ही अडचण कधीपासून आहे?" },
+    { en: "When did this first start?", hi: "पहली बार ये कब नोटिस किया?", mr: "हे पहिल्यांदा कधी लक्षात आले?" },
+  ],
+};
+const HISTORY: Record<"read" | "share", Variants<Phrase>> = {
+  read: [
+    { en: "Thanks, that's a clear picture, and worth passing on to an engineer. Want me to check this machine's recorded history?",
+      hi: "ठीक है, बात समझ आ गई। ये बातें इंजीनियर को भी बता दीजिए। मशीन की रिकॉर्ड हुई history सुनाऊँ?",
+      mr: "ठीक आहे, चित्र स्पष्ट झाले. ही निरीक्षणे अभियंत्यालाही सांगा. मशीनचा नोंदवलेला इतिहास ऐकायचा आहे का?" },
+    { en: "That helps, and an engineer should hear it too. Should I look up this machine's recorded history?",
+      hi: "अच्छा, ये काम की जानकारी है, इंजीनियर को ज़रूर बताइए। इस मशीन की पिछली history देखूँ?",
+      mr: "ही माहिती उपयोगी आहे, अभियंत्याला नक्की सांगा. या मशीनचा नोंदवलेला इतिहास पाहू का?" },
+    { en: "Okay, I have the details; do share them with an engineer. Would you like this machine's recorded history?",
+      hi: "समझ गई। इंजीनियर को ये सब बता दीजिएगा। चाहें तो मशीन का पुराना रिकॉर्ड सुना दूँ?",
+      mr: "समजले. हे सगळे अभियंत्याला सांगा. हवे असल्यास मशीनच्या जुन्या नोंदी वाचू का?" },
+  ],
+  share: [
+    { en: "Thanks, that's a clear picture. You can share these observations with an engineer.",
+      hi: "ठीक है, बात समझ आ गई। ये बातें इंजीनियर को बता सकते हैं।",
+      mr: "ठीक आहे, चित्र स्पष्ट झाले. ही निरीक्षणे अभियंत्याला सांगू शकता." },
+    { en: "That helps. These observations are worth passing on to an engineer.",
+      hi: "अच्छा, ये काम की जानकारी है। इंजीनियर को ज़रूर बताइए।",
+      mr: "ही माहिती उपयोगी आहे. ती अभियंत्याला नक्की सांगा." },
+  ],
+};
+/** The single soft request offer of a read-only discussion; never repeated within a session or when the caller opts out. */
+const REQUEST_OFFER: Phrase = {
+  en: "If you'd like it logged as a request, just say so.",
+  hi: "रिक्वेस्ट बनवानी हो तो बस बता दीजिए।",
+  mr: "रिक्वेस्ट नोंदवायची असेल तर फक्त सांगा.",
+};
+const FAULT_ECHO: Variants<Phrase> = [
+  { en: "Okay, {said}.", hi: "अच्छा, {said}।", mr: "बरं, {said}." },
+  { en: "Got it, {said}.", hi: "ठीक है, {said}।", mr: "ठीक आहे, {said}." },
+  { en: "I see, {said}.", hi: "समझ गई, {said}।", mr: "समजले, {said}." },
+];
+const FRAGMENT: Phrase = { en: "Sorry, I didn't quite get that.", hi: "माफ़ कीजिए, बात साफ़ नहीं हुई।", mr: "माफ करा, नीट समजले नाही." };
+const KNOWN_MACHINE: Phrase = { en: 'This is about "{machine}".', hi: 'हम "{machine}" की बात कर रहे हैं।', mr: 'आपण "{machine}" बद्दल बोलत आहोत.' };
+const NO_GUIDANCE: Phrase = {
+  en: "I didn't find approved guidance for this in the plant docs.",
+  hi: "approve हुए docs में इन बातों के लिए जाँच के निर्देश नहीं मिले।",
+  mr: "या निरीक्षणांसाठी मंजूर दस्तऐवजांत तपासणीचे निर्देश सापडले नाहीत.",
+};
+const SUMMARY_LABELS: Readonly<Record<PhrasedLanguage, readonly [string, string, string, string]>> = {
+  en: ["Machine", "You described", "First noticed", "Pattern"],
+  hi: ["मशीन", "आपने बताया", "कब से", "पैटर्न"],
+  mr: ["मशीन", "तुम्ही सांगितले", "वेळ", "स्वरूप"],
+};
+// Machine prompts stay stable for identical facts: the live bridge escalates list -> supervisor -> paused when one repeats.
+const MACHINE_PROMPT: Phrase = {
+  en: "Which machine is it? If you're not sure of the name or ID, I can read out the registered machines.",
+  hi: "कौन सी मशीन है? नाम या आईडी याद नहीं तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।",
+  mr: "कोणती मशीन आहे? नाव किंवा आयडी आठवत नसेल तर नोंदणीकृत नावांची यादी वाचू शकते.",
+};
+const MACHINE_HELP: Record<NonNullable<FaultDiscussion["machineHelp"]>, Phrase> = {
+  list: {
+    en: "No problem. I can read out the registered names. Or is a name or label already safely visible?",
+    hi: "कोई बात नहीं। दर्ज नामों की लिस्ट सुना सकती हूँ। या कोई नाम या लेबल पहले से सुरक्षित जगह से दिख रहा है?",
+    mr: "काही हरकत नाही. नोंदवलेली नावे वाचू शकते. किंवा नाव किंवा लेबल आधीच सुरक्षित जागेवरून दिसत आहे का?",
+  },
+  supervisor: {
+    en: "That's okay. A supervisor or engineer will know the registered name, could you check with them? No machine is selected yet.",
+    hi: "कोई बात नहीं। मशीन का दर्ज नाम सुपरवाइज़र या इंजीनियर से पूछ लीजिए। अभी कोई मशीन नहीं चुनी है।",
+    mr: "हरकत नाही. नोंदवलेले नाव पर्यवेक्षक किंवा अभियंत्याला विचारा. अजून कोणतीही मशीन निवडलेली नाही.",
+  },
+  paused: {
+    en: "Let's pause on the machine for now; I can't pick one without its registered name. Just tell me once you have it.",
+    hi: "चलिए, नाम मिलने तक मशीन की बात यहीं रोकते हैं। दर्ज नाम के बिना मशीन तय नहीं कर सकती। नाम मिले तो बता दीजिए।",
+    mr: "नाव मिळेपर्यंत मशीनचा विषय इथेच थांबवू. नोंदवलेल्या नावाशिवाय मशीन ओळखता येत नाही. नाव समजल्यावर सांगा.",
+  },
+};
+const CANDIDATE: Variants<Phrase> = [
+  { en: "Do you mean {name}?", hi: "क्या {name} की बात कर रहे हैं?", mr: "{name} म्हणायचे आहे का?" },
+  { en: "Did you mean {name}?", hi: "आप {name} की बात कर रहे हैं?", mr: "तुम्हाला {name} म्हणायचे आहे का?" },
+  { en: "Just to check, is it {name}?", hi: "एक बार पक्का कर लूँ, {name}?", mr: "खात्री करते, {name} का?" },
+];
+// The quantity clause stays identical across variants; only the lead-in rotates.
+const STOCK: Variants<Phrase> = [
+  { en: "There are {quantity} pieces of {label} available.", hi: "{label} के {quantity} पीस स्टॉक में हैं।", mr: "{label} चे {quantity} नग उपलब्ध आहेत." },
+  { en: "Right now, there are {quantity} pieces of {label} available.", hi: "अभी {label} के {quantity} पीस स्टॉक में हैं।",
+    mr: "सध्या {label} चे {quantity} नग उपलब्ध आहेत." },
+  { en: "As per the record, there are {quantity} pieces of {label} available.", hi: "रिकॉर्ड के हिसाब से {label} के {quantity} पीस स्टॉक में हैं।",
+    mr: "नोंदीनुसार {label} चे {quantity} नग उपलब्ध आहेत." },
+];
+const NO_ORDERS: Variants<Readonly<Record<"hi" | "mr", string>>> = [
+  { hi: "{machine} के लिए कोई खुला वर्क ऑर्डर नहीं है।", mr: "{machine} साठी कोणताही उघडा कार्य आदेश नाही." },
+  { hi: "{machine} पर अभी कोई खुला वर्क ऑर्डर नहीं है।", mr: "{machine} साठी सध्या एकही उघडा कार्य आदेश नाही." },
+];
+const ORDER_COUNT: Variants<Readonly<Record<"hi" | "mr", string>>> = [
+  { hi: "{machine} के {count} खुले वर्क ऑर्डर हैं।", mr: "{machine} साठी {count} कार्य आदेश आहेत." },
+  { hi: "{machine} पर {count} वर्क ऑर्डर खुले हैं।", mr: "{machine} च्या नोंदीत {count} कार्य आदेश आहेत." },
+];
+
+/** Fills `{name}` holes with already-spoken facts; a missing fact is a programming error, never a silent gap. */
+function fill(template: string, facts: Readonly<Record<string, string>>): string {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => {
+    const value = facts[key];
+    if (value === undefined) throw new Error(`Missing reply fact: ${key}`);
+    return value;
+  });
+}
+
 function marathiConfirm(challenge: Challenge | null, word: string): string | null {
   if (!challenge) return ["haan", "हाँ", "हां", "ho", "hoy", "हो", "होय"].includes(word)
     ? "योग्य असल्यास होय म्हणा, नाहीतर नाही म्हणा." : null;
@@ -150,7 +329,7 @@ function marathiConfirm(challenge: Challenge | null, word: string): string | nul
     : "पुष्टीसाठी पार्टचा क्रमांक किंवा पूर्ण नाव सांगा.";
 }
 
-function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpeech>): string | null {
+function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpeech>, memory: ReplyMemory | undefined): string | null {
   const digits = (text: string) => spokenDigits(text, numbers.identifierLanguage);
   const quantity = (value: number, safety = false) => spokenQuantity(String(value), numbers.numberLanguage, safety);
   const machine = (label: string, safety = false) => spokenEquipment(label, "mr", safety, numbers);
@@ -159,7 +338,7 @@ function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpe
   switch (reply.kind) {
     case "fault_help": case "unsupported_operation": case "request_preview": return null;
     case "assistant_help": return assistantHelp(reply, "mr");
-    case "greeting": return GREETING.mr;
+    case "greeting": return vary(memory, reply, "greeting", GREETINGS).mr;
     case "voice_sample": return SAMPLE.mr;
     case "clarification": {
       const heard = reply.heardIssue ? `${fault(reply.heardIssue)} अद्याप कोणतीही विनंती पाठवलेली नाही. ` : "";
@@ -176,10 +355,10 @@ function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpe
         + (choices ? `${choices} यांपैकी कोणते ${reply.field === "machine" ? "मशीन" : "पार्ट"}?`
           : `${reply.field === "machine" ? "मशीनचे" : "पार्टचे"} पूर्ण नोंदणीकृत नाव सांगा.`);
     }
-    case "stock": return stockReply(reply, "mr", numbers);
+    case "stock": return stockReply(reply, "mr", numbers, memory);
     case "orders":
-      if (!reply.orders.length) return `${machine(reply.machine)} साठी कोणताही उघडा कार्य आदेश नाही.`;
-      return `${machine(reply.machine)} साठी ${quantity(reply.orders.length)} कार्य आदेश आहेत. `
+      if (!reply.orders.length) return fill(vary(memory, reply, "orders", NO_ORDERS).mr, { machine: machine(reply.machine) });
+      return fill(vary(memory, reply, "orders", ORDER_COUNT).mr, { machine: machine(reply.machine), count: quantity(reply.orders.length) }) + " "
         + `पहिला आदेश${reply.includeRecordId ? ` ${spokenWorkOrderId(String(reply.orders[0].id), numbers.identifierLanguage)}` : ""}: ${reply.orders[0].status && MARATHI_STATUS[reply.orders[0].status]
           ? MARATHI_STATUS[reply.orders[0].status] : "मूळ स्थिती स्क्रीनवर पाहा"}. संपूर्ण यादी स्क्रीनवर आहे.`;
     case "readback": {
@@ -312,25 +491,92 @@ export function operationalSpeechLabels(reply: OperationalReply | undefined, lan
   return labels;
 }
 
-function stockReply(reply: Extract<OperationalReply, { kind: "stock" }>, language: Language, numbers: Readonly<NumberSpeech>): string {
+type FaultHelp = Extract<OperationalReply, { kind: "fault_help" }>;
+
+/** Spoken words only: trailing punctuation would double up once the echo adds its own. */
+function echoText(text: string, numbers: Readonly<NumberSpeech>): string {
+  return spokenNumericText(text, numbers).trim().replace(/[\s.!?।,;:]+$/u, "");
+}
+
+/**
+ * One read-only symptom turn: recap facts, acknowledge what the worker just said, then ask a single question.
+ * Never proposes or submits a request; at most one soft offer per session when requests are available.
+ */
+function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonly<NumberSpeech>, memory: ReplyMemory | undefined): string {
+  // Machine prompts must stay identical for identical facts so the bridge can detect a repeat and escalate the help.
+  const turn = reply.phase === "machine" ? undefined : memory;
+  const pick = (slot: string, variants: Variants<Phrase>) => vary(turn, reply, slot, variants)[language];
+  const equipment = (label: string) => spokenEquipment(label, numbers.numberLanguage, false, numbers);
+  let prompt: string;
+  if (reply.phase === "machine") prompt = machinePrompt(reply, language, numbers);
+  else if (reply.phase === "history") {
+    prompt = pick("fault_history", HISTORY[reply.canReadHistory === false ? "share" : "read"]);
+    if (reply.offerRequest !== false && offerOnce(memory, reply, "request_offer")) prompt += ` ${REQUEST_OFFER[language]}`;
+  } else if (reply.noise === false && (reply.phase === "sound" || reply.phase === "onset"))
+    prompt = pick(`fault_quiet_${reply.phase}`, QUIET_QUESTIONS[reply.phase]);
+  else prompt = pick(`fault_${reply.phase}`, FAULT_QUESTIONS[reply.phase]);
+
+  const leads: string[] = [];
+  if (reply.knownMachine) leads.push(fill(KNOWN_MACHINE[language], { machine: equipment(reply.knownMachine) }));
+  if (reply.rejectedCandidate) {
+    const name = equipment(reply.rejectedCandidate);
+    leads.push(language === "mr" ? `ठीक आहे, ${name} नाही.` : language === "hi" ? `ठीक है, ${name} नहीं।` : `Okay, not ${name}.`);
+  }
+  const said = [reply.acknowledgedObservation, reply.acknowledged]
+    .flatMap(text => text ? [echoText(text, numbers)] : []).filter(Boolean);
+  if (said.length) leads.push(fill(pick("fault_ack", FAULT_ECHO), { said: said.join(", ") }));
+  if (reply.fragment) leads.push(FRAGMENT[language]);
+
+  const labels = SUMMARY_LABELS[language], facts = reply.facts;
+  const values = facts ? [facts.machine, facts.description, facts.onset, facts.pattern] : [];
+  const summary = values.flatMap((value, index) => !value || values.indexOf(value) !== index ? []
+    : [`${labels[index]}: "${index === 0 ? equipment(value) : spokenNumericText(value, numbers)}"`]).join(language === "hi" ? "। " : ". ");
+  const guidance = reply.noGuidance ? NO_GUIDANCE[language] : "";
+  if (!leads.length && !summary && !guidance && (reply.phase === "sound" || reply.phase === "onset" || reply.phase === "pattern"))
+    leads.push(pick("fault_ack", FAULT_ACK));
+  return [summary && `${summary}${language === "hi" ? "।" : "."}`, guidance, ...leads, prompt].filter(Boolean).join(" ");
+}
+
+function machinePrompt(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonly<NumberSpeech>): string {
+  if (reply.machineHelp) return MACHINE_HELP[reply.machineHelp][language];
+  if (!reply.heardMachine && !reply.machineCandidate) return MACHINE_PROMPT[language];
+  const name = (label: string) => spokenEquipment(label, numbers.numberLanguage, false, numbers);
+  if (reply.machineCandidate) return fill(CANDIDATE[0][language], { name: name(reply.machineCandidate) });
+  const heard = name(reply.heardMachine ?? ""), names = reply.machineChoices?.map(name).join("; ");
+  const category = reply.missingMachineCategory && registryCategoryName(reply.missingMachineCategory, language);
+  const mr = language === "mr", hi = language === "hi";
+  // A motor is usually part of a machine: ask for the machine it belongs to.
+  const component = reply.missingMachineCategory === "motor";
+  const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}${component
+    ? "ही मोटर कोणत्या मशीनमध्ये आहे? त्या मशीनचे नोंदवलेले नाव सांगा, किंवा " : ""}नोंदवलेल्या मशीनची यादी वाचू शकते.`
+    : hi ? `${category ? `${category} का कोई दर्ज नाम नहीं मिला। ` : ""}${component
+    ? "यह मोटर किस मशीन में लगी है? उस मशीन का दर्ज नाम बताइए, या " : ""}दर्ज मशीनों की लिस्ट सुना सकती हूँ।`
+    : `${category ? `No registered ${category} names were found. ` : ""}${component
+    ? "Which machine is this motor part of? Say that machine's registered name, or " : ""}I can read the registered machine names.`;
+  return mr ? `"${heard}" हे नाव नोंदीत सापडले नाही. ${names ? `इतर नोंदणीकृत नावे: ${names}. यापैकी कोणते असल्यास पूर्ण नाव सांगा.` : list}`
+    : hi ? `"${heard}" नाम रिकॉर्ड में नहीं मिला। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कोई है तो पूरा नाम बताइए।` : list}`
+    : `I couldn't find "${heard}" in the records. ${names ? `Other registered names: ${names}. Say the full name if it's one of these.` : list}`;
+}
+
+function stockReply(reply: Extract<OperationalReply, { kind: "stock" }>, language: Language, numbers: Readonly<NumberSpeech>,
+  memory: ReplyMemory | undefined): string {
   const label = spokenDigits(reply.label, numbers.identifierLanguage), quantity = spokenQuantity(String(reply.quantity), numbers.numberLanguage);
-  const summary: Record<Language, string> = {
-    en: `${quantity} pieces of ${label} are available.`, hi: `${label} के ${quantity} पीस स्टॉक में हैं।`,
-    mr: `${label} चे ${quantity} नग उपलब्ध आहेत.`, bn: `${label}-এর ${quantity}টি পাওয়া যায়।`,
+  const summary = phrased(language) ? fill(vary(memory, reply, "stock", STOCK)[language], { label, quantity }) : {
+    bn: `${label}-এর ${quantity}টি পাওয়া যায়।`,
     ta: `${label}: ${quantity} பாகங்கள் கிடைக்கின்றன.`, te: `${label}: ${quantity} భాగాలు అందుబాటులో ఉన్నాయి.`,
-  };
-  if (!reply.includeRecordId || !reply.recordId) return summary[language];
+  }[language];
+  if (!reply.includeRecordId || !reply.recordId) return summary;
   const id = spokenDigits(reply.recordId, numbers.identifierLanguage);
   const suffix: Record<Language, string> = {
     en: `CMMS part ID: ${id}.`, hi: `सीएमएमएस पार्ट आईडी ${id} है।`, mr: `सीएमएमएस पार्ट आयडी ${id}.`,
     bn: `সিএমএমএস পার্ট আইডি ${id}।`, ta: `சிஎம்எம்எஸ் பாக அடையாளம் ${id}.`, te: `సిఎంఎంఎస్ భాగం ఐడీ ${id}.`,
   };
-  return `${summary[language]} ${suffix[language]}`;
+  return `${summary} ${suffix[language]}`;
 }
 
 /** Only reviewed scaffolding is localised; verified number speech never changes the underlying identities. */
 export function renderOperationalReply(reply: OperationalReply | undefined, language: Language,
-  numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string | null {
+  numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH, memory: ReplyMemory | undefined = sessionReplyMemory(numbers)): string | null {
   if (!reply) return null;
   if (reply.kind === "request_preview") {
     const prefix = { en: "Unsubmitted preview only; not confirmable.", hi: "सिर्फ मसौदा है; भेजा नहीं गया और पुष्टि से नहीं भेजा जा सकता।",
@@ -340,100 +586,18 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
   }
   if (reply.kind === "clarification" && reply.candidate) {
     const name = spokenEquipment(reply.candidate, numbers.numberLanguage, false, numbers);
-    return { en: `Do you mean ${name}?`, hi: `क्या ${name} की बात कर रहे हैं?`, mr: `${name} म्हणायचे आहे का?`,
+    if (phrased(language)) return fill(vary(memory, reply, "candidate", CANDIDATE)[language], { name });
+    return {
       bn: `আপনি কি ${name} বোঝাচ্ছেন?`, ta: `${name} என்பதைத்தான் சொல்கிறீர்களா?`, te: `${name} గురించే చెబుతున్నారా?` }[language];
   }
-  if (reply.kind === "unsupported_operation") return {
-    en: "I can't delete work orders in Chaukas. I can read their details.",
-    hi: "चौकस में वर्क ऑर्डर डिलीट नहीं कर सकती। उसकी जानकारी पढ़ सकती हूँ।",
-    mr: "चौकसमध्ये कार्य आदेश हटवता येत नाही. त्याचे तपशील वाचू शकते.",
+  if (reply.kind === "unsupported_operation") return phrased(language) ? vary(memory, reply, "delete", DELETE_UNSUPPORTED)[language] : {
     bn: "চৌকসে কাজের আদেশ মুছতে পারি না। তার বিবরণ পড়তে পারি।",
     ta: "சௌகஸில் வேலை ஆணைகளை நீக்க முடியாது. அவற்றின் விவரங்களைப் படிக்கலாம்.",
     te: "చౌకస్‌లో పని ఆదేశాలను తొలగించలేను. వాటి వివరాలను చదవగలను.",
   }[language];
   if (reply.kind === "greeting" && reply.salutation && reply.salutation !== "hello")
     return SALUTATIONS[reply.salutation][language];
-  if (reply.kind === "fault_help") {
-    if (language !== "en" && language !== "hi" && language !== "mr") return null;
-    const hi = language === "hi", mr = language === "mr";
-    const prompts: Record<FaultPhase, [string, string, string]> = {
-      sound: ["What did it sound like: rattling, grinding, or something else you already heard?", "पहले सुनी आवाज़ कैसी थी: खड़खड़ाहट, घिसने जैसी, या कुछ और?", "आधी ऐकलेला आवाज कसा होता: खडखड, घासल्यासारखा, की आणखी काही?"],
-      onset: ["When did you first notice that sound?", "यह आवाज़ पहली बार कब सुनी थी?", "हा आवाज पहिल्यांदा कधी ऐकला?"],
-      machine: ["Which machine was it? I can read the registered names if you don't know its name or ID.", "कौनसी मशीन थी? नाम या आईडी याद नहीं तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।", "कोणती मशीन होती? नाव किंवा आयडी आठवत नसेल तर नोंदणीकृत नावांची यादी वाचू शकते."],
-      pattern: ["From what you already noticed, was it continuous or intermittent?", "पहले जो महसूस हुआ था, वह लगातार था या रुक-रुककर?", "आधी जाणवलेला आवाज सतत होता की मधूनमधून?"],
-      history: ["You can share these observations with an engineer; no request was submitted. Would you like the machine's recorded history?", "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट नहीं भेजी गई। मशीन की रिकॉर्ड हुई history सुननी है?", "ही निरीक्षणे अभियंत्याला सांगू शकता. कोणतीही रिक्वेस्ट पाठवलेली नाही. मशीनचा नोंदवलेला इतिहास ऐकायचा आहे का?"],
-      report: ["Please say the machine and the full fault you want to report. Discussion alone does not create a request.", "रिक्वेस्ट के लिए मशीन और पूरी समस्या फिर बताइए। अभी कोई रिक्वेस्ट दर्ज नहीं हुई है।", "ज्या मशीनची समस्या नोंदवायची आहे, तिचे नाव आणि संपूर्ण समस्या पुन्हा सांगा. फक्त चर्चेतून रिक्वेस्ट तयार होत नाही."],
-      changed: ["The session context changed. Please describe the symptom again.", "इस बातचीत की जानकारी बदल गई है। दिक्कत फिर बताइए।", "संभाषणातील माहिती बदलली आहे. समस्या पुन्हा सांगा."],
-    };
-    let prompt = prompts[reply.phase][mr ? 2 : hi ? 1 : 0];
-    if (reply.phase === "machine" && reply.machineHelp) {
-      const help = {
-        list: ["I can read the registered names. Is a name or label already safely visible?",
-          "दर्ज नामों की लिस्ट सुना सकती हूँ। कोई नाम या लेबल पहले से सुरक्षित जगह से दिख रहा है?",
-          "नोंदवलेली नावे वाचू शकते. नाव किंवा लेबल आधीच सुरक्षित जागेवरून दिसत आहे का?"],
-        supervisor: ["Please ask a supervisor or engineer for the registered name. No machine is selected.",
-          "मशीन का दर्ज नाम सुपरवाइज़र या इंजीनियर से पूछिए। अभी कोई मशीन नहीं चुनी है।",
-          "नोंदवलेले नाव पर्यवेक्षक किंवा अभियंत्याला विचारा. अजून कोणतीही मशीन निवडलेली नाही."],
-        paused: ["I can't identify the machine without its registered name. We can continue when it's known.",
-          "दर्ज नाम के बिना मशीन तय नहीं कर सकती। नाम मिलने पर आगे बात कर सकते हैं।",
-          "नोंदवलेल्या नावाशिवाय मशीन ओळखता येत नाही. नाव समजल्यावर पुढे बोलू शकतो."],
-      };
-      prompt = help[reply.machineHelp][mr ? 2 : hi ? 1 : 0];
-    } else if (reply.phase === "machine" && (reply.heardMachine || reply.machineCandidate)) {
-      const heard = spokenEquipment(reply.heardMachine ?? "", numbers.numberLanguage, false, numbers);
-      const names = reply.machineChoices?.map(name => spokenEquipment(name, numbers.numberLanguage, false, numbers)).join("; ");
-      const candidate = reply.machineCandidate && spokenEquipment(reply.machineCandidate, numbers.numberLanguage, false, numbers);
-      const category = reply.missingMachineCategory && registryCategoryName(reply.missingMachineCategory, language);
-      // A motor is usually part of a machine: ask for the machine it belongs to.
-      const component = reply.missingMachineCategory === "motor";
-      const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}${component
-        ? "ही मोटर कोणत्या मशीनमध्ये आहे? त्या मशीनचे नोंदवलेले नाव सांगा, किंवा " : ""}नोंदवलेल्या मशीनची यादी वाचू शकते.`
-        : hi ? `${category ? `${category} का कोई दर्ज नाम नहीं मिला। ` : ""}${component
-        ? "यह मोटर किस मशीन में लगी है? उस मशीन का दर्ज नाम बताइए, या " : ""}दर्ज मशीनों की लिस्ट सुना सकती हूँ।`
-        : `${category ? `No registered ${category} names were found. ` : ""}${component
-        ? "Which machine is this motor part of? Say that machine's registered name, or " : ""}I can read the registered machine names.`;
-      prompt = candidate ? mr ? `${candidate} म्हणायचे आहे का?`
-        : hi ? `क्या ${candidate} की बात कर रहे हैं?` : `Do you mean ${candidate}?`
-        : mr ? `"${heard}" हे नाव नोंदीत सापडले नाही. ${names ? `इतर नोंदणीकृत नावे: ${names}. यापैकी कोणते असल्यास पूर्ण नाव सांगा.`
-        : list}`
-        : hi ? `"${heard}" नाम रिकॉर्ड में नहीं मिला। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कोई है तो पूरा नाम बताइए।`
-        : list}`
-        : `I couldn't find "${heard}" in the records. ${names ? `Other registered names: ${names}. Say the full name if it's one of these.`
-          : list}`;
-    }
-    if (reply.phase === "history" && reply.canReadHistory === false)
-      prompt = mr ? "ही निरीक्षणे अभियंत्याला सांगू शकता. कोणतीही रिक्वेस्ट पाठवलेली नाही."
-        : hi ? "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट नहीं भेजी गई।"
-        : "You can share these observations with an engineer; no request was submitted.";
-    if (reply.noise === false && reply.phase === "sound")
-      prompt = mr ? "समस्येबद्दल आतापर्यंत काय पाहिले किंवा ऐकले होते?"
-        : hi ? "समस्या के बारे में अब तक क्या देखा या सुना था?" : "What have you already noticed about the problem?";
-    if (reply.noise === false && reply.phase === "onset")
-      prompt = mr ? "हे पहिल्यांदा कधी जाणवले?" : hi ? "यह पहली बार कब महसूस हुआ था?" : "When did you first notice it?";
-    if (reply.fragment) prompt = (mr ? "वर्णन स्पष्ट झाले नाही. " : hi ? "बात साफ़ नहीं हुई। " : "I didn't get a clear description. ") + prompt;
-    if (reply.acknowledged) prompt = (mr ? "वेळ नोंदवली आहे: " : hi ? "समय नोट है: " : "Time noted: ")
-      + spokenNumericText(reply.acknowledged, numbers) + " " + prompt;
-    if (reply.acknowledgedObservation) prompt = (mr ? "तुम्ही सांगितले: " : hi ? "आपने कहा: " : "You said: ")
-      + spokenNumericText(reply.acknowledgedObservation, numbers) + " " + prompt;
-    if (reply.rejectedCandidate) {
-      const name = spokenEquipment(reply.rejectedCandidate, numbers.numberLanguage, false, numbers);
-      prompt = (mr ? `ठीक आहे, ${name} नाही. ` : hi ? `ठीक है, ${name} नहीं। ` : `Okay, not ${name}. `) + prompt;
-    }
-    if (reply.knownMachine) {
-      const name = spokenEquipment(reply.knownMachine, numbers.numberLanguage, false, numbers);
-      prompt = (mr ? `आपण "${name}" बद्दल बोलत आहोत. ` : hi ? `हम "${name}" की बात कर रहे हैं। ` : `"${name}" is already identified for this discussion. `) + prompt;
-    }
-    const labels = mr ? ["मशीन", "तुम्ही सांगितले", "वेळ", "स्वरूप"]
-      : hi ? ["मशीन", "आपने बताया", "समय", "और"] : ["Machine", "You described", "First noticed", "Pattern"];
-    const facts = reply.facts;
-    const values = facts ? [facts.machine, facts.description, facts.onset, facts.pattern] : [];
-    const summary = values.flatMap((value, index) => !value || values.indexOf(value) !== index ? []
-      : [`${labels[index]}: "${index === 0 ? spokenEquipment(value, numbers.numberLanguage, false, numbers) : spokenNumericText(value, numbers)}"`]).join(". ");
-    const guidance = reply.noGuidance ? mr ? "या निरीक्षणांसाठी मंजूर दस्तऐवजांत तपासणीचे निर्देश सापडले नाहीत."
-      : hi ? "approve हुए docs में इन बातों के लिए जाँच के निर्देश नहीं मिले।"
-      : "Approved diagnostic guidance was not found for these observations." : "";
-    return [summary && `${summary}.`, guidance, prompt].filter(Boolean).join(" ");
-  }
+  if (reply.kind === "fault_help") return phrased(language) ? faultHelp(reply, language, numbers, memory) : null;
   if (reply.kind === "record_read" || reply.kind === "sourced_answer") return reply.text;
   if (reply.kind === "clarification" && reply.faultConflict && language === "en")
     return "The fault details didn't match. Please say the full fault again.";
@@ -467,13 +631,13 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
     return prompts[language];
   }
   if (reply.kind === "assistant_help") return assistantHelp(reply, language);
-  if (reply.kind === "greeting") return GREETING[language];
+  if (reply.kind === "greeting") return phrased(language) ? vary(memory, reply, "greeting", GREETINGS)[language] : GREETING[language];
   if (reply.kind === "voice_sample") return SAMPLE[language];
-  if (reply.kind === "stock") return stockReply(reply, language, numbers);
+  if (reply.kind === "stock") return stockReply(reply, language, numbers, memory);
   if (reply.kind === "cmms") {
-    return renderCmmsRead(reply, language, numbers);
+    return renderCmmsRead(reply, language, numbers, memory);
   }
-  if (language === "mr") return renderMarathiReply(reply, numbers);
+  if (language === "mr") return renderMarathiReply(reply, numbers, memory);
   if (language === "en" && reply.kind === "readback") {
     const step = readbackSteps(reply.action, { confirmWord: reply.confirmWord,
       challenge: reply.challenge ? { ...reply.challenge, step: reply.step } : null, natural: true, numbers })[reply.step];
@@ -520,9 +684,9 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       return heard + `${reply.mismatch ? "यह मशीन का नाम है, पार्ट का नहीं। " : ""}${choices ? `${choices} में से कौन ${reply.field === "machine" ? "सी" : "सा"} ${which}?` : `${which} का पूरा दर्ज नाम बताइए।`}`;
     }
     case "orders":
-      if (!reply.orders.length) return `${machine(reply.machine)} के लिए कोई खुला वर्क ऑर्डर नहीं है।`;
+      if (!reply.orders.length) return fill(vary(memory, reply, "orders", NO_ORDERS).hi, { machine: machine(reply.machine) });
       if (reply.orders.some(order => !order.status || !STATUS[order.status])) return null;
-      return `${machine(reply.machine)} के ${quantity(reply.orders.length)} खुले वर्क ऑर्डर हैं। `
+      return fill(vary(memory, reply, "orders", ORDER_COUNT).hi, { machine: machine(reply.machine), count: quantity(reply.orders.length) }) + " "
         + `पहला वर्क ऑर्डर${reply.includeRecordId ? ` ${spokenWorkOrderId(String(reply.orders[0].id), numbers.identifierLanguage)}` : ""}: ${STATUS[reply.orders[0].status!]}। पूरी लिस्ट स्क्रीन पर है।`;
     case "readback": {
       const a = reply.action;

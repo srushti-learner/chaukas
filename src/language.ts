@@ -32,6 +32,17 @@ export function hasLanguageScript(text: string, language: Language): boolean {
   return language === "en" || SCRIPTS[language].test(text);
 }
 
+/**
+ * First word containing a letter or mark outside the target script, or null. Latin stays allowed for Hinglish terms
+ * and identifiers. Catches leaks such as Urdu "دوسرا" inside Devanagari speech.
+ */
+export function foreignScriptLeak(text: string, language: Language): string | null {
+  const allowed = (char: string) => /[\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(char)
+    || (language !== "en" && SCRIPTS[language].test(char));
+  for (const [word] of text.matchAll(/[\p{L}\p{M}]+/gu)) if (![...word].every(allowed)) return word;
+  return null;
+}
+
 export function parseLanguage(value: string | null): Language {
   if (value === null) return "en";
   const language = LANGUAGES.find(language => language === value);
