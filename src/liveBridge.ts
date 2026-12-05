@@ -1020,7 +1020,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         const record = { act: dialoguePlan.act, confidence: dialoguePlan.confidence, reference: dialoguePlan.reference ?? null, route: name };
         this.toClient("event", { type: "dialogue_act", ...record });
         // Keep the interpretation with the turn so a reviewer can see what Chaukas understood, not only what it did.
-        this.chaukas.recordAudit(trace.turnId, "dialogue_act", { ...record, tool: dialoguePlan.tool ?? null });
+        this.chaukas.recordAudit(trace.turnId, "dialogue_act", { ...record, tool: dialoguePlan.tool ?? null, normalized: dialoguePlan.normalized });
       }
       if (this.cfg.voicePlanDiagnosticsEnabled && this.cfg.environment === "development" && this.cfg.deploymentMode === "local") {
         const diagnostics = voicePlanDiagnostics(args, workerText);

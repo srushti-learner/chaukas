@@ -71,6 +71,12 @@ export function quotedInTurn(actual: string, quote: string): boolean {
   const form = quoteForm(quote);
   return !!form && quoteForm(actual).includes(form);
 }
+/** Whether one model observation is grounded: an exact current-turn quote, or an absent-field placeholder for onset/pattern. */
+export function groundedObservation(field: string, quote: unknown, actual: string): boolean {
+  if (field !== "description" && field !== "onset" && field !== "pattern" || typeof quote !== "string" || !quote.trim()
+    || quote.length > 2000) return false;
+  return quotedInTurn(actual, quote) || field !== "description" && ABSENT.has(quoteForm(quote));
+}
 
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new VoiceIntentError("Invalid conversational intent.");
@@ -144,12 +150,16 @@ export function voicePlanDiagnostics(args: Record<string, unknown>, actual: stri
     "A count must explicitly select all_assets or group scope.",
     "Group counts require a nonempty preserved group; all-assets counts must not select a group.",
     "Observations must quote this worker turn exactly.", "Invalid requested information fields.",
+    "Dialogue slots do not match the selected operation.", "Invalid dialogue plan.", "Invalid dialogue operation.",
+    "Only an explicit request_action may propose a write.", "A request quote must preserve this entire worker turn.",
+    "An information act requires a read-only operation.", "Smalltalk cannot select a plant operation.",
     "Preview fields must quote the current worker turn exactly.",
     "Preview priority requires its explicitly supplied, matching priority quote.",
     "Extract only a machine span from this worker's words; do not invent or inherit a name.",
     "Use preview_request for a non-submitting preview, including a correction; not deletion, user_reply or report_breakdown.",
     "Only a positively requested deletion uses this unsupported-operation response; previews and corrections use their matching tool."]);
   return { selected, supplied_fields: Object.keys(args).length, input: fingerprint(actual),
-    ...(failure instanceof VoiceIntentError ? { validation_failure: reasons.has(failure.message) ? failure.message : "intent_validation",
+    ...(failure instanceof VoiceIntentError ? { validation_failure: [...reasons].find(reason => failure.message === reason
+      || failure.message.startsWith(`${reason} `)) ?? "intent_validation",
       failure_fingerprint: fingerprint(failure.message), failure_name: failure.name } : {}) };
 }

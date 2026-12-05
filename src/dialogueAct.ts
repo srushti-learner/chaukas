@@ -1,5 +1,5 @@
 import { LANGUAGES, type Language } from "./language.js";
-import { voiceTurn, VoiceIntentError, VOICE_FIELDS, type VoiceTurn } from "./voiceIntent.js";
+import { groundedObservation, quoteForm, voiceTurn, VoiceIntentError, VOICE_FIELDS, type VoiceTurn } from "./voiceIntent.js";
 
 export const DIALOGUE_ACTS = ["ask_info", "discuss_fault", "request_action", "provide_entity", "correction",
   "confirm", "deny", "dont_know", "cancel", "smalltalk", "emergency", "unclear"] as const;
@@ -67,6 +67,8 @@ export interface DialoguePlan {
   /** Heterogeneous operation slots are checked against the selected gateway operation's schema. */
   slots: Record<string, unknown>;
   requestQuote?: string;
+  /** Schema paths the gateway discarded as ungrounded or inapplicable instead of failing the turn (never values). */
+  normalized: string[];
 }
 
 type ToolSchema = readonly [string, string, Record<string, unknown>];
@@ -128,36 +130,117 @@ function valid(value: unknown, schema: Record<string, unknown>, depth = 0): bool
   return false;
 }
 
+const SLOT_MISMATCH = "Dialogue slots do not match the selected operation.";
+// Slots a contextual (tool-less) act may carry; routeDialogue reads only these.
+const CONTEXT_SLOTS = ["machine", "part", "text", "quantity", "issue", "value", "priority", "topic", "symptom_type",
+  "action", "machine_relation"];
+const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * Drops keys the schema does not declare (and null optional keys), at any depth, recording each dropped path.
+ * Live models routinely add another operation's slot or a null; that is noise, not a different intent.
+ */
+function prune(value: unknown, schema: Record<string, unknown>, path: string, dropped: string[], depth = 0): unknown {
+  if (depth > 8) return value;
+  if (Array.isArray(schema.anyOf)) {
+    for (const choice of schema.anyOf) {
+      const paths: string[] = [], candidate = prune(value, row(choice), path, paths, depth + 1);
+      if (valid(candidate, row(choice))) { dropped.push(...paths); return candidate; }
+    }
+    return value;
+  }
+  if (schema.type === "array" && Array.isArray(value) && plain(schema.items))
+    return value.map((item, index) => prune(item, row(schema.items), `${path}[${index}]`, dropped, depth + 1));
+  if (schema.type !== "object" || !plain(value)) return value;
+  const properties = row(schema.properties ?? {}), required = Array.isArray(schema.required) ? schema.required : [];
+  const kept: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (!Object.hasOwn(properties, key) || item === null && !required.includes(key)) dropped.push(`${path}.${key}`);
+    else kept[key] = prune(item, row(properties[key]), `${path}.${key}`, dropped, depth + 1);
+  }
+  return kept;
+}
+
+function slotMismatch(tool: DialogueTool, schema: Record<string, unknown>, slots: Record<string, unknown>): VoiceIntentError {
+  const required = Array.isArray(schema.required) ? schema.required.filter((key): key is string => typeof key === "string") : [];
+  const properties = row(schema.properties ?? {});
+  const missing = required.filter(key => !Object.hasOwn(slots, key));
+  const invalid = Object.keys(slots).filter(key => !valid(slots[key], row(properties[key])));
+  // Only schema key names, never worker words, so the one automatic repair can target the actual defect.
+  return new VoiceIntentError(`${SLOT_MISMATCH} ${tool} requires slots ${JSON.stringify(required)}`
+    + `${missing.length ? `; missing ${JSON.stringify(missing)}` : ""}${invalid.length ? `; invalid ${JSON.stringify(invalid)}` : ""}.`);
+}
+
+/**
+ * Validates a dialogue_turn plan. Safety rules stay strict (writes need request_action and the whole-turn quote;
+ * information acts stay read-only), but noise that cannot change the routed action is normalised, not fatal:
+ * - an act routed by context ignores its operation, so an unusable/write operation there is discarded;
+ * - undeclared or null slot keys are dropped;
+ * - an observation that is not an exact current-turn quote is dropped, so no ungrounded fact enters a record.
+ */
 export function parseDialoguePlan(value: unknown, actual: string, tools: readonly ToolSchema[]): DialoguePlan {
-  const data = row(value);
-  if (!actual.trim() || !valid(data, dialogueSchema(tools))) throw new VoiceIntentError("Invalid dialogue plan.");
-  const act = DIALOGUE_ACTS.find(act => act === data.act);
+  const supplied = row(value);
+  if (!actual.trim()) throw new VoiceIntentError("Invalid dialogue plan.");
+  const normalized: string[] = [];
+  const act = DIALOGUE_ACTS.find(act => act === supplied.act);
+  // Contextual acts route through the active conversation (routeDialogue), never through plan.tool.
+  const toolRouted = act === "ask_info" || act === "request_action" || act === "smalltalk" || supplied.tool === "preview_request";
+
+  let observations = supplied.observations ?? {};
+  if (plain(observations)) {
+    const grounded: Record<string, unknown> = {};
+    for (const [field, quote] of Object.entries(observations)) {
+      if (groundedObservation(field, quote, actual)) grounded[field] = quote;
+      else normalized.push(`observations.${field}`);
+    }
+    observations = grounded;
+  }
+
+  let tool = DIALOGUE_TOOLS.find(tool => tool === supplied.tool);
+  let schema = tool ? tools.find(([name]) => name === tool)?.[2] : undefined;
+  if (supplied.tool !== undefined && (!tool || !schema)) {
+    if (toolRouted) throw new VoiceIntentError("Invalid dialogue operation.");
+    normalized.push("tool"); tool = undefined; schema = undefined;
+  }
+  if (tool && !toolRouted && WRITE_DIALOGUE_TOOLS.includes(tool)) { normalized.push("tool"); tool = undefined; schema = undefined; }
+  let slots = supplied.slots ?? {};
+  if (plain(slots) && tool && schema) {
+    const pruned = row(prune(slots, schema, "slots", normalized));
+    if (valid(pruned, schema)) slots = pruned;
+    else if (toolRouted) throw slotMismatch(tool, schema, pruned);
+    else { normalized.push("tool"); tool = undefined; schema = undefined; }
+  }
+  if (plain(slots) && !tool) {
+    const properties = row(row(dialogueSchema(tools).properties).slots).properties as Record<string, Record<string, unknown>>;
+    const kept: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(slots)) {
+      if (CONTEXT_SLOTS.includes(key) && Object.hasOwn(properties, key) && valid(item, properties[key])) kept[key] = item;
+      else normalized.push(`slots.${key}`);
+    }
+    slots = kept;
+  }
+
+  const data: Record<string, unknown> = { ...supplied, observations, slots };
+  if (tool) data.tool = tool; else delete data.tool;
+  if (!valid(data, dialogueSchema(tools))) throw new VoiceIntentError("Invalid dialogue plan.");
   const replyLanguage = ([...LANGUAGES, "und"] as const).find(language => language === data.reply_language);
   if (!act || !replyLanguage || typeof data.confidence !== "number" || data.confidence < 0 || data.confidence > 1)
     throw new VoiceIntentError("Invalid dialogue confidence or act.");
   const semantic = voiceTurn({ kind: act === "correction" ? "correction" : act === "cancel" ? "cancel" : "question",
     purpose: data.purpose, ...(data.reference !== undefined ? { reference: data.reference } : {}),
     ...(data.fields !== undefined ? { fields: data.fields } : {}), observations: data.observations }, actual)!;
-  const tool = DIALOGUE_TOOLS.find(tool => tool === data.tool), slots = row(data.slots);
-  const schema = tool ? tools.find(([name]) => name === tool)?.[2] : undefined;
-  if (data.tool !== undefined && (!tool || !schema)) throw new VoiceIntentError("Invalid dialogue operation.");
-  if (tool && schema && !valid(slots, schema)) throw new VoiceIntentError("Dialogue slots do not match the selected operation.");
-  if (!tool && Object.keys(slots).some(key => !["machine", "part", "text", "quantity", "issue", "value", "priority", "topic", "symptom_type"].includes(key)))
-    throw new VoiceIntentError("Contextual entity slots require an operation.");
-  if (tool && WRITE_DIALOGUE_TOOLS.includes(tool)
-    && act !== "request_action")
+  if (tool && WRITE_DIALOGUE_TOOLS.includes(tool) && act !== "request_action")
     throw new VoiceIntentError("Only an explicit request_action may propose a write.");
-  if (data.request_quote !== undefined && data.request_quote !== actual)
+  if (data.request_quote !== undefined
+    && (typeof data.request_quote !== "string" || quoteForm(data.request_quote) !== quoteForm(actual)))
     throw new VoiceIntentError("A request quote must preserve this entire worker turn.");
   if (act === "ask_info" && tool && !READ_TOOLS.includes(tool))
     throw new VoiceIntentError("An information act requires a read-only operation.");
   if (act === "smalltalk" && tool && tool !== "converse" && tool !== "set_number_speech")
     throw new VoiceIntentError("Smalltalk cannot select a plant operation.");
-  if (data.request_quote !== undefined && typeof data.request_quote !== "string")
-    throw new VoiceIntentError("Invalid request quote.");
   return { act, confidence: data.confidence, replyLanguage, reference: semantic.reference, purpose: semantic.purpose,
-    fields: semantic.fields, observations: semantic.observations!, tool, slots,
-    requestQuote: act === "request_action" ? actual : undefined };
+    fields: semantic.fields, observations: semantic.observations!, tool, slots: row(slots),
+    requestQuote: act === "request_action" ? actual : undefined, normalized };
 }
 
 export interface DialogueContext {

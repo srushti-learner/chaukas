@@ -21,8 +21,19 @@ test("meaning and context route Hindi entities and unknown answers without lexic
 
 test.each(["ask_info", "discuss_fault", "provide_entity", "confirm", "smalltalk", "correction"])(
   "%s cannot propose a write even when supplied write-shaped slots", act => {
-    expect(() => parseDialoguePlan(plan(act, { tool: "report_breakdown",
-      slots: { machine: "Pump 3", issue: "noise" } }), "Pump 3 makes noise; don't make a ticket.", TOOLS)).toThrow("request_action");
+    const actual = "Pump 3 makes noise; don't make a ticket.";
+    const supplied = plan(act, { tool: "report_breakdown", slots: { machine: "Pump 3", issue: "noise" } });
+    if (["ask_info", "smalltalk"].includes(act)) {
+      expect(() => parseDialoguePlan(supplied, actual, TOOLS)).toThrow("request_action");
+      return;
+    }
+    // A contextual act is routed by the conversation, so its write operation is discarded instead of failing the turn.
+    const parsed = parseDialoguePlan(supplied, actual, TOOLS);
+    expect(parsed.tool).toBeUndefined();
+    expect(parsed.normalized).toContain("tool");
+    for (const pending of [false, true])
+      expect(["report_breakdown", "request_part", "request_lockout", "manage_cmms"])
+        .not.toContain(routeDialogue(parsed, { ...context, requestPending: pending }, actual).name);
   });
 
 test("uncertain requests clarify instead of proposing an action; source quotes cannot drop negation", () => {
@@ -35,10 +46,40 @@ test("uncertain requests clarify instead of proposing an action; source quotes c
 });
 
 test("invented observations and unsupported operation slots repair rather than becoming facts", () => {
-  expect(() => parseDialoguePlan(plan("discuss_fault", { observations: { description: "bearing failure" } }),
-    "There is noise.", TOOLS)).toThrow("quote");
+  const invented = parseDialoguePlan(plan("discuss_fault", { observations: { description: "bearing failure", onset: "noise" } }),
+    "There is noise.", TOOLS);
+  expect(invented.observations).toEqual({ onset: "noise" });
+  expect(invented.normalized).toEqual(["observations.description"]);
   expect(() => parseDialoguePlan(plan("ask_info", { tool: "read_cmms",
     slots: { operation: "delete_work_order", ticket_id: "14" } }), "Read ticket 14.", TOOLS)).toThrow("slots");
+});
+
+test("live-model slot noise is normalised instead of failing the worker's turn", () => {
+  // Recorded from real Gemini Live: converse without its topic on a contextual confirmation.
+  const confirm = parseDialoguePlan(plan("confirm", { tool: "converse", slots: { text: "हाँ, ठीक है" } }), "हाँ, ठीक है", TOOLS);
+  expect(confirm).toMatchObject({ act: "confirm", tool: undefined, slots: { text: "हाँ, ठीक है" } });
+  expect(routeDialogue(confirm, { ...context, requestPending: true }, "हाँ, ठीक है").name).toBe("user_reply");
+  // Recorded: clarify_request with another operation's quantity slot and a punctuation-only request quote difference.
+  const actual = "नहीं रुको, दो पीस चाहिए।";
+  const correction = parseDialoguePlan(plan("correction", { tool: "clarify_request", request_quote: "नहीं रुको, दो पीस चाहिए",
+    slots: { quantity: 2, text: actual, priority: null } }), actual, TOOLS);
+  expect(correction).toMatchObject({ tool: "clarify_request", slots: { text: actual } });
+  expect(correction.normalized).toEqual(["slots.quantity", "slots.priority"]);
+  // Recorded: a paraphrased (not quoted) observation is dropped; the write keeps its strict request gates.
+  const request = "सर इसका नया वर्क ऑर्डर बना दो, और साथ में बेल्ट ए चालीस भी मंगवा दो, एक पीस।";
+  const write = parseDialoguePlan(plan("request_action", { purpose: "physical_work", tool: "report_breakdown",
+    request_quote: request, observations: { description: "बेल्ट फिसल रही है" },
+    slots: { machine: "कन्वेयर ए", issue: "बेल्ट फिसल रही है", parts: [{ part: "बेल्ट ए चालीस", quantity: 1, note: null }] } }), request, TOOLS);
+  expect(write).toMatchObject({ tool: "report_breakdown", observations: {}, requestQuote: request,
+    slots: { parts: [{ part: "बेल्ट ए चालीस", quantity: 1 }] } });
+  expect(write.normalized).toEqual(["observations.description", "slots.parts[0].note"]);
+});
+
+test("a tool-routed act with missing required slots repairs with the exact missing slot names", () => {
+  expect(() => parseDialoguePlan(plan("ask_info", { tool: "converse", slots: { text: "आप कौन हो" } }), "आप कौन हो", TOOLS))
+    .toThrow('Dialogue slots do not match the selected operation. converse requires slots ["topic","text"]; missing ["topic"].');
+  expect(() => parseDialoguePlan(plan("request_action", { tool: "report_breakdown", request_quote: "ticket banao",
+    slots: { machine: "Pump 3" } }), "ticket banao", TOOLS)).toThrow('missing ["issue"]');
 });
 
 test.each([["sound", "description"], ["onset", "onset"], ["pattern", "pattern"]] as const)(
