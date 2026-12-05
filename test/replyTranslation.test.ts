@@ -101,7 +101,7 @@ test("Marathi fault prompts cover every phase locally and preserve quoted observ
   expect(text).toContain("सतत होता की मधूनमधून");
   expect(text.match(/\?/g)).toHaveLength(1);
   expect(renderOperationalReply({ kind: "fault_help", phase: "history", canReadHistory: false }, "mr"))
-    .toBe("ही निरीक्षणे अभियंत्याला सांगू शकता. कोणतीही रिक्वेस्ट पाठवलेली नाही.");
+    .toBe("ठीक आहे, चित्र स्पष्ट झाले. ही निरीक्षणे अभियंत्याला सांगू शकता. रिक्वेस्ट नोंदवायची असेल तर फक्त सांगा.");
   expect(reply).toEqual(before);
 });
 

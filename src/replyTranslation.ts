@@ -1,5 +1,5 @@
 import { ThinkingLevel, type GoogleGenAI } from "@google/genai";
-import { DIGIT_NAMES, LANGUAGE_NAMES, NATIVE_DIGITS, NATIVE_NUMBERS, hasLanguageScript, type Language } from "./language.js";
+import { DIGIT_NAMES, LANGUAGE_NAMES, NATIVE_DIGITS, NATIVE_NUMBERS, foreignScriptLeak, hasLanguageScript, type Language } from "./language.js";
 import { generateContent } from "./modelUsage.js";
 import { spokenDigits, spokenQuantity } from "./readback.js";
 import { NATIVE_NUMBER_WORDS } from "./numberSpeech.js";
@@ -56,6 +56,7 @@ export function protectReply(text: string, language: Language, labels: string[] 
         remaining = remaining.split(key).join("");
       }
       if (/ZXQ[A-Z]+XZ|\p{N}/u.test(remaining)) throw new Error("Translation introduced an identifier or numeric value.");
+      if (foreignScriptLeak(remaining, language)) throw new Error("Translation mixed in a foreign script.");
       const nativeNumbers = new Set([...Object.keys(NATIVE_DIGITS), ...Object.keys(NATIVE_NUMBERS), ...NATIVE_NUMBER_WORDS]);
       if (new RegExp(`\\b(?:${ENGLISH_NUMBERS.split("|").filter(word => word !== "one").join("|")})\\b`, "i").test(remaining)
         || (remaining.normalize("NFKC").match(/[\p{L}\p{M}]+/gu) ?? []).some(word => nativeNumbers.has(word) && NATIVE_DIGITS[word] !== 1)) {
