@@ -1014,8 +1014,6 @@
     <p class="muted">Saved greeting only: headerless PCM16 mono, 24 kHz. Pause voice first. This uses app playback, not a model or microphone.</p>
     <input id="audio-evaluation-file" type="file" accept=".pcm">
     <button id="audio-evaluation-play" class="secondary">Play saved greeting</button>
-    <select id="audio-evaluation-language"><option value="en">English</option><option value="hi">Hindi</option></select>
-    <button id="audio-evaluation-recovery" class="secondary">Play local recovery notice</button>
     <span id="audio-evaluation-status" role="status"></span>
   </details>
   <div class="card">
@@ -1033,22 +1031,24 @@
 </div>
 <script src="/interface.js"></script>
 <script src="/audio/progress-speech.js"></script>
+<script src="/audio/playback-queue.js"></script>
 <script>
 const TARGET_RATE = 16000, OUT_RATE = 24000;
 const samplePreview = document.documentElement?.dataset?.samplePreview === "true";
-let ws, micCtx, playCtx, stream, node, nextTime = 0, lastVoice = 0, turnDone = false;
+let ws, micCtx, playCtx, stream, node, lastVoice = 0, turnDone = false;
 let voiceEnabled = false;
 let denoisingAvailable = false, automaticProgressAvailable = false, progressDetection = false, progressDetector;
-let progressPlaybackId, progressStartedAt = 0, pendingProgressInterrupt, interruptedProgressId;
+let progressPlaybackId, pendingProgressInterrupt, interruptedProgressId;
 let captureCancel;
 let suppressedPrimary = false, suppressedPrimaryEnded = false;
 let useGeminiAnswers = false, liveReady = false, connecting;
 let weatherLocationEnabled = false, weatherLocation, weatherLocationTimer, weatherLocationRequest = 0;
 let automaticWeatherLocation = true, pendingWeatherLocationId;
-const sources = new Set(); const lats = [];
-const progressSources = new Set();
+// Every audible utterance is main Live session PCM played through this one queue; flush() is barge-in.
+const playback = new PlaybackQueue(OUT_RATE, (kind, error) => log(`ERROR stopping ${kind} audio: ` + error.message));
+const sources = playback.reply, progressSources = playback.progress; const lats = [];
 let progressRequest, currentWork, workSequence = 0, progressQuietUntil = 0;
-let recoveryUtterance, recoveryPending = false, recoverySequence = 0, audioEvaluationEnabled = false, audioEvaluationPlaying = false;
+let audioEvaluationEnabled = false, audioEvaluationPlaying = false;
 let recoveryVoice, approvedReply;
 let conversationLanguage = "en";
 const progressAvailability = new Map();
@@ -2721,8 +2721,8 @@ async function connectLive(audition = false) {
   workSequence = 0; currentWork = undefined; stopProgress();
   progressAvailability.clear(); conversationLanguage = "en";
   $("delay-audio-status").textContent = "Delay voice warms up in the background.";
+  playback.flush();
   playCtx = new AudioContext({ sampleRate: OUT_RATE });
-  nextTime = 0;
   setVoiceState("connecting");
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -2876,7 +2876,6 @@ async function start(retry = false) {
         resolveReady(); return;
       }
       if (!captureReady) return;
-      if (recoveryUtterance || recoveryPending) { buf = []; rawBuf = []; buffered = 0; return; }
       if (worklet && (e.data?.selected?.length !== 480 || e.data?.raw?.length !== 480
         || !Number.isFinite(e.data.speech_probability) || e.data.speech_probability < 0 || e.data.speech_probability > 1
         || !e.data.raw.every(Number.isFinite) || !e.data.selected.every(Number.isFinite))) {
@@ -2892,7 +2891,7 @@ async function start(retry = false) {
       if (progressSources.size || performance.now() < progressQuietUntil) {
         buf = []; rawBuf = []; buffered = 0;
         if (progressSources.size && progressDetection && progressDetector) {
-          const retained = progressDetector.feed(f, raw, e.data.speech_probability, playCtx.currentTime - progressStartedAt);
+          const retained = progressDetector.feed(f, raw, e.data.speech_probability, playCtx.currentTime - playback.progressStartedAt);
           if (retained) beginProgressInterruption(retained, forward, generation, socket);
         }
         return;
@@ -2958,61 +2957,6 @@ function stop(keepConnection = false) {
   $("audio-capture-status").textContent = "Voice paused";
 }
 
-async function playRecoveryNotice(message, offline = false) {
-  const socket = ws, generation = voiceGeneration;
-  const allowed = () => !loggingOut && !authenticationBlocked && generation === voiceGeneration
-    && (offline ? audioEvaluationEnabled && !voiceWanted && ws?.readyState !== WebSocket.OPEN : voiceWanted && ws === socket);
-  if (message.authority !== "error_only" || message.reason !== "interpretation" || typeof message.text !== "string"
-    || message.text.length > 400 || !allowed()) return;
-  stopPlayback();
-  const sequence = ++recoverySequence;
-  recoveryPending = true;
-  say("chaukas", message.text);
-  const engine = globalThis.speechSynthesis;
-  const receipt = status => {
-    if (offline) $("audio-evaluation-status").textContent = status === "played"
-      ? "Local app recovery playback completed; listener hearing is not verified."
-      : "Matching installed local voice unavailable; the recovery remains visible.";
-    else if (allowed() && socket?.readyState === WebSocket.OPEN)
-      socket.send(JSON.stringify({ type: "error_recovery_done", turn_id: message.turn_id, status }));
-  };
-  const chooseVoice = () => engine?.getVoices().find(voice => voice.localService && voice.lang.toLowerCase().split("-")[0] === message.language);
-  let voice = chooseVoice();
-  if (!voice && engine) {
-    await new Promise(resolve => {
-      const done = () => { clearTimeout(timer); engine.removeEventListener("voiceschanged", done); resolve(); };
-      const timer = setTimeout(done, 1000);
-      engine.addEventListener("voiceschanged", done, { once: true });
-    });
-    voice = chooseVoice();
-  }
-  if (!allowed() || sequence !== recoverySequence) { if (sequence === recoverySequence) recoveryPending = false; return; }
-  recoveryPending = false;
-  if (!voice || !globalThis.SpeechSynthesisUtterance) {
-    log("Local error speech unavailable; the recovery remains visible."); receipt("unavailable"); return;
-  }
-  const utterance = new SpeechSynthesisUtterance(message.text);
-  utterance.voice = voice; utterance.lang = voice.lang;
-  recoveryUtterance = utterance;
-  const done = () => {
-    if (recoveryUtterance !== utterance) return;
-    recoveryUtterance = undefined; progressQuietUntil = performance.now() + 500;
-    if (voiceWanted) setVoiceState("listening");
-  };
-
-  utterance.onend = () => { if (recoveryUtterance === utterance) { receipt("played"); done(); } };
-  utterance.onerror = event => { if (recoveryUtterance === utterance) { log("Local error speech unavailable: " + event.error); receipt("unavailable"); done(); } };
-  try { engine.speak(utterance); }
-  catch (error) { log("Local error speech failed: " + error.message); receipt("unavailable"); done(); }
-}
-
-$("audio-evaluation-recovery").onclick = () => {
-  const language = $("audio-evaluation-language").value;
-  const text = { en: "I couldn't interpret that turn reliably. No request was submitted.",
-    hi: "यह बात भरोसे से समझ नहीं पाई। कोई अनुरोध जमा नहीं हुआ।" }[language];
-  return playRecoveryNotice({ authority: "error_only", reason: "interpretation", language, text }, true);
-};
-
 $("audio-evaluation-play").onclick = async () => {
   try {
     if (!audioEvaluationEnabled || voiceWanted || ws?.readyState === WebSocket.OPEN)
@@ -3033,23 +2977,10 @@ $("audio-evaluation-play").onclick = async () => {
 
 function playPcm(ab, progress = false) {
   if (receiptOnly || loggingOut || authenticationBlocked) return;
-  const i16 = new Int16Array(ab), f32 = new Float32Array(i16.length);
-  for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
-  const b = playCtx.createBuffer(1, f32.length, OUT_RATE); b.copyToChannel(f32, 0);
-  const s = playCtx.createBufferSource(); s.buffer = b; s.connect(playCtx.destination);
-  const now = playCtx.currentTime; nextTime = Math.max(now + 0.01, nextTime);
-  s.start(nextTime); nextTime += b.duration;
   if (progress) {
-    progressStartedAt = nextTime - b.duration;
     const id = progressRequest;
-    progressSources.add(s);
-    s.onended = () => {
-      progressSources.delete(s);
-      if (progressRequest === id && !progressSources.size) stopProgress();
-    };
-  } else {
-    sources.add(s); s.onended = () => { sources.delete(s); checkDrain(); };
-  }
+    playback.play(playCtx, ab, { progress: true, onEnded: () => { if (progressRequest === id && !progressSources.size) stopProgress(); } });
+  } else playback.play(playCtx, ab, { onEnded: checkDrain });
   if (voiceState !== "speaking") setVoiceState("speaking");
   if (lastVoice && !progress) {                                             // Progress is not answer latency.
     const ms = performance.now() - lastVoice; lastVoice = 0; lats.push(ms);
@@ -3084,9 +3015,7 @@ function beginProgressInterruption(frames, forward, generation, socket) {
 function stopProgress(notify = true) {
   const id = progressRequest, playbackId = progressPlaybackId;
   progressRequest = progressPlaybackId = progressDetector = undefined;
-  for (const s of progressSources) { s.onended = null; try { s.stop(); } catch (e) { log("ERROR stopping progress audio: " + e.message); } }
-  progressSources.clear();
-  if (!sources.size) nextTime = 0;
+  playback.stopProgress();
   $("progress-caption").textContent = "";
   $("progress-interrupt").hidden = true;
   if (id) progressQuietUntil = performance.now() + 500;
@@ -3098,14 +3027,12 @@ $("progress-interrupt").onclick = () => {
   $("progress-caption").textContent = "Update stopped. Wait a moment, then repeat your correction or cancellation. This does not cancel a submitted request.";
   if (voiceWanted) setVoiceState("listening");
 };
+// Stops reply, progress and pending recovery audio together; no stopped source can later report a drain.
 function stopPlayback(clearPending = true) {
   recoveryVoice = undefined;
-  recoverySequence++; recoveryPending = false;
-  if (recoveryUtterance) { recoveryUtterance = undefined; globalThis.speechSynthesis?.cancel(); }
   audioEvaluationPlaying = false;
   turnDone = false; if (clearPending) clearProgressInterruption(); stopProgress();
-  for (const s of sources) { s.onended = null; try { s.stop(); } catch (e) { log("ERROR stopping reply audio: " + e.message); } }
-  sources.clear(); nextTime = 0;
+  playback.flush();
 }
 function checkDrain() {   // the read-back counts as played only when the audio has really finished
   if (audioEvaluationPlaying && sources.size === 0) {

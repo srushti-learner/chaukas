@@ -61,11 +61,13 @@ is never resent: its exact saved ledger reference is checked and new writes rema
 if no verified receipt exists. See [the continuity protocol](docs/PROTOCOL.md#conversation-continuity).
 Connected requests now show real backend stages, elapsed time and a Chaukas trace/request ID.
 Confirmed MaintainX submissions show the externally verified work-order ID; query IDs are explicitly
-not CMMS tickets. Slow operations attempt one concise native progress announcement after six seconds,
-with a thirty-second cooldown. Fixed approved audio warms in the background; live data and receipts are
-never cached. By default, use **Interrupt update and speak**, then repeat your correction
-or cancellation. `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` adds hands-free speech interruption
-of these announcements, with bounded onset retention and an acknowledged same-socket resume.
+not CMMS tickets. Every audible utterance comes from the one main Live session and its single configured
+voice; there is no separate progress-speech session and no browser/OS speech. During slow operations the
+visible stage and elapsed time are the only cue. Speak over Chaukas at any time (barge-in): on the native
+`interrupted` event the client synchronously stops and discards every queued reply, recovery and progress
+buffer, stale completions are ignored, and an interrupted readback can never confirm a write.
+`AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED` is accepted for compatibility but no longer affects speech,
+because no spoken progress is generated; it still gates the paired neural-VAD capture path below.
 MaintainX writes always require explicit machine repeat-back after complete readback playback, even
 when both hearings agree. Short/quiet/clipped confirmation audio and conflicting or missing evidence
 cannot supply approval. This is not speaker authentication or proven noisy-floor reliability.
@@ -144,10 +146,9 @@ Interpretation recovery uses the same primary Live voice, not browser/OS TTS. Er
 PCM is buffered until the completed transcription matches the approved recovery, and its
 drain receipt never acknowledges a request readback. Failed recovery remains visible.
 The chat displays gateway-approved reply text rather than re-transcribing its spelling.
-Cached progress clips still use separate Live generations with the selected voice.
-Native audio has no pitch-lock guarantee; prosody, accent and speaker consistency require
-audible qualification, not a passing text test. The offline OS-voice Play gesture below
-is a disconnected diagnostic only, not the live recovery path.
+Progress clips are no longer generated in separate Live sessions, removing the per-clip voice/pitch
+change. Native audio still has no pitch-lock guarantee; prosody, accent and speaker consistency within
+the one session require audible qualification, not a passing text test.
 For an isolated voice test, run `node --import tsx scripts/voice-local-demo.ts` with the
 existing Gemini credentials. `DEMO_PORT` defaults to 8111; preserved ports 8097–8100
 are rejected. It uses disposable synthetic data, local-only CMMS writes, and redacted
@@ -155,9 +156,9 @@ hint traces. `--without-second-listen` supports comparison; `--index-documents`
 indexes only the explicitly marked synthetic references. Gemini usage is billed.
 With synthetic local development and diagnostics enabled, **Developer tools → Offline app
 playback check** offers a saved headerless 24 kHz mono PCM16 greeting through the actual app
-playback scheduler and a local English/Hindi recovery-notice Play gesture. Both require a
-disconnected voice socket and create no microphone, model or submission authority. These
-checks report playback completion, not verified human hearing or microphone qualification.
+playback scheduler. It requires a disconnected voice socket and creates no microphone, model or
+submission authority. It reports playback completion, not verified human hearing or microphone
+qualification. The former OS-voice recovery-notice gesture was removed: Chaukas never uses browser speech.
 In **Advanced**, pause voice to compare **Aoede**, **Charon** and **Sulafat** with **Listen sample**.
 Its language selector applies only to the sample; it never captures a microphone or submits a request.
 Changing voice opens a fresh connection and discards pending confirmation. Selection is blocked during

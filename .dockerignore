@@ -18,6 +18,7 @@
 !client/fonts/*.woff2
 !client/fonts/*-OFL.txt
 !client/progress-speech.js
+!client/playback-queue.js
 !scripts/
 !scripts/**/*.ts
 !scripts/container-smoke.mjs
