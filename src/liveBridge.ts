@@ -928,6 +928,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       if (wireName === "dialogue_turn") {
         const context = { requestPending: !!(this.session.pending || this.session.executing || this.session.replayable),
           clarificationPending: !!this.session.clarification, faultPhase: this.session.symptom?.phase,
+          machineListOffered: this.session.symptom?.phase === "machine" && !this.session.symptom.machineCandidate
+            && !this.session.symptom.machineChoices?.length,
           previewPending: !!this.preview };
         dialoguePlan = settlePendingReply(parseDialoguePlan(suppliedArgs, workerText, this.dialogueTools()), context, workerText);
         const routed = routeDialogue(dialoguePlan, context, workerText);
@@ -1745,7 +1747,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     }
     // Yes/no words and fillers are never part of a name; the span is taken from the worker's own words.
     const edges = equipmentSpan(typeof args.machine === "string" ? args.machine : "");
-    const machineQuote = edges.span ? turnSpan(text, edges.span) : undefined;
+    // Trailing qualifiers and a spoken self-correction ("प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक") narrow to the one
+    // registered name they contain; a span naming two different machines stays whole and is asked about.
+    const quoted = edges.span ? turnSpan(text, edges.span) : undefined;
+    const machineQuote = quoted && this.chaukas.spokenEntity("machine", quoted);
     // A bare category word the worker actually said is a category mention: never an invented name or a selected machine.
     const genericMention = !!machineQuote && genericEquipment(machineQuote);
     let proposedName = machineQuote && !genericMention ? machineQuote : undefined;

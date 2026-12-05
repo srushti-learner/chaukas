@@ -270,6 +270,17 @@ describe("machine clarification", () => {
     });
   }
 
+  it("a bare हाँ to the machine question accepts its offer to read the registered machines, keeping the request", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order, oil leak", ...workOrder("", "oil leak"));
+      const out = await chat.turn("हाँ।", "confirm", {}, "hi");
+      expect(out.say).toMatch(/Hydraulic Press four/);
+      expect(chat.session.clarification).toMatchObject({ field: "machine", args: { issue: "oil leak" } });
+      expect(chat.session.pending).toBeNull();
+    } finally { chat.close(); }
+  });
+
   it("a bare हाँ with no candidate on offer re-asks the field instead of becoming the fault or the machine", async () => {
     const chat = conversation();
     try {
@@ -290,6 +301,38 @@ describe("machine clarification", () => {
       const out = await chat.turn("Press 4, Press 14", "provide_entity");
       expect(out.status).not.toBe("readback");
       expect(chat.session.pending).toBeNull();
+    } finally { chat.close(); }
+  });
+});
+
+describe("machine identity during a fault discussion", () => {
+  const fault = ["discuss_fault", { slots: { action: "observe", symptom_type: "sound" } }] as const;
+
+  for (const spoken of ["प्रेस चार लाइन एक", "प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक"]) {
+    it(`narrows "${spoken}" to the one registered machine it names`, async () => {
+      const chat = conversation();
+      try {
+        await chat.turn("एक प्रेस से तेज खटखट की आवाज आ रही है और नीचे तेल टपक रहा है।", ...fault, "hi");
+        await chat.turn(`${spoken} वाली।`, "provide_entity", { slots: { machine: spoken } }, "hi");
+        expect(chat.session.symptom?.machine).toBe("Hydraulic Press 4");
+        expect(count(chat.conn, "work_orders")).toBe(0);
+      } finally { chat.close(); }
+    });
+  }
+
+  it("a bare हाँ after the offer to read the registered machines reads them and keeps the fault", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("मशीन से तेज खटखट की आवाज आ रही है", ...fault, "hi");
+      await chat.turn("कल से", "provide_entity", {}, "hi");
+      expect((await chat.turn("लगातार", "provide_entity", {}, "hi")).say).toMatch(/लिस्ट सुना सकती हूँ/);
+      expect(chat.session.symptom?.phase).toBe("machine");
+      const out = await chat.turn("हाँ।", "ask_info", {}, "hi");
+      expect(out.status).toBe("answer");
+      expect(out.say).toMatch(/Hydraulic Press four/);
+      expect(chat.session.symptom?.phase).toBe("machine");
+      expect(chat.session.symptom?.machine).toBeUndefined();
+      expect(count(chat.conn, "work_orders")).toBe(0);
     } finally { chat.close(); }
   });
 });

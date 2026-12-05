@@ -248,6 +248,8 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
 
 export interface DialogueContext {
   requestPending: boolean;
+  /** The last question asked for a machine and offered to read the registered names, with no single candidate on offer. */
+  machineListOffered?: boolean;
   clarificationPending: boolean;
   faultPhase?: string;
   previewPending: boolean;
@@ -285,6 +287,11 @@ export function routeDialogue(plan: DialoguePlan, context: DialogueContext, actu
   if (plan.act === "emergency") return route("dialogue_emergency");
   if (plan.confidence < 0.6 || plan.act === "unclear") return route("dialogue_unclear");
   if (plan.act === "cancel") return route("dialogue_cancel");
+  // "हाँ" right after "…I can read out the registered machines" accepts that offer, whichever act the model gave it.
+  if (context.machineListOffered && !context.requestPending && !context.clarificationPending
+    && ["confirm", "ask_info", "smalltalk", "provide_entity"].includes(plan.act) && (!plan.tool || plan.tool === "converse")
+    && classifyReply(confirmationCore(actual)) === "confirm")
+    return route("query_assets", { ...args, question: actual, intent: "list" });
   if (plan.act === "smalltalk")
     return route(plan.tool ?? "converse", { ...args, text: actual, topic: plan.slots.topic ?? "greeting" });
   if (plan.act === "ask_info")

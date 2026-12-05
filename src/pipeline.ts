@@ -720,12 +720,13 @@ export class Chaukas {
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
     if (dialogue ? dialogue.act === "ask_info" : isReadbackQuestion(text)) return this.clarificationReminder(session)!;
-    // A bare "हाँ"/"yes" with no candidate on offer answers nothing here: it is neither the missing name nor the
-    // fault. Re-ask for the field rather than recording the affirmation as the issue or the machine.
+    // A bare "हाँ"/"yes" with no candidate on offer is neither the missing name nor the fault. The machine question
+    // offers to read the registered machines, so there it accepts that offer; otherwise the field is asked again.
+    // It is never recorded as the issue or resolved as a machine.
     if (!context.candidate && classifyReply(confirmationCore(text)) === "confirm"
       && (!dialogue || dialogue.act === "confirm" || !Object.values(dialogue.slots).some(value => value !== undefined && value !== ""))) {
       this.recordAudit(trace.turnId, "clarification_affirmation_only", { name: context.name, field: context.field });
-      return this.clarificationReminder(session)!;
+      return context.field === "machine" ? this.browseMachines(session, "list") : this.clarificationReminder(session)!;
     }
     const args = { ...context.args };
     if (context.field === "machine" || context.field === "part") {
@@ -791,7 +792,7 @@ export class Chaukas {
    * record while trailing qualifiers ("लाइन एक वाली", "the Line 1 one") do not. It is used only when every resolving
    * span names the same single record; anything else stays whole, so resolution asks instead of guessing.
    */
-  private spokenEntity(kind: "machine" | "part", text: string): string {
+  spokenEntity(kind: "machine" | "part", text: string): string {
     const marker = /(?:^|[\s,.;!?।…-])(?:नहीं[\s,.;!?।…-]*नहीं|no[\s,.;!?…-]*no|sorry|i mean|मतलब|माफ़?\s*करना|गलत बोला)(?=$|[\s,.;!?।…-])/giu;
     let tail = text;
     for (const match of text.matchAll(marker)) tail = text.slice((match.index ?? 0) + match[0].length);
