@@ -85,7 +85,11 @@ test.each(["worker", "engineer", "admin"])("public %s entry serves only the samp
   expect(html).toContain('data-public-demo="true"');
   expect(html).not.toContain('data-sample-home="true"');
   expect(html.indexOf('src="/preview.js"')).toBeLessThan(html.indexOf('src="/interface.js"'));
-  expect(html).not.toContain('src="/audio/');
+  // The inert playback queue is the only audio script; it plays nothing without a voice socket.
+  expect(html.replace('<script src="/audio/playback-queue.js"></script>', "")).not.toContain('src="/audio/');
+  expect(html.indexOf('src="/audio/playback-queue.js"')).toBeLessThan(html.indexOf("<script>"));
+  expect(await (await fetch(base + "/audio/playback-queue.js")).text()).toContain("class PlaybackQueue");
+  expect((await fetch(base + "/audio/progress-speech.js")).status).toBe(404);
   expect(policy).toContain("connect-src 'none'");
   expect(policy).toContain("script-src 'self'");
   expect(policy).not.toContain("script-src 'unsafe-inline'");
