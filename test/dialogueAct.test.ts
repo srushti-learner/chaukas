@@ -42,6 +42,25 @@ test.each(["ask_info", "discuss_fault", "provide_entity", "confirm", "smalltalk"
         .not.toContain(routeDialogue(parsed, { ...context, requestPending: pending }, actual).name);
   });
 
+test("a fault description labelled request_action is discussed, but any request wording keeps the request", () => {
+  const report = (actual: string, description: string, machine: string) => parseDialoguePlan(plan("request_action", {
+    purpose: "physical_work", reference: "machine", tool: "report_breakdown", request_quote: actual,
+    observations: { description }, slots: { machine, issue: description },
+  }), actual, TOOLS);
+  const issue = "khatkhat ki awaaz aa rahi hai aur oil bhi tapak raha hai";
+  // Live 00:27 turn: nothing but the machine and the symptom, yet the model proposed a ticket.
+  const spoken = `Line press 2 mein ${issue}.`;
+  const described = report(spoken, issue, "Line press 2");
+  expect(described).toMatchObject({ act: "discuss_fault", tool: undefined, rereadFrom: "request_action", requestQuote: undefined });
+  expect(described.slots).toEqual({ machine: "Line press 2" });
+  expect(routeDialogue(described, context, spoken).name).toBe("discuss_fault");
+  for (const asked of [`Line press 2 mein ${issue}, report karo.`, `Press 4 ki complaint likh do, ${issue}`,
+    `प्रेस 4 का टिकट बना दीजिए, ${issue}`, `Please log this for Press 4: ${issue}`]) {
+    const machine = asked.includes("Line") ? "Line press 2" : asked.includes("प्रेस") ? "प्रेस 4" : "Press 4";
+    expect(report(asked, issue, machine)).toMatchObject({ act: "request_action", tool: "report_breakdown" });
+  }
+});
+
 test("uncertain requests clarify instead of proposing an action; source quotes cannot drop negation", () => {
   const actual = "Don't submit a request for Pump 3.";
   expect(() => parseDialoguePlan(plan("request_action", { tool: "report_breakdown",

@@ -723,7 +723,7 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       } यह सिर्फ CMMS रिकॉर्ड का बदलाव है। इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।`;
       else if (a.note) text = `टिकट ${digits(String(a.note.ticketId))}, ${equipment}। आपके शब्दों में नोट: "${spokenNumericText(a.note.note, numbers)}"। यह ऑपरेटर की रिपोर्ट है। इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।`;
       else if (a.name === "report_breakdown") {
-        text = reply.step === 0 ? `${equipment}। समस्या: ${spokenNumericText(a.issue.trim(), numbers)}।${line ? ` ${line}।` : ""}` : `${line}।`;
+        text = reply.step === 0 ? `${equipment}। समस्या: ${spokenNumericText(a.issue.trim(), numbers)}।${line ? ` ${line}।` : ""} इससे मेंटेनेंस रिक्वेस्ट बनेगी।` : `${line}।`;
       } else if (a.name === "request_part") {
         text = `${line}${reply.step === 0 && a.machineId ? `, ${equipment} के लिए` : ""}।`;
       } else if (a.name === "request_lockout") {

@@ -25,7 +25,7 @@ test("a write needs the full read-back before the confirm counts", async () => {
   const { c, s } = make();
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out.status).toBe("readback");
-  expect(out.say).toBe("Hydraulic Press fourteen, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
+  expect(out.say).toBe("Hydraulic Press fourteen, hydraulic leak. Bearing six two zero five, quantity two. This raises a maintenance request. Haan?");
   // an early "haan", before the read-back finished playing, does nothing
   const early = await c.handleReply(s, "haan");
   expect(early.status).toBe("ignored_early");

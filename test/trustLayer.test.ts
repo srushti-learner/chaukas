@@ -110,7 +110,7 @@ test("one order line per read-back step, and the challenge sits on the step that
   expect(ch).toMatchObject({ kind: "quantity", expect: "30", step: 1 });
   const steps = readbackSteps(a, { challenge: ch });
   expect(steps.map((s) => s.text)).toEqual([
-    "Hydraulic Press fourteen, leak. BRG-six two zero five, quantity two. Haan?",
+    "Hydraulic Press fourteen, leak. BRG-six two zero five, quantity two. This raises a maintenance request. Haan?",
     "Also BRG-six three zero five, quantity thirty. To confirm, say the quantity.",
   ]);
   expect(challengeFor(newAction("request_lockout", { machineId: "MCH-022", machineLabel: "Conveyor B" }), 20))

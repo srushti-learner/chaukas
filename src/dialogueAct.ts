@@ -151,6 +151,22 @@ const CONTEXT_SLOTS = ["machine", "part", "text", "quantity", "issue", "value", 
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /**
+ * Whether a turn is wholly a fault description: removing the model's description quote and the machine it named
+ * leaves at most one connective word ("mein", "में", "on"). Any request wording, in any language, survives removal.
+ * This is structural, not a phrase list: it only asks whether unexplained worker words remain.
+ */
+function descriptionOnly(actual: string, description: unknown, slots: unknown): boolean {
+  if (typeof description !== "string" || !description.trim()) return false;
+  let rest = ` ${quoteForm(actual)} `;
+  const machine = plain(slots) && typeof slots.machine === "string" ? slots.machine : "";
+  for (const quote of [description, machine]) {
+    const form = quoteForm(quote);
+    if (form) rest = rest.replace(` ${form} `, " ");
+  }
+  return rest.split(" ").filter(Boolean).length <= 1;
+}
+
+/**
  * Drops keys the schema does not declare (and null optional keys), at any depth, recording each dropped path.
  * Live models routinely add another operation's slot or a null; that is noise, not a different intent.
  */
@@ -254,6 +270,13 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
     rereadFrom = act; finalAct = "discuss_fault"; normalized.push("act", "tool"); tool = undefined;
     slots = Object.fromEntries(Object.entries(row(slots)).filter(([key]) => key === "machine" || key === "symptom_type"));
   }
+  if (finalAct === "request_action" && tool === "report_breakdown" && descriptionOnly(actual, semantic.observations?.description, slots)) {
+    // The model's own quotes account for the whole turn: the fault description plus the machine it named. No words
+    // remain that could ask for a record ("Line press 2 mein khatkhat … tapak raha hai"), so this is a fault being
+    // described, not a request. Discuss it (history, diagnosis, an offer to raise a request) instead of a read-back.
+    rereadFrom = act; finalAct = "discuss_fault"; normalized.push("act", "tool"); tool = undefined;
+    slots = Object.fromEntries(Object.entries(row(slots)).filter(([key]) => key === "machine" || key === "symptom_type"));
+  }
   if (data.request_quote !== undefined
     && (typeof data.request_quote !== "string" || requestQuoteForm(data.request_quote) !== requestQuoteForm(actual))) {
     // The whole-turn quote guards a write against dropped negations; a correction or reply proposes none, so a
@@ -268,7 +291,7 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
     throw new VoiceIntentError("Smalltalk cannot select a plant operation.");
   return { act: finalAct, confidence: data.confidence, replyLanguage, reference: semantic.reference, purpose: semantic.purpose,
     fields: semantic.fields, observations: semantic.observations!, tool, slots: row(slots),
-    requestQuote: act === "request_action" ? actual : undefined, normalized, ...(rereadFrom ? { rereadFrom } : {}) };
+    requestQuote: finalAct === "request_action" ? actual : undefined, normalized, ...(rereadFrom ? { rereadFrom } : {}) };
 }
 
 export interface DialogueContext {

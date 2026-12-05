@@ -52,7 +52,7 @@ test.each(["en", "hi", "mr", "bn", "ta", "te"] as const)("equipment speech in %s
 });
 
 test("the read-back text comes from the structured action", () => {
-  expect(readbackText(act())).toBe("Hydraulic Press fourteen, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
+  expect(readbackText(act())).toBe("Hydraulic Press fourteen, hydraulic leak. Bearing six two zero five, quantity two. This raises a maintenance request. Haan?");
 });
 
 test("the fingerprint binds the action and the data version", () => {
