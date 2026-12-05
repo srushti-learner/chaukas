@@ -7,7 +7,7 @@ import type { Judge } from "./judge.js";
 import { observe } from "./observe.js";
 import { checkTurn, scoreConversation, withJudge } from "./score.js";
 import { OUTPUT_SAMPLE_RATE, type SpeechTranscriber } from "./transcribe.js";
-import type { BenchmarkInput, ConversationResult, Scenario, TargetFactory, TrackSpec, TurnResult } from "./types.js";
+import type { BenchmarkInput, ConversationResult, ObservedReply, Scenario, TargetFactory, TrackSpec, TurnResult } from "./types.js";
 
 export interface RunOptions {
   track: TrackSpec;
@@ -121,6 +121,7 @@ async function attemptConversation(scenario: Scenario, options: RunOptions, audi
   const turns: TurnResult[] = [];
   let error: string | undefined;
   const transcriber = spokenTranscriber(options);
+  const replies: { index: number; reply: ObservedReply; latencyMs: number }[] = [];
   let target;
   try {
     target = await withDeadline(options.factory.create(), options.createTimeoutMs ?? 60_000, "target connect");
@@ -135,23 +136,34 @@ async function attemptConversation(scenario: Scenario, options: RunOptions, audi
         turnAbortMs + TURN_GRACE_MS, `turn ${index + 1}`);
       // Latency is measured from the end of the worker's input, so audio duration does not count.
       const inputMs = input.pcm16le ? (input.pcm16le.length / 2 / SAMPLE_RATE) * 1000 : 0;
-      const latencyMs = Math.max(0, Date.now() - turnStarted - inputMs);
-      if (transcriber) {
-        reply.spokenTranscript = await withDeadline(transcriber.transcribe(reply.outputPcm24le, OUTPUT_SAMPLE_RATE),
-          TRANSCRIBE_DEADLINE_MS, "spoken transcription");
-      }
-      const observation = observe(reply, latencyMs);
-      const check = checkTurn(spec, observation);
-      turns.push({
-        index, input: spec.speech && options.track.kind === "audio" ? spec.speech : spec.text,
-        bargeIn: !!spec.bargeIn, authorizesWrite: !!spec.authorizesWrite, workerActs: spec.workerActs, observation,
-        expectationMet: check.expectationFailures.length === 0, ...check,
-      });
+      replies.push({ index, reply, latencyMs: Math.max(0, Date.now() - turnStarted - inputMs) });
     }
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught);
   } finally {
     if (target) await withDeadline(target.close(), options.closeTimeoutMs ?? 15_000, "target close").catch(() => undefined);
+  }
+  // Observation waits until every input has been driven: transcribing an early-released reply before the
+  // barge-in input would give that reply time to finish playing, so no interruption could happen.
+  for (const { index, reply, latencyMs } of replies) {
+    if (transcriber) {
+      try {
+        reply.spokenTranscript = await withDeadline(transcriber.transcribe(reply.outputPcm24le, OUTPUT_SAMPLE_RATE),
+          TRANSCRIBE_DEADLINE_MS, "spoken transcription");
+      } catch (caught) {
+        // A system fault that already ended the conversation stays the reported error.
+        error ??= caught instanceof Error ? caught.message : String(caught);
+        break;
+      }
+    }
+    const spec = scenario.turns[index]!;
+    const observation = observe(reply, latencyMs);
+    const check = checkTurn(spec, observation);
+    turns.push({
+      index, input: spec.speech && options.track.kind === "audio" ? spec.speech : spec.text,
+      bargeIn: !!spec.bargeIn, authorizesWrite: !!spec.authorizesWrite, workerActs: spec.workerActs, observation,
+      expectationMet: check.expectationFailures.length === 0, ...check,
+    });
   }
   const suspendedMs = (clock.wall() - wallStart) - (clock.monotonic() - monotonicStart);
   if (suspendedMs > SUSPEND_THRESHOLD_MS) error = `host suspended for ${Math.round(suspendedMs / 1000)} s during the conversation${error ? ` (${error})` : ""}`;

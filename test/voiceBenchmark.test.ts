@@ -491,6 +491,19 @@ describe("PR 2 contract", () => {
     expect(prompt).toContain(`Raw model output (may include suppressed text that was never played): ${replies[0]!.outputTranscript}`);
   });
 
+  test("every input is driven before any reply is transcribed, so an early-released reply can be interrupted", async () => {
+    const order: string[] = [];
+    const logged: TargetFactory = { ...pcmTarget, create: async () => {
+      const queue = [...replies];
+      return { turn: async () => { order.push("turn"); return queue.shift()!; }, close: async () => { order.push("close"); } };
+    } };
+    const inner = transcriber();
+    const logging: SpeechTranscriber = { model: inner.model, transcribe: async (pcm, rate) => { order.push("transcribe"); return inner.transcribe(pcm, rate); } };
+    const result = await runConversation(scripted, { track: TEXT, factory: logged, transcriber: logging, judge: new RuleJudge() });
+    expect(result.error).toBeUndefined();
+    expect(order).toEqual(["turn", "turn", "close", "transcribe", "transcribe"]);
+  });
+
   test("no delivered audio means the worker heard nothing; no transcriber means no run", async () => {
     const mute: TargetFactory = { ...pcmTarget, create: async () => {
       const queue = replies.map(item => ({ ...item, outputPcm24le: Buffer.alloc(0) }));

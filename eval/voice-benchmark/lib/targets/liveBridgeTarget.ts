@@ -90,6 +90,8 @@ export function liveBridgeFactory(options: LiveBridgeTargetOptions): TargetFacto
       secondListen: options.secondListen,
       ...(options.secondListen ? { secondListenModel: cfg.secondListenModel } : {}),
       replyTranslationModel: cfg.replyTranslationModel,
+      // Replies are not played in real time: each is marked heard (`onPlaybackDone`) before the next input.
+      hearing: "simulated",
     },
     create: () => LiveBridgeTarget.create(options),
   };
