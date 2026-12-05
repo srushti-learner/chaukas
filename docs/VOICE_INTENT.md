@@ -58,7 +58,7 @@ evaluation and synthetic speech do not prove natural pitch or real-worker ASR qu
 `src/voiceBenchmarkTarget.ts` exports:
 
 ```ts
-createBenchmarkTarget({ secondListen, config?, onEvent? }): Promise<BenchmarkTarget>
+createBenchmarkTarget({ secondListen, config?, onEvent?, drainReadback? }): Promise<BenchmarkTarget>
 target.turn({ text } | { pcm16le }, signal?, { releaseEarly?, bargeIn? }?): Promise<BenchmarkReply>
 target.close(): Promise<void>
 benchmarkModelUsage()
@@ -83,6 +83,14 @@ Events distinguish a started overlap, actual native interruption, and no observe
 interruption. They do not simulate interruption, browser playback or hearing receipts.
 An early reply contains only audio captured before release. Aborts/timeouts close the
 target so late output cannot contaminate another scenario.
+
+The harness-only `drainReadback(pcm24le, signal?)` hook is absent by default.
+`scripts/voice-benchmark.ts --target pr2 --playback-drain --concurrency 1` uses
+bounded macOS `afplay` and sends a playback receipt only after actual output drain.
+Invalid audio, abort, timeout or process failure produces no receipt. This opens
+no microphone and writes only synthetic local records. It does not prove human
+hearing, authenticate a speaker or measure hardware stop latency. Legacy baseline
+receipts simulate hearing and are not a like-for-like comparison.
 
 Observed model usage is process-wide, including startup and auxiliary requests.
 Concurrent targets are data-isolated but do not provide reconciled per-scenario
