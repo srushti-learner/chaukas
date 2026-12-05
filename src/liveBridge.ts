@@ -1939,9 +1939,12 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     }
     state.phase = "history";
     const question = [...new Set([state.symptom, ...state.details])].join("\n");
+    // The lookup asks about the recorded symptom, which is information. This turn's purpose label describes the
+    // worker's reply (often just a machine name), so it must not turn the lookup into a refused repair request.
+    // A worker who asks how to repair is classified ask_info and still meets the safety gate there.
     const out = await this.handleSources({ action: "ask", requests: [
       { source: "documents", machine: state.machine, question },
-    ] }, language, trace, signal, text, false, turn);
+    ] }, language, trace, signal, text, false, turn && { ...turn, purpose: "information" });
     const source = out.operation?.kind === "sourced_answer" ? out.operation.sources.find(piece => piece.source === "documents") : undefined;
     const record = source?.record;
     const noEvidence = source?.reason === "insufficient" || !!record && typeof record === "object" && "status" in record && record.status === "no_evidence"

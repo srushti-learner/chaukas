@@ -9,7 +9,10 @@ import { classifyReply, confirmationCore } from "../src/confirm.js";
 import { count } from "../src/db.js";
 import { routeDialogue, type DialoguePlan } from "../src/dialogueAct.js";
 import { emergencyReply, recoveryReply, recoveryStep } from "../src/intentRecovery.js";
+import { Knowledge } from "../src/knowledge.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
+import { Chaukas } from "../src/pipeline.js";
+import { DemoKnowledgeProvider, demoEngineer, demoReader } from "../scripts/ragFixtures.js";
 import { setup } from "./helpers.js";
 
 type ToolResponse = { id?: string; name?: string; response: Record<string, unknown> };
@@ -25,10 +28,13 @@ class FakeLive implements LiveLike {
 const call = (id: string, args: Record<string, unknown>) =>
   ({ toolCall: { functionCalls: [{ id, name: "dialogue_turn", args }] } }) as unknown as LiveServerMessage;
 
-/** A bridge on the seeded registry with typed turns, no second listen and an identity translator. */
-function conversation() {
-  const env = setup();
-  const { c, s } = env.make(null);
+/**
+ * A bridge on the seeded registry with typed turns, no second listen and an identity translator. With a knowledge
+ * store the plant-document lookup runs for real instead of reporting that retrieval is not set up.
+ */
+function conversation(env = setup(), knowledge?: Knowledge) {
+  const { c: base, s } = env.make(null);
+  const c = knowledge ? new Chaukas(base.cfg, env.conn, env.index, base.sl, base.stats, knowledge) : base;
   c.cfg.secondListenEnabled = false;
   s.utterance = null;
   const bridge = new LiveBridge(c.cfg, c, s, () => {}, null, async (text: string) => text);
@@ -335,6 +341,25 @@ describe("machine identity during a fault discussion", () => {
       } finally { chat.close(); }
     });
   }
+
+  it("the model's purpose label on a machine answer does not turn the symptom lookup into a repair refusal", async () => {
+    const env = setup();
+    const knowledge = new Knowledge(env.conn, env.index, new DemoKnowledgeProvider());
+    await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+    const chat = conversation(env, knowledge);
+    chat.session.identity = demoReader;
+    try {
+      await chat.turn("एक प्रेस से तेज खटखट की आवाज आ रही है और नीचे तेल टपक रहा है।", ...fault, "hi");
+      await chat.turn("प्रेस चार लाइन एक वाली।", "provide_entity", { slots: { machine: "प्रेस चार लाइन एक" } }, "hi");
+      const out = await chat.turn("प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली।", "provide_entity",
+        { purpose: "physical_work", reference: "fault", slots: { machine: "प्रेस चार लाइन एक" } }, "hi");
+      expect(chat.session.symptom?.machine).toBe("Hydraulic Press 4");
+      // No approved document applies here, so the discussion moves on to its next question instead of refusing.
+      expect(out.say).not.toMatch(/repair या safety/);
+      expect(out.say).toMatch(/लगातार था या रुक-रुककर/);
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
 
   it("keeps a sound the worker plainly described even when the model extracted no observation", async () => {
     const chat = conversation();
