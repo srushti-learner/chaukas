@@ -1784,7 +1784,7 @@ or consent with a browser checkbox.
 | Plant weather/location | `PLANT_WEATHER_ENABLED=true` enables the existing public outdoor-weather tool and browser privacy controls in plant mode. Location is acquired only for a weather question without a city, with browser permission; fixes expire and are cleared on stop/logout. Approximate coordinates go to Chaukas/Open-Meteo, not Gemini or storage. No plant/equipment sensor reading is inferred. Default remains off. |
 | Live custom vocabulary | Existing `LIVE_CUSTOM_VOCABULARY=true` sends only bounded approved equipment/part vocabulary through the actual Live setup path. Confirm the selected Live model accepts it; `setupComplete` is not accuracy/noisy-floor qualification. Default remains off. |
 | RNNoise | `RNNOISE_CANDIDATE_ENABLED=true` automatically applies noise reduction with voice in authenticated cloud and local mode, using the pinned same-origin worklet/WASM and aligned original/selected transport. No end-user checkbox. Actual 48 kHz AudioWorklet support is required; failures stop explicitly. Physical-device/noisy-floor quality remains unqualified. |
-| Progress interruption | `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED=true` exposes hands-free speech interruption of announcements, using neural VAD, progress-echo rejection, bounded pre-roll and an exact server resume handshake. Default off; manual interruption and native primary-reply interruption remain available. See the audio section below for device requirements and limits. |
+| Progress interruption | `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED` is now a no-op for speech: the gateway no longer generates spoken progress (that used a separate Live session and changed voice/pitch), so there is nothing to interrupt. Legacy `true`/`false` values remain valid and harmless; `true` still loads the neural-VAD worklet and paired `audio_frame` capture path. Native barge-in of the main reply is always on and flushes all queued client audio. Long waits show visible status only. |
 | Onboarding/admission | Current-plant engineer document upload/model registration and admin membership management remain available. `/config.equipmentRegistrationEnabled` describes the former. Cross-tenant self-service onboarding remains off; operator bootstrap, scope ceilings and Google/IAP admission must not be bypassed. |
 
 Version-2 CMMS still supports exactly these eight operations:
@@ -1879,7 +1879,10 @@ default off. Normal PCM voice remains supported when both flags are off.
 Disabling noise reduction at the server does not disable neural speech
 detection when automatic interruption is enabled: original audio is then sent
 on both selected/raw channels. Neither flag changes the output model, voice,
-delivery, pitch, playback rate or authorization.
+delivery, pitch, playback rate or authorization. Because the default gateway no
+longer speaks progress announcements, the automatic-interruption flag currently
+has no audible effect; the description below applies only if a progress speaker is
+configured in a future release.
 
 Use a secure-context browser with AudioWorklet/WebAssembly and an actual 48,000 Hz
 AudioContext (the request alone is insufficient). Same-origin authenticated

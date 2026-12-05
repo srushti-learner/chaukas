@@ -241,11 +241,9 @@ test.each(["दर्ज मशीनों की सूची बताएं,
     const groups = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
     expect(groups.status).toBe("answer");
     expect(f.text(groups)).toContain("दर्ज मशीनों के ग्रुप");
-    expect(f.text(groups)).toContain("पंप");
-    expect(f.text(groups)).toContain("कंप्रेसर");
-    expect(f.text(groups)).not.toContain("CMMS में जाँचकर तय किए गए ग्रुप");
+    expect(f.text(groups)).toBe("दर्ज मशीनों के ग्रुप: Compressor, Demo Pump, Demo Motor, Demo Conveyor, Demo Fan।");
     expect(groups.operation?.kind === "record_read" && groups.operation.view?.fields).toContainEqual({
-      label: "classification_basis", value: "Registered names, not verified CMMS taxonomy or physical inventory" });
+      label: "classification_basis", value: "CMMS record type where present, otherwise registered name; not physical inventory" });
     expect(f.text(groups)).not.toContain("श्रेणी की पुष्टि नहीं");
     for (const name of ["read_record", "browse_machines"]) {
       expect(f.text(await f.c.propose(f.s, name, { action: "repeat" }))).toBe(f.text(groups));
@@ -267,13 +265,26 @@ test.each(["दर्ज मशीनों की सूची बताएं,
   } finally { f.db.close(); }
 });
 
+test("MaintainX-style assets without a type field are grouped by registered name and motor assets are listed", async () => {
+  const f = await setup();
+  f.s.language = "en";
+  try {
+    const groups = await f.c.propose(f.s, "query_assets", { question: "What types are registered?", intent: "groups" });
+    expect(f.text(groups)).toBe("Registered types: Compressor, Demo Pump, Demo Motor, Demo Conveyor, Demo Fan.");
+    const motors = await f.c.propose(f.s, "query_assets", { question: "Is motor a registered type?", intent: "groups", group: "motor" });
+    expect(motors.status).toBe("answer");
+    expect(f.text(motors)).toMatch(/^Yes\. motor equipment in the accessible records: Demo Motor (one|1), Demo Motor (twelve|12)\.$/);
+    expect(f.s.pending).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
 test("Hindi name-group discovery uses only accessible names and never replaces an unknown category with all machines", async () => {
   const f = await setup();
   try {
     f.c.index.setScope(["MX-A-103", "MX-A-104"], []);
     const groups = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
-    expect(f.text(groups)).toContain("पंप");
-    expect(f.text(groups)).not.toMatch(/कंप्रेसर|मोटर|कन्वेयर|पंखा|Compressor|Motor/);
+    expect(f.text(groups)).toBe("दर्ज मशीनों के ग्रुप: Demo Pump।");
     for (const question of ["दर्ज रोबोट मशीनों की सूची बताएं, मुझे आईडी याद नहीं।",
       "इलेक्ट्रिक पंप की सूची बताएं।", "पंप की सूची बताएं, इलेक्ट्रिक वाली।",
       "दर्ज रोबोट मशीनों की सूची बताएं। मुझे ऑर्डर याद नहीं।",
@@ -287,13 +298,12 @@ test("Hindi name-group discovery uses only accessible names and never replaces a
     f.db.prepare("UPDATE machines SET name='Custom Unit' WHERE id IN ('MX-A-103','MX-A-104')").run();
     bumpDataVersion(f.db);
     const ungrouped = await f.c.propose(f.s, "query_assets", { question: "कौनसी-कौनसी श्रेणी है?" });
-    expect(f.text(ungrouped)).toContain("कोई जाना हुआ ग्रुप नहीं मिला");
-    expect(f.text(ungrouped)).not.toContain("पंप");
+    expect(f.text(ungrouped)).toBe("दर्ज मशीनों के ग्रुप: Custom Unit।");
     expect(f.writes).toEqual([]);
   } finally { f.db.close(); }
 });
 
-test("semantic discovery includes unclassified registered names without widening scope, inventing groups or authorising writes", async () => {
+test("semantic discovery derives groups from every accessible registered name without widening scope or authorising writes", async () => {
   const f = await setup();
   f.s.language = "en";
   try {
@@ -305,9 +315,7 @@ test("semantic discovery includes unclassified registered names without widening
       question: "What other families have we got here?", intent: "groups", exclude_groups: ["motor"],
     });
     expect(groups.status).toBe("answer");
-    expect(f.text(groups)).toContain("types: pump");
-    expect(f.text(groups)).not.toContain("Custom Unit A");
-    expect(f.text(groups)).not.toMatch(/compressor|Compressor|conveyor|Motor/);
+    expect(f.text(groups)).toBe("Registered types: Demo Pump, Custom Unit.");
     expect(f.text(await f.follow("repeat"))).toBe(f.text(groups));
     f.s.user = "changed";
     expect((await f.follow("repeat")).status).toBe("clarify");

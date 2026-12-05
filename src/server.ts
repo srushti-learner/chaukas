@@ -45,7 +45,7 @@ import { googleQueryAssistant, type QueryAssistant } from "./queryAssistance.js"
 import { PlantWorkflow } from "./plantWorkflow.js";
 import { PlantCmmsWrites } from "./plantCmmsWrites.js";
 import { handlePlant } from "./plantRoutes.js";
-import { hasPlantPermission, checkPlantDeployment, initialisePrototypeAliases } from "./plantMembership.js";
+import { hasPlantPermission, checkPlantDeployment, initialisePrototypeAliases, type ManagedIdentity } from "./plantMembership.js";
 import { triggerAdmissionJob, admissionOptionsFromEnv } from "./plantAdmission.js";
 import { PlantReview } from "./plantReview.js";
 import type { ReviewHttp } from "./enterpriseReview.js";
@@ -68,6 +68,8 @@ export interface AppOptions {
   localDemoLive?: boolean;
   admissionTrigger?: () => Promise<void>;
   enterpriseHttp?: ReviewHttp;
+  /** Loopback live demo only: production prototype-alias sign-in over a disposable synthetic member store. */
+  localAccounts?: CloudIdentityService;
   cloudRuntime?: {
     storage: Storage; index: AliasIndex; knowledge: Knowledge; identities: CloudIdentityService;
     maintainx?: CloudMaintainX;
@@ -128,6 +130,7 @@ function queryAssistant(cfg: Config, opts: AppOptions): QueryAssistant | undefin
     cfg.replyTranslationModel, cfg.useVertex ? cfg.replyTranslationLocation : undefined);
 }
 
+const LOCAL_SIGNED_OUT = new Set(["/preview/workspace", "/preview.js", "/fonts/inter-latin.woff2", "/fonts/dm-sans-latin.woff2"]);
 function guardCloudResponse(res: http.ServerResponse, identities: CloudIdentityService, principal: CloudPrincipal, draining: () => boolean): void {
   const writeHead = res.writeHead.bind(res), end = res.end.bind(res);
   let headers: Parameters<typeof res.writeHead> | undefined;
@@ -180,6 +183,7 @@ export function createApp(opts: AppOptions = {}): App {
   if (cloud && cfg.cloudAuthMode !== "iap" && !opts.cloudRuntime?.publicEntry) throw new Error("Web sign-in requires the public entry handler.");
   if (cloud && cfg.cmmsProvider === "maintainx" && !opts.cloudRuntime?.maintainx) throw new Error("Cloud MaintainX bootstrap is required; local fallback is forbidden.");
   if (!cloud && opts.cloudRuntime) throw new Error("Cloud runtime cannot be used in local mode.");
+  if (opts.localAccounts && (cloud || !opts.localDemo || !opts.localDemoLive)) throw new Error("Local sample sign-in is limited to the loopback live demo.");
   const protectedEnvironment = cfg.environment !== "development";
   if (protectedEnvironment && opts.localDemo) throw new Error("Synthetic fixtures are restricted to development test servers.");
   if (!cloud && cfg.environment === "production") throw new Error("This account-free application is local-only; remote production hosting requires deployment access controls.");
@@ -218,7 +222,10 @@ export function createApp(opts: AppOptions = {}): App {
   };
   let draining = false;
   const invalidateSessions = new Set<() => void>();
-  const identities = opts.cloudRuntime?.identities;
+  const localAccounts = cloud ? undefined : opts.localAccounts;
+  const identities = opts.cloudRuntime?.identities ?? localAccounts;
+  // Cloud and the loopback sign-in demo both act for an authenticated plant principal instead of the local operator.
+  const signedIn = cloud || !!localAccounts;
   const conversations = new Conversations(asStorage(conn));
   const conversationConnections = new Map<string, () => void>();
   const conversationWrites = new Set<Promise<void>>();
@@ -227,10 +234,10 @@ export function createApp(opts: AppOptions = {}): App {
   }, 60_000);
   conversationCleanup.unref();
   const conversationScope = async (principal?: CloudPrincipal): Promise<ConversationScope> => {
-    const identity = cloud ? await identities!.authorise(principal!, "voice") : plant!.identity();
+    const identity = signedIn ? await identities!.authorise(principal!, "voice") : plant!.identity();
     return { session: principal?.appSession ?? "local", subject: identity.subject, tenant: identity.tenant, site: identity.site,
       fingerprint: conversationFingerprint(identity, await readDataVersion(asStorage(conn)), cfg.cmmsProvider),
-      expires: cloud ? await identities!.sessions.require(principal!.appSession!, identity.subject) : Date.now() + CONVERSATION_LIFETIME };
+      expires: signedIn ? await identities!.sessions.require(principal!.appSession!, identity.subject) : Date.now() + CONVERSATION_LIFETIME };
   };
   const memberships = identities?.memberships;
   const workflow = memberships ? new PlantWorkflow(memberships.db, memberships, cfg) : undefined;
@@ -346,10 +353,55 @@ export function createApp(opts: AppOptions = {}): App {
         }
         principals.set(req, principal);
         guardCloudResponse(res, identities!, principal, () => draining);
-      } else checkLocalRequest(req);
+      } else {
+        checkLocalRequest(req);
+        if (localAccounts && url.pathname === "/auth/prototype") {
+          if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
+          const body = await readJson(req);
+          if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("alias" in body)) {
+            throw new KnowledgeError("invalid_request", "Choose only a sample alias.", 400);
+          }
+          const account = await localAccounts.signInWithAlias(body.alias);
+          await localAccounts.authorise(account);
+          res.setHeader("set-cookie", await localAccounts.sessions.create(req, account.identity.subject, account.expiresAt));
+          json(res, { status: "signed_in" });
+          return;
+        }
+        if (localAccounts && !LOCAL_SIGNED_OUT.has(url.pathname)) {
+          let account: CloudPrincipal;
+          try {
+            account = await localAccounts.authenticate(req);
+            await localAccounts.attachSession(req, account);
+            await localAccounts.authorise(account);
+          } catch (error) {
+            if (url.pathname === "/" && ["GET", "HEAD"].includes(req.method ?? "")) {
+              res.writeHead(302, { location: "/preview/workspace", "cache-control": "no-store" }).end(); return;
+            }
+            throw error;
+          }
+          if (url.pathname === "/auth/logout") {
+            if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }).end(); return; }
+            req.resume();
+            const hash = await localAccounts.sessions.revoke(req, account.identity.subject);
+            if (hash) for (const close of browserSessions.get(hash) ?? []) close();
+            if (hash) await conversations.revoke(hash, account.identity.subject);
+            res.setHeader("set-cookie", localAccounts.sessions.clearCookie());
+            json(res, { status: "signed_out" });
+            return;
+          }
+          principals.set(req, account);
+          guardCloudResponse(res, localAccounts, account, () => draining);
+        }
+      }
     }
     catch (error) {
       log("local request rejected:", error instanceof Error ? error.message : String(error));
+      if (localAccounts) {
+        const known = error instanceof KnowledgeError;
+        res.writeHead(known ? error.httpStatus : 401, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({
+          code: known ? error.code : "authentication_required", message: known ? error.message : "Choose a sample alias to sign in." }));
+        return;
+      }
       res.writeHead(cloud ? (error && typeof error === "object" && "httpStatus" in error ? Number(error.httpStatus) : 401) : 403,
         { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify({
         code: cloud ? cfg.cloudAuthMode === "prototype" && error instanceof KnowledgeError ? error.code : "authentication_required" : "local_access_denied", message: cloud
@@ -365,7 +417,7 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     const principal = principals.get(req);
-    const requestPlant: KnowledgeRequestContext = cloud ? {
+    const requestPlant: KnowledgeRequestContext = signedIn ? {
       cloud: true,
       plantDemo: !!memberships,
       authorise: memberships ? async capability => memberships.require(await identities!.authorise(principal!), capability) : undefined,
@@ -380,18 +432,19 @@ export function createApp(opts: AppOptions = {}): App {
     } : plant!;
     if (url.pathname === "/config" && req.method === "GET") {
       json(res, { mode: cloud ? "cloud-run" : "local", role: principal?.identity.role ?? "engineer", syntheticDemo: !!opts.localDemo,
+        ...localAccounts ? { accountWorkspace: true, plantRole: (principal!.identity as ManagedIdentity).plantRole } : {},
         prototypePlatform: cfg.cloudAuthMode === "prototype",
         plantDemoEnabled: !!memberships,
-        capabilities: principal?.capabilities, onboardingEnabled: !cloud,
-        onboardingRestriction: cloud ? "operator_bootstrap_and_admission_required" : null,
-        equipmentRegistrationEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
+        capabilities: principal?.capabilities, onboardingEnabled: !signedIn,
+        onboardingRestriction: signedIn ? "operator_bootstrap_and_admission_required" : null,
+        equipmentRegistrationEnabled: !signedIn || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
         plantCmmsWritesEnabled: !!memberships && cfg.maintainxWritesEnabled && !!opts.cloudRuntime?.maintainx?.writer
           && hasPlantPermission(principal!.identity, "cmms:write"),
-        uploadsEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
-        decisionsEnabled: !cloud || !!memberships && hasPlantPermission(principal!.identity, "documents:approve"),
+        uploadsEnabled: !signedIn || !!memberships && hasPlantPermission(principal!.identity, "documents:upload"),
+        decisionsEnabled: !signedIn || !!memberships && hasPlantPermission(principal!.identity, "documents:approve"),
         plant: await requestPlant.context(), documentsEnabled: !!knowledge,
-        cmms: cfg.cmmsProvider, cmmsWritesEnabled: !cloud && (cfg.cmmsProvider === "local" || cfg.maintainxWritesEnabled),
-        voiceEnabled: hasCredentials(cfg) && (!cloud || principal!.capabilities.includes("voice")) && (!opts.localDemo || !!opts.localDemoLive),
+        cmms: cfg.cmmsProvider, cmmsWritesEnabled: !signedIn && (cfg.cmmsProvider === "local" || cfg.maintainxWritesEnabled),
+        voiceEnabled: hasCredentials(cfg) && (!signedIn || principal!.capabilities.includes("voice")) && (!opts.localDemo || !!opts.localDemoLive),
         geminiAnswers: !!knowledge && cfg.ragTransferApproved && hasCredentials(cfg)
           && (!opts.localDemo || !!opts.localDemoLive),
         weatherLocationEnabled: (!memberships || cfg.plantWeatherEnabled) && hasCredentials(cfg) && (!opts.localDemo || !!opts.localDemoLive),
@@ -403,7 +456,7 @@ export function createApp(opts: AppOptions = {}): App {
         turnDetection: { startSensitivity: cfg.vadStartSensitivity, endSensitivity: cfg.vadEndSensitivity,
           silenceMs: cfg.vadSilenceMs, prefixMs: cfg.vadPrefixMs },
         liveCustomVocabularyEnabled: cfg.liveVocabularyEnabled, audioReplyEvidenceRequired: true,
-        audioEvaluationEnabled: !!opts.localDemo && !cloud && cfg.environment === "development" && cfg.voicePlanDiagnosticsEnabled,
+        audioEvaluationEnabled: !!opts.localDemo && !signedIn && cfg.environment === "development" && cfg.voicePlanDiagnosticsEnabled,
         denoisingCandidateEnabled: cfg.denoisingCandidateEnabled,
         automaticProgressInterruption: cfg.automaticProgressInterruptionEnabled,
         audioCapture: { sampleRate: 48000, frameSamples: 480, pairedRate: 16000,
@@ -433,11 +486,13 @@ export function createApp(opts: AppOptions = {}): App {
       await handlePlant(req, res, url, {
         members: memberships, workflow, identity: () => identities!.authorise(principal!),
         review: enterpriseReview,
-        writes: cfg.maintainxWritesEnabled && opts.cloudRuntime!.maintainx!.writer
+        writes: cfg.maintainxWritesEnabled && opts.cloudRuntime?.maintainx?.writer
           ? new PlantCmmsWrites(cfg, opts.cloudRuntime!.storage, memberships,
             current => opts.cloudRuntime!.maintainx!.writer!(current)) : undefined,
-        executor: opts.cloudRuntime!.maintainx!.executor(() => identities!.authorise(principal!)),
-        triggerAdmission: opts.admissionTrigger ?? (async () => {
+        executor: localAccounts ? chaukas.executor : opts.cloudRuntime!.maintainx!.executor(() => identities!.authorise(principal!)),
+        triggerAdmission: localAccounts ? async () => {
+          throw new KnowledgeError("admission_unavailable", "Google/IAP admission is not available in the local demo.", 503);
+        } : opts.admissionTrigger ?? (async () => {
           const result = await triggerAdmissionJob(admissionOptionsFromEnv());
           if (!result.ok) throw new KnowledgeError(result.code, "The Google/IAP admission job could not be started.", 503);
         }),
@@ -449,7 +504,7 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     // The Admin API owns everything under /api/v1, including its own HTTP methods (it needs POST).
-    if (cloud && (url.pathname === "/stats" || url.pathname.startsWith("/audit/") || url.pathname.startsWith("/api/v1/"))) {
+    if (signedIn && (url.pathname === "/stats" || url.pathname.startsWith("/audit/") || url.pathname.startsWith("/api/v1/"))) {
       await identities!.authorise(principal!, url.pathname.startsWith("/api/v1/") ? "admin" : "diagnostics");
       if (url.pathname.startsWith("/audit/")) {
         res.writeHead(403).end(); return;
@@ -464,7 +519,7 @@ export function createApp(opts: AppOptions = {}): App {
       let html: Buffer | string = await readFile(path.join(CLIENT_DIR, "index.html"));
       if (cloud) await identities!.authorise(principal!);
       // The sample workspace preview exists only on the loopback-only local server, never in cloud deployments.
-      else html = html.toString().replace('<script src="/interface.js"></script>', '<script src="/preview.js"></script>\n<script src="/interface.js"></script>');
+      else if (!localAccounts) html = html.toString().replace('<script src="/interface.js"></script>', '<script src="/preview.js"></script>\n<script src="/interface.js"></script>');
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
       return;
     }
@@ -474,8 +529,10 @@ export function createApp(opts: AppOptions = {}): App {
       return;
     }
     if (!cloud && url.pathname === "/preview/workspace") {
-      const html = (await readFile(path.join(CLIENT_DIR, "signed-out.html"))).toString()
+      let html = (await readFile(path.join(CLIENT_DIR, "signed-out.html"))).toString()
         .replace("</body>", '<script src="/preview.js"></script>\n</body>');
+      // Signed sample aliases open the real workspace; the browser-only sample walkthrough stays off.
+      if (localAccounts) html = html.replace(/<html\b/, '<html data-prototype-platform="true" data-prototype-voice="true"');
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
       return;
     }
@@ -491,7 +548,7 @@ export function createApp(opts: AppOptions = {}): App {
       res.writeHead(200, { "content-type": "font/woff2", "cache-control": "no-store" }).end(font);
       return;
     }
-    if (url.pathname === "/audio/progress-speech.js" || url.pathname === "/audio/voice-start-buffer.js") {
+    if (url.pathname === "/audio/progress-speech.js" || url.pathname === "/audio/playback-queue.js" || url.pathname === "/audio/voice-start-buffer.js") {
       const data = await readFile(path.join(CLIENT_DIR, url.pathname.slice("/audio/".length)));
       if (cloud) await identities!.authorise(principal!);
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" }).end(data);
@@ -545,6 +602,14 @@ export function createApp(opts: AppOptions = {}): App {
         index.setScope(principal.identity.assets, principal.identity.parts ?? []);
         scopedIndices.set(req, index);
         await identities!.authorise(principal, "voice");
+      } else if (localAccounts) {
+        const principal = await localAccounts.authenticate(req);
+        await localAccounts.attachSession(req, principal);
+        await localAccounts.authorise(principal, "voice");
+        principals.set(req, principal);
+        const index = AliasIndex.fromDb(localConn!);
+        index.setScope(principal.identity.assets, principal.identity.parts ?? []);
+        scopedIndices.set(req, index);
       }
       if (draining || socket.destroyed) throw new Error("Unavailable.");
       wss.handleUpgrade(req, socket, head, ws => wss.emit("connection", ws, req));
@@ -554,14 +619,14 @@ export function createApp(opts: AppOptions = {}): App {
   wss.on("connection", (ws, req) => {
     const principal = principals.get(req);
     const current = () => identities!.authorise(principal!, "voice");
-    const cloudExecutor = cloud ? opts.cloudRuntime!.maintainx?.executor(current) ?? executor : undefined;
-    const connectionChaukas = cloud
+    const cloudExecutor = cloud ? opts.cloudRuntime!.maintainx?.executor(current) ?? executor : localAccounts ? chaukas.executor : undefined;
+    const connectionChaukas = signedIn
       ? new Chaukas(cfg, conn, scopedIndices.get(req)!, sl, stats, knowledge,
         workflow && cloudExecutor ? workflow.executor(cloudExecutor, current,
-          cfg.maintainxWritesEnabled ? opts.cloudRuntime!.maintainx?.writer?.(current) : undefined) : cloudExecutor)
+          cfg.maintainxWritesEnabled ? opts.cloudRuntime?.maintainx?.writer?.(current) : undefined) : cloudExecutor)
       : chaukas;
     processors.add(connectionChaukas);
-    if (cloud) ws.once("close", () => {
+    if (signedIn) ws.once("close", () => {
       void Promise.resolve().then(() => connectionChaukas.flushAudit())
         .then(() => processors.delete(connectionChaukas), () => {});
     });
@@ -578,7 +643,7 @@ export function createApp(opts: AppOptions = {}): App {
     }
     const params = new URL(req.url ?? "/ws", "http://localhost").searchParams;
     const session = new Session({ user: principal?.identity.user ?? "Local operator" });
-    session.identity = cloud ? principal!.identity : plant!.identity();
+    session.identity = signedIn ? principal!.identity : plant!.identity();
     let active = true;
     let bridge: Bridge;
     let bridgeClosed = false;
@@ -619,15 +684,15 @@ export function createApp(opts: AppOptions = {}): App {
       outputBytes = 0;
       inputQueue.length = 0;
       inputBytes = 0;
-      if (cloud && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "authentication_required", message: reason }));
+      if (signedIn && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "authentication_required", message: reason }));
       connectionChaukas.resetSession(session, reason);
       closeBridge();
-      ws.close(cloud ? 4401 : 1001, reason.slice(0, 100));
+      ws.close(signedIn ? 4401 : 1001, reason.slice(0, 100));
     };
     session.authorise = async () => {
       if (!active || draining) throw new Error("Session is no longer active.");
       try {
-        const identity = cloud ? await identities!.authorise(principal!, "voice") : plant!.identity();
+        const identity = signedIn ? await identities!.authorise(principal!, "voice") : plant!.identity();
         if (lease && scope) await conversations.current(lease, scope);
         return identity;
       }
@@ -638,7 +703,7 @@ export function createApp(opts: AppOptions = {}): App {
       session.helpCapabilities = async () => {
         const actor = await memberships.require(await session.authorise!());
         let cmmsWrites = false;
-        if (hasPlantPermission(actor, "cmms:write") && cfg.maintainxWritesEnabled && opts.cloudRuntime!.maintainx?.writer) {
+        if (hasPlantPermission(actor, "cmms:write") && cfg.maintainxWritesEnabled && opts.cloudRuntime?.maintainx?.writer) {
           const writes = new PlantCmmsWrites(cfg, opts.cloudRuntime!.storage, memberships,
             current => opts.cloudRuntime!.maintainx!.writer!(current));
           try { cmmsWrites = (await writes.status(async () => session.authorise!())).operations.length > 0; }
@@ -685,14 +750,14 @@ export function createApp(opts: AppOptions = {}): App {
     };
     const errorRecoveryTurns = new Set<string>();
     const toClient = (kind: "audio" | "event", payload: Buffer | Record<string, unknown>, closeAfterSend = false) => {
-      if (!active || draining || (cloud && Date.now() >= principal!.expiresAt) || ws.readyState !== WebSocket.OPEN) return;
+      if (!active || draining || (signedIn && Date.now() >= principal!.expiresAt) || ws.readyState !== WebSocket.OPEN) return;
       if (bridgeClosed && (kind === "audio" || !["conversation_paused", "conversation_error", "conversation_replaced",
         "voice_change_ready", "receipt", "submission_state"].includes(String((payload as Record<string, unknown>).type)))) return;
       if (!Buffer.isBuffer(payload) && payload.type === "error_recovery" && typeof payload.turn_id === "string") {
         errorRecoveryTurns.add(payload.turn_id);
         while (errorRecoveryTurns.size > 8) errorRecoveryTurns.delete(errorRecoveryTurns.values().next().value!);
       }
-      if (!cloud) {
+      if (!signedIn) {
         ws.send(kind === "audio" ? (payload as Buffer) : JSON.stringify(payload), closeAfterSend ? error => {
           if (error) { endSession("Voice change acknowledgement could not be delivered.", "voice_change_ack_failed"); return; }
           clearTimeout(voiceChangeDeadline);
@@ -823,15 +888,15 @@ export function createApp(opts: AppOptions = {}): App {
       ws.close();
     });
 
-    const expiry = cloud ? setTimeout(() => endSession("Session expired. Refresh your authorised session.", "principal_expired"),
+    const expiry = signedIn ? setTimeout(() => endSession("Session expired. Refresh your authorised session.", "principal_expired"),
       Math.max(1, principal!.expiresAt - Date.now())) : undefined;
     const logout = () => endSession("Signed out. Sign in to start a fresh session.", "signed_out");
-    if (cloud) {
+    if (signedIn) {
       const callbacks = browserSessions.get(principal!.appSession!) ?? new Set<() => void>();
       callbacks.add(logout); browserSessions.set(principal!.appSession!, callbacks);
     }
     let checking = false;
-    const sessionPoll = cloud ? setInterval(() => {
+    const sessionPoll = signedIn ? setInterval(() => {
       if (!active || checking) return;
       checking = true;
       void Promise.resolve(session.authorise!()).catch(() => endSession("Application session ended. Sign in again.", "session_poll_failed"))
@@ -842,7 +907,7 @@ export function createApp(opts: AppOptions = {}): App {
     invalidateSessions.add(invalidate);
     expiry?.unref();
     const onMessage = (data: import("ws").RawData, isBinary: boolean) => {
-      if (!active || draining || (cloud && Date.now() >= principal!.expiresAt)) { endSession("Session is no longer active.", "inactive_input"); return; }
+      if (!active || draining || (signedIn && Date.now() >= principal!.expiresAt)) { endSession("Session is no longer active.", "inactive_input"); return; }
       if (!bridge || bridgeClosed) return;
       if (isBinary) {
         if (voiceCfg.voiceAudition) {
@@ -972,7 +1037,7 @@ export function createApp(opts: AppOptions = {}): App {
       finally { inputPumping = false; }
     };
     ws.on("message", (data, binary) => {
-      if (!cloud) { onMessage(data, binary); return; }
+      if (!signedIn) { onMessage(data, binary); return; }
       if (!active) return;
       const bytes = Array.isArray(data) ? data.reduce((n, buffer) => n + buffer.length, 0) : data.byteLength;
       if (inputQueue.length >= 128 || inputBytes + bytes > 512_000) {
@@ -995,7 +1060,7 @@ export function createApp(opts: AppOptions = {}): App {
       invalidateSessions.delete(invalidate);
       if (expiry) clearTimeout(expiry);
       if (sessionPoll) clearInterval(sessionPoll);
-      if (cloud) {
+      if (signedIn) {
         const callbacks = browserSessions.get(principal!.appSession!);
         callbacks?.delete(logout);
         if (!callbacks?.size) browserSessions.delete(principal!.appSession!);

@@ -72,13 +72,17 @@ export async function createPublicLandingHandler(protectedWorkspace: string, opt
     const interfaceScript = '<script src="/interface.js"></script>';
     const audioScript = '<script src="/audio/progress-speech.js"></script>';
     const startupScript = '<script src="/audio/voice-start-buffer.js"></script>';
-    if (!app.includes(interfaceScript) || !app.includes(audioScript) || !app.includes(startupScript))
+    const playbackScript = '<script src="/audio/playback-queue.js"></script>';
+    if (!app.includes(interfaceScript) || !app.includes(audioScript) || !app.includes(startupScript) || !app.includes(playbackScript))
       throw new Error("The sample workspace script layout changed.");
     app = app.replace(/<html\b/, `<html data-public-demo="true"${options.voiceEnabled ? ' data-prototype-voice="true"' : ""}`)
       .replace(interfaceScript, '<script src="/preview.js"></script>\n' + interfaceScript);
     if (!options.voiceEnabled) app = app.replace(audioScript, "").replace(startupScript, "");
     workspace = asset(app, "text/html; charset=utf-8", true);
     routes.set("/interface.js", asset(await readFile(new URL("../client/interface.js", import.meta.url)), "text/javascript; charset=utf-8"));
+    // The workspace script constructs its playback queue at load, so this asset is served even without voice.
+    routes.set("/audio/playback-queue.js",
+      asset(await readFile(new URL("../client/playback-queue.js", import.meta.url)), "text/javascript; charset=utf-8"));
     if (options.voiceEnabled) for (const name of ["progress-speech.js", "voice-start-buffer.js"])
       routes.set(`/audio/${name}`, asset(await readFile(new URL(`../client/${name}`, import.meta.url)), "text/javascript; charset=utf-8"));
     routes.set("/preview/workspace", asset(html, "text/html; charset=utf-8", true));
