@@ -52,10 +52,18 @@ engineer/vendor approval gates remain unchanged.
 
 Scoped equipment browsing also recognises Hindi "लिस्ट" and Marathi equipment and
 category questions. Browsing does not select a machine or authorise a report.
+Plain Hindi/Hinglish enumeration, including "plant me konse konse assets hai",
+uses the scoped registry even when Live proposes a document-source tool. Explicit
+manual/document questions are not rerouted. Routine read/clarification receipts and
+correlation IDs remain in browser diagnostics, not the primary conversation UI;
+actual internal/vendor receipts and uncertain submissions remain visible.
 
 Reviewed Marathi operational templates cover clarification, fresh reads, complete readback,
 confirmation/cancellation, errors and receipts without a translation-provider call. Verified fault
 words stay unchanged; different-script faults are labelled as original wording, not guessed translations.
+Read-only fault-discussion prompts are also templated in Marathi, including missing-guidance
+and unknown-machine branches. Relative timing such as "पाच मिनिटां आधी" advances onset
+collection without authorising a report or physical action.
 An exact registered equipment name alone cannot fill the fault field. Dynamic untemplated replies
 still use guarded translation. If presentation fails after dispatch, the tool retains the actual
 operation `status` and adds `operation_status` plus `reply_status: "unavailable"`; the panel receipt
@@ -202,7 +210,9 @@ Mutation readbacks retain full semantic detail, exact record-ID challenges and u
 confirmation authority. Quantity challenges additionally accept the exact generated cardinal
 for their expected value, not a fuzzy parse of arbitrary number prose.
 
-`set_number_speech({text})` processes explicit requests such as "ticket number Hindi mein
+`set_number_speech({text,field,language,turn})` uses canonical
+`identifierLanguage|numberLanguage` and `en|hi|mr|bn|ta|te` choices from Live's semantic
+interpretation. Legacy `set_number_speech({text})` processes explicit requests such as "ticket number Hindi mein
 bolo", "I cannot understand English digits, Hindi mein repeat karo", or "return to English
 digits". It changes only this connection's identifier-digit language. Explicit "quantities
 in Marathi" changes ordinary-number language separately. Supported choices are English,
@@ -576,7 +586,38 @@ Counts of part types are distinguished from units of a named part; an unavailabl
 verified aggregate is explained, not calculated from a partial registry.
 Generic definitions such as "what is a bearing" remain general questions.
 
-Equipment counts/lists and exact named lookups use `query_assets({question})`.
+Equipment discovery uses `query_assets({question,intent,group?,name?,exclude_groups?})`,
+with read-only intents `list`, `count`, `groups` and `lookup`. The existing Live model
+interprets conversational meaning, including differently phrased questions about other
+groups; there is no separate classification/model round trip. The gateway validates this
+bounded plan and reads the current scoped registry. Group discovery may exclude a named
+example, and repetition retains the plan and exclusions. These intents never select
+equipment for a write. Older callers without `intent` retain phrase-based compatibility;
+matching a particular phrase is not a prerequisite for the new tool contract.
+Name-based group aliases remain a finite normalisation dictionary, not CMMS taxonomy
+or a filter on the complete asset list. Discovery also includes up to three actual
+registered names that do not match that dictionary, without inventing their groups;
+the complete scoped list remains available. Unknown/qualified group labels are not
+silently replaced with all equipment.
+
+Advertised conversational tools additionally require
+`turn:{kind,purpose,reference?,fields?,observations?}`. The existing Live model selects
+question/follow-up/observation/create-request/preference/cancel intent and distinguishes
+information from physical-work instructions; there is no extra intent-classification
+call. Semantic requests bypass legacy keyword rerouting. CMMS field choices, clock
+`component:date|time`, weather `measurement:current_temperature|unsupported` and number
+preferences are typed plans, not phrase recognizers. Legacy calls remain compatible.
+`discuss_fault` uses `action:observe|history`, `symptom_type:sound|other` and exact
+current-turn observation quotes for description/onset/pattern. Translated/invented
+observations fail validation. Already supplied observations persist through follow-ups.
+Read references resolve only under freshly authorised matching scope; reads are fresh,
+and read context never supplies write targets or confirmation authority.
+Malformed semantic plans receive at most one silent `repair_required` tool response per
+input, instructing Live to correct the same turn. Another failure is explicitly reported;
+no repeated provider loop or fabricated success is used. Truly ambiguous records still
+require clarification. Regex remains for legacy compatibility, formats, speech fidelity
+and output defence, not the primary interpreter of these new requests.
+
 Actual worker wording overrides guessed equipment or an unfiltered
 `browse_machines`, `read_cmms` or general call. For example, "how many motors
 are there in the plant" reports only exact category-word matches in accessible
@@ -804,7 +845,7 @@ See [RAG.md](RAG.md) for setup and remaining deployment limitations.
 Retrieval is local-only: CPU BGE-M3 embeddings, persistent SQLite
 vectors and local exact-quote selection, without Google RAG or generation calls
 inside retrieval. With explicit `RAG_TRANSFER_APPROVED=true`, Gemini Live receives
-the verified excerpt/source cue in `say` and generates speech from it. Full PDFs
+the verified excerpt/source cue, or a semantic grounded summary, in `say` and generates speech from it. Full PDFs
 and embeddings do not cross the Live tool wire. The sharing-enabled browser's
 **Ask Gemini** uses `text_input`; its machine/question envelope is a user request,
 not evidence or authority to perform an action.
@@ -814,10 +855,24 @@ delivered only in the authenticated browser event. The Live wire retains
 source text. No-evidence/error messages remain explicit. This does not stop the
 existing voice audio/questions from reaching Gemini.
 
+For semantic document turns with a configured text client, the local selector may supply
+up to three distinct above-threshold excerpts to one native-language grounded composition
+call using the existing general-answer model/text endpoint. The original single-document
+question is retrieved directly without the legacy question-translation/verification chain.
+Generation has a ten-second deadline and one attempt. Claims must cite valid evidence
+indices; typed numeric values must occur exactly in cited excerpts. Approved-source access
+is rechecked before transfer and after generation, including before an explicit
+generation-failure excerpt fallback. Source revocation, scope change or interruption
+cannot release an old summary or excerpt. Conflict/insufficient/blocked replies abstain.
+Fallback results are `partial` with reason `summary_unavailable`, not claimed successes.
+These checks do not prove semantic entailment, translation quality, field-noise accuracy
+or end-to-end live latency. Summaries are advisory, not physical procedures or authority.
+Retrieval/API-only and legacy callers retain their existing exact-quote behavior.
+
 The Live tool declarations add:
 
 ```text
-ask_plant_knowledge({machine: string, query: string})
+ask_plant_knowledge({machine: string, query: string, turn: {kind: "question", purpose: "information"}})
 ```
 
 It is read-only and is not used for live stock, open work orders or executing

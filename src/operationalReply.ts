@@ -322,48 +322,54 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
   numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string | null {
   if (!reply) return null;
   if (reply.kind === "fault_help") {
-    if (language !== "en" && language !== "hi") return null;
-    const hi = language === "hi";
-    const prompts: Record<FaultPhase, [string, string]> = {
-      sound: ["What did it sound like: rattling, grinding, or something else you already heard?", "पहले सुनी आवाज़ कैसी थी: खड़खड़ाहट, घिसने जैसी, या कुछ और?"],
-      onset: ["When did you first notice that sound?", "यह आवाज़ पहली बार कब सुनी थी?"],
-      machine: ["Which machine was it? I can read the registered names if you don't know its name or ID.", "कौनसी मशीन थी? नाम या आईडी याद नहीं तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।"],
-      pattern: ["From what you already noticed, was it continuous or intermittent?", "पहले जो महसूस हुआ था, वह लगातार था या रुक-रुककर?"],
-      history: ["You can share these observations with an engineer; no request was submitted. Would you like the machine's recorded history?", "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट नहीं भेजी गई। मशीन की रिकॉर्ड हुई history सुननी है?"],
-      report: ["Please say the machine and the full fault you want to report. Discussion alone does not create a request.", "रिक्वेस्ट के लिए मशीन और पूरी समस्या फिर बताइए। अभी कोई रिक्वेस्ट दर्ज नहीं हुई है।"],
-      changed: ["The session context changed. Please describe the symptom again.", "इस बातचीत की जानकारी बदल गई है। दिक्कत फिर बताइए।"],
+    if (language !== "en" && language !== "hi" && language !== "mr") return null;
+    const hi = language === "hi", mr = language === "mr";
+    const prompts: Record<FaultPhase, [string, string, string]> = {
+      sound: ["What did it sound like: rattling, grinding, or something else you already heard?", "पहले सुनी आवाज़ कैसी थी: खड़खड़ाहट, घिसने जैसी, या कुछ और?", "आधी ऐकलेला आवाज कसा होता: खडखड, घासल्यासारखा, की आणखी काही?"],
+      onset: ["When did you first notice that sound?", "यह आवाज़ पहली बार कब सुनी थी?", "हा आवाज पहिल्यांदा कधी ऐकला?"],
+      machine: ["Which machine was it? I can read the registered names if you don't know its name or ID.", "कौनसी मशीन थी? नाम या आईडी याद नहीं तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।", "कोणती मशीन होती? नाव किंवा आयडी आठवत नसेल तर नोंदणीकृत नावांची यादी वाचू शकते."],
+      pattern: ["From what you already noticed, was it continuous or intermittent?", "पहले जो महसूस हुआ था, वह लगातार था या रुक-रुककर?", "आधी जाणवलेला आवाज सतत होता की मधूनमधून?"],
+      history: ["You can share these observations with an engineer; no request was submitted. Would you like the machine's recorded history?", "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट नहीं भेजी गई। मशीन की रिकॉर्ड हुई history सुननी है?", "ही निरीक्षणे अभियंत्याला सांगू शकता. कोणतीही रिक्वेस्ट पाठवलेली नाही. मशीनचा नोंदवलेला इतिहास ऐकायचा आहे का?"],
+      report: ["Please say the machine and the full fault you want to report. Discussion alone does not create a request.", "रिक्वेस्ट के लिए मशीन और पूरी समस्या फिर बताइए। अभी कोई रिक्वेस्ट दर्ज नहीं हुई है।", "ज्या मशीनची समस्या नोंदवायची आहे, तिचे नाव आणि संपूर्ण समस्या पुन्हा सांगा. फक्त चर्चेतून रिक्वेस्ट तयार होत नाही."],
+      changed: ["The session context changed. Please describe the symptom again.", "इस बातचीत की जानकारी बदल गई है। दिक्कत फिर बताइए।", "संभाषणातील माहिती बदलली आहे. समस्या पुन्हा सांगा."],
     };
-    let prompt = prompts[reply.phase][hi ? 1 : 0];
+    let prompt = prompts[reply.phase][mr ? 2 : hi ? 1 : 0];
     if (reply.phase === "machine" && reply.heardMachine) {
       const heard = spokenEquipment(reply.heardMachine, numbers.numberLanguage, false, numbers);
       const names = reply.machineChoices?.map(name => spokenEquipment(name, numbers.numberLanguage, false, numbers)).join("; ");
-      prompt = hi ? `"${heard}" नाम रिकॉर्ड में नहीं मिला। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कोई है तो पूरा नाम बताइए।`
+      prompt = mr ? `"${heard}" हे नाव नोंदीत सापडले नाही. ${names ? `इतर नोंदणीकृत नावे: ${names}. यापैकी कोणते असल्यास पूर्ण नाव सांगा.`
+        : "दुसरे नोंदणीकृत नाव माहित आहे का?"}`
+        : hi ? `"${heard}" नाम रिकॉर्ड में नहीं मिला। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कोई है तो पूरा नाम बताइए।`
         : "कोई दूसरा दर्ज नाम पता है?"}`
         : `"${heard}" isn't matched. ${names ? `Other registered names: ${names}. Which full name, if any, do you mean?`
           : "Do you already know another registered name?"}`;
     }
     if (reply.phase === "history" && reply.canReadHistory === false)
-      prompt = hi ? "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट नहीं भेजी गई।"
+      prompt = mr ? "ही निरीक्षणे अभियंत्याला सांगू शकता. कोणतीही रिक्वेस्ट पाठवलेली नाही."
+        : hi ? "ये बातें इंजीनियर को बता सकते हैं। कोई रिक्वेस्ट नहीं भेजी गई।"
         : "You can share these observations with an engineer; no request was submitted.";
     if (reply.noise === false && reply.phase === "sound")
-      prompt = hi ? "समस्या के बारे में अब तक क्या देखा या सुना था?" : "What have you already noticed about the problem?";
+      prompt = mr ? "समस्येबद्दल आतापर्यंत काय पाहिले किंवा ऐकले होते?"
+        : hi ? "समस्या के बारे में अब तक क्या देखा या सुना था?" : "What have you already noticed about the problem?";
     if (reply.noise === false && reply.phase === "onset")
-      prompt = hi ? "यह पहली बार कब महसूस हुआ था?" : "When did you first notice it?";
-    if (reply.fragment) prompt = (hi ? "बात साफ़ नहीं हुई। " : "I didn't get a clear description. ") + prompt;
-    if (reply.acknowledged) prompt = (hi ? "समय नोट है: " : "Time noted: ")
+      prompt = mr ? "हे पहिल्यांदा कधी जाणवले?" : hi ? "यह पहली बार कब महसूस हुआ था?" : "When did you first notice it?";
+    if (reply.fragment) prompt = (mr ? "वर्णन स्पष्ट झाले नाही. " : hi ? "बात साफ़ नहीं हुई। " : "I didn't get a clear description. ") + prompt;
+    if (reply.acknowledged) prompt = (mr ? "वेळ नोंदवली आहे: " : hi ? "समय नोट है: " : "Time noted: ")
       + spokenNumericText(reply.acknowledged, numbers) + " " + prompt;
-    if (reply.acknowledgedObservation) prompt = (hi ? "आपने कहा: " : "You said: ")
+    if (reply.acknowledgedObservation) prompt = (mr ? "तुम्ही सांगितले: " : hi ? "आपने कहा: " : "You said: ")
       + spokenNumericText(reply.acknowledgedObservation, numbers) + " " + prompt;
     if (reply.knownMachine) {
       const name = spokenEquipment(reply.knownMachine, numbers.numberLanguage, false, numbers);
-      prompt = (hi ? `हम "${name}" की बात कर रहे हैं। ` : `"${name}" is already identified for this discussion. `) + prompt;
+      prompt = (mr ? `आपण "${name}" बद्दल बोलत आहोत. ` : hi ? `हम "${name}" की बात कर रहे हैं। ` : `"${name}" is already identified for this discussion. `) + prompt;
     }
-    const labels = hi ? ["मशीन", "आपने बताया", "समय", "और"] : ["Machine", "You described", "First noticed", "Pattern"];
+    const labels = mr ? ["मशीन", "तुम्ही सांगितले", "वेळ", "स्वरूप"]
+      : hi ? ["मशीन", "आपने बताया", "समय", "और"] : ["Machine", "You described", "First noticed", "Pattern"];
     const facts = reply.facts;
     const values = facts ? [facts.machine, facts.description, facts.onset, facts.pattern] : [];
     const summary = values.flatMap((value, index) => !value || values.indexOf(value) !== index ? []
       : [`${labels[index]}: "${index === 0 ? spokenEquipment(value, numbers.numberLanguage, false, numbers) : spokenNumericText(value, numbers)}"`]).join(". ");
-    const guidance = reply.noGuidance ? hi ? "approve हुए docs में इन बातों के लिए जाँच के निर्देश नहीं मिले।"
+    const guidance = reply.noGuidance ? mr ? "या निरीक्षणांसाठी मंजूर दस्तऐवजांत तपासणीचे निर्देश सापडले नाहीत."
+      : hi ? "approve हुए docs में इन बातों के लिए जाँच के निर्देश नहीं मिले।"
       : "Approved diagnostic guidance was not found for these observations." : "";
     return [summary && `${summary}.`, guidance, prompt].filter(Boolean).join(" ");
   }

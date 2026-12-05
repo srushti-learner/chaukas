@@ -151,6 +151,43 @@ test("Hindi name-group discovery uses only accessible names and never replaces a
   } finally { f.db.close(); }
 });
 
+test("semantic discovery includes unclassified registered names without widening scope, inventing groups or authorising writes", async () => {
+  const f = await setup();
+  f.s.language = "en";
+  try {
+    f.c.index.setScope(["MX-A-103", "MX-A-104"], []);
+    f.db.prepare("UPDATE machines SET name='Custom Unit A' WHERE id='MX-A-104'").run();
+    bumpDataVersion(f.db);
+    const before = f.gets.length;
+    const groups = await f.c.propose(f.s, "query_assets", {
+      question: "What other families have we got here?", intent: "groups", exclude_groups: ["motor"],
+    });
+    expect(groups.status).toBe("answer");
+    expect(f.text(groups)).toContain("groups: pump");
+    expect(f.text(groups)).toContain("without a verified group include: Custom Unit A");
+    expect(f.text(groups)).not.toMatch(/compressor|Compressor|conveyor|Motor/);
+    expect(f.text(await f.follow("repeat"))).toBe(f.text(groups));
+    f.s.user = "changed";
+    expect((await f.follow("repeat")).status).toBe("clarify");
+    const list = await f.c.propose(f.s, "query_assets", { question: "What have we got over here?", intent: "list" });
+    expect(f.text(list)).toContain("Registered machines: two");
+    expect(f.text(list)).toContain("Custom Unit A");
+    const inaccessible = await f.c.propose(f.s, "query_assets", {
+      question: "Tell me about Compressor 2", intent: "lookup", name: "Compressor 2",
+    });
+    expect(inaccessible.status).toBe("clarify");
+    expect(f.text(inaccessible)).toContain("No matching equipment record");
+    const unknownGroup = await f.c.propose(f.s, "query_assets", {
+      question: "Any electric pumps?", intent: "count", group: "electric pumps",
+    });
+    expect(unknownGroup.status).toBe("clarify");
+    expect(f.text(unknownGroup)).not.toContain("Demo Pump");
+    expect(f.gets.slice(before)).toEqual([]);
+    expect(f.s.pending).toBeNull();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
+});
+
 test.each(["मुझे आईडी याद नहीं", "मुझे आईडी नहीं पता", "I don't know the ID"])(
   "missing ID (%s) offers already-visible safe identification or the scoped list without consuming fault intent", async text => {
   const f = await setup();
@@ -396,6 +433,35 @@ test("query-aware presentation preserves source negation/quantities and explicit
   expect(threshold).not.toContain("twenty four");
   storage.fields[1].value = "-8";
   expect(() => cmmsConversationalSpeech(storage, "minimum stock", "en", DEFAULT_NUMBER_SPEECH)).toThrow("invalid_stock_quantity");
+});
+
+test("semantic CMMS field choices do not depend on phrasing or discard requested available quantities", () => {
+  const view = { kind: "cmms" as const, title: "part_storage", subject: "Bearing", headline: "",
+    fields: [{ label: "availableQuantity", value: "24" }, { label: "minimumQuantity", value: "8" }], rows: [] };
+  const both = cmmsConversationalSpeech(view, "दोनों आंकड़े सुना दीजिए", "hi", DEFAULT_NUMBER_SPEECH,
+    ["availableQuantity", "minimumQuantity"], false)!;
+  expect(both).toContain("twenty four");
+  expect(both).toContain("eight");
+  const minimum = cmmsConversationalSpeech(view, "I mentioned available stock earlier, but just the other figure now.",
+    "en", DEFAULT_NUMBER_SPEECH, ["minimumQuantity"], false)!;
+  expect(minimum).toContain("eight");
+  expect(minimum).not.toContain("twenty four");
+});
+
+test("semantic read references reuse current scope only and never supply write targets", async () => {
+  const f = await setup();
+  try {
+    await f.c.propose(f.s, "read_cmms", { operation: "asset_details", machine: "Demo Pump 1",
+      spoken_question: "Tell me about that unit", turn: { kind: "question", purpose: "information" } });
+    expect(await f.c.readReference(f.s, "machine")).toBe("Demo Pump 1");
+    const report = await f.c.propose(f.s, "report_breakdown", { issue: "Synthetic observation",
+      spoken_question: "Please record the observation", turn: { kind: "create_request", purpose: "information" } });
+    expect(report.status).toBe("clarify");
+    expect(f.s.clarification?.field).toBe("machine");
+    f.s.user = "changed";
+    expect(await f.c.readReference(f.s, "machine")).toBeUndefined();
+    expect(f.writes).toEqual([]);
+  } finally { f.db.close(); }
 });
 
 test.each(["read_cmms", "answer_with_sources"])("%s takes standalone presentation focus from the worker and keeps the full raw panel", async name => {

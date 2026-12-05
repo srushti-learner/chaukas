@@ -17,10 +17,11 @@ import { AliasIndex } from "../src/resolve.js";
 import { hasLanguageScript } from "../src/language.js";
 import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
-import { assetFocus } from "../src/assetQuery.js";
+import { assetFocus, assetQueryFocus } from "../src/assetQuery.js";
 import { reportBody } from "../src/faultConversation.js";
 import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
+import type { GroundedAnswerer } from "../src/groundedAnswer.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -38,15 +39,155 @@ class FakeLive implements LiveLike {
   close() {}
 }
 
-function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0], translate?: TranslateReply, questions?: Answerer, web?: WebProvider) {
+function makeBridge(listener?: Parameters<ReturnType<typeof setup>["make"]>[0], translate?: TranslateReply, questions?: Answerer, web?: WebProvider,
+  documents?: GroundedAnswerer) {
   const env = setup();
   const { c, s } = env.make(listener);
   const sent: [string, unknown][] = [];
-  const b = new LiveBridge(c.cfg, c, s, (kind, payload) => sent.push([kind, payload]), null, translate, questions, undefined, web);
+  const b = new LiveBridge(c.cfg, c, s, (kind, payload) => sent.push([kind, payload]), null, translate, questions, undefined, web, documents);
   const live = new FakeLive();
   b.live = live;
   return { b, c, s, sent, live, conn: env.conn };
 }
+
+test("semantic fault observations retain novel descriptions and advance without another language call", async () => {
+  const translation = vi.fn(async (): Promise<never> => { throw new Error("No prompt translation"); });
+  const { b, s, live, conn } = makeBridge(undefined, translation);
+  const turns = [
+    { text: "प्रेस में कागज़ फड़फड़ाने जैसा सुनाई देता है।", observations: { description: "कागज़ फड़फड़ाने जैसा" } },
+    { text: "दुपारची सुट्टी झाल्यावर", observations: { onset: "दुपारची सुट्टी झाल्यावर" } },
+    { text: "मध्ये अगदी शांत होते", observations: { pattern: "मध्ये अगदी शांत होते" } },
+  ];
+  try {
+    for (const [index, turn] of turns.entries()) {
+      b.sendText(turn.text);
+      await b.onMessage(call(`observation-${index}`, "discuss_fault", { ...turn, action: "observe", symptom_type: "sound",
+        reply_language: index ? "mr" : "hi", turn: { kind: "observation", purpose: "information", observations: turn.observations } }));
+      await settle(b);
+      b.onPlaybackDone();
+    }
+    expect(s.symptom).toMatchObject({ description: turns[0].observations.description,
+      onset: turns[1].observations.onset, pattern: turns[2].observations.pattern });
+    expect(live.toolResponses.every(row => row.response.status !== "error")).toBe(true);
+    expect(translation).not.toHaveBeenCalled();
+    expect(count(conn, "work_orders")).toBe(0);
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test("one malformed semantic plan repairs on the same input; a repeated failure is explicit and bounded", async () => {
+  const { b, live, conn } = makeBridge();
+  try {
+    b.sendText("पाच मिनिटां आधी");
+    const invalid = { text: "पाच मिनिटां आधी", action: "observe", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { onset: "five minutes ago" } } };
+    await b.onMessage(call("repair-once", "discuss_fault", invalid)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "repair_required", say: "" });
+    await b.onMessage(call("repair-exhausted", "discuss_fault", invalid)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("error");
+    expect(String(live.toolResponses.at(-1)?.response.say)).not.toMatch(/repeat|say that again/i);
+    expect(conn.prepare("SELECT count(*) AS n FROM audit WHERE kind='voice_plan_repair'").get()?.n).toBe(1);
+    expect(count(conn, "work_orders")).toBe(0);
+    b.sendText("Clock please");
+    await b.onMessage(call("clock-plan", "get_current_datetime", { question: "Clock please", component: "invalid",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    await b.onMessage(call("clock-corrected", "get_current_datetime", { question: "Clock please", component: "date",
+      reply_language: "en", turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+  } finally { b.close(); conn.close(); }
+});
+
+test("a semantic create request accepts unfamiliar wording but never creates from an observation", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("इसे इंजीनियर के लिए दर्ज करवा दीजिए, Press 4 पर synthetic flutter है।");
+    const args = { machine: "Press 4", issue: "synthetic flutter", reply_language: "en" };
+    await b.onMessage(call("not-creation", "report_breakdown", { ...args,
+      turn: { kind: "observation", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.pending).toBeNull();
+    await b.onMessage(call("creation", "report_breakdown", { ...args,
+      turn: { kind: "create_request", purpose: "information" } })); await settle(b);
+    expect(s.pending?.action.name).toBe("report_breakdown");
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("semantic part references and number preferences retain context without phrase recognition", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("Check the registered bearing 6205.");
+    await b.onMessage(call("initial-part", "check_stock", { part: "bearing 6205", reply_language: "en",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    b.onPlaybackDone();
+    b.sendText("Aur usi ki taadaad ek baar suna do.");
+    await b.onMessage(call("referenced-part", "check_stock", { part: "", reply_language: "en",
+      turn: { kind: "follow_up", purpose: "information", reference: "part" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+    b.onPlaybackDone();
+    b.sendText("Those individual code digits should be Marathi, leave everything else as it is.");
+    await b.onMessage(call("typed-number-choice", "set_number_speech", { text: "unfamiliar preference",
+      field: "identifierLanguage", language: "mr", repeat_read: false,
+      turn: { kind: "preference", purpose: "information" } })); await settle(b);
+    expect(s.numberSpeech).toEqual({ identifierLanguage: "mr", numberLanguage: "en" });
+    expect(s.language).toBe("en");
+    b.onPlaybackDone();
+    s.user = "changed";
+    b.sendText("How many of that same part?");
+    await b.onMessage(call("stale-reference", "check_stock", { part: "",
+      turn: { kind: "follow_up", purpose: "information", reference: "part" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(count(conn, "part_requests")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["summary", "failure", "revoked", "scope_changed", "sharing_disabled"] as const)(
+  "semantic document composition is grounded, explicitly degraded or closed: %s", async mode => {
+    const env = setup();
+    const knowledge = new Knowledge(env.conn, env.index, new DemoKnowledgeProvider());
+    await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+    const doc = await knowledge.ingest(demoEngineer, demoManifest(), syntheticPdf(["The inventory label is on the blue folder."]));
+    await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Synthetic review");
+    const { c, s } = env.make();
+    c.cfg.ragTransferApproved = mode !== "sharing_disabled";
+    const composer = vi.fn<GroundedAnswerer>(async (_question, _evidence, _language, _signal) => {
+      if (mode === "failure") throw new Error("429 throttled");
+      if (mode === "revoked") await knowledge.decide(demoEngineer, doc.id, doc.checksum, "revoked", "Withdrawn during generation");
+      if (mode === "scope_changed") s.authorise = () => ({ ...demoReader, assets: [] });
+      return { status: "answer", text: "The inventory label is in the blue folder.", evidence: [0] };
+    });
+    const withKnowledge = new Chaukas(c.cfg, env.conn, env.index, c.sl, c.stats, knowledge);
+    s.identity = demoReader;
+    const b = new LiveBridge(c.cfg, withKnowledge, s, () => {}, null, undefined, undefined, undefined, undefined, composer);
+    const live = new FakeLive(); b.live = live;
+    try {
+      b.sendText("For the motors shown in the manual, where is the inventory label?");
+      await b.onMessage(call("semantic-document", "ask_plant_knowledge", { machine: "Press 4", query: "Where is the label?",
+        reply_language: "en", turn: { kind: "question", purpose: "information" } })); await settle(b);
+      const response = live.toolResponses.at(-1)?.response;
+      if (mode === "sharing_disabled") {
+        expect(composer).not.toHaveBeenCalled();
+        expect(response?.status).toBe("blocked");
+      } else {
+        expect(composer).toHaveBeenCalledTimes(1);
+        expect(composer.mock.calls[0]?.[0]).toContain("motors shown in the manual");
+        if (mode === "summary") {
+          expect(response?.status).toBe("answer");
+          expect(response?.say).toContain("in the blue folder");
+        } else if (mode === "failure") {
+          expect(response?.status).toBe("partial");
+          expect(response?.say).toContain("summary is unavailable");
+          expect(response?.say).toContain("The inventory label is on the blue folder.");
+        } else {
+          expect(response?.status).not.toBe("answer");
+          expect(response?.status).not.toBe("partial");
+          expect(JSON.stringify(response ?? {})).not.toContain("blue folder");
+        }
+      }
+      expect(count(env.conn, "work_orders")).toBe(0);
+    } finally { b.close(); env.conn.close(); }
+  });
 
 test.each([
   ["hi", "यह आवाज़ कब शुरू हुई?"],
@@ -411,6 +552,137 @@ test("registry transport failure is spoken as failure, never zero matches or phy
     expect(hasLanguageScript(String(out?.say), "hi")).toBe(true);
   } finally { b.close(); conn.close(); }
 });
+
+test("the reported asset/group conversation accepts semantic read intents instead of requiring a matching phrase", async () => {
+  const external = vi.fn(async (): Promise<never> => { throw new Error("No extra model call for asset discovery"); });
+  const { b, s, live, conn } = makeBridge(undefined, external, external);
+  try {
+    for (const [offset, label] of ["Drive Motor 3", "Process Pump 1", "Compressor 2"].entries()) {
+      conn.prepare("UPDATE machines SET name=? WHERE id=(SELECT id FROM machines ORDER BY id LIMIT 1 OFFSET ?)").run(label, offset);
+    }
+    bumpDataVersion(conn);
+    b.sendText("मशीन में आवाज़ आ रही है।");
+    await b.onMessage(call("symptom", "discuss_fault", { reply_language: "hi" })); await settle(b);
+    const symptom = s.symptom;
+    await b.onMessage(content({ turnComplete: true }));
+    const turns = [
+      ["Which equipment families can I browse here?", "groups", undefined],
+      ["Plant mein kaun se kaun se assets hain?", "list", undefined],
+      ["Dusre kaun se kaun se groups hain?", "groups", undefined],
+      ["Motor jaise aur kaun se groups hain?", "groups", ["motor"]],
+    ] as const;
+    expect(assetFocus(turns[2][0], true)).toBeUndefined();
+    expect(assetFocus(turns[3][0], true)).toBeUndefined();
+    for (const [text, intent, excluded] of turns) {
+      b.sendText(text);
+      await b.onMessage(call("discovery", "query_assets", {
+        question: "A model paraphrase must not replace the current words", intent, exclude_groups: excluded, reply_language: "hi",
+      }));
+      await settle(b);
+      const out = live.toolResponses.at(-1)?.response;
+      expect(out?.status).toBe("answer");
+      if (intent === "groups") {
+        expect(out?.say).toContain("पंप");
+        expect(out?.say).toContain("कंप्रेसर");
+        if (excluded) expect(out?.say).not.toContain("मोटर");
+      }
+      expect(out?.say).not.toContain("इस तरह की मशीन का रिकॉर्ड पक्का नहीं");
+      expect(s.lastRead?.args.question).toBe(text);
+      expect(s.symptom).toBe(symptom);
+      expect(s.symptom?.machine).toBeUndefined();
+      await b.onMessage(content({ turnComplete: true }));
+    }
+    b.sendText("repeat");
+    await b.onMessage(call("repeat-groups", "browse_machines", { action: "repeat" })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("नामों से बने ग्रुप");
+    expect(live.toolResponses.at(-1)?.response.say).not.toContain("मोटर");
+    expect(external).not.toHaveBeenCalled();
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("semantic equipment plans validate read operations and retain unsupported-group boundaries", () => {
+  expect(assetQueryFocus("an unfamiliar phrasing", { intent: "list" })).toEqual({ kind: "all", count: false });
+  expect(assetQueryFocus("an unfamiliar phrasing", { intent: "count", group: "motors" }))
+    .toEqual({ kind: "category", category: "motor" });
+  expect(assetQueryFocus("an unfamiliar phrasing", { intent: "list", group: "robots" }))
+    .toEqual({ kind: "category", category: undefined });
+  expect(assetQueryFocus("an unfamiliar phrasing", { intent: "lookup", name: "Pump 99" }))
+    .toEqual({ kind: "lookup", name: "Pump 99" });
+  expect(() => assetQueryFocus("anything", { intent: "create_work_order" })).toThrow("read intent");
+  expect(() => assetQueryFocus("", { intent: "list" })).toThrow("current equipment question");
+  expect(() => assetQueryFocus("anything", { intent: "groups", exclude_groups: "motor" })).toThrow("excluded");
+  expect(() => assetQueryFocus("anything", { intent: "groups", name: "Pump 1" })).toThrow("cannot select");
+});
+
+test("an invalid semantic intent fails visibly without executing a mutation or falling back to another source", async () => {
+  const external = vi.fn(async (): Promise<never> => { throw new Error("No fallback"); });
+  const { b, s, live, conn } = makeBridge(undefined, external, external);
+  try {
+    b.sendText("What equipment do we have?");
+    await b.onMessage(call("bad-intent", "query_assets", { question: "What equipment do we have?", intent: "create_work_order" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("error");
+    expect(external).not.toHaveBeenCalled();
+    expect(s.pending).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["ask_plant_knowledge", "answer_with_sources"])(
+  "asset enumeration bypasses a mistaken %s without document, answer or translation calls", async tool => {
+    const external = vi.fn(async (): Promise<never> => { throw new Error("No external call for registry enumeration"); });
+    const { b, c, s, live, sent, conn } = makeBridge(undefined, external, external);
+    const propose = vi.spyOn(c, "propose");
+    try {
+      b.sendText("मशीन में आवाज़ आ रही है।");
+      await b.onMessage(call("symptom", "discuss_fault", { reply_language: "hi" })); await settle(b);
+      const symptom = s.symptom;
+      expect(symptom?.phase).toBe("sound");
+      await b.onMessage(content({ turnComplete: true }));
+      for (const text of ["plant me konse konse assets hai?", "plant me konse kopnse assets hai?",
+        "plant mein kaun kaun se assets hain?", "प्लांट में कौन-कौन से एसेट हैं?", "कौन सी मशीनें हैं?",
+        "how many motors are there in the plant"]) {
+        b.sendText(text);
+        await b.onMessage(call("registry", tool, { query: text, machine: "Press 4", reply_language: "hi",
+          action: "ask", requests: [{ source: "documents", question: text, machine: "Press 4" }] }));
+        await settle(b);
+        expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+        expect(propose.mock.calls.at(-1)?.[1]).toBe("query_assets");
+        await b.onMessage(content({ turnComplete: true }));
+      }
+      expect(external).not.toHaveBeenCalled();
+      expect(s.symptom).toBe(symptom);
+      expect(s.symptom?.machine).toBeUndefined();
+      expect(sent.some(([, event]) => typeof event === "object" && event !== null
+        && "stage" in event && event.stage === "retrieving_documents")).toBe(false);
+      expect(s.pending).toBeNull();
+      expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
+
+test.each([
+  "List all approved documents for the plant assets",
+  "List registered assets and their approved manuals",
+  "plant me konse asset documents hai?",
+  "What equipment is needed for a factory?",
+])("document and general questions are not mistaken for a plain asset list: %s", text => {
+  const focus = assetFocus(text);
+  expect(focus?.kind === "all" || focus?.kind === "category" && focus.category !== undefined).toBe(false);
+});
+
+test.each(["List all machines from the approved manual", "दस्तावेज से मशीनों की सूची बताओ"])(
+  "an explicit document-sourced list keeps its requested source: %s", async text => {
+    const { b, c, live, conn } = makeBridge();
+    const propose = vi.spyOn(c, "propose");
+    try {
+      b.sendText(text);
+      await b.onMessage(call("document-list", "ask_plant_knowledge", { query: text, machine: "Press 4" }));
+      await settle(b);
+      expect(propose.mock.calls.some(([, name]) => name === "query_assets")).toBe(false);
+      expect(live.toolResponses.at(-1)?.response.say).toContain("Plant documents are not ready");
+    } finally { b.close(); conn.close(); }
+  });
 
 test("the actual Hindi human turns keep bare noise read-only across scoped list and group discovery", async () => {
   const { b, c, s, live, conn } = makeBridge();
@@ -869,6 +1141,26 @@ test("an already described non-noise symptom asks its onset, not a ticket or rep
     expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });
+
+test.each(["पाच मिनिटां आधी.काय करू?", "५ मिनिटांपूर्वी", "दोन तासांपासून", "आत्ताच"])(
+  "Marathi fault onset advances locally with a throttled translator: %s", async text => {
+    const translate = vi.fn(async (): Promise<never> => { throw Object.assign(new Error("Throttled"), { status: 429 }); });
+    const { b, s, live, conn } = makeBridge(undefined, translate);
+    try {
+      b.sendText("मशीनमधून खडखड आवाज येतो");
+      await b.onMessage(call("sound", "discuss_fault", { reply_language: "mr" })); await settle(b);
+      expect(s.symptom?.phase).toBe("onset");
+      expect(live.toolResponses.at(-1)?.response.say).toContain("पहिल्यांदा कधी");
+      await b.onMessage(content({ turnComplete: true }));
+      b.sendText(text);
+      await b.onMessage(call("onset", "discuss_fault", { reply_language: "mr" })); await settle(b);
+      expect(s.symptom).toMatchObject({ onset: text, phase: "machine" });
+      expect(live.toolResponses.at(-1)?.response.say).toContain("कोणती मशीन");
+      expect(translate).not.toHaveBeenCalled();
+      expect(s.pending).toBeNull();
+      expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
 
 test("registered synthetic/demo equipment aliases do not qualify the issue, and invented issue markers fail closed", async () => {
   const { b, c, s, live, conn } = makeBridge();

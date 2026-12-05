@@ -173,7 +173,7 @@ export function cmmsDetailsSpeech(view: CmmsView, language: Language, numbers: R
 
 /** Select source fields, never infer a fault, its cause or performed work. */
 export function cmmsConversationalSpeech(view: CmmsView, question: string, language: Language,
-  numbers: Readonly<NumberSpeech>): string | undefined {
+  numbers: Readonly<NumberSpeech>, requestedFields?: readonly string[], requestedIds?: boolean): string | undefined {
   if (!question.trim() || !["ticket_details", "asset_details", "part_storage"].includes(view.title)) return undefined;
   const focuses: [string, RegExp][] = [
     ["status", /\bstatus\b|स्थिति|स्थिती|অবস্থা|நிலை|స్థితి/giu],
@@ -185,7 +185,7 @@ export function cmmsConversationalSpeech(view: CmmsView, question: string, langu
     ["minimumQuantity", /\b(?:minimum|threshold)\b|न्यूनतम|किमान|ন্যূনতম|குறைந்தபட்ச|కనిష్ఠ/giu],
     ["storage", /\b(?:storage|bin)\b|स्टोरेज|बिन|সঞ্চয়|বিন|சேமிப்பு|నిల్వ బిన్/giu],
   ];
-  const matches = focuses.flatMap(([field, pattern]) => {
+  const matches = requestedFields !== undefined ? requestedFields.map((field, at) => ({ field, at })) : focuses.flatMap(([field, pattern]) => {
     const match = [...question.matchAll(pattern)].find(match => {
       const before = question.slice(Math.max(0, match.index - 35), match.index);
       const after = question.slice(match.index + match[0].length, match.index + match[0].length + 16);
@@ -194,12 +194,12 @@ export function cmmsConversationalSpeech(view: CmmsView, question: string, langu
     });
     return match ? [{ field, at: match.index }] : [];
   }).sort((a, b) => a.at - b.at);
-  const all = /\b(?:all|full|complete)\s+(?:the\s+)?(?:details?|record)\b|सारे विवरण|पूरी जानकारी|पूरा विवरण|संपूर्ण तपशील|সব বিবরণ|முழு விவர|పూర్తి వివర/iu.test(question);
-  const details = all || !matches.length && /\bdetails?\b|विवरण|तपशील|বিবরণ|விவர|వివర/iu.test(question);
-  const explain = /\b(?:explain|why)\b|समझा|क्यों|समजाव|ব্যাখ্যা|விளக்|వివరించ/iu.test(question);
-  const includeIds = /\b(?:ids?|identifiers?|ticket number|record number|serial number)\b|आईडी|टिकट नंबर|सीरियल|শনাক্ত|அடையாள|ఐడీ/iu.test(question);
+  const all = requestedFields?.includes("details") ?? /\b(?:all|full|complete)\s+(?:the\s+)?(?:details?|record)\b|सारे विवरण|पूरी जानकारी|पूरा विवरण|संपूर्ण तपशील|সব বিবরণ|முழு விவர|పూర్తి వివర/iu.test(question);
+  const details = all || requestedFields === undefined && !matches.length && /\bdetails?\b|विवरण|तपशील|বিবরণ|விவర|వివర/iu.test(question);
+  const explain = requestedFields === undefined && /\b(?:explain|why)\b|समझा|क्यों|समजाव|ব্যাখ্যা|விளக்|వివరించ/iu.test(question);
+  const includeIds = requestedIds ?? /\b(?:ids?|identifiers?|ticket number|record number|serial number)\b|आईडी|टिकट नंबर|सीरियल|শনাক্ত|அடையாள|ఐడీ/iu.test(question);
   const allowed = (field: string) => includeIds || !/^(?:id|.*Id|serialNumber)$/u.test(field);
-  const focused = matches.filter(match => match.field !== "availableQuantity"
+  const focused = matches.filter(match => requestedFields !== undefined || match.field !== "availableQuantity"
     || !matches.some(match => match.field === "minimumQuantity")
     || /\b(?:available|quantity)\b|उपलब्ध|कितने|উপলব্ধ|கிடைக்கும்|అందుబాటులో/iu.test(question));
   let selected = details ? view.fields.map(field => field.label).filter(allowed)

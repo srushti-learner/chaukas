@@ -124,13 +124,22 @@ export class LocalKnowledgeProvider implements KnowledgeProvider {
     return ranked.filter((e) => e.score! >= this.minimumScore).slice(0, 5);
   }
 
-  async select(_query: string, evidence: Evidence[], signal: AbortSignal) {
+  async select(_query: string, evidence: Evidence[], signal: AbortSignal, multiple = false) {
     signal.throwIfAborted();
     if (evidence.some((e) => typeof e.score !== "number" || !Number.isFinite(e.score))) {
       throw new KnowledgeError("invalid_embedding", "Local selection requires scored evidence.", 503);
     }
     const ranked = [...evidence].sort((a, b) => b.score! - a.score!);
     if (!ranked.length || ranked[0].score! < this.minimumScore) return { status: "no_evidence" as const, evidence: [] };
+    if (multiple) {
+      const quotes = new Set<string>();
+      return { status: "success" as const, evidence: ranked.filter(item => {
+        const quote = item.quote.replace(/\s+/g, " ").trim();
+        if (item.score! < this.minimumScore || quotes.has(quote)) return false;
+        quotes.add(quote);
+        return true;
+      }).slice(0, 3) };
+    }
     const distinct = ranked.find((e) => e.quote.replace(/\s+/g, " ").trim() !== ranked[0].quote.replace(/\s+/g, " ").trim());
     if (distinct && ranked[0].score! - distinct.score! < 0.02) {
       return { status: "conflicting_source" as const, evidence: [ranked[0], distinct] };

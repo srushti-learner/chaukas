@@ -110,6 +110,43 @@ test("voice shows a recorded internal request, not missing input or a vendor tic
   await tick();
 });
 
+test("ordinary voice clarifications and reads do not accumulate technical request receipts", () => {
+  const client = fixture();
+  client.run(`onServer({data:JSON.stringify({type:"work_status",request_id:"CH-private",turn_id:"private",
+    sequence:1,stage:"fetching_live_data",elapsed_ms:2000})})`);
+  expect(client.element("work-detail").textContent).toBe("2s elapsed");
+  expect(client.element("work-detail").textContent).not.toContain("CH-private");
+  client.element("receipts").hidden = true;
+  for (const [kind, state] of [["request", "needs_input"], ["query", "answered"]]) {
+    client.run(`onServer({data:JSON.stringify({type:"receipt",request_id:"CH-private",turn_id:"private",
+      kind:${JSON.stringify(kind)},state:${JSON.stringify(state)},timestamp:"private"})})`);
+  }
+  expect(client.element("receipts").textContent).toBe("");
+  expect(client.element("receipts").hidden).toBe(true);
+  client.run(`onServer({data:JSON.stringify({type:"work_status",request_id:"CH-private",turn_id:"private",
+    sequence:2,stage:"needs_input",elapsed_ms:2000})})`);
+  expect(client.element("work-status").hidden).toBe(true);
+  expect(client.element("trace").textContent).toContain("CH-private");
+});
+
+test("an uncertain submission stays visible without a technical ID dump or a false success", () => {
+  const client = fixture();
+  client.run(`onServer({data:JSON.stringify({type:"receipt",request_id:"CH-private",turn_id:"private",
+    kind:"request",state:"unknown",timestamp:"private"})})`);
+  expect(client.element("receipts").textContent).toContain("Submission not confirmed");
+  expect(client.element("receipts").textContent).toContain("Check its status before trying again");
+  expect(client.element("receipts").textContent).not.toMatch(/CH-private|Trace|private/);
+});
+
+test("verified vendor receipts still show the business record without correlation IDs", () => {
+  const client = fixture();
+  client.run(`onServer({data:JSON.stringify({type:"receipt",request_id:"CH-private",turn_id:"private",
+    kind:"work_order",state:"confirmed",provider:"MaintainX",record_id:123,vendor_status:"OPEN",timestamp:"private"})})`);
+  expect(client.element("receipts").hidden).toBe(false);
+  expect(client.element("receipts").textContent).toContain("Verified MaintainX work order 123 (OPEN)");
+  expect(client.element("receipts").textContent).toContain("Not engineer approval");
+  expect(client.element("receipts").textContent).not.toMatch(/CH-private|Trace|private/);
+});
 test("self-approval is labelled naturally only from server-owned status and per-request eligibility", async () => {
   const client = fixture("admin", true);
   client.writeStatus.enabled = client.writeStatus.singleAccountSyntheticDemo = true;

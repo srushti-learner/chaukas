@@ -104,8 +104,8 @@ Gemini Live connection for continuous spoken questions. Alternatively, expand
 **Accessibility: keyboard alternative** and use **Send** to submit a typed
 question and optional machine context without requesting microphone access. For plant
 questions, Gemini calls
-`ask_plant_knowledge`; Chaukas retrieves locally with BGE-M3 and returns only the
-verified quote and source cue. Gemini speaks that result. The panel separately
+`ask_plant_knowledge`; Chaukas retrieves locally with BGE-M3 and returns a verified
+quote/source cue, or the semantic grounded explanation described below. Gemini speaks that result. The panel separately
 shows its transcript and the original document/page citation. **Pause voice** closes
 the connection and microphone, not the stored document index. Errors are visible;
 a failed Gemini connection does not silently fall back to a local answer.
@@ -229,20 +229,25 @@ canned, non-action `converse` response; it cannot provide plant facts or
 acknowledge an action awaiting confirmation.
 
 The question is retrieved locally with the same multilingual BGE-M3 index; no
-translated PDF copies or new embedding model are required. For Bengali, Tamil
-and Telugu conversations, Gemini is instructed to supply concise English search
-wording for English reference documents, preserving question intent, values and
-the original machine argument. Reply language still follows the original worker
-turn. Direct native-language API queries retain normal evidence thresholds and
-may abstain on weak cross-language matches; no threshold is lowered to force an
-answer. After document-sharing checks, Live speaks the approved quote in its
-original language with localized source/revision/page cues. This deliberately
-does not generate a freer translated plant explanation: original wording,
-negation, numbers and procedural authority must remain source-grounded.
-Original quotes and document/page citations remain in the panel even when
-voice sharing is disabled. A genuinely translated document explanation still
-requires additional semantic qualification; multilingual query routing alone
-is not proof of translated-answer quality.
+translated PDF copies or new embedding model are required. Semantic single-document
+turns retain the actual original worker question and bypass the optional legacy
+question-translation/verification chain. Normal evidence thresholds remain unchanged;
+weak cross-language matches may abstain rather than forcing an answer.
+
+With approved document transfer and an existing text client, semantic voice turns
+compose a concise native-language answer from up to three approved excerpts using the
+configured general-answer model. One call has a ten-second deadline and one attempt;
+no extra intent classifier or answer-translation call is added. Every claim cites
+supplied evidence; numeric values are checked against the exact cited quotes.
+Source access is rechecked before transfer, after composition, and before any fallback.
+Conflict, insufficient evidence and requests for physical instructions abstain.
+Generation failure is announced before exact cited excerpts and reported as partial;
+revocation, changed scope and interruption never permit stale-excerpt fallback.
+Original quotes and document/page citations remain in the panel. Legacy/no-composer
+paths still speak the original excerpt. Disabled sharing never invokes the composer.
+This generated explanation is advisory: structural citations/numeric checks do not
+independently verify semantic entailment or translation. Real-model multilingual,
+microphone and latency qualification of this new path remains outstanding.
 
 #### Optional question-only retrieval assistance
 
@@ -412,10 +417,11 @@ available when Gemini is unconfigured. Nonlocal/cross-origin requests are reject
   vectors in `knowledge_local_vectors`, keyed by immutable chunk and encoder/
   excerpt-format fingerprint. Exact cosine search runs over authorised chunks
   only, followed by local quote selection. No LLM or external database is involved.
-- Local answers are exact relevant excerpts, not generated plant specifications.
+- Retrieval/API-only answers are exact relevant excerpts, not generated plant specifications.
   Gemini Live receives only a neutral panel notification when document transfer
   is unapproved; source text/citations remain in the local browser panel.
-  With explicit transfer approval, excerpts can be sent for Gemini voice playback.
+  With explicit transfer approval, excerpts can be sent for Gemini voice playback
+  and the bounded semantic summary described above.
 - `src/localPlant.ts`: loopback/Host/Origin checks, persistent single-plant binding
   and a trusted local-operator context. Caller-supplied `?user=` is ignored.
 - `client/index.html`: visible document onboarding/review, a text knowledge-query
@@ -460,15 +466,16 @@ citation link.
    excludes obsolete, revoked, wrong-model, cross-plant and restricted material.
 4. The same local BGE-M3 encoder creates a vector for the question. Chaukas runs
    cosine search only over the authorised excerpt vectors, applies the calibrated
-   relevance cutoff and checks near-equal alternatives.
+   relevance cutoff and checks near-equal alternatives. Semantic summary mode may retain
+   up to three distinct above-threshold excerpts for explicit answer/conflict evaluation.
 5. The local selector returns a short exact quote with document revision/page
    citations, or abstains/escalates. BGE-M3 is an embedding model, **not a chat
    model**, and does not write answers. The backend formats verified excerpts;
    it does not invent specifications or generate maintenance procedures.
 6. The browser displays the knowledge result and protected source link. With
    `RAG_TRANSFER_APPROVED=false`, Gemini Live receives only a panel notification,
-   not the source quote. If sharing is explicitly approved, the existing voice
-   model can speak that selected quote; it still cannot authorise work.
+   not the source quote. If sharing is explicitly approved, voice can speak that selected
+   quote or the bounded grounded summary; neither can authorise work.
 
 For example, "Where is press 4's inventory label?" resolves to `MCH-004`, filters
 its approved model-specific reference, retrieves the relevant page-2 excerpt,
@@ -531,8 +538,10 @@ These are local measurements, not Cloud Run or voice end-to-end latency estimate
 The BGE score threshold (0.59) uses **only the calibration split**. At this score gate alone, it accepted
 correct top-ranked evidence on 26/36 held-out positive questions and rejected
 all six held-out absent-evidence questions. Raw Recall@1 is not answer accuracy.
-Local selection also escalates near-equal distinct excerpts (score gap <0.02);
+Default exact-quote selection also escalates near-equal distinct excerpts (score gap <0.02);
 that is conservative ambiguity detection, not semantic proof of contradiction.
+Only semantic summary mode retains multiple such excerpts for the composer's conflict
+decision; concurrent current document revisions still fail closed in retrieval.
 Actual manuals, larger corpora, noise and domain vocabulary require new evaluation.
 No embedding score proves that an excerpt answers a question.
 
@@ -597,7 +606,7 @@ cannot be reactivated through re-indexing.
 |---------|--------------------|
 | `RAG_LOCAL_MODEL` | Local encoder, `bge-m3` by default. Document and question vectors must use the same model. |
 | `RAG_LOCAL_MODEL_DIR` | Directory containing pinned, verified public model files; runtime never downloads missing files. |
-| `RAG_TRANSFER_APPROVED` | Permission to forward selected source excerpts to Gemini Live for speech. Keep false until approved. Local embedding/search/selection still work. Existing voice audio/questions still go to Gemini; this is not an offline voice assistant. |
+| `RAG_TRANSFER_APPROVED` | Permission to forward selected source excerpts for Gemini voice and bounded semantic composition. Keep false until approved. Local embedding/search/selection still work. Existing voice audio/questions still go to Gemini; this is not an offline voice assistant. |
 | `PLANT_TENANT`, `PLANT_SITE` | Local plant namespace matching document manifests/assets CSV. The database is permanently bound on first startup; use a separate database for another plant. Existing foreign metadata fails startup. |
 | `HOST` | Loopback only: `127.0.0.1`, `localhost` or `::1`. Remote hosting is refused. |
 | `RAG_ENABLED` | Enables local document upload/retrieval; required in normal MVP startup. |
@@ -730,8 +739,8 @@ played or execute a CMMS operation. Interrupted/cancelled results stay silent.
 - Real Google login and Gemini Live audio remain untested. Their gateway handling
   is mock-verified, not claimed as live success. Local embeddings/indexing were
   exercised with actual model weights and network fetches forbidden.
-- Answers are exact short source quotes, not multilingual generated repair
-  procedures. Conservative safety/instruction checks are not a certified safety
+- Retrieval answers are exact short quotes; semantic voice summaries are advisory
+  generated explanations, never repair procedures. Conservative checks are not a certified safety
   classifier. No physical work is authorised by a knowledge answer.
 - OCR, complex/table-aware semantic chunking, production malware scanning,
   production retention/deletion and a rich admin dashboard are not implemented.

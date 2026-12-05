@@ -129,6 +129,17 @@ test("local extraction selects exact bounded excerpts and escalates ambiguous di
     { chunkId: "b", quote: "The label is in the red folder.", score: .90 },
   ], signal());
   expect(selected.status).toBe("conflicting_source");
+  const multiple = await provider.select("label", [
+    { chunkId: "a", quote: "The label is in the blue folder.", score: .91 },
+    { chunkId: "duplicate", quote: "The label is in the blue folder.", score: .90 },
+    { chunkId: "b", quote: "The directory is in the cabinet.", score: .89 },
+    { chunkId: "c", quote: "The folder is marked Inventory.", score: .88 },
+    { chunkId: "d", quote: "A further reference.", score: .87 },
+    { chunkId: "weak", quote: "Low relevance.", score: .2 },
+  ], signal(), true);
+  expect(multiple).toMatchObject({ status: "success",
+    evidence: [{ chunkId: "a" }, { chunkId: "b" }, { chunkId: "c" }] });
+  expect(multiple.evidence).toHaveLength(3);
   expect((await provider.select("label", [{ chunkId: "a", quote: "Low relevance.", score: .2 }], signal())).status).toBe("no_evidence");
   await expect(provider.select("label", [{ chunkId: "a", quote: "Invalid score.", score: NaN }], signal())).rejects.toMatchObject({ code: "invalid_embedding" });
 });

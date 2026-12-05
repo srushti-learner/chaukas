@@ -84,9 +84,22 @@ See [native noise evaluation](docs/MAINTAINX.md#native-voice-reliability-round)
 for commands, observed outcomes and remaining physical-device limitations.
 English, Hindi, Marathi, Bengali, Tamil and Telugu reply languages are detected automatically per turn,
 including switches within one conversation; there is no language dropdown.
-Reviewed common Hindi operational replies use typed local templates with freshly fetched CMMS data,
-avoiding a translation-model round trip. Dynamic fault/document prose and other-language operations
-retain the protected translation fallback. Greetings are concise in all six languages.
+Reviewed common Hindi and Marathi operational replies, including Marathi fault-discussion
+follow-ups, use typed local templates rather than a translation-model round trip.
+Marathi relative-onset answers such as "पाच मिनिटां आधी" retain their original wording.
+Plain Hindi/Hinglish asset-list questions read the scoped registry even if the model selects
+a document tool; explicit document questions keep their requested source.
+Equipment discovery also accepts structured read intent from the existing Live call,
+so differently phrased list/group questions do not require a matching phrase.
+Group replies include examples of registered names outside the name-group dictionary,
+without inventing CMMS classifications.
+The advertised voice tools carry semantic turn intent, requested fields and explicit
+read references from the existing Live model, rather than reclassifying new requests
+through phrase lists. Fault observations quote the current worker turn exactly;
+earlier description/timing/frequency remain available. A malformed plan gets one
+internal correction attempt without asking the worker to repeat. Legacy calls without
+turn metadata retain compatibility routing. Other-language operations retain the
+protected translation fallback. Greetings are concise in all six languages.
 Numbers follow semantic roles: model/ticket/bin identifiers use English individual digits,
 while quantities, counts and machine ordinals use proper numbers. For example,
 **Demo Bearing six two zero six के twenty four पीस उपलब्ध हैं।**
@@ -109,9 +122,15 @@ automatically requests one browser-permissioned GPS/Wi-Fi fix; there is no setup
 button. Native permission is still required; fixes expire in five minutes.
 Chaukas does not persist coordinates or send them to Gemini.
 Stock and work-order requests keep their existing structured tools and action gates.
-Document voice answers retain the approved source quote's language, with localized
-source/revision/page cues, rather than inventing a freer paraphrase. Excerpt sharing
-must be approved separately; disabled/unready documents produce actionable limits.
+With separately approved document transfer, semantic voice questions receive a concise
+native-language explanation grounded in up to three approved excerpts. This uses one
+bounded text-generation call after local retrieval, not another intent classifier or
+translation chain. Exact quotes and revision/page citations remain available in the
+panel. Citation and numeric validation are structural checks, not independent proof of
+semantic accuracy; real-model/noisy-microphone qualification remains necessary.
+Generation failure produces an explicitly labelled excerpt fallback, never a guessed
+answer. Revoked sources or changed access cannot produce a summary or stale excerpt.
+Legacy/no-composer paths retain exact quotations. Disabled/unready sources stay explicit.
 The default voice is Sulafat, with a less aggressive end-of-turn detector
 (`LOW`, 650 ms silence, 150 ms prefix); human/noisy-plant listening remains unqualified.
 See the

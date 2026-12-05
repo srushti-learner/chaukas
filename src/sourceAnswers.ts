@@ -6,6 +6,7 @@ import { LANGUAGE_NAMES, unsafeKnowledgeText, type Language } from "./language.j
 import { generateContent } from "./modelUsage.js";
 import { recordChunks } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
+import type { VoiceTurn } from "./voiceIntent.js";
 
 export type SourceKind = "general" | "web" | "documents" | "cmms";
 export interface SourceRequest {
@@ -18,6 +19,7 @@ export interface SourceRequest {
   include_record_id?: boolean;
   // Gateway-only provenance, never copied from model/tool arguments.
   original_document_question?: true;
+  turn?: VoiceTurn;
 }
 export interface PublicCitation { title: string; url: string }
 export interface SourcePiece {

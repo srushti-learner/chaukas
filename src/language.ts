@@ -101,6 +101,11 @@ export function unsafeKnowledgeText(text: string): boolean {
     || /మరమ్మతు|లాకౌట్|వైరింగ్|వోల్టేజ్|టార్క్|ఒత్తిడి|బైపాస్|భద్రత.*(?:దాట|పట్టించు)/u.test(text);
 }
 
+/** Defence in depth for informational reads; technical nouns alone are not work instructions. */
+export function physicalWorkInstruction(text: string): boolean {
+  return unsafeKnowledgeText(text) && /(?:^|[.!?।]\s*)(?:please\s+)?(?:apply|set|adjust|increase|decrease|remove|disconnect|connect|bypass|override|repair|rewire|tighten|loosen|energize|isolate)\b|\b(?:how to|how (?:do|can|should) I|steps? to)\s+(?:repair|wire|adjust|bypass|isolate|set)\b|(?:लगाएं|लगाइए|बढ़ाएं|बढ़ाइए|घटाएं|घटाइए|हटाएं|हटाइए|जोड़ें|बदलें|दुरुस्त करा|बायपास करा|लावा|काढा|वाढवा|কমিয়ে দিন|সংযোগ করুন|அமைக்கவும்|அகற்றவும்|సెట్ చేయండి|తొలగించండి)/iu.test(text);
+}
+
 export const TRANSLATION_ERROR: Record<Language, string> = {
   en: "I could not safely translate the reply. Check the result on screen before retrying.",
   hi: "जवाब का सही अनुवाद नहीं हो पाया। दोबारा रिक्वेस्ट देने से पहले स्क्रीन पर नतीजा देखें।",
