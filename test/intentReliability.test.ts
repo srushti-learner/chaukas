@@ -70,9 +70,9 @@ describe("confirmationCore", () => {
   });
 
   it("drops दो/do only as the light verb of a compound (\"भेज दो\" = send it), never as a spoken two", () => {
-    expect(confirmationCore("हाँ, सही है, भेज दो")).toBe("हाँ सही है भेज");
+    expect(confirmationCore("हाँ, सही है, भेज दो")).toBe("हाँ सही है");
     expect(confirmationCore("confirm कर दो")).toBe("confirm");
-    expect(confirmationCore("haan bhej do")).toBe("haan bhej");
+    expect(confirmationCore("haan bhej do")).toBe("haan");
   });
 });
 
@@ -114,7 +114,8 @@ describe("confirming a readback by meaning", () => {
   it("\"हाँ, सही है, भेज दो\" is a confirmation without the machine, not a different machine", async () => {
     const chat = conversation();
     try {
-      await chat.turn("प्रेस 4 का वर्क ऑर्डर बनाओ, तेल लीक", ...workOrder("Press 4", "oil leak"));
+      await chat.turn("प्रेस 4 का वर्क ऑर्डर बनाओ, तेल लीक", ...workOrder("Press 4", "तेल लीक"), "hi");
+      expect(chat.session.pending).not.toBeNull();
       chat.session.readbackPlayed = true;
       const out = await chat.turn("हाँ, सही है, भेज दो", "confirm", {}, "hi");
       expect(out.status).not.toBe("executed");
@@ -253,6 +254,35 @@ describe("machine clarification", () => {
     });
   }
 
+  for (const [said, slot] of [
+    ["प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली", undefined],
+    ["प्रेस चार लाइन एक वाली", undefined],
+    ["प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली", "प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली"],
+  ] as const) {
+    it(`finds the machine in an unpunctuated reply "${said}"${slot ? " even when the model copies it into the slot" : ""}`, async () => {
+      const chat = conversation();
+      try {
+        await chat.turn("Create a work order, oil leak", ...workOrder("", "oil leak"));
+        const out = await chat.turn(said, "provide_entity", slot ? { slots: { machine: slot } } : {}, "hi");
+        expect(out.status).toBe("readback");
+        expect(chat.session.pending?.action.machineId).toBe("MCH-004");
+      } finally { chat.close(); }
+    });
+  }
+
+  it("a bare हाँ with no candidate on offer re-asks the field instead of becoming the fault or the machine", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order for Press 4", ...workOrder("Press 4", ""));
+      expect(chat.session.clarification?.field).toBe("issue");
+      const out = await chat.turn("हाँ।", "confirm", {}, "hi");
+      expect(out.status).toBe("clarify");
+      expect(chat.session.clarification?.field).toBe("issue");
+      expect(chat.session.pending).toBeNull();
+      expect(await chat.audit("clarification_affirmation_only")).toHaveLength(1);
+    } finally { chat.close(); }
+  });
+
   it("leaves a reply naming two different machines whole, so it asks instead of guessing", async () => {
     const chat = conversation();
     try {
@@ -260,6 +290,56 @@ describe("machine clarification", () => {
       const out = await chat.turn("Press 4, Press 14", "provide_entity");
       expect(out.status).not.toBe("readback");
       expect(chat.session.pending).toBeNull();
+    } finally { chat.close(); }
+  });
+});
+
+describe("a bare affirmation while a read-back waits", () => {
+  for (const [said, act, language] of [
+    ["हाँ।", "request_action", "hi"],
+    ["yes, go ahead", "request_action", "en"],
+    ["हाँ जी", "provide_entity", "hi"],
+  ] as const) {
+    it(`"${said}" classified ${act} answers the read-back instead of starting a new empty request`, async () => {
+      const chat = conversation();
+      try {
+        await chat.turn("Create a work order for Compressor 12, air leak", ...workOrder("Compressor 12"));
+        const before = chat.session.pending;
+        expect(before).not.toBeNull();
+        chat.session.readbackPlayed = true;
+        const out = await chat.turn(said, act, act === "request_action" ? { tool: "report_breakdown", slots: { machine: "", issue: "" } } : {}, language);
+        expect(out.status).not.toBe("clarify");
+        expect(chat.session.clarification).toBeNull();
+        expect(await chat.audit("pending_dropped")).toHaveLength(0);
+        expect((await chat.audit("dialogue_act")).at(-1)).toMatchObject({ act: "confirm", settled_from: act });
+        // The trust layer still decides: here the read-back challenge needs the machine before anything is written.
+        expect(chat.session.pending?.action.machineId).toBe("MCH-012");
+        expect(count(chat.conn, "work_orders")).toBe(0);
+        chat.session.readbackPlayed = true;
+        expect((await chat.turn("Compressor 12", "confirm")).status).toBe("executed");
+      } finally { chat.close(); }
+    });
+  }
+
+  it("a new request with its own details still replaces the waiting one", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order for Compressor 12, air leak", ...workOrder("Compressor 12"));
+      chat.session.readbackPlayed = true;
+      await chat.turn("Create a work order for Press 4, oil leak", ...workOrder("Press 4", "oil leak"));
+      expect(chat.session.pending?.action.machineId).toBe("MCH-004");
+      expect((await chat.audit("dialogue_act")).at(-1)).not.toHaveProperty("settled_from");
+    } finally { chat.close(); }
+  });
+
+  it("a yes the model heard as information is still not consent", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("Create a work order for Compressor 12, air leak", ...workOrder("Compressor 12"));
+      chat.session.readbackPlayed = true;
+      await chat.turn("yes", "ask_info", { tool: "user_reply", slots: { text: "yes" } });
+      expect((await chat.audit("dialogue_act")).at(-1)).toMatchObject({ act: "ask_info" });
+      expect(count(chat.conn, "work_orders")).toBe(0);
     } finally { chat.close(); }
   });
 });

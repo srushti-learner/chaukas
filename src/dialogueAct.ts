@@ -1,3 +1,4 @@
+import { classifyReply, confirmationCore } from "./confirm.js";
 import { LANGUAGES, type Language } from "./language.js";
 import { groundedObservation, quoteForm, voiceTurn, VoiceIntentError, VOICE_FIELDS, type VoiceTurn } from "./voiceIntent.js";
 
@@ -69,6 +70,8 @@ export interface DialoguePlan {
   requestQuote?: string;
   /** Schema paths the gateway discarded as ungrounded or inapplicable instead of failing the turn (never values). */
   normalized: string[];
+  /** The model's act when the gateway re-read a bare affirmation as the answer to a waiting read-back. */
+  settledFrom?: DialogueAct;
 }
 
 type ToolSchema = readonly [string, string, Record<string, unknown>];
@@ -252,6 +255,26 @@ export interface DialogueContext {
 export interface DialogueRoute {
   name: DialogueTool | "dialogue_unclear" | "dialogue_cancel" | "dialogue_unsupported" | "dialogue_emergency";
   args: Record<string, unknown>;
+}
+
+/**
+ * Acts a bare affirmation may carry when the model mistook "yes" for something new. ask_info and smalltalk are
+ * deliberately absent: a model that heard "yes" as information or chat has said it is not consent.
+ */
+export const AFFIRMATION_MISREADS: readonly DialogueAct[] = ["request_action", "provide_entity"];
+
+/**
+ * While a read-back waits, a turn that is only an affirmation ("हाँ।", "हाँ, भेज दो", "yes, go ahead") answers it.
+ * The model can still label such a turn request_action ("yes, file it") or provide_entity; dispatching
+ * that as a new request would silently supersede the read-back and restart from an empty form. Only the act is
+ * corrected: the turn then meets the ordinary confirmation checks (read-back heard, challenge, hearing evidence), so
+ * this never confirms anything by itself. Any turn with a name, number, negation or new detail is left as classified.
+ */
+export function settlePendingReply(plan: DialoguePlan, context: Pick<DialogueContext, "requestPending">,
+  actual: string): DialoguePlan {
+  if (!context.requestPending || plan.confidence < 0.6 || !AFFIRMATION_MISREADS.includes(plan.act)
+    || classifyReply(confirmationCore(actual)) !== "confirm") return plan;
+  return { ...plan, act: "confirm", tool: undefined, slots: {}, requestQuote: undefined, settledFrom: plan.act };
 }
 
 export function routeDialogue(plan: DialoguePlan, context: DialogueContext, actual: string): DialogueRoute {

@@ -38,7 +38,9 @@ import { modelConversationContext, remember, snapshot } from "./conversation.js"
 import { numberPreference } from "./numberSpeech.js";
 import { emergencyReply, recoveryReply } from "./intentRecovery.js";
 import { SEMANTIC_TOOLS, VOICE_TURN_SCHEMA, quotedInTurn, voiceTurn, voicePlanDiagnostics, VoiceIntentError, voiceIntentFailure, quotedEntity, type VoiceTurn } from "./voiceIntent.js";
-import { DIALOGUE_TOOLS, dialogueInstruction, dialogueSchema, parseDialoguePlan, routeDialogue, type DialoguePlan } from "./dialogueAct.js";
+import { AFFIRMATION_MISREADS, DIALOGUE_TOOLS, dialogueInstruction, dialogueSchema, parseDialoguePlan, routeDialogue, settlePendingReply,
+  type DialogueAct, type DialoguePlan } from "./dialogueAct.js";
+import { classifyReply, confirmationCore } from "./confirm.js";
 import { groundedAnswerer, groundedNotice, type GroundedAnswerer } from "./groundedAnswer.js";
 import { assetFocus, assetIdsRequested, assetNameCategory, categoryNameMatches, missingAssetId, registryGroupMatches, registryGroups, uncertainAssetIdentity } from "./assetQuery.js";
 import type { KnowledgeResult } from "./knowledge.js";
@@ -893,7 +895,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     ].filter((reason): reason is string => reason !== null);
     const requestReply = name === "user_reply" || name === "dialogue_turn"
       && !!(this.session.pending || this.session.executing)
-      && ["confirm", "deny", "correction", "provide_entity"].includes(String(args.act));
+      && (["confirm", "deny", "correction", "provide_entity"].includes(String(args.act))
+        || AFFIRMATION_MISREADS.includes(String(args.act) as DialogueAct) && classifyReply(confirmationCore(transcript)) === "confirm");
     const source: NativeReplyEvidence | undefined = requestReply && input
       ? { clipSeq: input.clipSeq, text: input.text,
         isCurrent: () => available && this.nativeInput === input && !input.disputed && input.complete !== false,
@@ -923,10 +926,11 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     let dialoguePlan: DialoguePlan | undefined, dialogueError: unknown;
     try {
       if (wireName === "dialogue_turn") {
-        dialoguePlan = parseDialoguePlan(suppliedArgs, workerText, this.dialogueTools());
-        const routed = routeDialogue(dialoguePlan, { requestPending: !!(this.session.pending || this.session.executing || this.session.replayable),
+        const context = { requestPending: !!(this.session.pending || this.session.executing || this.session.replayable),
           clarificationPending: !!this.session.clarification, faultPhase: this.session.symptom?.phase,
-          previewPending: !!this.preview }, workerText);
+          previewPending: !!this.preview };
+        dialoguePlan = settlePendingReply(parseDialoguePlan(suppliedArgs, workerText, this.dialogueTools()), context, workerText);
+        const routed = routeDialogue(dialoguePlan, context, workerText);
         name = routed.name;
         args = { ...routed.args, dialogue_act: dialoguePlan.act };
       } else if (this.dialogueContractAdvertised && wireName !== "audition_voice")
@@ -1020,7 +1024,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         const record = { act: dialoguePlan.act, confidence: dialoguePlan.confidence, reference: dialoguePlan.reference ?? null, route: name };
         this.toClient("event", { type: "dialogue_act", ...record });
         // Keep the interpretation with the turn so a reviewer can see what Chaukas understood, not only what it did.
-        this.chaukas.recordAudit(trace.turnId, "dialogue_act", { ...record, tool: dialoguePlan.tool ?? null, normalized: dialoguePlan.normalized });
+        this.chaukas.recordAudit(trace.turnId, "dialogue_act", { ...record, tool: dialoguePlan.tool ?? null, normalized: dialoguePlan.normalized,
+          ...(dialoguePlan.settledFrom ? { settled_from: dialoguePlan.settledFrom } : {}) });
       }
       if (this.cfg.voicePlanDiagnosticsEnabled && this.cfg.environment === "development" && this.cfg.deploymentMode === "local") {
         const diagnostics = voicePlanDiagnostics(args, workerText);

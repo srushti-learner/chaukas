@@ -720,13 +720,20 @@ export class Chaukas {
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
     if (dialogue ? dialogue.act === "ask_info" : isReadbackQuestion(text)) return this.clarificationReminder(session)!;
+    // A bare "हाँ"/"yes" with no candidate on offer answers nothing here: it is neither the missing name nor the
+    // fault. Re-ask for the field rather than recording the affirmation as the issue or the machine.
+    if (!context.candidate && classifyReply(confirmationCore(text)) === "confirm"
+      && (!dialogue || dialogue.act === "confirm" || !Object.values(dialogue.slots).some(value => value !== undefined && value !== ""))) {
+      this.recordAudit(trace.turnId, "clarification_affirmation_only", { name: context.name, field: context.field });
+      return this.clarificationReminder(session)!;
+    }
     const args = { ...context.args };
     if (context.field === "machine" || context.field === "part") {
       const supplied = dialogue?.slots[context.field];
       if (supplied !== undefined && (typeof supplied !== "string"
         || !quotedEntity(text, supplied)))
         throw new VoiceIntentError("Extract only an entity span from this worker's words.");
-      const entity = typeof supplied === "string" ? supplied : this.spokenEntity(context.field, text);
+      const entity = this.spokenEntity(context.field, typeof supplied === "string" ? supplied : text);
       const query = normalize(entity);
       const matches = /^\d+$/.test(query) ? this.index.options(context.field).filter(([, label]) => numbers(normalize(label)) === query) : [];
       // A bare number is valid only inside an explicit missing-field context and when unique in the scoped registry.
@@ -778,19 +785,30 @@ export class Chaukas {
   }
 
   /**
-   * The one entity span in a free clarification answer, for when the model supplied no slot: the clause naming a
-   * single registered record ("प्रेस चार, लाइन एक वाली"), or after an explicit self-correction the one record named
-   * after it ("प्रेस चौदह… नहीं नहीं, प्रेस चार"). Anything else stays whole, so resolution asks instead of guessing.
+   * The one entity span in a clarification answer (the model's slot, or the whole turn when it supplied none).
+   * After an explicit self-correction ("प्रेस चौदह… नहीं-नहीं, प्रेस चार") only the words after the last correction
+   * count. Within them, the span is the clause, or failing that the shortest run of words, that names a registered
+   * record while trailing qualifiers ("लाइन एक वाली", "the Line 1 one") do not. It is used only when every resolving
+   * span names the same single record; anything else stays whole, so resolution asks instead of guessing.
    */
   private spokenEntity(kind: "machine" | "part", text: string): string {
-    const marker = /(?:^|[\s,.;!?।…])(?:नहीं\s*,?\s*नहीं|no\s*,?\s*no|sorry|i mean|मतलब|माफ़?\s*करना|गलत बोला)(?=$|[\s,.;!?।…])/giu;
+    const marker = /(?:^|[\s,.;!?।…-])(?:नहीं[\s,.;!?।…-]*नहीं|no[\s,.;!?…-]*no|sorry|i mean|मतलब|माफ़?\s*करना|गलत बोला)(?=$|[\s,.;!?।…-])/giu;
     let tail = text;
     for (const match of text.matchAll(marker)) tail = text.slice((match.index ?? 0) + match[0].length);
-    const named = tail.split(/[,.;!?।…]+/u).map(clause => clause.trim()).filter(Boolean).flatMap(clause => {
-      const resolution = this.index.resolve(kind, clause);
-      return resolution.status === "resolved" ? [{ clause, id: top(resolution)!.id }] : [];
-    });
-    return named.length && named.every(({ id }) => id === named[0].id) ? named.at(-1)!.clause : text;
+    const resolvedId = (span: string) => {
+      const resolution = this.index.resolve(kind, span);
+      return resolution.status === "resolved" ? top(resolution)!.id : undefined;
+    };
+    const clauses = tail.split(/[,.;!?।…]+/u).map(clause => clause.trim()).filter(Boolean);
+    const whole = clauses.flatMap(clause => { const id = resolvedId(clause); return id ? [{ span: clause, id }] : []; });
+    if (whole.length) return whole.every(({ id }) => id === whole[0].id) ? whole.at(-1)!.span : text;
+    // No clause names a record by itself: look for word runs that do ("प्रेस चार" in "प्रेस चार लाइन एक वाली").
+    const runs = clauses.flatMap(clause => {
+      const words = clause.split(/\s+/u);
+      return words.flatMap((_, start) => words.slice(start, start + 4).map((__, n) => words.slice(start, start + n + 1).join(" ")));
+    }).flatMap(span => { const id = resolvedId(span); return id ? [{ span, id }] : []; });
+    if (!runs.length || runs.some(({ id }) => id !== runs[0].id)) return text;
+    return runs.reduce((best, run) => run.span.length < best.span.length ? best : run).span;
   }
 
   // ------------------------------------------------------------------ propose
@@ -1120,7 +1138,9 @@ export class Chaukas {
     if (v.decision === "split" || v.decision === "repeat") {
       this.recordAudit(trace.turnId, "vote_" + v.decision, { first: canonical(action), second, slot: v.deciding });
       const q = v.decision === "split" && v.deciding ? this.splitQuestion(action, v.deciding) : null;
-      if (this.cfg.cmmsProvider === "maintainx" && v.deciding?.slot === "machine") {
+      // Ask the machine split inside a machine clarification, so the worker's pick ("Hydraulic Press 14") answers it
+      // and keeps the fault; a bare question would leave the answer with no request to attach to.
+      if (v.deciding?.slot === "machine") {
         const recovery = await this.awaitField(session, name, a, "machine", previous);
         recovery.reason = "vote_" + v.decision;
         recovery.second_listen = verdict;

@@ -52,10 +52,10 @@ test("a second-listen disagreement asks and writes nothing", async () => {
   expect(count(conn, "work_orders")).toBe(0);
 });
 
-test("a machine vote split retains the fault and accepts an explicit new machine reply, never a majority guess", async () => {
+for (const provider of ["local", "maintainx"] as const) test(`a machine vote split (${provider}) retains the fault and accepts an explicit new machine reply, never a majority guess`, async () => {
   const { conn, make } = setup();
   const listener = new MockSecondListener({ fn: () => result({ machineId: "MCH-004", parts: [["BRG-6205", 2]], confidence: .9 }) });
-  const { c, s } = make(listener, { cmmsProvider: "maintainx" });
+  const { c, s } = make(listener, provider === "maintainx" ? { cmmsProvider: "maintainx" } : {});
   expect(await c.propose(s, "report_breakdown", BREAKDOWN)).toMatchObject({ status: "clarify", reason: "vote_split" });
   expect(s.clarification).toMatchObject({ field: "machine", args: { issue: "hydraulic leak" } });
   expect((await c.handleReply(s, "haan")).status).not.toBe("executed");

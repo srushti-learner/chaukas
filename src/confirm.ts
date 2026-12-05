@@ -34,7 +34,9 @@ const CONFIRM_FRAMING = new Set(["for", "of", "the", "a", "an", "this", "that", 
   "create", "raise", "make", "work", "order", "request", "report", "ticket", "same", "ke", "liye", "lie", "ki",
   "ka", "ko", "kar", "karo", "kardo", "kariye", "kijiye", "karein", "kare", "karna", "wahi", "vahi", "yahi", "wala", "wali", "wale",
   "के", "लिए", "की", "का", "को", "कर", "करो", "करना", "करें", "कीजिए", "करिए", "दीजिए", "वही", "यही", "वाला", "वाली", "वाले",
-  "रिक्वेस्ट", "ऑर्डर", "वर्क", "टिकट", "रिपोर्ट"]);
+  "रिक्वेस्ट", "ऑर्डर", "वर्क", "टिकट", "रिपोर्ट",
+  // "send it" / "make it" asks for the request already read back; they carry no identifier or quantity.
+  "send", "bhej", "bhejo", "bhejiye", "bana", "banao", "banaiye", "भेज", "भेजो", "भेजिए", "भेजें", "बना", "बनाओ", "बनाइए", "बनाएं"]);
 const CONFIRM_VERBS = new Set(["कन्फर्म", "कंफर्म", "कन्फ़र्म", "कंफ़र्म", "konfirm"]);
 /**
  * Verb stems that take "दो/do" ("give") as a light verb: "भेज दो" = "send it", "कर दो" = "do it". Only right after
