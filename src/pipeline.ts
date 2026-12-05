@@ -36,7 +36,7 @@ import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, 
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
-import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupCountSpeech, registryGroupMatches, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
+import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupCountSpeech, registryGroupMatches, registryGroupNamed, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
 import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
 import { voiceTurn, VoiceIntentError } from "./voiceIntent.js";
 import type { InternalRequestFilter, InternalRequestRead } from "./plantWorkflow.js";
@@ -798,6 +798,10 @@ export class Chaukas {
           ? { kind: "change", field: a.field, language } : undefined);
     }
     const turn = voiceTurn(a.turn, str(a.spoken_question) || str(a.question) || str(a.query) || str(a.text));
+    if (name === "query_assets" && turn && a.intent === "count" && a.count_scope === "all_assets") {
+      const named = registryGroupNamed(await this.registryRecords(), str(a.spoken_question) || str(a.question));
+      if (named) throw new VoiceIntentError(`The worker named the registered group "${named.name}"; count it with count_scope=group and that group, not all_assets.`);
+    }
     const assetRequest = name === "query_assets" ? assetQueryFocus(str(a.question), a)
       : !turn && ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock"].includes(name)
         ? assetFocus(str(a.spoken_question), ["browse_machines", "read_record"].includes(name)

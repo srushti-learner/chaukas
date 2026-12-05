@@ -183,6 +183,16 @@ export function registryGroupMatches(group: RegistryGroup, asked: string): boole
   return !value.includes(" ") && [...forms].some(form => !form.includes(" ") && words.has(form));
 }
 
+// The registered group a worker's own words name ("Hydraulic Press की कितनी…"), if exactly one; used to reject an all-assets count scope.
+export function registryGroupNamed(records: readonly (string | RegistryRecord)[], text: string): RegistryGroup | undefined {
+  const spoken = [fold(text), fold(normalize(text))].map(value => ` ${value} `);
+  const named = registryGroups(records).filter(group => {
+    const name = fold(group.name);
+    return name.length > 2 && spoken.some(value => [name, `${name}s`, `${name}es`].some(form => value.includes(` ${form} `)));
+  });
+  return named.length === 1 ? named[0] : undefined;
+}
+
 export function partFamilyLabels(asked: string, labels: readonly string[]): string[] {
   const value = fold(asked);
   const family = (Object.keys(partFamilies) as (keyof typeof partFamilies)[])

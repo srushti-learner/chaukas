@@ -3362,3 +3362,21 @@ test("an unexpected tool-call failure is reported to the client and never reject
     expect(sent.map(([, value]) => value)).toContainEqual(expect.objectContaining({ type: "error" }));
   } finally { error.mockRestore(); b.close(); conn.close(); }
 });
+
+test("an all-assets count of a worker-named registered group is repaired to group scope, not answered as every machine", async () => {
+  const { b, live, conn } = makeBridge();
+  const ask = (id: string, question: string, scope: Record<string, unknown>) => b.onMessage(call(id, "query_assets", { question, intent: "count", ...scope,
+    reply_language: "hi", turn: { kind: "question", purpose: "information" } }));
+  try {
+    const question = "हाइड्रोलिक प्रेस की कितनी यूनिट्स हैं?";
+    b.sendText(question);
+    await ask("all", question, { count_scope: "all_assets" }); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    await ask("group", question, { count_scope: "group", group: "हाइड्रोलिक प्रेस" }); await settle(b);
+    expect(String(live.toolResponses.at(-1)?.response.say)).toContain("Hydraulic Press fourteen");
+    const total = "कुल कितनी मशीनें दर्ज हैं?";
+    b.sendText(total);
+    await ask("total", total, { count_scope: "all_assets" }); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
+  } finally { b.close(); conn.close(); }
+});
