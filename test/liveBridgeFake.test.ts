@@ -155,6 +155,23 @@ test("AUDIO a rejected first plan leaves no half-created discussion and the next
   } finally { b.close(); conn.close(); }
 });
 
+test.each(["unknown", "mention"])("AUDIO the live motor-parts plan with 'unknown' timing placeholders is a fault discussion, not a failure (%s)", async relation => {
+  const { b, s, live, conn } = makeBridge();
+  s.requireAudioEvidence = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है।");
+    await b.onMessage(call("live-plan", "discuss_fault", { action: "observe", symptom_type: "sound", machine: "मोटर पार्ट",
+      machine_relation: relation, task_relation: "new_fault", reply_language: "hi", turn: { kind: "observation", purpose: "information",
+        observations: { description: "बहुत आवाज आ रही है", onset: "unknown", pattern: "unknown" } } })); await settle(b);
+    const response = live.toolResponses.at(-1)!.response;
+    expect(response.status).toBe("clarify");
+    expect(s.symptom).toMatchObject({ phase: "machine", noise: true, description: "बहुत आवाज आ रही है" });
+    expect(s.symptom?.onset).toBeUndefined(); expect(s.symptom?.pattern).toBeUndefined();
+    expect(String(response.say)).not.toMatch(/unknown/i);
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
 test.each([
   ["बहुत आवाज़ आ रही है।", "clarify"],
   ["घरघर आवाज़ आ रही है", "repair_required"],
