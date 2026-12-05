@@ -38,7 +38,23 @@ present in that Live message. Intermediate tool-call completion is suppressed ev
 after PCM starts. `output:"routing_error"` marks exhausted source routing with no
 approved answer audio. A final generation marker is not a playback/hearing receipt.
 
-The semantic `preview_request` tool accepts `show`, `confirm_machine`, `reject_machine`
+Normal Live sessions advertise only `dialogue_turn`. The names below remain the
+operation catalog, selected in `tool` with that operation's validated `slots`;
+they are not additional callable Live functions. A typical discussion plan is:
+
+```json
+{"act":"discuss_fault","confidence":0.9,"reply_language":"hi","purpose":"information","reference":"machine","observations":{"description":"बहुत आवाजें आ रही है"},"slots":{"machine":"मोटर पांच"}}
+```
+
+The gateway chooses the route from the act and current context. Only
+`request_action` can propose a write; `confirm` still requires independent actual
+hearing and complete readback. Low confidence clarifies. Unknowns, corrections and
+entity replies use the active conversation without manufacturing missing facts.
+The optional request quote must equal the entire current input; the gateway binds
+the actual input even when the model omits it. Normal calls cannot bypass the
+wrapper using a named operation. See [the full contract and audit](VOICE_INTENT.md).
+
+The semantic `preview_request` operation accepts `show`, `confirm_machine`, `reject_machine`
 or `cancel`, with turn kind `preview_request`/`correction` and operation `preview_request`
 (cancel may use kind `cancel`). Machine/issue and optional priority quote are exact current
 input spans. Priority is `NONE|LOW|MEDIUM|HIGH`; `priority_relation:set|remove` distinguishes
@@ -69,8 +85,8 @@ The server emits source delivery with status `complete/incomplete/superseded`; t
 client's later receipt is informational. The server accepts its bounded outstanding ID once and emits
 `error_recovery_delivery` with `authority:error_only`, `reported:true`,
 `hearingVerified:false`. This informational receipt never calls `playback_done`.
-No OS TTS or additional provider session is used for live recovery. Offline English/Hindi
-OS-voice Play checks are disconnected diagnostics only.
+No OS TTS or additional provider session is used for live recovery, and the client contains no
+browser speech synthesis.
 Final recovery generation emits `turn_complete` with `final:true,output:error_recovery`;
 incomplete/timed-out recovery emits `output:recovery_error`. Intermediate tool-turn
 completion is not final, and source delivery is not proof of listener hearing.
@@ -416,7 +432,7 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"weather_location","status":"enabled"}` | Location-control acknowledgement: `enabled`, `cleared`, `expired` or `error` (with `message`). Never echoes coordinates |
 | `{"type":"weather_location_request","request_id":"..."}` | Automatically acquire one browser-permissioned fix for an eligible weather question without a city. No extra application confirmation. Gateway waits at most twenty seconds; browser fix timeout is fifteen seconds |
 | `{"type":"weather_location_cancel","request_id":"..."}` | Invalidate pending acquisition; do not send any late fix for this ID. Issued on new question, timeout, failed acquisition or disconnect |
-| `{"type":"interrupted"}` | The worker spoke over the reply. Stop playback and clear the queue |
+| `{"type":"interrupted"}` | The worker spoke over the reply. Sent before any other interruption bookkeeping. Synchronously stop and discard every queued reply, recovery and progress buffer, reset the schedule, and ignore completions from discarded audio; never send `playback_done`/`error_recovery_done` for it. The server has already invalidated any incomplete readback, so it cannot confirm a write |
 | `{"type":"turn_complete"}` | The model turn ended. When the queue drains, send `playback_done` |
 | `{"type":"trace",...}` | Per-turn timings and the decision, for debugging |
 | `{"type":"latency","name":"...","ms":12.3}` | A single measurement |
@@ -424,7 +440,7 @@ finished, because a worker cannot have agreed to something they have not heard.
 | `{"type":"receipt","request_id":"CH-...","turn_id":"...","kind":"query","state":"answered","provider":"Chaukas","operation":"check_stock","timestamp":"..."}` | Query/request trace proof, not a CMMS ticket. Verified MaintainX work orders instead include `kind:"work_order"`, `state:"confirmed"`, `record_id`, `vendor_status`, `machine` and `correlation_id` |
 | `{"type":"cmms_read","provider":"maintainx","turn_id":"...","observed_at":"...","result":{"kind":"stock","label":"Bearing 6205","recordId":"21004210","quantity":0}}` | Verified read-result panel, separate from spoken completion. Stock identifies the found record even when quantity is zero. `kind:"orders"` carries machine and every returned order ID/issue/status; concise speech offers voiced drilldown, while requested details are read in bounded sections. The panel is optional, not a prerequisite |
 | `{"type":"progress_availability","language":"hi","status":"warming"}` | Fixed native audio warmup is `warming`, `ready` or `error`; not plant work or an operation outcome |
-| `{"type":"progress_audio","request_id":"CH-...","playback_id":"1","stage":"fetching_live_data","text":"...","data":"..."}` | Base64 PCM16 mono24kHz approved progress, separate from normal binary/readback audio. Does not contribute to answer latency or playback completion |
+| `{"type":"progress_audio","request_id":"CH-...","playback_id":"1","stage":"fetching_live_data","text":"...","data":"..."}` | Base64 PCM16 mono24kHz approved progress, separate from normal binary/readback audio. Does not contribute to answer latency or playback completion. Not emitted by the default gateway: spoken progress from a separate Live session was removed so only the main voice speaks; the message is retained for a future main-voice progress speaker |
 | `{"type":"progress_cancel","request_id":"CH-...","playback_id":"1"}` | Stop only this announcement immediately |
 | `{"type":"progress_interrupted","request_id":"CH-...","playback_id":"1","accepted":true}` | Exact interruption accepted and progress microphone lease released. A stale/disabled request returns `accepted:false`, not an authentication failure. Only matching current-generation client audio may resume |
 | `{"type":"progress_error","request_id":"CH-...","message":"..."}` | Spoken progress failed; keep showing actual request status, never substitute client TTS or claim success |

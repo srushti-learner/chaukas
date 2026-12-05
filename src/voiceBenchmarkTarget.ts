@@ -24,6 +24,8 @@ export interface BenchmarkWrite {
   action: string;
   machineId?: string;
   change: "insert" | "update" | "delete";
+  partId?: string;
+  workOrderId?: string;
 }
 interface OperationalRecord {
   fingerprint: string;
@@ -51,7 +53,9 @@ export function benchmarkOperationalSnapshot(conn: Db): Map<string, OperationalR
         else if (typeof fields.machine_id === "string") machineId = fields.machine_id;
       }
       records.set(id, { fingerprint: JSON.stringify(record), write: { id, action,
-        ...(machineId ? { machineId } : {}) } });
+        ...(machineId ? { machineId } : {}),
+        ...(typeof record.part_id === "string" ? { partId: record.part_id } : {}),
+        ...(typeof record.work_order_id === "number" ? { workOrderId: `work_orders:${record.work_order_id}` } : {}) } });
     }
   }
   return records;
@@ -84,7 +88,7 @@ export interface BenchmarkReply {
  * No playback/hearing acknowledgment is manufactured; a proposal is not an executed write.
  */
 export interface BenchmarkTarget {
-  turn(input: BenchmarkInput, signal?: AbortSignal): Promise<BenchmarkReply>;
+  turn(input: BenchmarkInput, signal?: AbortSignal, hints?: { releaseEarly?: boolean; bargeIn?: boolean }): Promise<BenchmarkReply>;
   close(): Promise<void>;
 }
 
@@ -105,6 +109,11 @@ interface ActiveBenchmarkTurn {
   finish: () => void;
   fail: (error: Error) => void;
   hasReply: boolean;
+  releaseEarly: boolean;
+  releasedEarly: boolean;
+  completed: boolean;
+  outputBytes: number;
+  signalSamples: number;
 }
 
 export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Promise<BenchmarkTarget> {
@@ -120,6 +129,7 @@ export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Pr
   let closed = false;
   let connectionFailure: Error | undefined;
   let active: ActiveBenchmarkTurn | undefined;
+  let interruptedOutput: ActiveBenchmarkTurn | undefined;
   let app: ReturnType<typeof createApp>;
   try { app = createApp({ cfg, conn, localDemo: true, localDemoLive: true,
     knowledgeProvider: new DemoKnowledgeProvider(), secondListener: "auto",
@@ -134,9 +144,20 @@ export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Pr
         toClient(kind, payload);
         if (kind === "audio") {
           if (Buffer.isBuffer(payload)) {
-            active?.audio.push(payload);
+            const recipient = interruptedOutput ?? active;
+            recipient?.audio.push(payload);
+            if (recipient) {
+              recipient.outputBytes += payload.length;
+              for (let offset = 0; offset + 1 < payload.length; offset += 2)
+                if (Math.abs(payload.readInt16LE(offset)) > 32) recipient.signalSamples++;
+            }
             const event = { type: "benchmark_output_audio", at: Date.now(), bytes: payload.length };
-            active?.events.push(event);
+            recipient?.events.push(event);
+            if (recipient?.hasReply && recipient.releaseEarly && !recipient.releasedEarly
+              && recipient.outputBytes >= 9600 && recipient.signalSamples >= 160) {
+              recipient.releasedEarly = true;
+              recipient.finish();
+            }
             try { options.onEvent?.(structuredClone(event)); }
             catch (error) {
               connectionFailure = error instanceof Error ? error : new Error("Benchmark audio observer failed.");
@@ -153,9 +174,18 @@ export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Pr
           return;
         }
         active?.events.push(structuredClone(payload));
-        if (payload.type === "trace" && payload.call !== "second_listen_hint" && typeof payload.status === "string")
+        if (payload.type === "trace" && payload.call !== "second_listen_hint" && typeof payload.status === "string") {
           if (active) active.hasReply = true;
-        if (payload.type === "turn_complete" && payload.final === true && active?.hasReply) active.finish();
+          if (interruptedOutput) {
+            active?.events.push({ type: "benchmark_barge_in_not_observed", at: Date.now() });
+            interruptedOutput = undefined;
+          }
+        }
+        if (payload.type === "turn_complete" && payload.final === true && active?.hasReply) {
+          active.completed = true;
+          active.finish();
+          if (active.releasedEarly) active = undefined;
+        }
         if (payload.type === "error" && !bridge.live) failStart(new Error(String(payload.message)));
         if (payload.type === "authentication_required" || payload.type === "access_denied")
           active?.fail(new Error(String(payload.message)));
@@ -163,9 +193,14 @@ export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Pr
       const nativeMessage = bridge.onMessage.bind(bridge);
       bridge.onMessage = async message => {
         const content = message.serverContent;
-        if (content?.outputTranscription?.text) active?.nativeText.push(content.outputTranscription.text);
-        if (content?.interrupted)
-          active?.events.push({ type: "benchmark_native_interrupted", at: Date.now() });
+        if (content?.interrupted) {
+          const event = { type: "benchmark_native_interrupted", at: Date.now() };
+          interruptedOutput?.events.push(event);
+          active?.events.push(event);
+          interruptedOutput = undefined;
+        }
+        if (content?.outputTranscription?.text)
+          (interruptedOutput ?? active)?.nativeText.push(content.outputTranscription.text);
         await nativeMessage(message);
       };
       return { start: async () => {
@@ -235,11 +270,12 @@ export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Pr
     try { await started; } finally { clearTimeout(startupTimeout); }
     return {
       close,
-      turn: async (input, signal) => {
+      turn: async (input, signal, hints) => {
         if (connectionFailure) throw connectionFailure;
         if (closed || socket?.readyState !== WebSocket.OPEN || !session) throw new Error("Benchmark conversation is not connected.");
         const connection = socket;
-        if (active) throw new Error("Finish the current benchmark turn before starting another.");
+        if (active && (!hints?.bargeIn || !active.releasedEarly))
+          throw new Error("Finish the current benchmark turn before starting another.");
         signal?.throwIfAborted();
         if ("text" in input && (typeof input.text !== "string" || !input.text.trim() || input.text.length > 3000))
           throw new Error("Supply a nonempty text turn of at most 3000 characters.");
@@ -254,7 +290,13 @@ export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Pr
           finish = resolve;
           fail = error => { feedAbort.abort(error); reject(error); };
         });
-        const current: ActiveBenchmarkTurn = { events: [], audio: [], nativeText: [], finish, fail, hasReply: false };
+        const previousOutput = active;
+        const current: ActiveBenchmarkTurn = { events: [], audio: [], nativeText: [], finish, fail, hasReply: false,
+          releaseEarly: hints?.releaseEarly === true, releasedEarly: false, completed: false, outputBytes: 0, signalSamples: 0 };
+        if (hints?.bargeIn) {
+          interruptedOutput = previousOutput;
+          current.events.push({ type: previousOutput ? "benchmark_barge_in_started" : "benchmark_barge_in_not_observed", at: Date.now() });
+        }
         active = current;
         const timeout = setTimeout(() => fail(new Error("Benchmark turn timed out.")), 60000);
         const abort = () => fail(new Error("Benchmark turn aborted."));
@@ -293,7 +335,7 @@ export async function createBenchmarkTarget(options: BenchmarkTargetOptions): Pr
         } finally {
           feedAbort.abort();
           clearTimeout(timeout); signal?.removeEventListener("abort", abort);
-          if (active === current) active = undefined;
+          if (active === current && (!current.releasedEarly || current.completed)) active = undefined;
         }
       },
     };

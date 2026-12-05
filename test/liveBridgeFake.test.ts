@@ -18,10 +18,11 @@ import { hasLanguageScript } from "../src/language.js";
 import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
 import { assetFocus, assetQueryFocus, categoryNameMatches } from "../src/assetQuery.js";
-import { reportBody } from "../src/faultConversation.js";
+import { equipmentSpan, genericEquipment, reportBody, turnSpan } from "../src/faultConversation.js";
 import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
 import type { GroundedAnswerer } from "../src/groundedAnswer.js";
+import { voiceIntentFailure } from "../src/voiceIntent.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -132,6 +133,66 @@ test("a dialogue request still waits for complete hearing; an informational yes 
   } finally { b.close(); conn.close(); }
 });
 
+test("providing an entity after readback is not submission consent", async () => {
+  const { b, c, s, live, conn } = makeBridge();
+  c.cfg.secondListenEnabled = false; s.utterance = null;
+  b.liveConfig();
+  try {
+    b.sendText("Create a request for Press 4 noise.");
+    await b.onMessage(dialogueCall("original", "request_action", "report_breakdown",
+      { machine: "Press 4", issue: "noise" })); await settle(b);
+    s.readbackPlayed = true;
+    b.sendText("Press 4");
+    await b.onMessage(dialogueCall("entity-not-consent", "provide_entity", undefined,
+      { machine: "Press 4" })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("readback_again");
+    expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a request can retain scoped discussed facts but not inherit fresh write-target hearing", async () => {
+  const { b, c, s, conn } = makeBridge();
+  c.cfg.secondListenEnabled = false; s.utterance = null;
+  b.liveConfig();
+  try {
+    b.sendText("Press 4 makes noise continuously for ten minutes.");
+    await b.onMessage(call("discussion", "dialogue_turn", { act: "discuss_fault", confidence: .9,
+      purpose: "information", reply_language: "en",
+      observations: { description: "makes noise", onset: "ten minutes", pattern: "continuously" },
+      slots: { machine: "Press 4" } })); await settle(b);
+    expect(s.symptom?.machine).toBe("Hydraulic Press 4");
+    b.sendText("Please create a request for that fault.");
+    await b.onMessage(call("request", "dialogue_turn", { act: "request_action", confidence: .9,
+      purpose: "information", reply_language: "en", reference: "fault", observations: {},
+      tool: "report_breakdown", slots: { machine: "", issue: "" } })); await settle(b);
+    expect(s.clarification?.field).toBe("machine");
+    expect(s.clarification?.args.issue).toContain("makes noise");
+    expect(s.clarification?.args.issue).toContain("ten minutes");
+    expect(s.pending).toBeNull(); expect(count(conn, "approvals")).toBe(0);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a different requested machine cannot silently inherit the discussed fault", async () => {
+  const { b, c, s, conn } = makeBridge();
+  c.cfg.secondListenEnabled = false; s.utterance = null;
+  b.liveConfig();
+  try {
+    b.sendText("Press 4 makes noise.");
+    await b.onMessage(call("discussion", "dialogue_turn", { act: "discuss_fault", confidence: .9,
+      purpose: "information", reply_language: "en", observations: { description: "makes noise" },
+      slots: { machine: "Press 4" } })); await settle(b);
+    b.sendText("Create a request for Press 14.");
+    await b.onMessage(call("request", "dialogue_turn", { act: "request_action", confidence: .9,
+      purpose: "information", reply_language: "en", reference: "fault", observations: {},
+      tool: "report_breakdown", slots: { machine: "Press 14", issue: "makes noise" } })); await settle(b);
+    expect(s.clarification?.field).toBe("issue");
+    expect(s.pending).toBeNull(); expect(count(conn, "approvals")).toBe(0);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
 test("duplicate dialogue calls cannot replace a pending proposal for the same worker turn", async () => {
   const { b, s, live, conn } = makeBridge();
   b.liveConfig();
@@ -223,6 +284,134 @@ test("missing registered category is stated rather than inventing alternatives",
     expect(s.symptom?.machineChoices).toEqual([]); expect(s.symptom?.machine).toBeUndefined();
     expect(live.toolResponses.at(-1)?.response.say).toContain("लिस्ट");
   } finally { b.close(); conn.close(); }
+});
+
+test.each([false, true])("AUDIO a spoken generic motor with an observation asks which motor, never an interpretation failure (second listen %s)", async hinted => {
+  const { b, c, s, live, conn } = makeBridge(new MockSecondListener({ fn: () => result({ machineId: "MCH-012", confidence: .9 }) }));
+  syntheticMotors(conn);
+  c.cfg.secondListenEnabled = hinted; s.requireAudioEvidence = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है।");
+    await b.onMessage(call("generic-motor", "discuss_fault", { action: "observe", symptom_type: "sound", machine: "मोटर",
+      machine_relation: "confirm", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: "बहुत आवाज आ रही है" } } })); await settle(b);
+    const response = live.toolResponses.at(-1)!.response;
+    expect(response.status).toBe("clarify");
+    expect(String(response.say)).not.toContain(voiceIntentFailure("hi"));
+    expect(s.symptom).toMatchObject({ phase: "machine", noise: true, description: "बहुत आवाज आ रही है" });
+    expect(s.symptom?.machine).toBeUndefined();
+    if (hinted) {
+      expect(s.symptom?.machineCandidate).toBe("Air Compressor 12");
+      expect(response.say).toContain("Air Compressor twelve");
+    } else {
+      expect(s.symptom?.machineChoices).toHaveLength(3);
+      expect(s.symptom?.machineChoices?.every(label => label.startsWith("Drive Motor"))).toBe(true);
+      expect(response.say).toContain("Drive Motor");
+    }
+    expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("AUDIO a rejected first plan leaves no half-created discussion and the next greeting is normal", async () => {
+  const { b, s, live, conn } = makeBridge();
+  s.requireAudioEvidence = true; s.utterance = null;
+  const invented = { action: "observe", symptom_type: "sound", machine: "Press 99", reply_language: "hi",
+    turn: { kind: "observation", purpose: "information", observations: { description: "बहुत आवाज आ रही है" } } };
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है।");
+    await b.onMessage(call("invented-first", "discuss_fault", invented)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.symptom).toBeUndefined();
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("invented-repair", "discuss_fault", invented)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: voiceIntentFailure("hi") });
+    expect(s.symptom).toBeUndefined(); expect(snapshot(s).symptom).toBeUndefined();
+    await b.onMessage(content({ turnComplete: true }));
+    await nativeWorker(b, "Hello.");
+    await b.onMessage(call("greeting", "converse", { topic: "greeting", reply_language: "en",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "conversation",
+      say: renderOperationalReply({ kind: "greeting" }, "en") });
+    expect(s.symptom).toBeUndefined(); expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["unknown", "mention"])("AUDIO the live motor-parts plan with 'unknown' timing placeholders is a fault discussion, not a failure (%s)", async relation => {
+  const { b, s, live, conn } = makeBridge();
+  s.requireAudioEvidence = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है।");
+    await b.onMessage(call("live-plan", "discuss_fault", { action: "observe", symptom_type: "sound", machine: "मोटर पार्ट",
+      machine_relation: relation, task_relation: "new_fault", reply_language: "hi", turn: { kind: "observation", purpose: "information",
+        observations: { description: "बहुत आवाज आ रही है", onset: "unknown", pattern: "unknown" } } })); await settle(b);
+    const response = live.toolResponses.at(-1)!.response;
+    expect(response.status).toBe("clarify");
+    expect(s.symptom).toMatchObject({ phase: "machine", noise: true, description: "बहुत आवाज आ रही है" });
+    expect(s.symptom?.onset).toBeUndefined(); expect(s.symptom?.pattern).toBeUndefined();
+    expect(String(response.say)).not.toMatch(/unknown/i);
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([
+  ["बहुत आवाज़ आ रही है।", "clarify"],
+  ["घरघर आवाज़ आ रही है", "repair_required"],
+])("AUDIO observation quote %s tolerates nukta/danda variance only when its words were spoken", async (quote, status) => {
+  const { b, s, live, conn } = makeBridge();
+  s.requireAudioEvidence = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है");
+    await b.onMessage(call("variant-quote", "discuss_fault", { action: "observe", symptom_type: "sound", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: quote } } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe(status);
+    expect(s.symptom?.description).toBe(status === "clarify" ? quote : undefined);
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([
+  ["hi", "नहीं, मोटर पांच।", { machine: "नहीं, मोटर पांच", machine_relation: "mention" }],
+  ["hi", "नहीं, मोटर पांच।", { machine: "मोटर पांच", machine_relation: "reject" }],
+  ["hi", "नहीं, मोटर पांच।", { machine: "motor 5", machine_relation: "reject" }],
+  ["hi", "नहीं, मोटर पांच।", { machine: "मोटर 5", machine_relation: "not_present" }],
+  ["en", "No, motor five.", { machine: "No, motor five", machine_relation: "mention" }],
+] as const)("AUDIO (%s) '%s' rejects the offered Grinder 5 and asks which machine the motor belongs to (%o)", async (language, reply, plan) => {
+  const { b, c, s, live, conn } = makeBridge(new MockSecondListener({ fn: () => result({ machineId: "MCH-005", confidence: .9 }) }));
+  c.cfg.secondListenEnabled = true; s.requireAudioEvidence = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है।");
+    await b.onMessage(call("motor-parts", "discuss_fault", { action: "observe", symptom_type: "sound", machine: "motor",
+      machine_relation: "mention", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: "बहुत आवाज आ रही है" } } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("क्या Grinder five की बात कर रहे हैं?");
+    expect(s.symptom?.machineCandidate).toBe("Grinder 5");
+    await b.onMessage(content({ turnComplete: true }));
+    await nativeWorker(b, reply);
+    await b.onMessage(call("no-motor-five", "discuss_fault", { action: "observe", symptom_type: "sound", reply_language: language, ...plan,
+      turn: { kind: "follow_up", purpose: "information", reference: "machine", observations: {} } })); await settle(b);
+    const response = live.toolResponses.at(-1)!.response, say = String(response.say);
+    expect(response.status).toBe("clarify");
+    expect(say).not.toContain(voiceIntentFailure(language));
+    expect(say).toMatch(language === "hi" ? /^ठीक है, Grinder five नहीं।/ : /^Okay, not Grinder five\./);
+    expect(say).not.toMatch(/नहीं, मोटर|"no,/iu);
+    expect(say).toContain(language === "hi" ? "यह मोटर किस मशीन में लगी है?" : "Which machine is this motor part of?");
+    expect(say).not.toContain(language === "hi" ? "क्या Grinder five" : "Do you mean Grinder five");
+    expect(s.symptom).toMatchObject({ phase: "machine", unresolvedMachine: reply.replace(/^(?:नहीं|No),\s*|[.।]$/gu, ""),
+      rejectedMachines: ["Grinder 5"], description: "बहुत आवाज आ रही है" });
+    expect(s.symptom?.machineCandidate).toBeUndefined(); expect(s.symptom?.machine).toBeUndefined();
+    expect(snapshot(s).symptom?.rejectedMachines).toEqual(["Grinder 5"]);
+    expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("equipment spans drop yes/no words and match the worker's words across script and spoken numbers", () => {
+  expect(equipmentSpan("नहीं, मोटर पांच।")).toEqual({ span: "मोटर पांच", leadingNegation: true, trailingNegation: false });
+  expect(equipmentSpan("No, motor five")).toMatchObject({ span: "motor five", leadingNegation: true });
+  expect(turnSpan("नहीं, मोटर पांच।", "motor 5")).toBe("मोटर पांच");
+  expect(turnSpan("नहीं, मोटर पाँच", "मोटर paanch")).toBe("मोटर पाँच");
+  expect(turnSpan("मोटर पार्ट से बहुत आवाज आ रही है।", "Motor Part")).toBe("मोटर पार्ट");
+  expect(turnSpan("मोटर पार्ट से बहुत आवाज आ रही है।", "Grinder 5")).toBeUndefined();
+  expect(genericEquipment("मोटर पार्ट")).toBe(true); expect(genericEquipment("मोटर पांच")).toBe(false);
 });
 
 test.each(["कंप्रेसर 12 है।", "Compressor 12 hai."])("a named pending-machine answer survives an omitted plan name (%s)", async text => {
@@ -1315,7 +1504,7 @@ test("the reported asset/group conversation accepts semantic read intents instea
   const { b, s, live, conn } = makeBridge(undefined, external, external);
   try {
     for (const [offset, label] of ["Drive Motor 3", "Process Pump 1", "Compressor 2"].entries()) {
-      conn.prepare("UPDATE machines SET name=? WHERE id=(SELECT id FROM machines ORDER BY id LIMIT 1 OFFSET ?)").run(label, offset);
+      conn.prepare("UPDATE machines SET name=?, type=NULL WHERE id=(SELECT id FROM machines ORDER BY id LIMIT 1 OFFSET ?)").run(label, offset);
     }
     bumpDataVersion(conn);
     b.sendText("मशीन में आवाज़ आ रही है।");
@@ -1339,9 +1528,10 @@ test("the reported asset/group conversation accepts semantic read intents instea
       const out = live.toolResponses.at(-1)?.response;
       expect(out?.status).toBe("answer");
       if (intent === "groups") {
-        expect(out?.say).toContain("पंप");
-        expect(out?.say).toContain("कंप्रेसर");
-        if (excluded) expect(out?.say).not.toContain("मोटर");
+        expect(out?.say).toContain("Process Pump");
+        expect(out?.say).toContain("Compressor");
+        expect(out?.say).toContain("Lathe");
+        if (excluded) expect(out?.say).not.toContain("Motor");
       }
       expect(out?.say).not.toContain("इस तरह की मशीन का रिकॉर्ड पक्का नहीं");
       expect(s.lastRead?.args.question).toBe(text);
@@ -1352,9 +1542,42 @@ test("the reported asset/group conversation accepts semantic read intents instea
     b.sendText("repeat");
     await b.onMessage(call("repeat-groups", "browse_machines", { action: "repeat" })); await settle(b);
     expect(live.toolResponses.at(-1)?.response.say).toContain("दर्ज मशीनों के ग्रुप");
-    expect(live.toolResponses.at(-1)?.response.say).not.toContain("मोटर");
+    expect(live.toolResponses.at(-1)?.response.say).not.toContain("Motor");
     expect(external).not.toHaveBeenCalled();
     expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("registered types come from CMMS record types, motor and bearing follow-ups stay on the records path", async () => {
+  const external = vi.fn(async (): Promise<never> => { throw new Error("Plant type questions never use general knowledge"); });
+  const { b, s, live, conn } = makeBridge(undefined, external, external);
+  try {
+    const ask = async (text: string, args: Record<string, unknown>) => {
+      b.sendText(text);
+      await b.onMessage(call(`types-${live.toolResponses.length}`, "query_assets", { question: text, ...args }));
+      await settle(b);
+      const out = live.toolResponses.at(-1)?.response;
+      await b.onMessage(content({ turnComplete: true }));
+      return out;
+    };
+    const all = await ask("What types of machines are registered?", { intent: "groups" });
+    expect(all?.status).toBe("answer");
+    for (const group of ["Boiler", "Air Compressor", "Lathe", "Hydraulic Press", "Grinder", "CNC Mill", "Drill Press",
+      "Conveyor", "Cooling Tower", "Packing Machine", "Forklift"]) expect(all?.say).toContain(group);
+    const motor = await ask("Is motor not a registered type?", { intent: "groups", group: "motor" });
+    expect(motor?.status).toBe("answer");
+    expect(motor?.say).toMatch(/^No motor-type equipment is in the accessible records\. Registered types: .*Grinder.*Forklift/);
+    const bearing = await ask("Bearing? What about bearing?", { intent: "groups", group: "bearing" });
+    expect(bearing?.say).toContain("stock parts, not registered machines");
+    expect(bearing?.say).toContain("Which bearing or part");
+    expect(bearing?.say).not.toMatch(/Grinder|Lathe|Registered types/);
+    expect(external).not.toHaveBeenCalled();
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+    const declarations = (b.liveConfig().tools as { functionDeclarations: { name: string;
+      parametersJsonSchema: { properties: { tool: { description: string } } } }[] }[])[0].functionDeclarations;
+    expect(declarations.map(d => d.name)).toEqual(["dialogue_turn"]);
+    expect(declarations[0].parametersJsonSchema.properties.tool.description)
+      .toContain("Never for plant equipment, registered asset types");
   } finally { b.close(); conn.close(); }
 });
 

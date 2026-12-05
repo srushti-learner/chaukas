@@ -141,7 +141,7 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
   const schema = tool ? tools.find(([name]) => name === tool)?.[2] : undefined;
   if (data.tool !== undefined && (!tool || !schema)) throw new VoiceIntentError("Invalid dialogue operation.");
   if (tool && schema && !valid(slots, schema)) throw new VoiceIntentError("Dialogue slots do not match the selected operation.");
-  if (!tool && Object.keys(slots).some(key => !["machine", "part", "text", "quantity", "issue", "value", "priority", "topic"].includes(key)))
+  if (!tool && Object.keys(slots).some(key => !["machine", "part", "text", "quantity", "issue", "value", "priority", "topic", "symptom_type"].includes(key)))
     throw new VoiceIntentError("Contextual entity slots require an operation.");
   if (tool && WRITE_DIALOGUE_TOOLS.includes(tool)
     && act !== "request_action")

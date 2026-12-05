@@ -1014,8 +1014,6 @@
     <p class="muted">Saved greeting only: headerless PCM16 mono, 24 kHz. Pause voice first. This uses app playback, not a model or microphone.</p>
     <input id="audio-evaluation-file" type="file" accept=".pcm">
     <button id="audio-evaluation-play" class="secondary">Play saved greeting</button>
-    <select id="audio-evaluation-language"><option value="en">English</option><option value="hi">Hindi</option></select>
-    <button id="audio-evaluation-recovery" class="secondary">Play local recovery notice</button>
     <span id="audio-evaluation-status" role="status"></span>
   </details>
   <div class="card">
@@ -1033,22 +1031,26 @@
 </div>
 <script src="/interface.js"></script>
 <script src="/audio/progress-speech.js"></script>
+<script src="/audio/playback-queue.js"></script>
+<script src="/audio/voice-start-buffer.js"></script>
 <script>
 const TARGET_RATE = 16000, OUT_RATE = 24000;
 const samplePreview = document.documentElement?.dataset?.samplePreview === "true";
-let ws, micCtx, playCtx, stream, node, nextTime = 0, lastVoice = 0, turnDone = false;
+let ws, micCtx, playCtx, stream, node, lastVoice = 0, turnDone = false;
 let voiceEnabled = false;
 let denoisingAvailable = false, automaticProgressAvailable = false, progressDetection = false, progressDetector;
-let progressPlaybackId, progressStartedAt = 0, pendingProgressInterrupt, interruptedProgressId;
+let progressPlaybackId, pendingProgressInterrupt, interruptedProgressId;
 let captureCancel;
+let startupAudio, captureLive = false, startupLost = false;
 let suppressedPrimary = false, suppressedPrimaryEnded = false;
 let useGeminiAnswers = false, liveReady = false, connecting;
 let weatherLocationEnabled = false, weatherLocation, weatherLocationTimer, weatherLocationRequest = 0;
 let automaticWeatherLocation = true, pendingWeatherLocationId;
-const sources = new Set(); const lats = [];
-const progressSources = new Set();
+// Every audible utterance is main Live session PCM played through this one queue; flush() is barge-in.
+const playback = new PlaybackQueue(OUT_RATE, (kind, error) => log(`ERROR stopping ${kind} audio: ` + error.message));
+const sources = playback.reply, progressSources = playback.progress; const lats = [];
 let progressRequest, currentWork, workSequence = 0, progressQuietUntil = 0;
-let recoveryUtterance, recoveryPending = false, recoverySequence = 0, audioEvaluationEnabled = false, audioEvaluationPlaying = false;
+let audioEvaluationEnabled = false, audioEvaluationPlaying = false;
 let recoveryVoice, approvedReply;
 let conversationLanguage = "en";
 const progressAvailability = new Map();
@@ -1167,8 +1169,10 @@ function setVoiceState(state, detail) {
   const labels = { paused: "Voice paused", permission: "Allow microphone access", connecting: "Connecting",
     listening: "Listening", hearing: "I hear you", thinking: "Thinking", speaking: "Speaking",
     blocked: "Voice needs your attention", error: "Voice interrupted" };
-  $("status").textContent = detail || labels[state];
+  const connectingVoice = startupAudio?.state === "buffering" && ["listening", "hearing"].includes(state);
+  $("status").textContent = detail || labels[state] + (connectingVoice ? " · voice connecting…" : "");
   $("voice-help").textContent = samplePreview ? "Conversation playback."
+    : connectingVoice ? "Microphone active. Start speaking now; Chaukas hears it as soon as voice connects."
     : ["listening", "hearing", "thinking", "speaking"].includes(state)
     ? stream ? "Microphone active. Just speak; Chaukas responds automatically. Tap ✕ to stop listening." : "Microphone off. Audio playback only."
     : state === "permission" ? "Your browser controls microphone permission. You can decline or pause voice."
@@ -1195,10 +1199,11 @@ async function activateHandsFree(retry = false) {
     setVoiceState("blocked", permission
       ? "Microphone or audio permission blocked. Allow it in your browser, then tap Talk to Chaukas."
       : error.name === "NotFoundError" ? "No microphone found. Connect one, then enable voice."
-      : `Could not enable voice: ${error.message}. Tap Talk to Chaukas to retry.`);
+      : `Could not enable voice: ${error.message}.${unsentStartupNote()} Tap Talk to Chaukas to retry.`);
     log("ERROR enabling voice: " + error.message);
   }
 }
+const unsentStartupNote = () => startupLost ? " What you said while voice was connecting was not sent." : "";
 function recoverVoice(message) {
   if (authenticationBlocked || submissionBusy) {
     stop(); setVoiceState("blocked", authenticationBlocked
@@ -1213,13 +1218,13 @@ function recoverVoice(message) {
     return;
   }
   if (voiceRetries >= 3) {
-    setVoiceState("error", "Voice connection could not stay connected. Tap Talk to Chaukas to retry.");
+    setVoiceState("error", `Voice connection could not stay connected.${unsentStartupNote()} Tap Talk to Chaukas to retry.`);
     return;
   }
   const generation = voiceGeneration;
   voiceRetries++;
   voiceWanted = true;
-  setVoiceState("connecting", message + " Reconnecting automatically...");
+  setVoiceState("connecting", message + unsentStartupNote() + " Reconnecting automatically...");
   voiceRetryTimer = setTimeout(() => {
     if (generation === voiceGeneration && voiceWanted) activateHandsFree(true);
   }, Math.min(5000, 1000 * voiceRetries) * (0.75 + Math.random() * 0.5));
@@ -1585,7 +1590,8 @@ function updateNavigationAccess(panels) {
 }
 async function initLocalApp() {
   const config = await api("/config");
-  cloudMode = config.mode === "cloud-run";
+  // The loopback live demo with sample aliases behaves like the cloud workspace for that account.
+  cloudMode = config.mode === "cloud-run" || config.accountWorkspace === true;
   plantDemoEnabled = cloudMode && config.plantDemoEnabled === true;
   updateNavigationAccess([]);
   $("logout").hidden = !cloudMode;
@@ -2721,9 +2727,9 @@ async function connectLive(audition = false) {
   workSequence = 0; currentWork = undefined; stopProgress();
   progressAvailability.clear(); conversationLanguage = "en";
   $("delay-audio-status").textContent = "Delay voice warms up in the background.";
+  playback.flush();
   playCtx = new AudioContext({ sampleRate: OUT_RATE });
-  nextTime = 0;
-  setVoiceState("connecting");
+  if (!captureLive) setVoiceState("connecting");
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const params = new URLSearchParams({ time_zone: timeZone, voice: $("live-voice").value, voice_style: $("voice-style").value });
@@ -2811,6 +2817,7 @@ async function start(retry = false) {
   voiceWanted = true;
   updateVoiceControls();
   if (!retry) voiceRetries = 0;
+  startupLost = false;
   $("start").disabled = true;
   setVoiceState("permission");
   const pending = (async () => {
@@ -2831,10 +2838,14 @@ async function start(retry = false) {
       + "Browser echo cancellation is not speaker authentication. Physical-device speech quality is unverified.";
     await resumeAudio(input);
     if (generation !== voiceGeneration) return;
-    await connectLive();
-    if (generation !== voiceGeneration) return;
-    receiptOnly = false;
-    const socket = ws;
+    // Open the voice connection while the microphone pipeline starts, so the worker can speak at once.
+    // Speech captured before the server is ready waits in a bounded client buffer and is sent, in order,
+    // through the same /ws input path only after "ready".
+    const live = connectLive();
+    live.catch(() => {});
+    const startup = new VoiceStartBuffer({ sampleRate: TARGET_RATE });
+    startupAudio = startup;
+    let socket;
     const src = input.createMediaStreamSource(capture);
     const code = `class P extends AudioWorkletProcessor { process(inputs){ const c = inputs[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } }
                   registerProcessor("pcm-tap", P);`;
@@ -2852,31 +2863,51 @@ async function start(retry = false) {
     const cancelCapture = () => rejectReady?.(new Error("Audio capture stopped."));
     captureCancel = cancelCapture;
     const captureFailure = message => {
-      if (generation !== voiceGeneration || ws !== socket) return;
+      if (generation !== voiceGeneration || (socket && ws !== socket)) return;
       if (!captureReady) { rejectReady?.(new Error(message)); return; }
       stop(); $("audio-capture-status").textContent = message; setVoiceState("error", message);
     };
     tap.onprocessorerror = () => captureFailure("Audio processor failed. Enable voice to retry.");
-    const forward = (f, raw) => {
-      if (generation !== voiceGeneration || !voiceWanted || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
-      buf.push(f); rawBuf.push(raw); buffered += f.length;
-      if (buffered < 320) return;
-      const all = new Float32Array(buffered), original = new Float32Array(buffered);
-      let offset = 0; for (let i = 0; i < buf.length; i++) { all.set(buf[i], offset); original.set(rawBuf[i], offset); offset += buf[i].length; }
-      buf = []; rawBuf = []; buffered = 0;
+    const send = (all, original) => {
       if (worklet) {
         const encode = value => { let binary = ""; for (const byte of new Uint8Array(toInt16(value).buffer)) binary += String.fromCharCode(byte); return btoa(binary); };
         socket.send(JSON.stringify({ type: "audio_frame", selected: encode(all), raw: encode(original) }));
       } else socket.send(toInt16(all).buffer);
     };
+    const startupOverflowed = flushing => {
+      if (generation !== voiceGeneration) return;
+      if (flushing) {
+        if (startupAudio === startup) startupAudio = undefined;
+        log("The connection stalled while sending speech captured during connect; the unsent part was discarded.");
+        setVoiceState("listening", "Connection was slow, so part of what you said was not sent. Please say it again.");
+        return;
+      }
+      log(`Voice took over ${startup.maxSamples / TARGET_RATE} s to connect; speech captured meanwhile was discarded, not sent.`);
+      setVoiceState("connecting", "Voice is still connecting. What you said was not sent; say it again once Chaukas is listening.");
+    };
+    const forward = (f, raw) => {
+      if (generation !== voiceGeneration || !voiceWanted) return;
+      if (startup.active) {
+        const flushing = startup.state === "flushing";
+        if (startup.push(f, raw) === "overflow") startupOverflowed(flushing);
+        return;
+      }
+      if (ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+      buf.push(f); rawBuf.push(raw); buffered += f.length;
+      if (buffered < 320) return;
+      const all = new Float32Array(buffered), original = new Float32Array(buffered);
+      let offset = 0; for (let i = 0; i < buf.length; i++) { all.set(buf[i], offset); original.set(rawBuf[i], offset); offset += buf[i].length; }
+      buf = []; rawBuf = []; buffered = 0;
+      send(all, original);
+    };
     tap.port.onmessage = e => {
-      if (generation !== voiceGeneration || !voiceWanted || !liveReady || ws !== socket || socket.readyState !== WebSocket.OPEN) return;
+      if (generation !== voiceGeneration || !voiceWanted) return;
+      if (!startup.active && (!liveReady || ws !== socket || socket.readyState !== WebSocket.OPEN)) return;
       if (worklet && e.data?.type === "ready") {
         if (e.data.sample_rate !== 48000) { rejectReady(new Error("Audio processor rate mismatch.")); return; }
         resolveReady(); return;
       }
       if (!captureReady) return;
-      if (recoveryUtterance || recoveryPending) { buf = []; rawBuf = []; buffered = 0; return; }
       if (worklet && (e.data?.selected?.length !== 480 || e.data?.raw?.length !== 480
         || !Number.isFinite(e.data.speech_probability) || e.data.speech_probability < 0 || e.data.speech_probability > 1
         || !e.data.raw.every(Number.isFinite) || !e.data.selected.every(Number.isFinite))) {
@@ -2892,7 +2923,7 @@ async function start(retry = false) {
       if (progressSources.size || performance.now() < progressQuietUntil) {
         buf = []; rawBuf = []; buffered = 0;
         if (progressSources.size && progressDetection && progressDetector) {
-          const retained = progressDetector.feed(f, raw, e.data.speech_probability, playCtx.currentTime - progressStartedAt);
+          const retained = progressDetector.feed(f, raw, e.data.speech_probability, playCtx.currentTime - playback.progressStartedAt);
           if (retained) beginProgressInterruption(retained, forward, generation, socket);
         }
         return;
@@ -2902,20 +2933,37 @@ async function start(retry = false) {
       $("voice-orb").style.setProperty("--level", Math.min(level * 8, 1));
       if (level > .02) {
         lastVoice = lastSpeechAt = time;
+        if (startup.state === "buffering") startup.heardSpeech = true;
         if (["listening", "thinking"].includes(voiceState)) setVoiceState("hearing");
-      } else if (voiceState === "hearing" && time - lastSpeechAt > 650) setVoiceState("thinking");
+      } else if (voiceState === "hearing" && time - lastSpeechAt > 650)
+        setVoiceState(startup.state === "buffering" ? "listening" : "thinking");
       // Send silence as well as speech: Gemini's activity detection owns turn boundaries.
       forward(f, raw);
     };
     const silent = input.createGain(); silent.gain.value = 0;
     src.connect(tap); tap.connect(silent); silent.connect(input.destination);
-    try { await ready; }
-    finally { clearTimeout(readyTimer); if (captureCancel === cancelCapture) captureCancel = undefined; }
-    if (generation !== voiceGeneration || ws !== socket) return;
-    captureReady = true; progressDetection = automatic;
-    $("audio-capture-status").textContent = `Noise reduction ${denoising ? "on" : "off"} · Update interruption ${automatic ? "ready" : "manual"}`;
-    setVoiceState("listening");
-    armConversationIdle();
+    const captureStarted = ready.then(() => {
+      if (generation !== voiceGeneration) return;
+      captureReady = true; progressDetection = automatic; captureLive = true;
+      $("audio-capture-status").textContent = `Noise reduction ${denoising ? "on" : "off"} · Update interruption ${automatic ? "ready" : "manual"}`;
+      if (startup.state === "buffering") setVoiceState("listening");
+      armConversationIdle();
+    }).finally(() => { clearTimeout(readyTimer); if (captureCancel === cancelCapture) captureCancel = undefined; });
+    // Either failure (connection or audio processor) rejects at once; stop() then discards buffered speech.
+    await Promise.all([live, captureStarted]);
+    if (generation !== voiceGeneration || !ws) return;
+    socket = ws;
+    receiptOnly = false;
+    const overflowed = startup.state === "overflowed";
+    startup.flush(send, {
+      canSend: () => ws === socket && socket.readyState === WebSocket.OPEN && !(socket.bufferedAmount > 65536),
+      onDone: ({ sentMs }) => {
+        if (startupAudio === startup) startupAudio = undefined;
+        if (sentMs && generation === voiceGeneration) log(`Sent ${sentMs} ms of audio captured while voice was connecting.`);
+      },
+    });
+    if (overflowed) setVoiceState("listening", "Voice connected. Please say that again; earlier speech was not sent.");
+    else setVoiceState(voiceState === "hearing" ? "hearing" : "listening");
     voiceStableTimer = setTimeout(() => { if (generation === voiceGeneration) voiceRetries = 0; }, 30000);
   })();
   startingVoice = pending;
@@ -2930,6 +2978,11 @@ function stop(keepConnection = false) {
   }
   voiceGeneration++; voiceWanted = false; startingVoice = undefined;
   captureCancel?.(); captureCancel = undefined;
+  if (startupAudio) {
+    const pending = startupAudio; startupAudio = undefined;
+    startupLost = pending.discard() > 0 && pending.heardSpeech;
+  }
+  captureLive = false;
   clearProgressInterruption(); progressDetection = false; interruptedProgressId = undefined;
   suppressedPrimary = suppressedPrimaryEnded = false;
   clearTimeout(voiceRetryTimer); clearTimeout(voiceStableTimer);
@@ -2958,61 +3011,6 @@ function stop(keepConnection = false) {
   $("audio-capture-status").textContent = "Voice paused";
 }
 
-async function playRecoveryNotice(message, offline = false) {
-  const socket = ws, generation = voiceGeneration;
-  const allowed = () => !loggingOut && !authenticationBlocked && generation === voiceGeneration
-    && (offline ? audioEvaluationEnabled && !voiceWanted && ws?.readyState !== WebSocket.OPEN : voiceWanted && ws === socket);
-  if (message.authority !== "error_only" || message.reason !== "interpretation" || typeof message.text !== "string"
-    || message.text.length > 400 || !allowed()) return;
-  stopPlayback();
-  const sequence = ++recoverySequence;
-  recoveryPending = true;
-  say("chaukas", message.text);
-  const engine = globalThis.speechSynthesis;
-  const receipt = status => {
-    if (offline) $("audio-evaluation-status").textContent = status === "played"
-      ? "Local app recovery playback completed; listener hearing is not verified."
-      : "Matching installed local voice unavailable; the recovery remains visible.";
-    else if (allowed() && socket?.readyState === WebSocket.OPEN)
-      socket.send(JSON.stringify({ type: "error_recovery_done", turn_id: message.turn_id, status }));
-  };
-  const chooseVoice = () => engine?.getVoices().find(voice => voice.localService && voice.lang.toLowerCase().split("-")[0] === message.language);
-  let voice = chooseVoice();
-  if (!voice && engine) {
-    await new Promise(resolve => {
-      const done = () => { clearTimeout(timer); engine.removeEventListener("voiceschanged", done); resolve(); };
-      const timer = setTimeout(done, 1000);
-      engine.addEventListener("voiceschanged", done, { once: true });
-    });
-    voice = chooseVoice();
-  }
-  if (!allowed() || sequence !== recoverySequence) { if (sequence === recoverySequence) recoveryPending = false; return; }
-  recoveryPending = false;
-  if (!voice || !globalThis.SpeechSynthesisUtterance) {
-    log("Local error speech unavailable; the recovery remains visible."); receipt("unavailable"); return;
-  }
-  const utterance = new SpeechSynthesisUtterance(message.text);
-  utterance.voice = voice; utterance.lang = voice.lang;
-  recoveryUtterance = utterance;
-  const done = () => {
-    if (recoveryUtterance !== utterance) return;
-    recoveryUtterance = undefined; progressQuietUntil = performance.now() + 500;
-    if (voiceWanted) setVoiceState("listening");
-  };
-
-  utterance.onend = () => { if (recoveryUtterance === utterance) { receipt("played"); done(); } };
-  utterance.onerror = event => { if (recoveryUtterance === utterance) { log("Local error speech unavailable: " + event.error); receipt("unavailable"); done(); } };
-  try { engine.speak(utterance); }
-  catch (error) { log("Local error speech failed: " + error.message); receipt("unavailable"); done(); }
-}
-
-$("audio-evaluation-recovery").onclick = () => {
-  const language = $("audio-evaluation-language").value;
-  const text = { en: "I couldn't interpret that turn reliably. No request was submitted.",
-    hi: "यह बात भरोसे से समझ नहीं पाई। कोई अनुरोध जमा नहीं हुआ।" }[language];
-  return playRecoveryNotice({ authority: "error_only", reason: "interpretation", language, text }, true);
-};
-
 $("audio-evaluation-play").onclick = async () => {
   try {
     if (!audioEvaluationEnabled || voiceWanted || ws?.readyState === WebSocket.OPEN)
@@ -3033,23 +3031,10 @@ $("audio-evaluation-play").onclick = async () => {
 
 function playPcm(ab, progress = false) {
   if (receiptOnly || loggingOut || authenticationBlocked) return;
-  const i16 = new Int16Array(ab), f32 = new Float32Array(i16.length);
-  for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
-  const b = playCtx.createBuffer(1, f32.length, OUT_RATE); b.copyToChannel(f32, 0);
-  const s = playCtx.createBufferSource(); s.buffer = b; s.connect(playCtx.destination);
-  const now = playCtx.currentTime; nextTime = Math.max(now + 0.01, nextTime);
-  s.start(nextTime); nextTime += b.duration;
   if (progress) {
-    progressStartedAt = nextTime - b.duration;
     const id = progressRequest;
-    progressSources.add(s);
-    s.onended = () => {
-      progressSources.delete(s);
-      if (progressRequest === id && !progressSources.size) stopProgress();
-    };
-  } else {
-    sources.add(s); s.onended = () => { sources.delete(s); checkDrain(); };
-  }
+    playback.play(playCtx, ab, { progress: true, onEnded: () => { if (progressRequest === id && !progressSources.size) stopProgress(); } });
+  } else playback.play(playCtx, ab, { onEnded: checkDrain });
   if (voiceState !== "speaking") setVoiceState("speaking");
   if (lastVoice && !progress) {                                             // Progress is not answer latency.
     const ms = performance.now() - lastVoice; lastVoice = 0; lats.push(ms);
@@ -3084,9 +3069,7 @@ function beginProgressInterruption(frames, forward, generation, socket) {
 function stopProgress(notify = true) {
   const id = progressRequest, playbackId = progressPlaybackId;
   progressRequest = progressPlaybackId = progressDetector = undefined;
-  for (const s of progressSources) { s.onended = null; try { s.stop(); } catch (e) { log("ERROR stopping progress audio: " + e.message); } }
-  progressSources.clear();
-  if (!sources.size) nextTime = 0;
+  playback.stopProgress();
   $("progress-caption").textContent = "";
   $("progress-interrupt").hidden = true;
   if (id) progressQuietUntil = performance.now() + 500;
@@ -3098,14 +3081,12 @@ $("progress-interrupt").onclick = () => {
   $("progress-caption").textContent = "Update stopped. Wait a moment, then repeat your correction or cancellation. This does not cancel a submitted request.";
   if (voiceWanted) setVoiceState("listening");
 };
+// Stops reply, progress and pending recovery audio together; no stopped source can later report a drain.
 function stopPlayback(clearPending = true) {
   recoveryVoice = undefined;
-  recoverySequence++; recoveryPending = false;
-  if (recoveryUtterance) { recoveryUtterance = undefined; globalThis.speechSynthesis?.cancel(); }
   audioEvaluationPlaying = false;
   turnDone = false; if (clearPending) clearProgressInterruption(); stopProgress();
-  for (const s of sources) { s.onended = null; try { s.stop(); } catch (e) { log("ERROR stopping reply audio: " + e.message); } }
-  sources.clear(); nextTime = 0;
+  playback.flush();
 }
 function checkDrain() {   // the read-back counts as played only when the audio has really finished
   if (audioEvaluationPlaying && sources.size === 0) {
@@ -3358,7 +3339,11 @@ function onServer(e) {
   }
   else if (m.type === "trace") log(`${m.call} -> ${m.status}  ${m.trace ? JSON.stringify(m.trace.stages_ms) + " total " + m.trace.total_ms + "  " + JSON.stringify(m.trace.notes) : ""}`);
   else if (m.type === "latency") log(`${m.name}: ${m.ms} ms`);
-  else if (m.type === "ready") { liveReady = true; setVoiceState(voiceWanted ? "connecting" : "paused", voiceWanted ? undefined : "Ready for your conversation"); }
+  else if (m.type === "ready") {
+    liveReady = true;
+    if (!voiceWanted) setVoiceState("paused", "Ready for your conversation");
+    else if (!captureLive) setVoiceState("connecting");
+  }
   else if (m.type === "error") {
     log("ERROR " + m.message);
     if (m.connection_closed) recoverVoice("Voice connection ended.");

@@ -41,6 +41,8 @@ try {
   assert.equal(config.automaticProgressInterruption, true);
   for (const [asset, content] of [
     ["progress-speech.js", /ProgressSpeechDetector/],
+    ["playback-queue.js", /PlaybackQueue/],
+    ["voice-start-buffer.js", /VoiceStartBuffer/],
     ["rnnoise-worklet.js", /rnnoise-capture/],
     ["rnnoise-sync.js", /WebAssembly/],
     ["rnnoise-license", /copyright/i],

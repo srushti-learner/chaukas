@@ -2,11 +2,18 @@ import type { CmmsView } from "./cmmsOperations.js";
 import { type Language } from "./language.js";
 import { spokenDigits, spokenReadNumber, spokenEquipment, spokenWorkOrderId } from "./readback.js";
 import { approvedNumberSpeechMatches, DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
+import { phrased, vary, type Phrase, type ReplyMemory, type Variants } from "./replyPhrasing.js";
 
 const DETAILS: Record<Language, string> = {
   en: "You can ask me to read the details.", hi: "चाहें तो बाकी जानकारी भी सुना सकती हूँ।", mr: "हवे असल्यास तपशीलही ऐकू शकता.",
   bn: "চাইলে বিস্তারিতও শুনতে পারেন।", ta: "விரும்பினால் விவரங்களையும் கேட்கலாம்.", te: "కావాలంటే వివరాలు కూడా వినవచ్చు.",
 };
+/** Rotating offer to read more, so consecutive record reads do not end on the same sentence. */
+const MORE_DETAILS: Variants<Phrase> = [
+  { en: DETAILS.en, hi: DETAILS.hi, mr: DETAILS.mr },
+  { en: "Want me to go through the details?", hi: "पूरी जानकारी सुनाऊँ?", mr: "पूर्ण तपशील सांगू का?" },
+  { en: "I can read out the rest if that helps.", hi: "चाहें तो बाकी डिटेल भी बता दूँ।", mr: "हवे असल्यास बाकीचे तपशील वाचून दाखवते." },
+];
 const STATES: Record<Language, Record<string, string>> = {
   en: { OPEN: "open", IN_PROGRESS: "in progress", ON_HOLD: "on hold", DONE: "recorded complete", CANCELED: "cancelled", SKIPPED: "skipped" },
   hi: { OPEN: "खुला", IN_PROGRESS: "काम जारी", ON_HOLD: "रुका हुआ", DONE: "रिकॉर्ड में पूरा दर्ज", CANCELED: "रद्द", SKIPPED: "छोड़ा गया" },
@@ -32,13 +39,15 @@ export function cmmsFieldValue(field: string, value: string, language: Language)
     : field === "priority" ? PRIORITIES[language][value] ?? value : value;
 }
 /** Read structured facts, never raw vendor titles, debug scaffolding or procedure prose. */
-export function renderCmmsRead(view: CmmsView, language: Language, numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
+export function renderCmmsRead(view: CmmsView, language: Language, numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH,
+  memory?: ReplyMemory): string {
+  const details = () => phrased(language) ? vary(memory, view, "cmms_details", MORE_DETAILS)[language] : DETAILS[language];
   const pick = (values: Record<Language, string>) => values[language];
   const n = (value: string | number) => spokenReadNumber(String(value), numbers.numberLanguage);
   const idNumber = (value: string) => spokenWorkOrderId(value, numbers.identifierLanguage);
   const s = view.speech, subject = spokenEquipment(view.subject, language, false, numbers);
   let summary: string;
-  if (!s) return DETAILS[language];
+  if (!s) return details();
   if (s.kind === "tickets") {
     const count = n(s.count);
     summary = pick({
@@ -133,7 +142,7 @@ export function renderCmmsRead(view: CmmsView, language: Language, numbers: Read
     };
     summary = pick(words);
   }
-  return s.kind === "tickets" ? summary : `${summary} ${DETAILS[language]}`;
+  return s.kind === "tickets" ? summary : `${summary} ${details()}`;
 }
 
 /** Only exact alternate spellings of known read-result numbers are equivalent. All other words still match. */

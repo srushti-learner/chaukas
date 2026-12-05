@@ -18,7 +18,7 @@ for (const demoEnabled of [false, true]) {
         assert.equal(page.status, 200);
         assert.ok((await page.text()).includes('data-public-demo="true"'));
       }
-      for (const path of ["/preview.js", "/interface.js", "/fonts/inter-latin.woff2", "/fonts/dm-sans-latin.woff2"]) {
+      for (const path of ["/preview.js", "/interface.js", "/audio/playback-queue.js", "/fonts/inter-latin.woff2", "/fonts/dm-sans-latin.woff2"]) {
         assert.equal((await fetch(base + path)).status, 200);
       }
     }

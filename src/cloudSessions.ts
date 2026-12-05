@@ -4,13 +4,16 @@ import { KnowledgeError } from "./knowledge.js";
 import type { Storage } from "./storage.js";
 
 const COOKIE = "__Host-chaukas-session";
+export const LOCAL_COOKIE = "chaukas-local-session";
 const LIFETIME = 8 * 60 * 60 * 1000;
 const required = () => new KnowledgeError("app_session_required", "Sign in to Chaukas to start a new application session.", 401);
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
 export class CloudSessions {
   constructor(private storage: Storage, private now: () => number = Date.now,
-    private cookieName: typeof COOKIE | "__Host-chaukas-web-session" | "__Host-chaukas-prototype-session" = COOKIE) {}
+    private cookieName: typeof COOKIE | "__Host-chaukas-web-session" | "__Host-chaukas-prototype-session" | typeof LOCAL_COOKIE = COOKIE) {}
+  // Only the loopback live demo uses the unprefixed cookie: browsers may refuse Secure cookies over http://127.0.0.1.
+  private get attributes(): string { return this.cookieName === LOCAL_COOKIE ? "Path=/; HttpOnly; SameSite=Lax" : "Path=/; Secure; HttpOnly; SameSite=Lax"; }
   private digest(token: string): string {
     return digest(this.cookieName === COOKIE ? token : this.cookieName + ":" + token);
   }
@@ -59,7 +62,7 @@ export class CloudSessions {
   }
   async create(req: http.IncomingMessage, subject: string, maximumExpiry?: number): Promise<string> {
     const { token, expiry, now } = await this.issue(req, subject, maximumExpiry);
-    return `${this.cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.floor((expiry - now) / 1000)}`;
+    return `${this.cookieName}=${token}; ${this.attributes}; Max-Age=${Math.floor((expiry - now) / 1000)}`;
   }
   async createLoginChallenge(): Promise<string> {
     return (await this.issue(undefined, "google-login-challenge", this.now() + 300_000)).token;
@@ -94,5 +97,5 @@ export class CloudSessions {
       postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [hash, subject]);
     return result.changes ? hash : undefined;
   }
-  clearCookie(): string { return `${this.cookieName}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0`; }
+  clearCookie(): string { return `${this.cookieName}=; ${this.attributes}; Max-Age=0`; }
 }

@@ -7,7 +7,8 @@ const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf
 const source = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 if (!source) throw new Error("Missing client script.");
 const bootstrap = source.slice(source.lastIndexOf("\ninitLocalApp().catch"));
-const controller = source.slice(0, source.lastIndexOf("\ninitLocalApp().catch"));
+// The page loads playback-queue.js before its inline script.
+const controller = readFileSync(new URL("../client/playback-queue.js", import.meta.url), "utf8") + "\n" + source.slice(0, source.lastIndexOf("\ninitLocalApp().catch"));
 interface Plan {
   entries: { name: string; status: string; error?: string }[];
   assets: { tenant: string; site: string; asset: string; model: string }[];
@@ -70,6 +71,8 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
     return elements.get(id)!;
   };
   const sockets: FakeSocket[] = [];
+  let holdReady = false;
+  const heldReady: (() => void)[] = [];
   class FakeSocket {
     static OPEN = 1;
     readyState = 1;
@@ -81,8 +84,9 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
       if (audioCapabilities.conversationContinuityEnabled && new URL(url).searchParams.has("conversation")) queueMicrotask(() =>
         this.onmessage?.({ data: JSON.stringify({ type: "conversation", id: "a".repeat(48), expires_at: Date.now() + 100000,
           resumed: new URL(url).searchParams.get("conversation") !== "new", turns: [] }) }));
-      queueMicrotask(() => this.onmessage?.({ data: JSON.stringify(fail
-        ? { type: "error", message: "Gemini is unavailable." } : { type: "ready", model: "fake" }) }));
+      const announce = () => this.onmessage?.({ data: JSON.stringify(fail
+        ? { type: "error", message: "Gemini is unavailable." } : { type: "ready", model: "fake" }) });
+      if (holdReady) heldReady.push(announce); else queueMicrotask(announce);
     }
     send(text: string) {
       this.sent.push(text);
@@ -138,11 +142,14 @@ function geminiClient(fail = false, geolocation?: Locator, voiceChangeResponse: 
     },
   });
   vm.runInContext(readFileSync(new URL("../client/progress-speech.js", import.meta.url), "utf8"), context);
+  vm.runInContext(readFileSync(new URL("../client/voice-start-buffer.js", import.meta.url), "utf8"), context);
   vm.runInContext(controller + "\nvoiceEnabled = useGeminiAnswers = weatherLocationEnabled = true;", context);
   element("knowledge-machine").value = "press 14";
   element("knowledge-query").value = "Where is the inventory label?";
   return { context, element, sockets, audio, playback, routes, stored, events, microphoneRequests: () => microphoneRequests,
-    failConnections: () => { fail = true; } };
+    failConnections: () => { fail = true; },
+    holdReady: () => { holdReady = true; },
+    releaseReady: (failure = false) => { holdReady = false; fail = failure; heldReady.splice(0).forEach(announce => announce()); } };
 }
 
 test("mixed source panels retain local document evidence and isolate public Search Suggestions", () => {
@@ -610,6 +617,36 @@ test("ordinary primary playback keeps capture forwarding and native interruption
   expect(client.sockets).toHaveLength(1);
   tap.port.onmessage?.({ data: new Float32Array(320).fill(.1) });
   expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(2);
+  vm.runInContext("stop();", client.context);
+});
+
+test.each(["reply", "recovery", "progress"] as const)("barge-in flushes all queued %s audio synchronously; nothing stale resumes or acknowledges, and the next reply plays normally", async kind => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  const socket = client.sockets[0], send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  const controls = () => socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value));
+  if (kind === "progress") {
+    send({ type: "work_status", request_id: "CH-barge", sequence: 1, stage: "fetching_live_data", elapsed_ms: 6000 });
+    send({ type: "progress_audio", request_id: "CH-barge", text: "Checking.", data: "AAAAAA==" });
+  } else {
+    if (kind === "recovery") send({ type: "error_recovery", voice: "live", authority: "error_only", turn_id: "e", text: "Please repeat." });
+    for (let i = 0; i < 3; i++) vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+    send({ type: "turn_complete" });
+  }
+  const queued = client.playback.slice(), stale = queued.map(source => source.onended);
+  expect(queued).toHaveLength(kind === "progress" ? 1 : 3);
+  const stops = queued.map(source => vi.spyOn(source, "stop"));
+  send({ type: "interrupted" });
+  stops.forEach(stop => expect(stop).toHaveBeenCalledOnce());
+  expect(vm.runInContext("playback.size === 0 && playback.nextTime === 0 && !turnDone && recoveryVoice === undefined", client.context)).toBe(true);
+  stale.forEach(callback => callback?.());
+  expect(controls().filter(value => ["playback_done", "error_recovery_done"].includes(value.type))).toEqual([]);
+  if (kind === "progress") expect(controls()).toContainEqual({ type: "progress_done", request_id: "CH-barge" });
+  vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+  expect(vm.runInContext("playback.nextTime", client.context)).toBeCloseTo(0.11);
+  send({ type: "turn_complete" });
+  client.playback.at(-1)!.onended?.();
+  expect(controls().filter(value => ["playback_done", "error_recovery_done"].includes(value.type))).toEqual([{ type: "playback_done" }]);
   vm.runInContext("stop();", client.context);
 });
 
@@ -1323,4 +1360,111 @@ test("signed-out shell never signs in automatically; explicit Sign in posts once
   expect(calls).toEqual(["/auth/login"]);
   expect(redirects).toEqual(["/"]);
   expect(signedOut).toContain("does not force an account chooser");
+});
+
+const pcmPositions = (packets: unknown[]) => packets.filter(packet => typeof packet !== "string")
+  .flatMap(packet => [...new Int16Array(packet as ArrayBuffer)]);
+// Each synthetic speech frame carries its index as a constant level so ordering survives PCM16 conversion.
+const indexed = (index: number, length = 320) => new Float32Array(length).fill(.05 + index / 1000);
+
+test("the worker can talk as soon as the microphone is live; speech before ready is sent in order once Live is ready", async () => {
+  const client = geminiClient(), mic = syntheticMicrophone(client);
+  client.holdReady();
+  const starting = vm.runInContext("activateHandsFree();", client.context);
+  await vi.waitFor(() => expect(client.element("voice-orb").dataset.state).toBe("listening"));
+  expect(client.element("status").textContent).toBe("Listening · voice connecting…");
+  expect(client.element("voice-help").textContent).toContain("Start speaking now");
+  const sendAudio = mic.nodes[0].port.onmessage!;
+  for (let i = 0; i < 30; i++) sendAudio({ data: indexed(i) });
+  expect(client.element("voice-orb").dataset.state).toBe("hearing");
+  expect(client.element("status").textContent).toBe("I hear you · voice connecting…");
+  expect(client.sockets).toHaveLength(1);
+  expect(client.sockets[0].sent).toHaveLength(0);
+
+  client.releaseReady();
+  await starting;
+  for (let i = 30; i < 33; i++) sendAudio({ data: indexed(i) });
+  await vi.waitFor(() => expect(pcmPositions(client.sockets[0].sent)).toHaveLength(33 * 320));
+  const levels = pcmPositions(client.sockets[0].sent);
+  const order = Array.from({ length: 33 }, (_, i) => levels[i * 320]);
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+  expect(new Set(order).size).toBe(33);
+  expect(client.sockets[0].sent.every(packet => (packet as unknown as ArrayBuffer).byteLength <= 6400)).toBe(true);
+  expect(client.element("status").textContent).not.toContain("connecting");
+  expect(vm.runInContext("startupAudio", client.context)).toBeUndefined();
+  vm.runInContext("stop();", client.context);
+});
+
+test("RNNoise selected/raw pairs captured before ready are flushed as bounded, aligned audio_frame packets", async () => {
+  const client = geminiClient(), mic = syntheticMicrophone(client);
+  vm.runInContext("denoisingAvailable = true;", client.context);
+  client.holdReady();
+  const starting = vm.runInContext("activateHandsFree();", client.context);
+  await vi.waitFor(() => expect(client.element("voice-orb").dataset.state).toBe("listening"));
+  for (let i = 0; i < 40; i++) mic.nodes[0].port.onmessage!({ data: {
+    selected: new Float32Array(480).fill((i + 1) / 2000), raw: new Float32Array(480).fill((i + 1) / 1000),
+    speech_probability: .9, processing_ms: .5 } });
+  expect(client.sockets[0].sent).toHaveLength(0);
+  client.releaseReady();
+  await starting;
+  await vi.waitFor(() => expect(vm.runInContext("startupAudio", client.context)).toBeUndefined());
+  const frames = client.sockets[0].sent.map(text => JSON.parse(text)).filter(packet => packet.type === "audio_frame");
+  const decode = (value: string) => { const bytes = Buffer.from(value, "base64"); return new Int16Array(bytes.buffer, bytes.byteOffset, bytes.length / 2); };
+  const selected = frames.flatMap(packet => [...decode(packet.selected)]), raw = frames.flatMap(packet => [...decode(packet.raw)]);
+  expect(selected).toHaveLength(40 * 160);
+  expect(frames.every(packet => Buffer.from(packet.selected, "base64").length <= 6400
+    && Buffer.from(packet.selected, "base64").length === Buffer.from(packet.raw, "base64").length)).toBe(true);
+  const firstOf = (values: number[]) => Array.from({ length: 40 }, (_, i) => values[i * 160]);
+  expect(firstOf(selected)).toEqual([...firstOf(selected)].sort((a, b) => a - b));
+  expect(firstOf(raw).every((value, i) => Math.abs(value - 2 * firstOf(selected)[i]) <= 2)).toBe(true);
+  vm.runInContext("stop();", client.context);
+});
+
+test("a connection that fails before ready discards early speech visibly and never sends it", async () => {
+  const client = geminiClient(), mic = syntheticMicrophone(client);
+  client.holdReady();
+  const starting = vm.runInContext("activateHandsFree();", client.context);
+  await vi.waitFor(() => expect(client.element("voice-orb").dataset.state).toBe("listening"));
+  for (let i = 0; i < 10; i++) mic.nodes[0].port.onmessage!({ data: indexed(i) });
+  client.releaseReady(true);
+  await starting;
+  expect(client.sockets.flatMap(socket => socket.sent).filter(packet => typeof packet !== "string")).toHaveLength(0);
+  expect(client.element("voice-orb").dataset.state).toBe("blocked");
+  expect(client.element("status").textContent).toContain("What you said while voice was connecting was not sent.");
+  expect(vm.runInContext("startupAudio", client.context)).toBeUndefined();
+});
+
+test("pausing while voice connects discards early speech; a late ready cannot send it", async () => {
+  const client = geminiClient(), mic = syntheticMicrophone(client);
+  client.holdReady();
+  const starting = vm.runInContext("activateHandsFree();", client.context);
+  await vi.waitFor(() => expect(client.element("voice-orb").dataset.state).toBe("listening"));
+  const sendAudio = mic.nodes[0].port.onmessage!;
+  for (let i = 0; i < 10; i++) sendAudio({ data: indexed(i) });
+  await client.element("stop").onclick?.();
+  client.releaseReady();
+  await starting;
+  sendAudio({ data: indexed(10) });
+  await flushLocation();
+  expect(client.sockets.flatMap(socket => socket.sent).filter(packet => typeof packet !== "string")).toHaveLength(0);
+  expect(client.element("voice-orb").dataset.state).toBe("paused");
+});
+
+test("speech beyond the startup cap is dropped with a visible request to repeat it, never partially replayed", async () => {
+  const client = geminiClient(), mic = syntheticMicrophone(client);
+  client.holdReady();
+  const starting = vm.runInContext("activateHandsFree();", client.context);
+  await vi.waitFor(() => expect(client.element("voice-orb").dataset.state).toBe("listening"));
+  const sendAudio = mic.nodes[0].port.onmessage!;
+  for (let i = 0; i < 601; i++) sendAudio({ data: new Float32Array(320).fill(.05) });
+  expect(client.element("voice-orb").dataset.state).toBe("connecting");
+  expect(client.element("status").textContent).toContain("was not sent");
+  client.releaseReady();
+  await starting;
+  expect(client.element("voice-orb").dataset.state).toBe("listening");
+  expect(client.element("status").textContent).toContain("Please say that again");
+  expect(client.sockets[0].sent.filter(packet => typeof packet !== "string")).toHaveLength(0);
+  sendAudio({ data: new Float32Array(320).fill(.05) });
+  expect(pcmPositions(client.sockets[0].sent)).toHaveLength(320);
+  vm.runInContext("stop();", client.context);
 });
