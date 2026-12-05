@@ -14,7 +14,11 @@ const categories = {
 } as const;
 export type AssetCategory = keyof typeof categories;
 export type AssetFocus = { kind: "category"; category?: AssetCategory; count?: boolean }
-  | { kind: "all"; count: boolean } | { kind: "categories"; exclude?: AssetCategory[] } | { kind: "lookup"; name: string };
+  | { kind: "all"; count: boolean } | { kind: "categories"; exclude?: string[]; ask?: string } | { kind: "lookup"; name: string };
+export type RegistryRecord = { label: string; type?: string | null };
+export type RegistryGroup = { name: string; type?: string; labels: string[] };
+// Spoken forms of stock-part families; used only to match a spoken word to actual part record names.
+const partFamilies = { bearing: ["bearing", "bearings", "बेयरिंग", "बेअरिंग", "बेरिंग", "बियरिंग", "বিয়ারিং", "பேரிங்", "బేరింగ్"] } as const;
 const words = (value: string) => value.toLocaleLowerCase().replace(/[?.!।,]/gu, "").trim().split(/\s+/u);
 const generic = /^(?:machines?|assets?|equipment|मशीन(?:ें|े|ों)?|एसेट(?:्स)?|असेट(?:्स)?|यंत्र|यंत्रे|उपकरण|उपकरणं|उपकरणे|মেশিন|இயந்திரங்கள்|యంత్రాలు)$/iu;
 const missingId = /^(?:(?:मुझे\s+)?(?:आईडी|नाम|मशीन का नाम)(?:\s+या\s+(?:आईडी|नाम))?\s+(?:(?:याद|पता)\s+नहीं|नहीं\s+(?:पता|याद))(?:\s+है)?|(?:I\s+)?(?:don['’]t|do not)\s+(?:know|remember)\s+(?:(?:the|its|machine|asset)\s+)*(?:name|ID)(?:\s+or\s+(?:name|ID))?|(?:mujhe\s+)?(?:id|naam)\s+(?:(?:yaad|pata)\s+nahi|nahi\s+(?:pata|yaad))(?:\s+hai)?)[।.!?]*$/iu;
@@ -65,14 +69,10 @@ export function assetQueryFocus(question: string, args: Record<string, unknown>,
     || !excluded.every(value => typeof value === "string" && value.trim().length > 0 && value.length <= 160)))
     throw new VoiceIntentError("Invalid excluded equipment groups.");
   if (args.intent === "groups") {
-    if (group || name) throw new VoiceIntentError("Group discovery cannot select equipment.");
-    const exclude: AssetCategory[] = [];
-    for (const value of excluded ?? []) {
-      const key = category(value.trim());
-      if (!key) return { kind: "category" };
-      if (!exclude.includes(key)) exclude.push(key);
-    }
-    return { kind: "categories", ...(exclude.length ? { exclude } : {}) };
+    if (name) throw new VoiceIntentError("Group discovery cannot select equipment.");
+    const exclude: string[] = [];
+    for (const value of excluded ?? []) if (!exclude.includes(value.trim())) exclude.push(value.trim());
+    return { kind: "categories", ...(exclude.length ? { exclude } : {}), ...(group ? { ask: group } : {}) };
   }
   if (excluded?.length) throw new VoiceIntentError("Only group discovery can exclude groups.");
   if (args.intent === "lookup") {
@@ -142,13 +142,67 @@ export function registryCategoryName(category: AssetCategory, language: Language
   return categories[category].find(alias => hasLanguageScript(alias, language)) ?? category;
 }
 
-export function registryGroupSpeech(labels: readonly string[], language: Language, exclude: readonly AssetCategory[] = [],
-  numberSpeech: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
-  const keys = Object.keys(categories) as AssetCategory[];
-  const groups = keys
-    .filter(category => !exclude.includes(category) && labels.some(label => categoryNameMatches(category, label)))
-    .map(category => registryCategoryName(category, language));
-  const names = groups.join(", ");
+const fold = (value: string) => value.normalize("NFC").toLocaleLowerCase().replace(/[?.!।,;:"“”]/gu, " ").trim().replace(/\s+/gu, " ");
+const nameStem = (label: string) => label.trim().replace(/\s+(?:\S*\p{N}\S*|\p{L})$/u, "").trim() || label.trim();
+
+// Groups come from the records: the CMMS record type when present, otherwise the registered name minus its ID suffix.
+export function registryGroups(records: readonly (string | RegistryRecord)[]): RegistryGroup[] {
+  const groups = new Map<string, { type?: string; stems: string[][]; labels: string[] }>();
+  for (const record of records) {
+    const { label, type } = typeof record === "string" ? { label: record, type: undefined } : record;
+    const stem = nameStem(label), kind = type?.trim() || undefined;
+    const key = kind ? `type:${fold(kind)}` : `name:${fold(stem)}`;
+    const group = groups.get(key) ?? { type: kind, stems: [], labels: [] };
+    group.stems.push(stem.split(/\s+/u));
+    group.labels.push(label);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(group => {
+    const common = group.stems.reduce((shared, words) => {
+      let i = 0;
+      while (i < shared.length && i < words.length && fold(shared[i]) === fold(words[i])) i++;
+      return shared.slice(0, i);
+    });
+    return { name: common.join(" ") || group.type || group.stems[0].join(" "), ...(group.type ? { type: group.type } : {}), labels: group.labels };
+  });
+}
+
+export function registryGroupMatches(group: RegistryGroup, asked: string): boolean {
+  const value = fold(asked);
+  if (!value) return false;
+  const forms = new Set([value, value.replace(/s$/u, ""), value.replace(/es$/u, "")]);
+  const phrases = [fold(group.name), group.type ? fold(group.type) : ""].filter(Boolean);
+  if (phrases.some(phrase => forms.has(phrase))) return true;
+  const words = new Set(phrases.flatMap(phrase => phrase.split(" ")));
+  const category = (Object.keys(categories) as AssetCategory[]).find(key => categories[key].some(alias => alias === value));
+  if (category && categories[category].some(alias => words.has(alias))) return true;
+  return !value.includes(" ") && [...forms].some(form => words.has(form));
+}
+
+export function partFamilyLabels(asked: string, labels: readonly string[]): string[] {
+  const value = fold(asked);
+  const family = (Object.keys(partFamilies) as (keyof typeof partFamilies)[])
+    .find(key => (partFamilies[key] as readonly string[]).includes(value)) ?? value.replace(/s$/u, "");
+  if (!family || family.includes(" ")) return [];
+  return labels.filter(label => fold(label).split(/[\s-]+/u).includes(family));
+}
+
+export function partsNotMachinesSpeech(asked: string, count: string, language: Language): string {
+  const subject = asked.trim().replace(/[?.!।,]+$/u, "");
+  return {
+    en: `${subject} items are stock parts, not registered machines. The parts records have ${count} matching items.`,
+    hi: `${subject} स्टॉक के पार्ट हैं, दर्ज मशीनें नहीं। पार्ट रिकॉर्ड में ऐसे ${count} आइटम हैं।`,
+    mr: `${subject} हे स्टॉकमधील पार्ट आहेत, नोंदणीकृत मशीन नाहीत. पार्टच्या नोंदीत असे ${count} आयटम आहेत.`,
+    bn: `${subject} মজুতের যন্ত্রাংশ, নথিভুক্ত মেশিন নয়। যন্ত্রাংশের রেকর্ডে এমন ${count}টি আইটেম আছে।`,
+    ta: `${subject} இருப்பில் உள்ள பாகங்கள், பதிவான இயந்திரங்கள் அல்ல. பாகப் பதிவுகளில் இத்தகைய ${count} உருப்படிகள் உள்ளன.`,
+    te: `${subject} నిల్వలోని భాగాలు, నమోదైన యంత్రాలు కావు. భాగాల రికార్డుల్లో ఇలాంటివి ${count} ఉన్నాయి.`,
+  }[language];
+}
+
+export function registryGroupSpeech(records: readonly (string | RegistryRecord)[], language: Language, exclude: readonly string[] = [],
+  _numberSpeech: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
+  const groups = registryGroups(records).filter(group => !exclude.some(value => registryGroupMatches(group, value)));
+  const names = groups.map(group => group.name).join(", ");
   return {
     en: names ? `Registered types: ${names}.` : `No ${exclude.length ? "other " : ""}known equipment groups were found in the records.`,
     hi: names ? `दर्ज मशीनों के ग्रुप: ${names}।` : `दर्ज नामों से कोई ${exclude.length ? "दूसरा " : ""}जाना हुआ ग्रुप नहीं मिला।`,
@@ -156,6 +210,35 @@ export function registryGroupSpeech(labels: readonly string[], language: Languag
     bn: names ? `নথিভুক্ত গোষ্ঠী: ${names}।` : `নথিতে ${exclude.length ? "অন্য " : ""}পরিচিত গোষ্ঠী মেলেনি।`,
     ta: names ? `பதிவான குழுக்கள்: ${names}.` : `பதிவில் ${exclude.length ? "வேறு " : ""}அறிந்த குழுக்கள் இல்லை.`,
     te: names ? `నమోదైన సమూహాలు: ${names}.` : `రికార్డులో ${exclude.length ? "ఇతర " : ""}తెలిసిన సమూహాలు లేవు.`,
+  }[language];
+}
+
+// Answers "is <type> registered?" from the records: lists matching assets, or says honestly that none are recorded.
+export function registryTypeSpeech(records: readonly (string | RegistryRecord)[], asked: string, language: Language,
+  numberSpeech: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH): string {
+  const groups = registryGroups(records);
+  const labels = groups.filter(group => registryGroupMatches(group, asked)).flatMap(group => group.labels);
+  const subject = asked.trim().replace(/[?.!।,]+$/u, "");
+  if (labels.length) {
+    const names = labels.slice(0, 10).map(label => spokenEquipment(label, "en", false, numberSpeech)).join(", ")
+      + (labels.length > 10 ? ", …" : "");
+    return {
+      en: `Yes. ${subject} equipment in the accessible records: ${names}.`,
+      hi: `हाँ, उपलब्ध रिकॉर्ड में ${subject} वाली मशीनें: ${names}।`,
+      mr: `हो, उपलब्ध नोंदीत ${subject} प्रकारच्या मशीन: ${names}.`,
+      bn: `হ্যাঁ, অনুমতিপ্রাপ্ত রেকর্ডে ${subject} যন্ত্র: ${names}।`,
+      ta: `ஆம், அணுகக்கூடிய பதிவுகளில் ${subject} சாதனங்கள்: ${names}.`,
+      te: `అవును, అందుబాటులోని రికార్డుల్లో ${subject} యంత్రాలు: ${names}.`,
+    }[language];
+  }
+  const names = groups.map(group => group.name).join(", ");
+  return {
+    en: `No ${subject}-type equipment is in the accessible records.${names ? ` Registered types: ${names}.` : ""}`,
+    hi: `उपलब्ध रिकॉर्ड में ${subject} प्रकार की कोई मशीन दर्ज नहीं है।${names ? ` दर्ज मशीनों के ग्रुप: ${names}।` : ""}`,
+    mr: `उपलब्ध नोंदीत ${subject} प्रकारची कोणतीही मशीन नोंदलेली नाही.${names ? ` नोंदवलेले गट: ${names}.` : ""}`,
+    bn: `অনুমতিপ্রাপ্ত রেকর্ডে ${subject} ধরনের কোনো যন্ত্র নেই।${names ? ` নথিভুক্ত গোষ্ঠী: ${names}।` : ""}`,
+    ta: `அணுகக்கூடிய பதிவுகளில் ${subject} வகை சாதனம் இல்லை.${names ? ` பதிவான குழுக்கள்: ${names}.` : ""}`,
+    te: `అందుబాటులోని రికార్డుల్లో ${subject} రకం యంత్రం లేదు.${names ? ` నమోదైన సమూహాలు: ${names}.` : ""}`,
   }[language];
 }
 

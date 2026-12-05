@@ -1315,7 +1315,7 @@ test("the reported asset/group conversation accepts semantic read intents instea
   const { b, s, live, conn } = makeBridge(undefined, external, external);
   try {
     for (const [offset, label] of ["Drive Motor 3", "Process Pump 1", "Compressor 2"].entries()) {
-      conn.prepare("UPDATE machines SET name=? WHERE id=(SELECT id FROM machines ORDER BY id LIMIT 1 OFFSET ?)").run(label, offset);
+      conn.prepare("UPDATE machines SET name=?, type=NULL WHERE id=(SELECT id FROM machines ORDER BY id LIMIT 1 OFFSET ?)").run(label, offset);
     }
     bumpDataVersion(conn);
     b.sendText("मशीन में आवाज़ आ रही है।");
@@ -1339,9 +1339,10 @@ test("the reported asset/group conversation accepts semantic read intents instea
       const out = live.toolResponses.at(-1)?.response;
       expect(out?.status).toBe("answer");
       if (intent === "groups") {
-        expect(out?.say).toContain("पंप");
-        expect(out?.say).toContain("कंप्रेसर");
-        if (excluded) expect(out?.say).not.toContain("मोटर");
+        expect(out?.say).toContain("Process Pump");
+        expect(out?.say).toContain("Compressor");
+        expect(out?.say).toContain("Lathe");
+        if (excluded) expect(out?.say).not.toContain("Motor");
       }
       expect(out?.say).not.toContain("इस तरह की मशीन का रिकॉर्ड पक्का नहीं");
       expect(s.lastRead?.args.question).toBe(text);
@@ -1352,9 +1353,39 @@ test("the reported asset/group conversation accepts semantic read intents instea
     b.sendText("repeat");
     await b.onMessage(call("repeat-groups", "browse_machines", { action: "repeat" })); await settle(b);
     expect(live.toolResponses.at(-1)?.response.say).toContain("दर्ज मशीनों के ग्रुप");
-    expect(live.toolResponses.at(-1)?.response.say).not.toContain("मोटर");
+    expect(live.toolResponses.at(-1)?.response.say).not.toContain("Motor");
     expect(external).not.toHaveBeenCalled();
     expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("registered types come from CMMS record types, motor and bearing follow-ups stay on the records path", async () => {
+  const external = vi.fn(async (): Promise<never> => { throw new Error("Plant type questions never use general knowledge"); });
+  const { b, s, live, conn } = makeBridge(undefined, external, external);
+  try {
+    const ask = async (text: string, args: Record<string, unknown>) => {
+      b.sendText(text);
+      await b.onMessage(call(`types-${live.toolResponses.length}`, "query_assets", { question: text, ...args }));
+      await settle(b);
+      const out = live.toolResponses.at(-1)?.response;
+      await b.onMessage(content({ turnComplete: true }));
+      return out;
+    };
+    const all = await ask("What types of machines are registered?", { intent: "groups" });
+    expect(all?.status).toBe("answer");
+    for (const group of ["Boiler", "Air Compressor", "Lathe", "Hydraulic Press", "Grinder", "CNC Mill", "Drill Press",
+      "Conveyor", "Cooling Tower", "Packing Machine", "Forklift"]) expect(all?.say).toContain(group);
+    const motor = await ask("Is motor not a registered type?", { intent: "groups", group: "motor" });
+    expect(motor?.status).toBe("answer");
+    expect(motor?.say).toMatch(/^No motor-type equipment is in the accessible records\. Registered types: .*Grinder.*Forklift/);
+    const bearing = await ask("Bearing? What about bearing?", { intent: "groups", group: "bearing" });
+    expect(bearing?.say).toContain("stock parts, not registered machines");
+    expect(bearing?.say).toContain("Which bearing or part");
+    expect(bearing?.say).not.toMatch(/Grinder|Lathe|Registered types/);
+    expect(external).not.toHaveBeenCalled();
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+    const declarations = (b.liveConfig().tools as { functionDeclarations: { name: string; description: string }[] }[])[0].functionDeclarations;
+    expect(declarations.find(d => d.name === "ask_general_question")?.description).toContain("Never for plant equipment, registered asset types");
   } finally { b.close(); conn.close(); }
 });
 
