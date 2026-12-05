@@ -18,7 +18,7 @@ import { hasLanguageScript } from "../src/language.js";
 import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
 import { assetFocus, assetQueryFocus, categoryNameMatches } from "../src/assetQuery.js";
-import { reportBody } from "../src/faultConversation.js";
+import { equipmentSpan, genericEquipment, reportBody, turnSpan } from "../src/faultConversation.js";
 import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
 import type { GroundedAnswerer } from "../src/groundedAnswer.js";
@@ -169,6 +169,51 @@ test.each([
     expect(s.symptom?.description).toBe(status === "clarify" ? quote : undefined);
     expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
+});
+
+test.each([
+  ["hi", "नहीं, मोटर पांच।", { machine: "नहीं, मोटर पांच", machine_relation: "mention" }],
+  ["hi", "नहीं, मोटर पांच।", { machine: "मोटर पांच", machine_relation: "reject" }],
+  ["hi", "नहीं, मोटर पांच।", { machine: "motor 5", machine_relation: "reject" }],
+  ["hi", "नहीं, मोटर पांच।", { machine: "मोटर 5", machine_relation: "not_present" }],
+  ["en", "No, motor five.", { machine: "No, motor five", machine_relation: "mention" }],
+] as const)("AUDIO (%s) '%s' rejects the offered Grinder 5 and asks which machine the motor belongs to (%o)", async (language, reply, plan) => {
+  const { b, c, s, live, conn } = makeBridge(new MockSecondListener({ fn: () => result({ machineId: "MCH-005", confidence: .9 }) }));
+  c.cfg.secondListenEnabled = true; s.requireAudioEvidence = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है।");
+    await b.onMessage(call("motor-parts", "discuss_fault", { action: "observe", symptom_type: "sound", machine: "motor",
+      machine_relation: "mention", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: "बहुत आवाज आ रही है" } } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.say).toContain("क्या Grinder five की बात कर रहे हैं?");
+    expect(s.symptom?.machineCandidate).toBe("Grinder 5");
+    await b.onMessage(content({ turnComplete: true }));
+    await nativeWorker(b, reply);
+    await b.onMessage(call("no-motor-five", "discuss_fault", { action: "observe", symptom_type: "sound", reply_language: language, ...plan,
+      turn: { kind: "follow_up", purpose: "information", reference: "machine", observations: {} } })); await settle(b);
+    const response = live.toolResponses.at(-1)!.response, say = String(response.say);
+    expect(response.status).toBe("clarify");
+    expect(say).not.toContain(voiceIntentFailure(language));
+    expect(say).toMatch(language === "hi" ? /^ठीक है, Grinder five नहीं।/ : /^Okay, not Grinder five\./);
+    expect(say).not.toMatch(/नहीं, मोटर|"no,/iu);
+    expect(say).toContain(language === "hi" ? "यह मोटर किस मशीन में लगी है?" : "Which machine is this motor part of?");
+    expect(say).not.toContain(language === "hi" ? "क्या Grinder five" : "Do you mean Grinder five");
+    expect(s.symptom).toMatchObject({ phase: "machine", unresolvedMachine: reply.replace(/^(?:नहीं|No),\s*|[.।]$/gu, ""),
+      rejectedMachines: ["Grinder 5"], description: "बहुत आवाज आ रही है" });
+    expect(s.symptom?.machineCandidate).toBeUndefined(); expect(s.symptom?.machine).toBeUndefined();
+    expect(snapshot(s).symptom?.rejectedMachines).toEqual(["Grinder 5"]);
+    expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("equipment spans drop yes/no words and match the worker's words across script and spoken numbers", () => {
+  expect(equipmentSpan("नहीं, मोटर पांच।")).toEqual({ span: "मोटर पांच", leadingNegation: true, trailingNegation: false });
+  expect(equipmentSpan("No, motor five")).toMatchObject({ span: "motor five", leadingNegation: true });
+  expect(turnSpan("नहीं, मोटर पांच।", "motor 5")).toBe("मोटर पांच");
+  expect(turnSpan("नहीं, मोटर पाँच", "मोटर paanch")).toBe("मोटर पाँच");
+  expect(turnSpan("मोटर पार्ट से बहुत आवाज आ रही है।", "Motor Part")).toBe("मोटर पार्ट");
+  expect(turnSpan("मोटर पार्ट से बहुत आवाज आ रही है।", "Grinder 5")).toBeUndefined();
+  expect(genericEquipment("मोटर पार्ट")).toBe(true); expect(genericEquipment("मोटर पांच")).toBe(false);
 });
 
 test.each(["कंप्रेसर 12 है।", "Compressor 12 hai."])("a named pending-machine answer survives an omitted plan name (%s)", async text => {

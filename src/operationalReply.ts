@@ -37,6 +37,7 @@ export type OperationalReply =
   | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
       facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
       heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string;
+      rejectedCandidate?: string;
       missingMachineCategory?: FaultDiscussion["missingMachineCategory"]; machineHelp?: FaultDiscussion["machineHelp"] }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
   | { kind: "clarification"; field: MissingField; choices: string[]; candidate?: string; match?: "missing" | "unknown" | "ambiguous"; exhausted?: boolean; mismatch?: boolean; heardIssue?: string; safety?: boolean; faultConflict?: boolean; identificationHelp?: boolean }
@@ -383,9 +384,14 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       const names = reply.machineChoices?.map(name => spokenEquipment(name, numbers.numberLanguage, false, numbers)).join("; ");
       const candidate = reply.machineCandidate && spokenEquipment(reply.machineCandidate, numbers.numberLanguage, false, numbers);
       const category = reply.missingMachineCategory && registryCategoryName(reply.missingMachineCategory, language);
-      const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}नोंदवलेल्या मशीनची यादी वाचू शकते.`
-        : hi ? `${category ? `${category} का कोई दर्ज नाम नहीं मिला। ` : ""}दर्ज मशीनों की लिस्ट सुना सकती हूँ।`
-        : `${category ? `No registered ${category} names were found. ` : ""}I can read the registered machine names.`;
+      // A motor is usually part of a machine: ask for the machine it belongs to.
+      const component = reply.missingMachineCategory === "motor";
+      const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}${component
+        ? "ही मोटर कोणत्या मशीनमध्ये आहे? त्या मशीनचे नोंदवलेले नाव सांगा, किंवा " : ""}नोंदवलेल्या मशीनची यादी वाचू शकते.`
+        : hi ? `${category ? `${category} का कोई दर्ज नाम नहीं मिला। ` : ""}${component
+        ? "यह मोटर किस मशीन में लगी है? उस मशीन का दर्ज नाम बताइए, या " : ""}दर्ज मशीनों की लिस्ट सुना सकती हूँ।`
+        : `${category ? `No registered ${category} names were found. ` : ""}${component
+        ? "Which machine is this motor part of? Say that machine's registered name, or " : ""}I can read the registered machine names.`;
       prompt = candidate ? mr ? `${candidate} म्हणायचे आहे का?`
         : hi ? `क्या ${candidate} की बात कर रहे हैं?` : `Do you mean ${candidate}?`
         : mr ? `"${heard}" हे नाव नोंदीत सापडले नाही. ${names ? `इतर नोंदणीकृत नावे: ${names}. यापैकी कोणते असल्यास पूर्ण नाव सांगा.`
@@ -409,6 +415,10 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       + spokenNumericText(reply.acknowledged, numbers) + " " + prompt;
     if (reply.acknowledgedObservation) prompt = (mr ? "तुम्ही सांगितले: " : hi ? "आपने कहा: " : "You said: ")
       + spokenNumericText(reply.acknowledgedObservation, numbers) + " " + prompt;
+    if (reply.rejectedCandidate) {
+      const name = spokenEquipment(reply.rejectedCandidate, numbers.numberLanguage, false, numbers);
+      prompt = (mr ? `ठीक आहे, ${name} नाही. ` : hi ? `ठीक है, ${name} नहीं। ` : `Okay, not ${name}. `) + prompt;
+    }
     if (reply.knownMachine) {
       const name = spokenEquipment(reply.knownMachine, numbers.numberLanguage, false, numbers);
       prompt = (mr ? `आपण "${name}" बद्दल बोलत आहोत. ` : hi ? `हम "${name}" की बात कर रहे हैं। ` : `"${name}" is already identified for this discussion. `) + prompt;

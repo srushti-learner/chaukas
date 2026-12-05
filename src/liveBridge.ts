@@ -34,10 +34,10 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { faultMachineName, observeFault, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
+import { equipmentSpan, faultMachineName, genericEquipment, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
-import { SEMANTIC_TOOLS, VOICE_TURN_SCHEMA, quoteForm, quotedInTurn, voiceTurn, voicePlanDiagnostics, VoiceIntentError, voiceIntentFailure, type VoiceTurn } from "./voiceIntent.js";
+import { SEMANTIC_TOOLS, VOICE_TURN_SCHEMA, quotedInTurn, voiceTurn, voicePlanDiagnostics, VoiceIntentError, voiceIntentFailure, type VoiceTurn } from "./voiceIntent.js";
 import { groundedAnswerer, groundedNotice, type GroundedAnswerer } from "./groundedAnswer.js";
 import { assetFocus, assetIdsRequested, assetNameCategory, categoryNameMatches, missingAssetId, uncertainAssetIdentity } from "./assetQuery.js";
 import type { KnowledgeResult } from "./knowledge.js";
@@ -150,8 +150,8 @@ export const TOOLS: [string, string, Record<string, unknown>][] = [
     obj({ machine: { type: "string", description: "Exact worker-provided machine name, or an empty string if not supplied." },
       issue: { type: "string", description: "Only the worker's actual fault description, preserving exact negation and actually spoken synthetic/demo/microphone/test qualifiers; empty if not supplied. Never add qualifiers or a fault/component from an equipment name, number, navigation or background conversation." }, parts: PARTS }, ["machine", "issue"])],
   ["discuss_fault", "Read-only symptom discussion, NOT a maintenance request. Use for bare symptoms, possible-cause questions and answers to its one-at-a-time questions. Pass exact worker text and only a machine the worker actually named. No diagnosis or action authority.",
-    obj({ text: S, machine: { type: "string", description: "Only the actual equipment-name span from this worker turn; omit if absent. Never include trailing questions or work-order references." },
-      machine_relation: { type: "string", enum: ["mention", "not_present", "confirm", "reject", "unknown"], description: "unknown means the worker cannot identify the machine; advance identification help. Quote a new name or bare equipment number in machine when answering the pending machine question. not_present rejects an explicitly named machine. confirm can positively identify an exact current-turn machine span, or acknowledge the single offered candidate without a name. Nameless reject answers only that offered candidate. This is read-only identification, never write confirmation." },
+    obj({ text: S, machine: { type: "string", description: "Only the actual equipment-name span from this worker turn, in the worker's own words and script; omit if absent. Never include yes/no or negation words, fillers, punctuation, trailing questions or work-order references: for 'नहीं, मोटर पांच' quote 'मोटर पांच'." },
+      machine_relation: { type: "string", enum: ["mention", "not_present", "confirm", "reject", "unknown"], description: "unknown means the worker cannot identify the machine; advance identification help. Quote a new name or bare equipment number in machine when answering the pending machine question. not_present says the explicitly named machine is not the one. confirm can positively identify an exact current-turn machine span, or acknowledge the single offered candidate without a name. reject says no to the single offered candidate; with a machine span ('no, motor 5') it also proposes that new name. This is read-only identification, never write confirmation." },
       action: { type: "string", enum: ["observe", "history", "summary"] },
       task_relation: { type: "string", enum: ["continue", "new_fault"],
         description: "new_fault starts a distinct fault episode and discards prior symptom/timing/pattern, not a mere equipment identity correction." },
@@ -427,7 +427,7 @@ For discuss_fault put exact CURRENT worker quotes into turn.observations descrip
 Code-switched or indirect descriptions are observations even without a technical synonym: retain the original sound description exactly, not an English translation. Separate timing and pattern from issue and equipment. A correction belongs to the active discussion or preview; user_reply is only for an actually pending request.
 Use preview_request for an unsubmitted draft, including a correction that rejects deletion or submission. Set turn.kind preview_request/correction and turn.operation preview_request. For a positively requested unsupported deletion use converse with turn.operation delete_work_order, never for a negated deletion. Preview identity acknowledgment cannot authorize a real request.
 Use discuss_fault action observe for observations, or history for consent to the offered history read. Set symptom_type sound only for an audible symptom, otherwise other.
-Extract only the actual equipment span into machine, never a trailing question or 'work order'. Set machine_relation=not_present when the worker rejects that equipment or says it is not present; this acknowledges their correction, not a physical-inventory fact. Scoped unique numbered shorthand may resolve for reads/discussion only. Use action summary only when asked to recap observations.
+Extract only the actual equipment span into machine, never a trailing question or 'work order'. Set machine_relation=not_present when the worker rejects that named equipment or says it is not present; when they say no to an offered candidate and name another ('नहीं, X'), use reject with machine X only; this acknowledges their correction, not a physical-inventory fact. Scoped unique numbered shorthand may resolve for reads/discussion only. Use action summary only when asked to recap observations.
 For an equipment overview prefer query_assets intent groups; count answers the requested quantity, list is for requested names. For 'this work order' use read_record with turn.reference=work_order, preserving its current context. Work-order deletion uses converse topic unsupported_operation, operation delete_work_order; never request plant documents for a capability limit.
 For read follow-ups use turn.reference and omit a missing machine/part to reference the currently scoped read/discussion. This never supplies a write target. Use turn.fields for the information actually requested, regardless of phrasing.
 Use report_breakdown with turn.kind=create_request only when the worker actually requests creation, not for a hypothetical, a symptom or a question about history. All hearing, readback and confirmation rules remain.
@@ -1386,7 +1386,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     for (const citation of result.evidence) await this.chaukas.knowledge.source(identity, citation.chunk_id);
   }
 
-  private faultPrompt(phase: FaultPhase, options: { fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean } = {}): Out {
+  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean } = {}): Out {
     const state = this.session.symptom;
     const nextHelp = (): NonNullable<NonNullable<Session["symptom"]>["machineHelp"]> => state?.machineHelp === "list" ? "supervisor"
       : state?.machineHelp === "supervisor" ? "paused" : state?.machineHelp === "paused" ? "supervisor" : "list";
@@ -1573,32 +1573,60 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       this.faultInput = input; state.lastInput = text;
       return this.faultPrompt("machine", { identityUnknown: true });
     }
-    const machineQuote = typeof args.machine === "string" ? args.machine.trim() : "";
-    const quotedMachine = !!machineQuote && ` ${normalize(quoteForm(text))} `.includes(` ${normalize(quoteForm(machineQuote))} `);
+    // Yes/no words and fillers are never part of a name; the span is taken from the worker's own words.
+    const edges = equipmentSpan(typeof args.machine === "string" ? args.machine : "");
+    const machineQuote = edges.span ? turnSpan(text, edges.span) : undefined;
     // A bare category word the worker actually said is a category mention: never an invented name or a selected machine.
-    const genericMention = quotedMachine && /^(?:machine|equipment|pump|motor|मशीन|पंप|मोटर)$/iu.test(quoteForm(machineQuote));
-    let proposedName = quotedMachine && !genericMention ? machineQuote : undefined;
-    if (turn && args.machine && !proposedName && !genericMention)
+    const genericMention = !!machineQuote && genericEquipment(machineQuote);
+    let proposedName = machineQuote && !genericMention ? machineQuote : undefined;
+    if (turn && edges.span && !machineQuote)
       throw new VoiceIntentError("Extract only a machine span from this worker's words; do not invent or inherit a name.");
     const categoryMention = genericMention && assetNameCategory(normalize(machineQuote)) ? machineQuote : undefined;
-    const machineRelation = genericMention && ["confirm", "reject"].includes(String(args.machine_relation))
+    let machineRelation = genericMention && ["confirm", "reject"].includes(String(args.machine_relation))
       && (args.task_relation === "new_fault" || state.phase !== "machine" || !state.machineCandidate) ? "mention" : args.machine_relation;
+    // "No, <another name>" answers the offered candidate and proposes that name; it is never echoed as one name.
+    const offered = state.phase === "machine" ? state.machineCandidate : undefined;
+    const named = turn ? proposedName ?? categoryMention : faultMachineName(text);
+    const negated = (turn ? edges.leadingNegation : false) || equipmentSpan(text).leadingNegation;
+    let rejectedCandidate: string | undefined;
+    const isOffered = (name: string) => {
+      const found = this.chaukas.index.resolveReadMachine(name);
+      return normalize(name) === normalize(offered ?? "") || found.status === "resolved" && found.candidates[0].label === offered;
+    };
+    if (offered && named && (machineRelation === "reject" || negated && machineRelation !== "confirm")) {
+      if (!isOffered(named)) {
+        rejectedCandidate = offered; machineRelation = "mention";
+      } else if (turn && machineRelation === "reject") {
+        proposedName = undefined;
+      }
+    } else if (turn && proposedName && machineRelation === "reject") machineRelation = "mention";
+    if (rejectedCandidate) {
+      state.rejectedMachines = [...new Set([...(state.rejectedMachines ?? []), rejectedCandidate])].slice(-8);
+      state.machineCandidate = undefined; state.machineChoices = undefined;
+      state.machineHelp = undefined; state.machinePromptFingerprint = undefined;
+    }
+    const prompt = (phase: FaultPhase, options: Parameters<LiveBridge["faultPrompt"]>[1] = {}) =>
+      this.faultPrompt(phase, { ...options, rejectedCandidate });
     if (!proposedName && state.phase === "machine") {
       const names = this.chaukas.index.exactMentions("machine", text);
       if (names.length === 1) proposedName = names[0];
       else if (turn?.reference === "machine" && !Object.keys(turn.observations ?? {}).length && /^\d+$/.test(numbers(normalize(text))))
         proposedName = numbers(normalize(text));
     }
-    if (turn && args.machine_relation === "not_present") {
+    if (turn && machineRelation === "not_present") {
       if (!proposedName) throw new VoiceIntentError("Quote the equipment name that the worker is rejecting.");
       const rejected = this.chaukas.index.resolveReadMachine(proposedName);
+      if (offered && isOffered(proposedName)) {
+        rejectedCandidate = offered;
+        state.rejectedMachines = [...new Set([...(state.rejectedMachines ?? []), offered])].slice(-8);
+      }
       if (!state.machine || rejected.status === "resolved" && rejected.candidates[0].label === state.machine) {
         state.machine = undefined; state.evidence = undefined;
         state.unresolvedMachine = undefined; state.machineChoices = undefined; state.machineCandidate = undefined; state.phase = "machine";
         state.machineHelp = undefined; state.missingMachineCategory = undefined; state.machinePromptFingerprint = undefined;
       }
       this.faultInput = input; state.lastInput = text;
-      return this.faultPrompt(state.phase);
+      return prompt(state.phase);
     }
     let spokenName = turn ? proposedName ?? categoryMention : faultMachineName(text) ?? proposedName;
     if (args.task_relation === "new_fault" && !proposedName && ["confirm", "reject"].includes(String(machineRelation)))
@@ -1612,6 +1640,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         if (state.phase !== "machine" || !state.machineCandidate)
           throw new VoiceIntentError("A nameless confirmation or rejection requires the single currently offered equipment candidate.");
         if (machineRelation === "reject") {
+          rejectedCandidate = state.machineCandidate;
+          state.rejectedMachines = [...new Set([...(state.rejectedMachines ?? []), state.machineCandidate])].slice(-8);
           state.unresolvedMachine = undefined; state.machineChoices = undefined; state.machineCandidate = undefined;
           state.machineHelp = undefined; state.missingMachineCategory = undefined; state.machinePromptFingerprint = undefined;
           if (args.task_relation === "new_fault") {
@@ -1620,7 +1650,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
             initial = true;
           }
           this.faultInput = input; state.lastInput = text;
-          return this.faultPrompt("machine");
+          return prompt("machine");
         }
         spokenName = state.machineCandidate; candidateConfirmed = true;
       }
@@ -1651,7 +1681,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         state.machineHelp = undefined; state.machinePromptFingerprint = undefined;
       }
       state.unresolvedMachine = spokenName;
-      state.machineCandidate = match.readShorthand && match.status === "resolved" ? match.candidates[0].label : undefined;
+      const offerable = (label: string) => !state!.rejectedMachines?.includes(label);
+      state.machineCandidate = match.readShorthand && match.status === "resolved" && offerable(match.candidates[0].label)
+        ? match.candidates[0].label : undefined;
       // These are alternative scoped names, not a brand/model match or a selected machine.
       const category = referenceCategory, signature = numbers(normalize(spokenName));
       const number = /^\d+$/.test(signature) ? Number(signature) : undefined;
@@ -1666,9 +1698,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         return number !== undefined && /^\d+$/.test(value) ? Math.abs(Number(value) - number) : Infinity;
       };
       choices.sort((a, b) => distance(a[1]) - distance(b[1]) || a[1].localeCompare(b[1]));
-      state.machineChoices = choices.slice(0, 3).map(([, label]) => label);
+      state.machineChoices = choices.filter(([, label]) => offerable(label)).slice(0, 3).map(([, label]) => label);
       state.missingMachineCategory = sameCategory.length ? undefined : category;
-      if (numberReply && choices.length === 1) state.machineCandidate = choices[0][1];
+      if (numberReply && choices.length === 1 && offerable(choices[0][1])) state.machineCandidate = choices[0][1];
       await this.offerDiscussionHint(state, trace, signal);
     }
 
@@ -1680,21 +1712,21 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const observation = identityOnly ? undefined : observeFault(state, text, initial, turn ? turn.observations ?? {} : undefined);
     if (!state.machine && state.unresolvedMachine) {
       state.phase = "machine";
-      return this.faultPrompt("machine", {
+      return prompt("machine", {
         acknowledged: observation?.timingOnly ? state.onset : undefined,
         acknowledgedObservation: !initial && state.description === text ? text : undefined,
       });
     }
     if (!state.description) {
       state.phase = "sound";
-      return this.faultPrompt("sound", { fragment: !initial && !observation?.accepted,
+      return prompt("sound", { fragment: !initial && !observation?.accepted,
         acknowledged: observation?.timingOnly ? state.onset : undefined });
     }
-    if (!state.onset) { state.phase = "onset"; return this.faultPrompt("onset"); }
-    if (!state.machine) { state.phase = "machine"; return this.faultPrompt("machine"); }
+    if (!state.onset) { state.phase = "onset"; return prompt("onset"); }
+    if (!state.machine) { state.phase = "machine"; return prompt("machine"); }
     if (state.evidence) {
       state.phase = state.evidence === "missing" && !state.pattern ? "pattern" : "history";
-      return this.faultPrompt(state.phase);
+      return prompt(state.phase);
     }
     state.phase = "history";
     const question = [...new Set([state.symptom, ...state.details])].join("\n");
@@ -1708,11 +1740,11 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     state.evidence = noEvidence ? "missing" : source?.status === "answer" ? "answered" : "unavailable";
     if (state.evidence === "unavailable") return out;
     state.phase = noEvidence && !state.pattern ? "pattern" : "history";
-    const prompt = this.faultPrompt(state.phase);
-    let followup = renderOperationalReply(prompt.operation, language, this.session.numberSpeech);
+    const nextPrompt = this.faultPrompt(state.phase);
+    let followup = renderOperationalReply(nextPrompt.operation, language, this.session.numberSpeech);
     if (followup === null) {
       if (!this.translateReply) throw new Error("Symptom reply translation is not configured.");
-      followup = await this.translateReply(prompt.say, language, signal, []);
+      followup = await this.translateReply(nextPrompt.say, language, signal, []);
     }
     if (out.operation?.kind === "sourced_answer") {
       out.say += "\n" + followup;
@@ -1732,7 +1764,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     await this.chaukas.authoriseSession(this.session);
     if (signal.aborted || this.closed || this.session.symptom !== state || input !== (this.nativeInput ?? this.typedTurn)
       || state.scope !== await this.sourceScope()) throw new Cancelled();
-    if (label) {
+    if (label && !state.rejectedMachines?.includes(label)) {
       state.machineHelp = undefined;
       if (state.machineCandidate && state.machineCandidate !== label) {
         state.machineChoices = [...new Set([state.machineCandidate, label, ...(state.machineChoices ?? [])])].slice(0, 3);
