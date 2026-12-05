@@ -54,6 +54,16 @@ export const VOICE_TURN_SCHEMA = {
   }, required: ["kind", "purpose"], additionalProperties: false,
 };
 
+/** Comparable form that only absorbs harmless ASR/script variance: Unicode form, nukta, chandrabindu, punctuation, spacing, case. */
+export function quoteForm(text: string): string {
+  return text.normalize("NFD").replace(/\u093C/gu, "").normalize("NFC").replace(/\u0901/gu, "\u0902")
+    .toLocaleLowerCase().replace(/\p{P}+/gu, " ").replace(/\s+/gu, " ").trim();
+}
+export function quotedInTurn(actual: string, quote: string): boolean {
+  const form = quoteForm(quote);
+  return !!form && quoteForm(actual).includes(form);
+}
+
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new VoiceIntentError("Invalid conversational intent.");
   return value as Record<string, unknown>;
@@ -78,7 +88,7 @@ export function voiceTurn(value: unknown, actual: string): VoiceTurn | undefined
     observations = {};
     for (const [field, quote] of Object.entries(object(row.observations))) {
       if (field !== "description" && field !== "onset" && field !== "pattern" || typeof quote !== "string" || !quote.trim()
-        || quote.length > 2000 || !actual.includes(quote)) throw new VoiceIntentError("Observations must quote this worker turn exactly.");
+        || quote.length > 2000 || !quotedInTurn(actual, quote)) throw new VoiceIntentError("Observations must quote this worker turn exactly.");
       observations[field] = quote;
     }
   }

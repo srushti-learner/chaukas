@@ -22,6 +22,7 @@ import { reportBody } from "../src/faultConversation.js";
 import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
 import type { GroundedAnswerer } from "../src/groundedAnswer.js";
+import { voiceIntentFailure } from "../src/voiceIntent.js";
 
 class FakeLive implements LiveLike {
   toolResponses: { id?: string; name?: string; response: Record<string, unknown> }[] = [];
@@ -101,6 +102,72 @@ test("missing registered category is stated rather than inventing alternatives",
     expect(live.toolResponses.at(-1)?.response.say).toContain("मोटर का कोई दर्ज नाम नहीं मिला");
     expect(s.symptom?.machineChoices).toEqual([]); expect(s.symptom?.machine).toBeUndefined();
     expect(live.toolResponses.at(-1)?.response.say).toContain("लिस्ट");
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([false, true])("AUDIO a spoken generic motor with an observation asks which motor, never an interpretation failure (second listen %s)", async hinted => {
+  const { b, c, s, live, conn } = makeBridge(new MockSecondListener({ fn: () => result({ machineId: "MCH-012", confidence: .9 }) }));
+  syntheticMotors(conn);
+  c.cfg.secondListenEnabled = hinted; s.requireAudioEvidence = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है।");
+    await b.onMessage(call("generic-motor", "discuss_fault", { action: "observe", symptom_type: "sound", machine: "मोटर",
+      machine_relation: "confirm", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: "बहुत आवाज आ रही है" } } })); await settle(b);
+    const response = live.toolResponses.at(-1)!.response;
+    expect(response.status).toBe("clarify");
+    expect(String(response.say)).not.toContain(voiceIntentFailure("hi"));
+    expect(s.symptom).toMatchObject({ phase: "machine", noise: true, description: "बहुत आवाज आ रही है" });
+    expect(s.symptom?.machine).toBeUndefined();
+    if (hinted) {
+      expect(s.symptom?.machineCandidate).toBe("Air Compressor 12");
+      expect(response.say).toContain("Air Compressor twelve");
+    } else {
+      expect(s.symptom?.machineChoices).toHaveLength(3);
+      expect(s.symptom?.machineChoices?.every(label => label.startsWith("Drive Motor"))).toBe(true);
+      expect(response.say).toContain("Drive Motor");
+    }
+    expect(s.pending).toBeNull(); expect(s.readbackPlayed).toBe(false); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("AUDIO a rejected first plan leaves no half-created discussion and the next greeting is normal", async () => {
+  const { b, s, live, conn } = makeBridge();
+  s.requireAudioEvidence = true; s.utterance = null;
+  const invented = { action: "observe", symptom_type: "sound", machine: "Press 99", reply_language: "hi",
+    turn: { kind: "observation", purpose: "information", observations: { description: "बहुत आवाज आ रही है" } } };
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है।");
+    await b.onMessage(call("invented-first", "discuss_fault", invented)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.symptom).toBeUndefined();
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("invented-repair", "discuss_fault", invented)); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "error", say: voiceIntentFailure("hi") });
+    expect(s.symptom).toBeUndefined(); expect(snapshot(s).symptom).toBeUndefined();
+    await b.onMessage(content({ turnComplete: true }));
+    await nativeWorker(b, "Hello.");
+    await b.onMessage(call("greeting", "converse", { topic: "greeting", reply_language: "en",
+      turn: { kind: "question", purpose: "information" } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "conversation",
+      say: renderOperationalReply({ kind: "greeting" }, "en") });
+    expect(s.symptom).toBeUndefined(); expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([
+  ["बहुत आवाज़ आ रही है।", "clarify"],
+  ["घरघर आवाज़ आ रही है", "repair_required"],
+])("AUDIO observation quote %s tolerates nukta/danda variance only when its words were spoken", async (quote, status) => {
+  const { b, s, live, conn } = makeBridge();
+  s.requireAudioEvidence = true; s.utterance = null;
+  try {
+    await nativeWorker(b, "मोटर पार्ट से बहुत आवाज आ रही है");
+    await b.onMessage(call("variant-quote", "discuss_fault", { action: "observe", symptom_type: "sound", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: quote } } })); await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe(status);
+    expect(s.symptom?.description).toBe(status === "clarify" ? quote : undefined);
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });
 
