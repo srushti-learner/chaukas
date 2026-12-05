@@ -138,6 +138,8 @@ async function run(): Promise<void> {
   mkdirSync(out, { recursive: true });
   const command = `node --import tsx scripts/voice-benchmark.ts ${process.argv.slice(2).join(" ")}`.trim();
   const startedAt = new Date().toISOString();
+  // The code that runs is the code loaded now; later commits during a long run must not relabel the report.
+  const sha = gitSha();
   const probe = makeTarget({ cfg, secondListen: true });
   // Only targets whose output transcript may include unplayed text need their reply audio transcribed.
   const transcriber: SpeechTranscriber | undefined = probe.spokenSource === "pcm"
@@ -150,7 +152,7 @@ async function run(): Promise<void> {
     const verdicts = reports.map(report => report.verdict);
     const report: BenchmarkReport = {
       meta: {
-        startedAt, finishedAt, gitSha: gitSha(),
+        startedAt, finishedAt, gitSha: sha,
         target: { name: probe.name, description: probe.description },
         judgeModel: judge?.model ?? null,
         scenarioCount: scenarios.length,
