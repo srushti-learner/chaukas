@@ -1585,7 +1585,8 @@ function updateNavigationAccess(panels) {
 }
 async function initLocalApp() {
   const config = await api("/config");
-  cloudMode = config.mode === "cloud-run";
+  // The loopback live demo with sample aliases behaves like the cloud workspace for that account.
+  cloudMode = config.mode === "cloud-run" || config.accountWorkspace === true;
   plantDemoEnabled = cloudMode && config.plantDemoEnabled === true;
   updateNavigationAccess([]);
   $("logout").hidden = !cloudMode;

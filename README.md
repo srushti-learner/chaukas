@@ -153,6 +153,10 @@ existing Gemini credentials. `DEMO_PORT` defaults to 8111; preserved ports 8097�
 are rejected. It uses disposable synthetic data, local-only CMMS writes, and redacted
 hint traces. `--without-second-listen` supports comparison; `--index-documents`
 indexes only the explicitly marked synthetic references. Gemini usage is billed.
+Opening the demo URL works like production prototype sign-in: **Sign in → Sign in as Worker**
+(or Engineer/Admin) signs in `worker@plant.example` with the production plant role and permissions
+and opens the real voice workspace; there is no recorded sample playback. Accounts and sessions
+live in a disposable in-memory store, and the cookie is unprefixed only on this loopback live demo.
 With synthetic local development and diagnostics enabled, **Developer tools → Offline app
 playback check** offers a saved headerless 24 kHz mono PCM16 greeting through the actual app
 playback scheduler and a local English/Hindi recovery-notice Play gesture. Both require a

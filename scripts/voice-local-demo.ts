@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { configFromEnv, defaultConfig } from "../src/config.js";
 import { connect } from "../src/db.js";
+import { createLocalDemoAccounts } from "../src/localAccounts.js";
 import { createApp } from "../src/server.js";
 import { demoEngineer, demoHistoryReader, demoObservationDocument } from "./ragFixtures.js";
 
@@ -23,7 +24,9 @@ const cfg = defaultConfig({
   voice: inherited.voice, voiceStyle: inherited.voiceStyle,
 });
 const conn = connect(":memory:");
-const app = createApp({ cfg, conn, localDemo: true, localDemoLive: true, secondListener: "auto" });
+// Sign in as worker/engineer/admin@plant.example like production; no browser-only sample playback.
+const localAccounts = await createLocalDemoAccounts(cfg, conn);
+const app = createApp({ cfg, conn, localDemo: true, localDemoLive: true, secondListener: "auto", localAccounts });
 app.chaukas.executor.cmmsRead = demoHistoryReader(conn);
 const close = async () => { try { await app.close(); } finally { conn.close(); } };
 try {
@@ -41,6 +44,7 @@ try {
   console.log(JSON.stringify({ url: `http://127.0.0.1:${port}`, pid: process.pid,
     revision: process.env.DEMO_SOURCE_REVISION ?? "working-tree",
     synthetic: true, database: "disposable memory", cmmsWrites: "local store only",
+    signIn: "Home → Sign in → Sign in as Worker / Engineer / Admin (sample @plant.example aliases)",
     secondListen: cfg.secondListenEnabled, redactedHintTrace: true,
     indexedDocuments: process.argv.includes("--index-documents") }));
   console.log("Gemini calls bill to the configured account/project. No live plant records or cloud deployment are used.");
