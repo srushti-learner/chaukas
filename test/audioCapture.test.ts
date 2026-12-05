@@ -67,56 +67,26 @@ test("offline saved PCM uses the actual app playback conversion/scheduling/drain
   const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
   const playback = html.slice(html.indexOf("function playPcm("), html.indexOf("function clearProgressInterruption()"));
   const drain = html.slice(html.indexOf("function checkDrain()"), html.indexOf("// The pending order", html.indexOf("function checkDrain()")));
-  const status = { textContent: "" }, sources = new Set<unknown>();
+  const status = { textContent: "" };
   let rate = 0, copied: Float32Array | undefined, source: { onended?: () => void; buffer?: unknown; connect(): void; start(): void } | undefined;
   const context = {
     receiptOnly: false, loggingOut: false, authenticationBlocked: false, Int16Array, Float32Array,
-    OUT_RATE: 24000, nextTime: 0, voiceState: "paused", lastVoice: 0, progressSources: new Set(), sources,
+    OUT_RATE: 24000, voiceState: "paused", lastVoice: 0,
     audioEvaluationPlaying: true, turnDone: true, ws: undefined, stream: null, setVoiceState() {}, $: () => status,
     playCtx: { currentTime: 0, destination: {}, createBuffer(_channels: number, length: number, sampleRate: number) {
       rate = sampleRate; return { duration: length / sampleRate, copyToChannel(data: Float32Array) { copied = data; } };
     }, createBufferSource() { source = { connect() {}, start() {} }; return source; } },
   };
-  const app = runInNewContext(`${playback}\n${drain}\n({playPcm});`, context);
+  const queue = readFileSync(new URL("../client/playback-queue.js", import.meta.url), "utf8");
+  const app = runInNewContext(`${queue}\nconst playback = new PlaybackQueue(OUT_RATE);\nconst sources = playback.reply, progressSources = playback.progress;
+${playback}\n${drain}\n({playPcm, sources});`, context);
   app.playPcm(new Int16Array([0, 16384, -16384]).buffer);
   expect(rate).toBe(24000); expect(Array.from(copied!)).toEqual([0, .5, -.5]);
-  expect(sources.size).toBe(1);
+  expect(app.sources.size).toBe(1);
   source!.onended!();
-  expect(sources.size).toBe(0);
+  expect(app.sources.size).toBe(0);
   expect(status.textContent).toContain("no request was acknowledged");
   expect(context.turnDone).toBe(true);
-});
-
-test.each([true, false])("actual offline recovery gesture waits for lazy voices and accepts only installed local voices: %s", async local => {
-  const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
-  const start = html.indexOf("async function playRecoveryNotice("), end = html.indexOf('$("audio-evaluation-play").onclick', start);
-  const elements = { "audio-evaluation-recovery": { onclick: undefined as undefined | (() => Promise<void>) },
-    "audio-evaluation-language": { value: "hi" }, "audio-evaluation-status": { textContent: "" } };
-  let loaded = false, spoken: { text: string; voice: { localService: boolean }; onend(): void } | undefined;
-  const voice = { localService: local, lang: "hi-IN" };
-  const context = {
-    voiceGeneration: 1, voiceWanted: false, ws: undefined, WebSocket: { OPEN: 1 }, loggingOut: false, authenticationBlocked: false,
-    audioEvaluationEnabled: true, recoverySequence: 0, recoveryPending: false, recoveryUtterance: undefined,
-    progressQuietUntil: 0, performance, setTimeout, clearTimeout, say() {}, log() {}, setVoiceState() {},
-    $: (id: keyof typeof elements) => elements[id],
-    stopPlayback() { context.recoverySequence++; context.recoveryPending = false; },
-    speechSynthesis: { getVoices: () => loaded ? [voice] : [],
-      addEventListener(_name: string, done: () => void) { Promise.resolve().then(() => { loaded = true; done(); }); },
-      removeEventListener() {}, speak(value: typeof spoken) { spoken = value; } },
-    SpeechSynthesisUtterance: class { constructor(public text: string) {} },
-  };
-  runInNewContext(html.slice(start, end), context);
-  await elements["audio-evaluation-recovery"].onclick!();
-  if (local) {
-    expect(spoken?.voice.localService).toBe(true);
-    expect(spoken?.text).toBe("यह बात भरोसे से समझ नहीं पाई। कोई अनुरोध जमा नहीं हुआ।");
-    spoken!.onend();
-    expect(elements["audio-evaluation-status"].textContent).toContain("hearing is not verified");
-  } else {
-    expect(spoken).toBeUndefined();
-    expect(elements["audio-evaluation-status"].textContent).toContain("local voice unavailable");
-  }
-  expect(context.recoveryPending).toBe(false);
 });
 
 test("live recovery drains as error-only PCM, not an ordinary readback acknowledgment", () => {

@@ -60,6 +60,7 @@ test("live aliases enable actual microphone assets but expose no plant backend o
   const page = await ui.request("/?preview=engineer");
   expect(page.body).toContain('data-prototype-voice="true"');
   expect(page.body).toContain('src="/audio/progress-speech.js"');
+  expect(page.body).toContain('src="/audio/playback-queue.js"');
   expect(page.headers["content-security-policy"]).toContain("connect-src 'self'");
   expect(page.headers["content-security-policy"]).toContain("worker-src blob:");
   expect(page.headers["permissions-policy"]).toContain("microphone=(self)");

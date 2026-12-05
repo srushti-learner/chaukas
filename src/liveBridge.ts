@@ -29,7 +29,6 @@ import { normalize, numbers } from "./normalize.js";
 import { answerer, generalProvider, inventoryQuestion, sourceFailureSpeech, needsBrowserWeatherLocation, validateWeatherLocation, WEATHER_LOCATION_MAX_AGE_MS, type Answerer, type WeatherLocation } from "./answers.js";
 import { operationalSpeechLabels, renderOperationalReply } from "./operationalReply.js";
 import { WorkStatus, receipt, internalRequestId, progressText, SLOW_PROGRESS_MS, PROGRESS_COOLDOWN_MS, type WorkItem, type WorkStage } from "./workStatus.js";
-import { nativeProgressAudio } from "./progressAudio.js";
 import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
@@ -289,8 +288,8 @@ export class LiveBridge implements Bridge {
       ? groundedAnswerer(translationClient, cfg.generalAnswerModel, translationLocation) : undefined);
     this.vad = new UtteranceBuffer(cfg);
     this.work = new WorkStatus(session.id, event => this.toClient("event", { ...event }));
-    const progressClient = this.client;
-    this.progressSpeaker = progressSpeaker ?? (progressClient ? (text, signal) => nativeProgressAudio(progressClient, this.cfg, text, signal, this.pricingLocation) : undefined);
+    // Spoken progress is off unless a speaker is injected: a separate Live generation cannot match the primary voice.
+    this.progressSpeaker = progressSpeaker;
     this.workHeartbeat = setInterval(() => {
       if (this.work.active) this.work.update(this.work.active, this.work.active.stage);
     }, 1000);
@@ -716,6 +715,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const sc = msg.serverContent;
     if (sc) {
       if (sc.interrupted) {
+        // Barge-in: the client flushes all queued audio first; the safety invalidation below still runs in this tick.
+        this.toClient("event", { type: "interrupted" });
         this.failReadSpeech();
         if (this.semanticRepair) this.userText = "";
         this.semanticRepair = undefined;
@@ -727,7 +728,6 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
         this.chaukas.invalidate(this.session, "interrupted_during_readback");
         this.awaitingReadbackAudio = this.readbackAudioStarted = false;
-        this.toClient("event", { type: "interrupted" });
         this.sendCard();
       }
       if (sc.inputTranscription?.text) {
