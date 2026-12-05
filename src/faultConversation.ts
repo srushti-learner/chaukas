@@ -96,19 +96,24 @@ export function faultMachineName(text: string): string | undefined {
   return name;
 }
 
+const DESCRIPTIVE_SOUND = /\b(?:rattl|grind|squeal|hiss|bang|knock|buzz|hum|click|scrap|metallic|loud|soft|groan|growl|clank|thump|whin|leak|vibrat|overheat)\w*|घरघर|खड़खड़|खडखड|कर्कश|घासल्यासारख|धडधड|गळती|थरथर|चीख|सीटी|घिस|धक|खट|भनभन|तेज़|तेज|धीमी|कंपन|रिसाव|लीक|गरम|गर्म/iu;
+
 export function observeFault(state: FaultDiscussion, text: string, initial = false,
   observations?: { description?: string; onset?: string; pattern?: string }): { accepted: boolean; timingOnly: boolean } {
   if (observations !== undefined) {
-    if (observations.description) state.description = observations.description;
+    // The model's grounded quotes win. When it leaves the description empty but the worker plainly
+    // described the symptom ("तेज खटखट"), keep the worker's words so we never ask for them again.
+    const description = observations.description ?? (DESCRIPTIVE_SOUND.test(text) ? text.trim() : undefined);
+    if (description) state.description = description;
     if (observations.onset) { state.onset = observations.onset; state.onsetObservedAt = Date.now(); }
     if (observations.pattern) state.pattern = observations.pattern;
     state.details = [...new Set([state.description, state.onset, state.pattern].filter((value): value is string => !!value))];
-    return { accepted: Object.keys(observations).length > 0,
-      timingOnly: !!observations.onset && !observations.description && !observations.pattern };
+    return { accepted: !!description || Object.keys(observations).length > 0,
+      timingOnly: !!observations.onset && !description && !observations.pattern };
   }
   const onset = /\b(?:ago|since|yesterday|today|morning|afternoon|evening|started|first noticed|just now|earlier|recently|last night)\b|\b(?:\d+|one|two|five|ten)\s+(?:seconds?|minutes?|hours?|days?)\b|पहले|सुबह|शाम|दोपहर|कल|आज|अभी|थोड़ी देर|से शुरू|[0-9०-९]+\s*(?:मिनट|घंटे?|दिन)|(?:[0-9०-९]+|एक|एका|दोन|तीन|चार|पाच|सहा|सात|आठ|नऊ|दहा|पंधरा|वीस|काही|अर्ध्या)\s*(?:सेकंद|मिनिट|तास|दिवस)(?:ां|ा|े)?\s*(?:आधी|पूर्वी|पासून)|आत्ताच|सकाळपासून|काल\s*(?:सकाळी|संध्याकाळी|रात्री)/iu.test(text);
   const pattern = /\b(?:continuous|continuously|intermittent|intermittently|constant|constantly|always|sometimes|occasionally|on and off|comes and goes|every few)\b|लगातार|रुक[- ]रुक|बीच[- ]बीच|कभी[- ]कभी|बार[- ]बार|सतत|मधून[- ]?मधून|अधून[- ]?मधून/iu.test(text);
-  const descriptive = /\b(?:rattl|grind|squeal|hiss|bang|knock|buzz|hum|click|scrap|metallic|loud|soft|groan|growl|clank|thump|whin|leak|vibrat|overheat)\w*|घरघर|खड़खड़|खडखड|कर्कश|घासल्यासारख|धडधड|गळती|थरथर|चीख|सीटी|घिस|धक|खट|भनभन|तेज़|तेज|धीमी|कंपन|रिसाव|लीक|गरम|गर्म/iu.test(text);
+  const descriptive = DESCRIPTIVE_SOUND.test(text);
   const unknown = /\b(?:not sure|don['’]?t know|cannot describe|can['’]?t describe|no idea|don['’]?t remember)\b|पता नहीं|नहीं पता|मालूम नहीं|नहीं मालूम|याद नहीं|बता नहीं|माहित नाही|आठवत नाही|सांगता येत नाही/iu.test(text);
   if (onset) { state.onset = text; state.onsetObservedAt = Date.now(); }
   if (pattern) state.pattern = text;

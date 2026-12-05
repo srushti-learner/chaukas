@@ -320,6 +320,16 @@ describe("machine identity during a fault discussion", () => {
     });
   }
 
+  it("keeps a sound the worker plainly described even when the model extracted no observation", async () => {
+    const chat = conversation();
+    try {
+      const out = await chat.turn("एक प्रेस से तेज खटखट की आवाज आ रही है और नीचे तेल टपक रहा है।", ...fault, "hi");
+      expect(chat.session.symptom?.description).toMatch(/तेज खटखट/);
+      expect(chat.session.symptom?.phase).not.toBe("sound");
+      expect(out.say).not.toMatch(/आवाज़ कैसी थी/);
+    } finally { chat.close(); }
+  });
+
   it("a bare हाँ after the offer to read the registered machines reads them and keeps the fault", async () => {
     const chat = conversation();
     try {
