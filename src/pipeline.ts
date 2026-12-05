@@ -1837,13 +1837,16 @@ export class Chaukas {
           + "re-propose on their behalf; wait for their next reply and pass it to user_reply.",
       });
     }
-    // A correction the model labelled without slots ("प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली") still names a
-    // machine in the worker's own words. Act on that instead of hoping the model re-proposes: the same machine as the
-    // read-back keeps the request and replays it; a different registered machine re-proposes with only that changed.
+    // A machine correction ("प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली") is narrowed to the one registered name the
+    // worker's words contain, whether the model gave no slots or quoted a machine span with trailing qualifiers.
+    // Act on that instead of hoping the model re-proposes: the same machine as the read-back keeps the request and
+    // replays it; a different registered machine re-proposes with only that changed.
     const slotFields = (["machine", "part", "quantity", "issue"] as const).filter(field => dialogueSlots?.[field] !== undefined);
-    if (dialogueAct === "correction" && !slotFields.length && p.action.machineId && !p.action.note && !p.action.edit
+    const machineSlot = slotFields.length === 1 && slotFields[0] === "machine" && typeof dialogueSlots?.machine === "string"
+      && dialogueSlots.machine.trim() && quotedEntity(text, dialogueSlots.machine) ? dialogueSlots.machine : undefined;
+    if (dialogueAct === "correction" && (!slotFields.length || machineSlot) && p.action.machineId && !p.action.note && !p.action.edit
       && !p.action.effect && p.action.parts.length <= 1) {
-      const span = this.spokenEntity("machine", text);
+      const span = this.spokenEntity("machine", machineSlot ?? text);
       const heard = this.index.resolve("machine", span);
       const machineId = heard.status === "resolved" ? top(heard)?.id : undefined;
       if (machineId === p.action.machineId) {
