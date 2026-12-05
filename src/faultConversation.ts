@@ -1,3 +1,47 @@
+import { assetNameCategory, type AssetCategory } from "./assetQuery.js";
+import { normalize } from "./normalize.js";
+import { quoteForm } from "./voiceIntent.js";
+
+const NEGATION = /^(?:नहीं|नही|नहिं|ना|nahi|nahin|nahii|nai|no|nope|not)$/iu;
+const SPAN_FILLER = /^(?:हाँ|हां|जी|haan|han|yes|yeah|ok|okay|ओके|अरे|arre|बल्कि|balki|actually|मतलब|matlab|यानी|yaani)$/iu;
+const SPAN_TERMS: Record<string, string> = { "पार्ट": "part", "पार्ट्स": "part", parts: "part", "equipment": "machine" };
+const GENERIC_TERMS = new Set(["machine", "motor", "pump", "part"]);
+const bare = (word: string) => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "");
+const canonicalSpan = (value: string) => normalize(quoteForm(value)).split(" ").filter(Boolean)
+  .map(word => SPAN_TERMS[word] ?? assetNameCategory(word) ?? word).join(" ");
+
+/** Strip yes/no words, fillers and punctuation from the edges of a quoted equipment span. */
+export function equipmentSpan(value: string): { span: string; leadingNegation: boolean; trailingNegation: boolean } {
+  const words = value.trim().split(/\s+/u).filter(word => bare(word));
+  let leadingNegation = false, trailingNegation = false;
+  while (words.length && (NEGATION.test(bare(words[0])) || SPAN_FILLER.test(bare(words[0])))) {
+    leadingNegation ||= NEGATION.test(bare(words[0])); words.shift();
+  }
+  while (words.length && (NEGATION.test(bare(words.at(-1)!)) || SPAN_FILLER.test(bare(words.at(-1)!)))) {
+    trailingNegation ||= NEGATION.test(bare(words.at(-1)!)); words.pop();
+  }
+  const span = words.join(" ").replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, "");
+  return { span, leadingNegation, trailingNegation };
+}
+
+/** The worker's own words matching a quoted equipment span across harmless script/number variance, or undefined. */
+export function turnSpan(text: string, quote: string): string | undefined {
+  const target = canonicalSpan(quote);
+  if (!target) return;
+  const words = text.trim().split(/\s+/u);
+  for (let start = 0; start < words.length; start++)
+    for (let end = start + 1; end <= words.length; end++) {
+      const span = words.slice(start, end).join(" ").replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, "");
+      if (span && canonicalSpan(span) === target) return span;
+    }
+}
+
+/** A bare category/component word ("motor", "मोटर पार्ट", "machine"), not a registered-name candidate. */
+export function genericEquipment(span: string): boolean {
+  const words = canonicalSpan(span).split(" ").filter(Boolean);
+  return words.length > 0 && words.every(word => GENERIC_TERMS.has(word));
+}
+
 export type FaultPhase = "sound" | "onset" | "machine" | "pattern" | "history" | "report" | "changed";
 export interface FaultDiscussion {
   symptom: string;
@@ -7,6 +51,11 @@ export interface FaultDiscussion {
   unresolvedMachine?: string;
   machineChoices?: string[];
   machineCandidate?: string;
+  /** Offered candidates the worker said no to; never offered again in this discussion. */
+  rejectedMachines?: string[];
+  missingMachineCategory?: AssetCategory;
+  machineHelp?: "list" | "supervisor" | "paused";
+  machinePromptFingerprint?: string;
   phase: FaultPhase;
   scope: string;
   description?: string;
@@ -23,7 +72,7 @@ export function faultMachineName(text: string): string | undefined {
   const prefix = subject.match(/\bfrom\s+(.+?)[.!?।]*$/iu)?.[1]
     ?? subject.match(/^(.+?)\s+(?:में|से|का|की|is|has|started|makes?|was)\s+/iu)?.[1];
   if (!prefix && symptomObservation(text)) return;
-  const name = (prefix ?? subject).trim().replace(/^(?:(?:the|my|our|machine|मशीन)\s+)+/iu, "").replace(/[.!?।]+$/u, "");
+  const name = equipmentSpan((prefix ?? subject).trim().replace(/^(?:(?:the|my|our|machine|मशीन)\s+)+/iu, "")).span;
   if (name.length > 160 || !/\b(?:pump|motor|compressor|conveyor|fan|press|furnace|boiler|lathe)\b|पंप|पम्प|मोटर|कंप्रेसर|कन्वेयर|प्रेस|भट्टी/iu.test(name)) return;
   if (/^(?:pump|motor|compressor|conveyor|fan|press|furnace|boiler|lathe|machine|पंप|पम्प|मोटर|मशीन)$/iu.test(name)) return;
   return name;

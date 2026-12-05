@@ -6,6 +6,7 @@ import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
 import type { NumberSpeech } from "./numberSpeech.js";
 import type { ExecResult } from "./executor.js";
 import type { Storage } from "./storage.js";
+import { assetNameCategory } from "./assetQuery.js";
 
 export const CONVERSATION_LIFETIME = 8 * 60 * 60 * 1000;
 export const CONVERSATION_IDLE = 2 * 60 * 1000;
@@ -74,7 +75,12 @@ function symptom(value: unknown): value is FaultDiscussion {
     && typeof value.phase === "string" && ["sound", "onset", "machine", "pattern", "history", "report", "changed"].includes(value.phase)
     && typeof value.scope === "string" && value.scope.length <= 30_000
     && ["machine", "unresolvedMachine", "machineCandidate", "description", "onset", "pattern", "lastInput"].every(k => value[k] === undefined || text(value[k]))
+    && (value.rejectedMachines === undefined || Array.isArray(value.rejectedMachines) && value.rejectedMachines.length <= 8 && value.rejectedMachines.every(text))
     && (value.machineChoices === undefined || Array.isArray(value.machineChoices) && value.machineChoices.length <= 3 && value.machineChoices.every(text))
+    && (value.missingMachineCategory === undefined || typeof value.missingMachineCategory === "string"
+      && assetNameCategory(value.missingMachineCategory) === value.missingMachineCategory)
+    && (value.machineHelp === undefined || typeof value.machineHelp === "string" && ["list", "supervisor", "paused"].includes(value.machineHelp))
+    && (value.machinePromptFingerprint === undefined || typeof value.machinePromptFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.machinePromptFingerprint))
     && (value.observedAt === undefined || time(value.observedAt))
     && (value.onsetObservedAt === undefined || time(value.onsetObservedAt));
 }

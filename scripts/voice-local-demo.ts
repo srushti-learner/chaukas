@@ -1,0 +1,53 @@
+import { existsSync } from "node:fs";
+import { configFromEnv, defaultConfig } from "../src/config.js";
+import { connect } from "../src/db.js";
+import { createApp } from "../src/server.js";
+import { demoEngineer, demoHistoryReader, demoObservationDocument } from "./ragFixtures.js";
+
+for (const file of ["secrets.env", ".env"]) if (existsSync(file)) process.loadEnvFile(file);
+const port = Number(process.env.DEMO_PORT ?? 8111);
+if (!Number.isInteger(port) || port < 1024 || port > 65535 || port >= 8097 && port <= 8100)
+  throw new Error("Choose an unused DEMO_PORT above 1023, excluding preserved ports 8097-8100.");
+const inherited = configFromEnv();
+const cfg = defaultConfig({
+  dbPath: ":memory:", environment: "development", deploymentMode: "local",
+  cmmsProvider: "local", maintainxWritesEnabled: false, webAnswersEnabled: false,
+  ragEnabled: true, ragTransferApproved: true,
+  plantTenant: demoEngineer.tenant, plantSite: demoEngineer.site,
+  voicePlanDiagnosticsEnabled: true, secondListenHintDiagnosticsEnabled: true,
+  secondListenEnabled: !process.argv.includes("--without-second-listen"),
+  useVertex: inherited.useVertex, vertexProject: inherited.vertexProject, vertexLocation: inherited.vertexLocation,
+  liveModel: inherited.liveModel, secondListenModel: inherited.secondListenModel,
+  generalAnswerModel: inherited.generalAnswerModel, replyTranslationModel: inherited.replyTranslationModel,
+  ragLocalModel: inherited.ragLocalModel, ragLocalModelDirectory: inherited.ragLocalModelDirectory,
+  voice: inherited.voice, voiceStyle: inherited.voiceStyle,
+});
+const conn = connect(":memory:");
+const app = createApp({ cfg, conn, localDemo: true, localDemoLive: true, secondListener: "auto" });
+app.chaukas.executor.cmmsRead = demoHistoryReader(conn);
+const close = async () => { try { await app.close(); } finally { conn.close(); } };
+try {
+  for (const asset of demoEngineer.assets) {
+    const { manifest, bytes } = demoObservationDocument(asset);
+    await app.chaukas.knowledge!.registerAsset(demoEngineer, asset, manifest.model);
+    const doc = await app.chaukas.knowledge!.ingest(demoEngineer, manifest, bytes);
+    if (process.argv.includes("--index-documents")) await app.chaukas.knowledge!.decide(demoEngineer, doc.id,
+      doc.checksum, "approved", "Synthetic fixture author reviewed this exact reference; no real plant approval is asserted.");
+  }
+  await new Promise<void>((resolve, reject) => {
+    app.server.once("error", reject);
+    app.server.listen(port, "127.0.0.1", resolve);
+  });
+  console.log(JSON.stringify({ url: `http://127.0.0.1:${port}`, pid: process.pid,
+    revision: process.env.DEMO_SOURCE_REVISION ?? "working-tree",
+    synthetic: true, database: "disposable memory", cmmsWrites: "local store only",
+    secondListen: cfg.secondListenEnabled, redactedHintTrace: true,
+    indexedDocuments: process.argv.includes("--index-documents") }));
+  console.log("Gemini calls bill to the configured account/project. No live plant records or cloud deployment are used.");
+  console.log("Documents are synthetic. Without --index-documents, retrieval is deliberately unqualified/unapproved.");
+  process.once("SIGTERM", () => void close().then(() => process.exit(0)));
+  process.once("SIGINT", () => void close().then(() => process.exit(0)));
+} catch (error) {
+  await close();
+  throw error;
+}

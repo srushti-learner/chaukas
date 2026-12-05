@@ -118,6 +118,37 @@ test.each([true, false])("actual offline recovery gesture waits for lazy voices 
   }
   expect(context.recoveryPending).toBe(false);
 });
+
+test("live recovery drains as error-only PCM, not an ordinary readback acknowledgment", () => {
+  const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
+  const drain = html.slice(html.indexOf("function checkDrain()"), html.indexOf("// The pending order", html.indexOf("function checkDrain()")));
+  const packets: string[] = [], sources = new Set([{}]);
+  const context = { audioEvaluationPlaying: false, turnDone: true, sources, recoveryVoice: { turn_id: "recovery", complete: true },
+    ws: { readyState: 1, send: (packet: string) => packets.push(packet) }, stream: null, setVoiceState() {} };
+  const check = runInNewContext(drain + "\ncheckDrain;", context);
+  check(); expect(packets).toEqual([]);
+  sources.clear(); check();
+  expect(packets.map(packet => JSON.parse(packet))).toEqual([{ type: "error_recovery_done", turn_id: "recovery", status: "played" }]);
+});
+
+test("the actual client shows approved text and never uses OS speech for live interpretation recovery", () => {
+  const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf8");
+  const handler = html.slice(html.indexOf("function onServer("), html.indexOf("function showProgressAvailability()"));
+  const caption = { textContent: "" }, message = { textContent: "" };
+  let osSpeech = false;
+  const context = { loggingOut: false, receiptOnly: false, recoveryVoice: undefined, approvedReply: undefined, replyCaption: "",
+    lastMessage: message, sources: new Set(), say(_who: string, text: string) { message.textContent += text; },
+    stopPlayback() {}, setVoiceState() {}, armConversationIdle() {}, $: () => caption,
+    speechSynthesis: { speak() { osSpeech = true; } } };
+  const handle = runInNewContext(handler + "\nonServer;", context);
+  const event = (value: object) => handle({ data: JSON.stringify(value) });
+  event({ type: "localized_reply", text: "कोई दूसरा दर्ज नाम?", source: "template" });
+  event({ type: "assistant_text", text: "कोई دوسرا दर्ज नाम?" });
+  expect(message.textContent).toBe("कोई दूसरा दर्ज नाम?");
+  event({ type: "error_recovery", voice: "live", authority: "error_only", turn_id: "e", text: "मशीन का नाम बताइए।" });
+  expect(osSpeech).toBe(false); expect(context.recoveryVoice).toEqual({ turn_id: "e", complete: false });
+  expect(message.textContent).toBe("मशीन का नाम बताइए।");
+});
 test("the actual neural worklet plus detector rejects sustained synthetic noise rather than mistaking energy for speech", async () => {
   const pcm = Buffer.alloc(16000 * 2 * 2);
   for (let i = 0; i < pcm.length / 2; i++)

@@ -62,6 +62,7 @@ export interface Config {
   denoisingCandidateEnabled: boolean;
   automaticProgressInterruptionEnabled: boolean;
   voicePlanDiagnosticsEnabled: boolean;
+  secondListenHintDiagnosticsEnabled: boolean;
 
   // --- how to reach Google. See src/genai.ts.
   // false: an AI Studio API key from the environment. true: Vertex AI on Google Cloud, signed in with
@@ -166,6 +167,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     denoisingCandidateEnabled: false,
     automaticProgressInterruptionEnabled: false,
     voicePlanDiagnosticsEnabled: false,
+    secondListenHintDiagnosticsEnabled: false,
     useVertex: false,
     vertexProject: "",
     vertexLocation: "",
@@ -263,6 +265,7 @@ export function configFromEnv(): Config {
   d.denoisingCandidateEnabled = b("RNNOISE_CANDIDATE_ENABLED", d.denoisingCandidateEnabled);
   d.automaticProgressInterruptionEnabled = b("AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED", d.automaticProgressInterruptionEnabled);
   d.voicePlanDiagnosticsEnabled = b("VOICE_PLAN_DIAGNOSTICS_ENABLED", false);
+  d.secondListenHintDiagnosticsEnabled = b("SECOND_LISTEN_HINT_DIAGNOSTICS_ENABLED", false);
   if (d.voicePlanDiagnosticsEnabled && (d.environment !== "development" || d.deploymentMode !== "local"))
     throw new Error("Voice plan diagnostics are limited to local development/evaluation.");
   // GOOGLE_GENAI_USE_VERTEXAI is the library's own variable; USE_VERTEX is the short form for secrets.env.

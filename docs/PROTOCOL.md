@@ -60,18 +60,31 @@ readback, confirmation and engineer-approval path.
 
 An exhausted interpretation repair emits visible `error` first, then
 `{"type":"error_recovery","reason":"interpretation","authority":"error_only","language":"hi","text":"<authoritative template>","turn_id":"<tool turn>"}`.
-This is **text for browser-local SpeechSynthesis**, not server recovery PCM. The actual
-app waits at most one second for `voiceschanged`, selects a matching installed
-`localService` voice, pauses microphone forwarding during recovery and reports
+The event additionally includes `voice:live`. The primary Live session speaks only
+the approved recovery. Its PCM is bounded and buffered until completed transcription
+matches the gateway text; an unverified or incomplete recovery is not released.
+The app uses its ordinary PCM scheduler, but after actual drain reports
 `{"type":"error_recovery_done","turn_id":"<same turn>","status":"played|unavailable"}`.
-The server accepts a bounded, connection-local outstanding recovery ID once and emits
+The server emits source delivery with status `complete/incomplete/superseded`; the
+client's later receipt is informational. The server accepts its bounded outstanding ID once and emits
 `error_recovery_delivery` with `authority:error_only`, `reported:true`,
 `hearingVerified:false`. This informational receipt never calls `playback_done`.
-Native-only clients without local speech must report unavailable, not synthesize substitute
-audio. Offline English/Hindi Play checks exercise this same handler without a socket.
-Recovery delivery is not a Live-generation completion marker. A handled silent error
-completion may emit no final `turn_complete`; clients must retain the separate recovery
-outcome and bounded timeout rather than claim a final answer/audio drain.
+No OS TTS or additional provider session is used for live recovery. Offline English/Hindi
+OS-voice Play checks are disconnected diagnostics only.
+Final recovery generation emits `turn_complete` with `final:true,output:error_recovery`;
+incomplete/timed-out recovery emits `output:recovery_error`. Intermediate tool-turn
+completion is not final, and source delivery is not proof of listener hearing.
+
+An unknown `discuss_fault` machine offers scoped names, never a guessed selection.
+`machine_relation:unknown` advances list/visible-label help and then supervisor guidance.
+A bare number may offer a single actual registered candidate; only the worker's explicit
+choice identifies it. Second-listen suggestions use the same current clip, never its
+transcript as authoritative text and never restored write evidence. A later write uses its
+own clip and unchanged vote/readback/confirmation gates.
+`SECOND_LISTEN_HINT_DIAGNOSTICS_ENABLED` defaults false. Its optional trace/audit note
+contains only `status:ok|none|timeout|error|not_started` and `candidate_offered:boolean`,
+with no audio, transcript or identity. Unlike detailed plan diagnostics it is safe to
+enable explicitly in production. This PR does not enable it on a live service.
 
 `VOICE_PLAN_DIAGNOSTICS_ENABLED=true` is development/local-only and defaults off.
 It records actual selected safe enums and validation categories in existing trace/audit
