@@ -1,5 +1,5 @@
 import { classifyReply, confirmationCore } from "./confirm.js";
-import { LANGUAGES, type Language } from "./language.js";
+import { asciiDigits, DIGIT_NAMES, LANGUAGES, NATIVE_DIGITS, NATIVE_NUMBERS, TEEN_NAMES, type Language } from "./language.js";
 import { groundedObservation, quoteForm, voiceTurn, VoiceIntentError, VOICE_FIELDS, type VoiceTurn } from "./voiceIntent.js";
 
 export const DIALOGUE_ACTS = ["ask_info", "discuss_fault", "request_action", "provide_entity", "correction",
@@ -136,6 +136,15 @@ function valid(value: unknown, schema: Record<string, unknown>, depth = 0): bool
 }
 
 const SLOT_MISMATCH = "Dialogue slots do not match the selected operation.";
+
+const SPOKEN_NUMBERS: ReadonlyMap<string, number> = new Map([
+  ...Object.entries(NATIVE_DIGITS), ...Object.entries(NATIVE_NUMBERS),
+  ...DIGIT_NAMES.en.map((word, value) => [word, value] as const), ...TEEN_NAMES.en.map((word, value) => [word, value + 10] as const),
+]);
+/** quoteForm plus one numeral form, so an echo that writes "चौदह" for a spoken "14" still matches; negations stay distinct. */
+function requestQuoteForm(text: string): string {
+  return quoteForm(asciiDigits(text)).split(" ").map(word => String(SPOKEN_NUMBERS.get(word.normalize("NFKC")) ?? word)).join(" ");
+}
 // Slots a contextual (tool-less) act may carry; routeDialogue reads only these.
 const CONTEXT_SLOTS = ["machine", "part", "text", "quantity", "issue", "value", "priority", "topic", "symptom_type",
   "action", "machine_relation"];
@@ -246,8 +255,13 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
     slots = Object.fromEntries(Object.entries(row(slots)).filter(([key]) => key === "machine" || key === "symptom_type"));
   }
   if (data.request_quote !== undefined
-    && (typeof data.request_quote !== "string" || quoteForm(data.request_quote) !== quoteForm(actual)))
-    throw new VoiceIntentError("A request quote must preserve this entire worker turn.");
+    && (typeof data.request_quote !== "string" || requestQuoteForm(data.request_quote) !== requestQuoteForm(actual))) {
+    // The whole-turn quote guards a write against dropped negations; a correction or reply proposes none, so a
+    // re-worded echo there is noise and must not fail the worker's turn.
+    if (finalAct === "request_action" && tool && WRITE_DIALOGUE_TOOLS.includes(tool))
+      throw new VoiceIntentError("A request quote must preserve this entire worker turn.");
+    normalized.push("request_quote");
+  }
   if (act === "ask_info" && tool && !READ_TOOLS.includes(tool))
     throw new VoiceIntentError("An information act requires a read-only operation.");
   if (act === "smalltalk" && tool && tool !== "converse" && tool !== "set_number_speech")
@@ -298,6 +312,13 @@ export function routeDialogue(plan: DialoguePlan, context: DialogueContext, actu
   if (plan.act === "emergency") return route("dialogue_emergency");
   if (plan.confidence < 0.6 || plan.act === "unclear") return route("dialogue_unclear");
   if (plan.act === "cancel") return route("dialogue_cancel");
+  // "What were we talking about?" continues the open thread instead of restarting: the read-back or missing field
+  // still waiting, else a recap of the fault facts heard so far. With nothing open it is ordinary conversation.
+  if ((plan.act === "ask_info" || plan.act === "smalltalk") && plan.slots.topic === "recap") {
+    if (context.requestPending) return route("user_reply", { ...args, text: actual });
+    if (context.clarificationPending) return route("clarify_request", { ...args, text: actual });
+    if (context.faultPhase) return route("discuss_fault", { ...args, text: actual, action: "summary", symptom_type: "other" });
+  }
   // "हाँ" right after "…I can read out the registered machines" accepts that offer, whichever act the model gave it.
   if (context.machineListOffered && !context.requestPending && !context.clarificationPending
     && ["confirm", "ask_info", "smalltalk", "provide_entity"].includes(plan.act) && (!plan.tool || plan.tool === "converse")

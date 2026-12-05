@@ -145,8 +145,8 @@ export const TOOLS: [string, string, Record<string, unknown>][] = [
     obj({ question: S, component: { type: "string", enum: ["date", "time"] } }, ["question", "component"])],
   ["get_weather", "Current OUTDOOR temperature only. Pass only a city explicitly requested by the worker. Omit location for here/my location: the gateway automatically requests browser-permissioned coordinates when needed, then completes this question. Never invent GPS coordinates. Not indoor readings or forecasts.",
     obj({ question: S, location: S, measurement: { type: "string", enum: ["current_temperature", "unsupported"] } }, ["question", "measurement"])],
-  ["converse", "Greeting, identity, permitted capabilities, language preference, or an explicit unsupported-operation explanation. Return the worker's greeting (morning/afternoon/evening), not an unsolicited introduction. Deleting a work order is unsupported: use topic unsupported_operation and operation delete_work_order, not plant-document lookup or manage_cmms. This tool never performs work or changes the current record.",
-    obj({ topic: { type: "string", enum: ["greeting", "gratitude", "acknowledgment", "farewell", "identity", "capabilities", "language", "unsupported_operation"] }, text: S,
+  ["converse", "Greeting, identity, permitted capabilities, language preference, a recap of what this conversation was about (topic recap, e.g. 'हम किस बारे में बात कर रहे थे?'), or an explicit unsupported-operation explanation. Return the worker's greeting (morning/afternoon/evening), not an unsolicited introduction. Deleting a work order is unsupported: use topic unsupported_operation and operation delete_work_order, not plant-document lookup or manage_cmms. This tool never performs work or changes the current record.",
+    obj({ topic: { type: "string", enum: ["greeting", "gratitude", "acknowledgment", "farewell", "identity", "capabilities", "language", "recap", "unsupported_operation"] }, text: S,
       salutation: { type: "string", enum: ["hello", "morning", "afternoon", "evening"], description: "For greetings, mirror the worker's greeting, not the current clock." },
       operation: { type: "string", enum: ["delete_work_order"] } }, ["topic", "text"])],
   ["report_breakdown", "Start or report a breakdown, including an intent to register one with no machine or fault supplied yet. Pass empty strings for missing machine/issue; the gateway asks missing fields in the worker's language. Do not use converse or speak your own clarification. Optionally includes spare parts needed.",
@@ -1144,7 +1144,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
             throw new VoiceIntentError("Only a positively requested deletion uses this unsupported-operation response; previews and corrections use their matching tool.");
           await this.chaukas.authoriseSession(this.session);
           out = { status: "blocked", say: "Work-order deletion is not supported.", operation: { kind: "unsupported_operation", operation: "delete_work_order" } };
-        } else if (topic === undefined || topic === "greeting" || topic === "language") {
+        } else if (topic === undefined || topic === "greeting" || topic === "language" || topic === "recap") {
+          // A recap with an open fault or request is routed to it (routeDialogue); here nothing is open to recap.
           const salutation = (["hello", "morning", "afternoon", "evening"] as const).find(value => value === args.salutation);
           if (args.salutation !== undefined && !salutation) throw new VoiceIntentError("Specify a valid greeting salutation.");
           out = { status: "conversation", say: "Hello. Tell me what you need.", operation: { kind: "greeting", salutation } };

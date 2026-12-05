@@ -51,6 +51,22 @@ test("uncertain requests clarify instead of proposing an action; source quotes c
   expect(routeDialogue(request, context, "Create a request for Pump 3 noise.").name).toBe("dialogue_unclear");
 });
 
+test("a re-worded request quote fails only a write; numerals spoken as words still match the whole turn", () => {
+  // Recorded on live voice: the self-correction failed twice because the echo spelled the numbers out.
+  const actual = "प्रेस 14 नहीं, नहीं, प्रेस 4 लाइन 1 वाली।";
+  const correction = parseDialoguePlan(plan("correction", { request_quote: "प्रेस चौदह नहीं नहीं प्रेस चार लाइन एक वाली",
+    slots: { machine: "प्रेस 4 लाइन 1 वाली" } }), actual, TOOLS);
+  expect(correction).toMatchObject({ act: "correction", slots: { machine: "प्रेस 4 लाइन 1 वाली" } });
+  expect(correction.normalized).toEqual([]);
+  const paraphrase = parseDialoguePlan(plan("correction", { request_quote: "Press 4 on line 1", slots: {} }), actual, TOOLS);
+  expect(paraphrase.normalized).toEqual(["request_quote"]);
+  const request = "Hydraulic Press 14 का वर्क ऑर्डर बना दो।";
+  expect(parseDialoguePlan(plan("request_action", { tool: "report_breakdown", request_quote: "Hydraulic Press fourteen का वर्क ऑर्डर बना दो",
+    slots: { machine: "Hydraulic Press 14", issue: "" } }), request, TOOLS)).toMatchObject({ tool: "report_breakdown", requestQuote: request });
+  expect(() => parseDialoguePlan(plan("request_action", { tool: "report_breakdown", request_quote: "Hydraulic Press 4 का वर्क ऑर्डर बना दो",
+    slots: { machine: "Hydraulic Press 14", issue: "" } }), request, TOOLS)).toThrow("entire");
+});
+
 test("invented observations and unsupported operation slots repair rather than becoming facts", () => {
   const invented = parseDialoguePlan(plan("discuss_fault", { observations: { description: "bearing failure", onset: "noise" } }),
     "There is noise.", TOOLS);

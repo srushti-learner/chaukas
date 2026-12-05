@@ -326,6 +326,31 @@ describe("machine identity during a fault discussion", () => {
     });
   }
 
+  it("a self-correction whose echo spells the numbers out still narrows to the machine (recorded live failure)", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("एक प्रेस से तेज खटखट की आवाज आ रही है और नीचे तेल टपक रहा है।", ...fault, "hi");
+      const reply = await chat.turn("प्रेस 14 नहीं, नहीं, प्रेस 4 लाइन 1 वाली।", "correction",
+        { request_quote: "प्रेस चौदह नहीं नहीं प्रेस चार लाइन एक वाली", slots: { machine: "प्रेस 4 लाइन 1" } }, "hi");
+      expect(reply.status).not.toBe("error");
+      expect(chat.session.symptom?.machine).toBe("Hydraulic Press 4");
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("\"what were we talking about?\" recaps the open fault instead of introducing Chaukas", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("एक प्रेस से तेज खटखट की आवाज आ रही है और नीचे तेल टपक रहा है।", ...fault, "hi");
+      const question = "हम किस विषय में बात कर रहे थे?";
+      const reply = await chat.turn(question, "ask_info", { tool: "converse", slots: { topic: "recap", text: question } }, "hi");
+      expect(reply.say).toContain("खटखट");
+      expect(reply.say).not.toContain("मैं चौकस हूँ");
+      expect(chat.session.symptom?.description).toBeTruthy();
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
   for (const act of ["ask_info", "smalltalk"]) {
     it(`a fault the model labelled ${act} with a write operation continues the discussion, writing nothing`, async () => {
       const chat = conversation();
