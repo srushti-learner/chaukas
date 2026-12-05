@@ -1717,7 +1717,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       this.discussionClip = { input, owner: this.session.user, clip: this.session.utterance };
     this.session.consumeSpeech(this.session.utterance);
     if (turn?.kind === "cancel" || !turn && /^(?:cancel|stop|रद्द(?: कर(?:ो| दें))?)[.!?।]*$/iu.test(text.trim())) {
-      this.session.symptom = undefined;
+      this.session.symptom = undefined; this.session.focus = undefined;
       return { status: "cancelled", say: "Okay, cancelled.", operation: { kind: "cancelled" } };
     }
     if (state && state.scope !== scope) {
@@ -1910,6 +1910,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     }
     // A machine named in this turn is acknowledged, so the worker hears that the name landed.
     const knownMachine = state.machine && state.machine !== machineBefore ? state.machine : undefined;
+    if (knownMachine) await this.chaukas.noteFocus(this.session, knownMachine, state.symptom);
     if (!state.description) {
       state.phase = "sound";
       return prompt("sound", { fragment: !initial && !observation?.accepted, knownMachine,
@@ -1922,7 +1923,15 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       state.onsetSkipped = true;
       this.chaukas.recordAudit(trace.turnId, "fault_question_skipped", { field: "onset", asks: state.onsetAsks - 1 });
     }
-    if (!state.machine) { state.phase = "machine"; return prompt("machine"); }
+    if (!state.machine) {
+      state.phase = "machine";
+      // The machine this conversation was already about is offered back as a question, never selected.
+      if (!state.machineCandidate && !state.machineChoices?.length && !state.unresolvedMachine) {
+        const focus = await this.chaukas.focusCandidate(this.session);
+        if (focus && !state.rejectedMachines?.includes(focus.label)) state.machineCandidate = focus.label;
+      }
+      return prompt("machine");
+    }
     if (state.evidence) {
       state.phase = state.evidence === "missing" && !state.pattern ? "pattern" : "history";
       return prompt(state.phase, { knownMachine });

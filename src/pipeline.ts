@@ -92,6 +92,18 @@ export interface Pending {
   step: number;
   check: Decision; // what the vote said: agree, or unverified
 }
+/** See Session.focus. */
+export interface WorkingFocus {
+  machineId: string;
+  label: string;
+  issue?: string;
+  /** Who and where the focus belongs to; a different worker, plant or provider never inherits it. */
+  scope: string;
+  at: number;
+}
+/** A working focus older than this is stale: the worker has likely moved on. */
+export const FOCUS_TTL_MS = 15 * 60_000;
+
 interface Clarification {
   name: string;
   args: Args;
@@ -99,7 +111,7 @@ interface Clarification {
   attempts: number;
   blocked: boolean;
   lastSeq?: number;
-  candidate?: { id: string; label: string; scope: string; source?: "second_listen" };
+  candidate?: { id: string; label: string; scope: string; source?: "second_listen" | "focus" };
   /** Consecutive "I don't know which machine" answers; each one moves the conversation forward instead of re-asking. */
   unknowns?: number;
 }
@@ -145,6 +157,12 @@ export class Session {
   readonly records = new RecordConversation();
   machineBrowse?: { scope: string; page: number; token: string; delivered: boolean; category?: AssetCategory; includeRecordId: boolean };
   lastRead?: { name: string; args: Args; scope: string };
+  /**
+   * The registered machine (and fault) this conversation was last working on. It outlives the request or fault
+   * discussion that set it, so a dropped, corrected or misheard turn does not erase what was being discussed. It is
+   * only ever offered back as a question ("is it X?"); it never selects a machine or fills a write by itself.
+   */
+  focus?: WorkingFocus;
   conversationTurns: ConversationTurn[] = [];
   conversationDraft?: { text: string; at: number };
   conversationSave?: () => Promise<void>;
@@ -618,8 +636,12 @@ export class Chaukas {
     const exhausted = attempts > this.cfg.maxUnclearReplies;
     const query = field === "machine" || field === "part" ? str(args[field]).trim() : "";
     const shorthand = field === "machine" ? this.index.resolveReadMachine(query) : undefined;
+    // With no machine named at all, the machine this conversation was already about is offered back as a question.
+    const focus = field === "machine" && !query && !exhausted && previous?.candidate?.source !== "focus"
+      ? await this.focusCandidate(session) : undefined;
     const candidate = !exhausted && shorthand?.readShorthand && shorthand.status === "resolved"
-      ? { id: shorthand.candidates[0].id, label: shorthand.candidates[0].label, scope: await this.recordScope(session) } : undefined;
+      ? { id: shorthand.candidates[0].id, label: shorthand.candidates[0].label, scope: await this.recordScope(session) }
+      : focus ? { id: focus.machineId, label: focus.label, scope: await this.recordScope(session), source: "focus" as const } : undefined;
     session.clarification = { name, args: structuredClone(args), field, attempts, blocked: exhausted,
       lastSeq: session.utterance?.lastSeq, candidate };
     const resolution = shorthand?.readShorthand ? shorthand
@@ -669,8 +691,9 @@ export class Chaukas {
       if (await this.recordScope(session) !== context.candidate.scope) throw new Cancelled();
       await this.index.refreshFromStorage(asStorage(this.conn));
       const readHint = context.name === "read_cmms" && context.candidate.source === "second_listen";
-      const fresh = this.index.resolveReadMachine(readHint ? context.candidate.label : str(context.args.machine));
-      if ((!readHint && !fresh.readShorthand) || fresh.status !== "resolved" || fresh.candidates[0].score !== 1 || fresh.candidates[0].id !== context.candidate.id
+      const byLabel = readHint || context.candidate.source === "focus";
+      const fresh = this.index.resolveReadMachine(byLabel ? context.candidate.label : str(context.args.machine));
+      if ((!byLabel && !fresh.readShorthand) || fresh.status !== "resolved" || fresh.candidates[0].score !== 1 || fresh.candidates[0].id !== context.candidate.id
         || fresh.candidates[0].label !== context.candidate.label)
         return this.awaitField(session, context.name, context.args, "machine", context);
       return this.propose(session, context.name, { ...context.args, machine: context.candidate.label }, trace, signal);
@@ -678,6 +701,7 @@ export class Chaukas {
     if (context.candidate && candidateReply === "reject"
       && (dialogue ? dialogue.act !== "cancel" : !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text))) {
       session.discardNavigationAfter(context.lastSeq);
+      if (context.candidate.source === "focus") session.focus = undefined;
       const out = await this.awaitField(session, context.name, { ...context.args, machine: "" }, "machine",
         { ...context, attempts: context.attempts - 1, blocked: false });
       if (session.clarification) session.clarification.lastSeq = context.lastSeq;
@@ -714,6 +738,7 @@ export class Chaukas {
     if (dialogue ? dialogue.act === "cancel" : classifyReply(text) === "reject"
       || /^(?:none of these[,;.! ]*)?(?:please )?cancel(?: (?:this )?(?:request|report))?[.! ]*$/i.test(text.trim())) {
       session.clarification = null;
+      session.focus = undefined;
       session.requestGeneration++;
       session.consumeSpeech(session.utterance);
       this.recordAudit(trace.turnId, "clarification_cancelled", { name: context.name });
@@ -1165,12 +1190,15 @@ export class Chaukas {
 
     // ---- build the read-back from the structured action, one order line per step
     const version = await readDataVersion(asStorage(this.conn));
+    const focusScope = action.machineId ? await this.focusScope(session) : undefined;
     if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
     const [fp, steps] = trace.stage("readback_build", () =>
       [fingerprint(action, version), readbackSteps(action, { confirmWord: this.cfg.confirmWord, challenge, numbers: session.numberSpeech })] as const);
     const text = steps[0].text;
     const check: Decision = unverified ? "unverified" : "agree";
     session.pending = { action, fingerprint: fp, tier, turnId: trace.turnId, readback: text, steps, step: 0, check }; // set last, synchronously
+    if (action.machineId && focusScope !== undefined)
+      session.focus = { machineId: action.machineId, label: action.machineLabel, issue: action.issue || undefined, scope: focusScope, at: Date.now() };
     session.readbackPlayed = false;
     session.unclearCount = 0;
     trace.stage("audit", () => this.recordAudit(trace.turnId, "readback", {
@@ -1230,6 +1258,35 @@ export class Chaukas {
     const value = str(previous.args[field]);
     return value || (field === "machine" && previous.name === "query_assets"
       && previous.args.intent === "lookup" ? str(previous.args.name) : undefined);
+  }
+
+  /** Identity, worker and provider; unlike recordScope, a committed write does not end the conversation's focus. */
+  private async focusScope(session: Session): Promise<string> {
+    return JSON.stringify([(await this.authoriseSession(session)) ?? null, session.user, this.cfg.cmmsProvider]);
+  }
+
+  /** Records the registered machine the conversation is now about (see Session.focus). */
+  async noteFocus(session: Session, label: string, issue?: string): Promise<void> {
+    const found = this.index.resolveReadMachine(label);
+    if (found.status !== "resolved" || found.candidates[0].label !== label) return;
+    const scope = await this.focusScope(session);
+    session.focus = { machineId: found.candidates[0].id, label, issue: issue || session.focus?.issue, scope, at: Date.now() };
+  }
+
+  /**
+   * The focus machine, when it is still fresh, in this worker's scope and still registered under the same name;
+   * otherwise it is forgotten.
+   */
+  async focusCandidate(session: Session): Promise<WorkingFocus | undefined> {
+    const focus = session.focus;
+    if (!focus) return undefined;
+    const fresh = this.index.resolveReadMachine(focus.label);
+    if (Date.now() - focus.at > FOCUS_TTL_MS || focus.scope !== await this.focusScope(session)
+      || fresh.status !== "resolved" || fresh.candidates[0].id !== focus.machineId || fresh.candidates[0].label !== focus.label) {
+      if (session.focus === focus) session.focus = undefined;
+      return undefined;
+    }
+    return focus;
   }
 
   private async recordScope(session: Session): Promise<string> {
@@ -1669,6 +1726,8 @@ export class Chaukas {
     const confirmed = confirmationAct && (ch ? answer === "match" : kind === "confirm");
     if (kind === "reject") {
       this.dropPending(session, "rejected", p.turnId);
+      // A refused read-back may have had the wrong machine; it is not offered back as the conversation's subject.
+      session.focus = undefined;
       session.clarification = null;
       session.replayable = null;
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
@@ -1937,6 +1996,7 @@ export class Chaukas {
     session.records.clear();
     session.machineBrowse = undefined;
     session.lastRead = undefined;
+    session.focus = undefined;
     session.requestGeneration++;
     if (session.pending) this.dropPending(session, reason, session.pending.turnId);
     session.clarification = null;
@@ -1972,6 +2032,7 @@ export class Chaukas {
     session.requestGeneration++;
     if (session.pending) this.dropPending(session, reason, session.pending.turnId);
     session.replayable = null;
+    session.focus = undefined;
   }
 
   private dropPending(session: Session, reason: string, turnId: string): void {
