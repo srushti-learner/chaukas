@@ -37,6 +37,28 @@ export function turnSpan(text: string, quote: string): string | undefined {
     }
 }
 
+// Words that only link a machine to its fault ("प्रेस में …", "press se …", "इस मशीन में …").
+const FAULT_LINK = /^(?:(?:इस|उस|is|iss|us|this|that)\s+(?:मशीन|machine)\s+)?(?:में|मे|mein|mai|me|की|ki|का|ka|के|ke|से|se|पे|pe|पर|par|ko|को|in|on|of|has|is)(?=\s|$)[\s\p{P}]*/iu;
+
+/**
+ * The fault in the worker's own words, without the machine phrase they named it with: the text after that phrase
+ * ("हाइड्रोलिक प्रेस 14 में खटखट …" → "खटखट …"), or before it when nothing follows. Undefined when no description
+ * of two or more words remains, so a bare machine answer never becomes a fault.
+ */
+export function workerFaultWords(text: string, machinePhrase?: string): string | undefined {
+  const tidy = (value: string) => {
+    let rest = value.replace(/\s+/gu, " ").replace(/^[\p{P}\p{S}\s]+/u, "");
+    for (let previous = ""; previous !== rest;) { previous = rest; rest = rest.replace(FAULT_LINK, ""); }
+    return rest.replace(/[\p{P}\p{S}\s]+$/u, "").trim();
+  };
+  const described = (value: string) => value.split(" ").filter(word => /\p{L}{2}/u.test(word)).length >= 2
+    && !genericEquipment(value) ? value : undefined;
+  const span = machinePhrase ? turnSpan(text, machinePhrase) ?? machinePhrase : "";
+  const at = span ? text.toLowerCase().indexOf(span.toLowerCase()) : -1;
+  if (at < 0) return described(tidy(text));
+  return described(tidy(text.slice(at + span.length))) ?? described(tidy(text.slice(0, at)));
+}
+
 /** Append a streamed ASR fragment; separate only a sentence end or a Latin/Devanagari switch so words never glue. */
 export function joinTranscript(previous: string, fragment: string): string {
   if (!previous || !fragment || /\s$/u.test(previous) || /^\s/u.test(fragment)) return previous + fragment;

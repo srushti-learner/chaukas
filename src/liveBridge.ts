@@ -33,7 +33,8 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { equipmentSpan, faultMachineName, genericEquipment, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, type FaultPhase } from "./faultConversation.js";
+import { equipmentSpan, faultMachineName, genericEquipment, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, workerFaultWords, type FaultPhase } from "./faultConversation.js";
+import { faultMismatch } from "./secondListen.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
 import { emergencyReply, recoveryReply } from "./intentRecovery.js";
@@ -203,6 +204,9 @@ const PROGRESS_STAGES = new Set<WorkStage>(["processing", "resolving", "verifyin
 /** Most machines read aloud as choices when a spoken type word spans several registered groups. */
 const MAX_SPOKEN_GROUP_CHOICES = 6;
 
+/** What Gemini heard for one voiced onset, and whether a tool call has already used it as evidence. */
+interface NativeInput { text: string; clipSeq?: number; used: boolean; disputed: boolean; complete?: boolean }
+
 export class LiveBridge implements Bridge {
   live: LiveLike | null = null;
   private semanticContractAdvertised = false;
@@ -222,7 +226,13 @@ export class LiveBridge implements Bridge {
   /** Local speech onsets; a tool call consumes the transcript so the next onset's speech starts a fresh one. */
   private inputOnset = 0;
   private consumedAtOnset?: number;
-  private nativeInput?: { text: string; clipSeq?: number; used: boolean; disputed: boolean; complete?: boolean };
+  private nativeInput?: NativeInput;
+  /**
+   * The finished, transcribed answer that a later voiced onset displaced before its tool call arrived. Another voice or a
+   * clatter right after the worker's "हाँ, चौदह" must not erase the evidence that answer was heard; it stays usable only
+   * while the newer onset has produced no words of its own and the answer is still the latest recorded clip.
+   */
+  private displacedInput?: { input: NativeInput; successor: NativeInput };
   private readSpeech?: { turnId: string; operationStatus: Out["status"]; started: number; rawAudio: number; forwardedAudio: number;
     rawText: number; forwardedText: number; expected: string; heard: string; truncated: boolean;
     matches?: (heard: string) => boolean; complete?: () => void; recovery?: { audio: Buffer[]; bytes: number }; timer?: ReturnType<typeof setTimeout> };
@@ -349,7 +359,7 @@ export class LiveBridge implements Bridge {
       this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
       this.awaitingReadbackAudio = this.readbackAudioStarted = false;
       this.vad = new UtteranceBuffer(this.cfg);
-      this.nativeInput = undefined; this.userText = "";
+      this.nativeInput = this.displacedInput = undefined; this.userText = "";
       // Retained onset audio is new speech, never consent to a previously played action.
       if (this.session.pending && !this.session.executing) {
         this.session.readbackPlayed = false;
@@ -549,7 +559,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (this.vad.generation !== generation) {
       this.inputOnset++;
       this.discussionClip = undefined;
+      const previous = this.nativeInput;
       this.nativeInput = { text: "", used: false, disputed: false };
+      this.displacedInput = previous && !previous.used && previous.clipSeq !== undefined && previous.text.trim()
+        ? { input: previous, successor: this.nativeInput } : undefined;
       if (this.semanticRepair) this.userText = "";
       this.semanticRepair = undefined;
     }
@@ -886,14 +899,17 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     this.pendingReadDelivery = undefined;
     this.pendingWeatherLocation?.finish(undefined, true);
     const abort = new AbortController();
-    const input = this.nativeInput;
+    const displaced = this.displacedEvidence(transcript);
+    const input = displaced?.input ?? this.nativeInput;
+    const live = () => displaced ? this.nativeInput === displaced.successor && !displaced.successor.text.trim()
+      && this.session.utterance?.lastSeq === displaced.input.clipSeq : this.nativeInput === input;
     const consumed = input?.used === true;
     const available = !!input && !consumed && input.clipSeq !== undefined;
     const reasons = () => [
       consumed ? "native_source_consumed" : null,
       input?.clipSeq === undefined ? "native_clip_unbound" : null,
       !input?.text.trim() ? "native_transcript_empty" : null,
-      this.nativeInput !== input ? "native_audio_generation_changed" : null,
+      !live() ? "native_audio_generation_changed" : null,
       input?.disputed ? "native_transcript_changed" : null,
       input?.complete === false ? "native_transcript_partial" : null,
     ].filter((reason): reason is string => reason !== null);
@@ -903,9 +919,13 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         || AFFIRMATION_MISREADS.includes(String(args.act) as DialogueAct) && classifyReply(confirmationCore(transcript)) === "confirm");
     const source: NativeReplyEvidence | undefined = requestReply && input
       ? { clipSeq: input.clipSeq, text: input.text,
-        isCurrent: () => available && this.nativeInput === input && !input.disputed && input.complete !== false,
+        isCurrent: () => available && live() && !input.disputed && input.complete !== false,
         failureReasons: reasons } : undefined;
     if (requestReply && input) input.used = true;
+    if (displaced) {
+      this.displacedInput = undefined;
+      this.chaukas.recordAudit(id, "native_evidence_displaced", { tool: name, clip_seq: displaced.input.clipSeq, used: requestReply });
+    }
     const done = withModelUsageContext({ session_id: this.session.id, tool_call_id: id },
       () => this.handleCall(id, name, args, abort.signal, transcript, source)).catch((error: unknown) => {
       // One tool call must never reject unhandled and take the whole gateway down.
@@ -917,6 +937,15 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       if (this.calls.get(id)?.abort === abort) this.calls.delete(id);
     });
     this.calls.set(id, { name, abort, done });
+  }
+
+  /** The displaced answer this tool call is about, if the call's own onset carries no words and the call quotes it. */
+  private displacedEvidence(transcript: string): { input: NativeInput; successor: NativeInput } | undefined {
+    const displaced = this.displacedInput, current = this.nativeInput;
+    if (!displaced || current !== displaced.successor || current.text.trim() || current.clipSeq !== undefined) return undefined;
+    const said = (text: string) => text.toLocaleLowerCase().replace(/[\s\p{P}]+/gu, " ").trim();
+    const heard = said(displaced.input.text), quoted = said(transcript);
+    return heard && quoted.includes(heard) ? displaced : undefined;
   }
 
   private async handleCall(id: string, wireName: string, suppliedArgs: Record<string, unknown>, parentSignal: AbortSignal, transcript: string, source?: NativeReplyEvidence): Promise<void> {
@@ -1570,7 +1599,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       const machine = typeof draft.machine === "string" ? draft.machine : "";
       const state = this.session.symptom;
       const semanticTurn = voiceTurn(draft.turn, workerText);
-      if (!state && typeof draft.issue === "string" && !quotedEntity(workerText, draft.issue))
+      const modelIssue = typeof draft.issue === "string" ? draft.issue.trim() : "";
+      if (!state && modelIssue && !quotedEntity(workerText, modelIssue))
         draft.issue = semanticTurn?.observations?.description ?? "";
       if (state) {
         const scope = await this.sourceScope();
@@ -1604,6 +1634,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         const grounded = this.chaukas.groundMachinePhrase(workerText, machine);
         draft.machine = grounded && !genericEquipment(grounded) ? grounded : "";
         if (trace) this.chaukas.recordAudit(trace.turnId, "voice_slot_grounded", { field: "machine", grounded: draft.machine || null });
+      }
+      if (!state && modelIssue && !String(draft.issue ?? "").trim()) {
+        // The model paraphrases the fault ("knocking noise and oil leak"); the record keeps the worker's own words for
+        // it, but only when they describe the same fault the model understood, so "यह समस्या है" never replaces it.
+        const spokenMachine = machine && quotedEntity(workerText, machine) ? machine : String(draft.machine ?? "");
+        const own = workerFaultWords(workerText, spokenMachine || undefined);
+        if (own && !faultMismatch(own, modelIssue)) draft.issue = own;
+        if (trace) this.chaukas.recordAudit(trace.turnId, "voice_slot_grounded", { field: "issue", grounded: own && draft.issue === own ? own : null });
       }
       this.session.symptom = undefined;
       return draft;

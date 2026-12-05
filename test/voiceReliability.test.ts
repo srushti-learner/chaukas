@@ -205,6 +205,18 @@ test("fault verification catches contradictory faults, negation and invented com
   expect(faultMismatch("synthetic demo microphone test noise", "सिंथेटिक डेमो माइक्रोफोन टेस्ट आवाज़")).toBe(false);
 });
 
+test("fault comparison matches the same fault across drip/leak, ऑयल/oil and Hinglish paraphrases", () => {
+  // Live audit 2026-12-05: the same knocking and dripping fault was called "two different problems".
+  expect(faultMismatch("जोर से खटखट की आवाज आ रही है। और नीचे ऑयल टपक रहा है।",
+    "लाइन टू की प्रेस में खटखट आवाज आ रही है और ऑयल भी लीक हो रहा है")).toBe(false);
+  expect(faultMismatch("khatkhat ki awaaz aa rahi hai aur oil bhi tapak raha hai",
+    "खटखट की आवाज़ आ रही है और तेल लीक हो रहा है")).toBe(false);
+  expect(faultMismatch("motor garam ho raha hai", "मोटर गर्म हो रही है")).toBe(false);
+  expect(faultMismatch("leak hota rehta hai", "लीक हो रहा है")).toBe(false);
+  expect(faultMismatch("ऑयल टपक रहा है", "पानी टपक रहा है")).toBe(true);
+  expect(faultMismatch("khatkhat ki awaaz", "oil tapak raha hai")).toBe(true);
+});
+
 test("conflicting fault evidence asks for the fault again, keeping the machine and never creating a record", async () => {
   const env = setup();
   const listener = new MockSecondListener({ fn: hint => result({ machineId: hint.machineId,
@@ -397,6 +409,32 @@ test("dispatch in progress cannot be cancelled or spend its retry budget through
   expect((await c.handleReply(s, "cancel")).status).toBe("in_progress");
   expect(s.pending).toBe(pinned);
   expect(s.unclearCount).toBe(0);
+});
+
+// Recorded live failure (29418f1): someone else spoke right after the worker answered the read-back. That new onset replaced
+// the transcribed answer before Gemini's tool call arrived, so every confirmation failed with "native_clip_unbound".
+test.each([
+  ["a wordless sound after the answer", pcm(.3, .3), "", 1],
+  ["a second voice Gemini also transcribed", pcm(.3, .3), "ruko", 0],
+  ["a second utterance recorded as its own clip", Buffer.concat([pcm(.6, .3), Buffer.alloc(16000)]), "", 0],
+] as const)("an answer stays the confirmation evidence only while what follows it adds nothing: %s", async (_, after, words, written) => {
+  const env = setup(), { c, s } = env.make(new MockSecondListener({ fn: () =>
+    result({ machineId: "MCH-014", transcript: "press 14", confidence: .99 }) }), { cmmsProvider: "maintainx" });
+  await c.propose(s, "report_breakdown", { machine: "press 14", issue: "oil leak" });
+  c.onPlaybackDone(s);
+  const bridge = new LiveBridge(c.cfg, c, s, () => {}, null);
+  bridge.live = { sendToolResponse() {}, sendRealtimeInput() {}, close() {} };
+  const heard = (text: string) => bridge.onMessage(Object.assign(new LiveServerMessage(), { serverContent: { inputTranscription: { text } } }));
+  try {
+    bridge.sendAudio(Buffer.concat([pcm(.6, .3), Buffer.alloc(16000)]));
+    await heard("press 14");
+    bridge.sendAudio(after);
+    if (words) await heard(words);
+    await bridge.onMessage(Object.assign(new LiveServerMessage(), {
+      toolCall: { functionCalls: [{ id: "reply", name: "user_reply", args: { text: "press 14" } }] } }));
+    await Promise.all([...bridge.calls.values()].map(call => call.done));
+    expect(env.conn.prepare("SELECT COUNT(*) n FROM work_orders").get()).toEqual({ n: written });
+  } finally { bridge.close(); }
 });
 
 test.each([false, true])("continuous input during confirmation preserves binding or vetoes changed capture (loud=%s)", async loud => {

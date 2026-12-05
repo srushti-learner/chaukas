@@ -183,14 +183,18 @@ export function parseAnswer(raw: string, machines: Options, parts: Options): Omi
 export function faultMismatch(first: string, second: string | null): boolean {
   if (!second) return true;
   const negative = (value: string) => /(?:^|[\s,.;!?।])(?:no|not|never|nahi|nahin|नहीं|नही|नाही|ना)(?=[\s,.;!?।]|$)/iu.test(value);
+  // Meaning families, not exact words: workers and the second listen paraphrase the same fault
+  // ("ऑयल टपक रहा" / "oil leak ho raha"), so each family covers Hindi, Hinglish and English forms.
   const tags = (value: string) => [
-    /leak|लीक|रिसाव|गळ/iu, /noise|sound|आवाज|आवाज़|शोर/iu,
-    /overheat|hot|heat|गरम|गर्म/iu, /vibrat|कंपन/iu,
-    /stopp|not working|not running|बंद|काम नहीं/iu,
+    /\bleak|\bdrip|\btapak|\btapk|\brisa|\bchu (?:raha|rahi)|लीक|रिसाव|रिस रह|गळ|टपक|चू रह|बह रह/iu,
+    /\bnoise|\bsound|\bknock|\brattl|\ba?awaa?z|\bshor\b|\bkhat ?khat|\bkhad ?khad|\bghar ?ghar|आवाज|आवाज़|शोर|खटखट|खट-खट|खड़खड़|घरघर/iu,
+    /overheat|\bhot\b|\bheat|\bgara?m\b|गरम|गर्म/iu,
+    /vibrat|\bkamp|\bhil (?:raha|rahi)|कंपन|कांप|हिल रह/iu,
+    /stopp|\bstop\b|not working|not running|\bband (?:ho|hai|pad)|\bkaam nahi|\bchal nahi|बंद|काम नहीं|चल नहीं/iu,
   ].flatMap((pattern, index) => pattern.test(value) ? [index] : []);
   const components = (value: string) => [
-    /\bvalve\b|वाल्व|वल्व/iu, /\bbearing\b|बेयरिंग/iu, /\bmotor\b|मोटर/iu,
-    /\bpump\b|पंप/iu, /\boil\b|\btel\b|तेल/iu, /\bwater\b|\b(?:pani|paani)\b|पानी|पाणी/iu,
+    /\bvalve\b|वाल्व|वल्व|वॉल्व/iu, /\bbearing\b|बेयरिंग|बियरिंग/iu, /\bmotor\b|मोटर/iu,
+    /\bpump\b|पंप/iu, /\boil\b|\btel\b|तेल|ऑयल|आयल|ऑइल|आइल/iu, /\bwater\b|\b(?:pani|paani)\b|पानी|पाणी/iu,
   ].flatMap((pattern, index) => pattern.test(value) ? [index] : []);
   return reportQualifiers(first).join(",") !== reportQualifiers(second).join(",")
     || negative(first) !== negative(second) || tags(first).join(",") !== tags(second).join(",")

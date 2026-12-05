@@ -396,8 +396,9 @@ describe("machine identity during a fault discussion", () => {
       expect(first.status).toBe("clarify");
       expect(first.say).toMatch(/Hydraulic Press four/);
       expect(first.say).not.toMatch(/Boiler/);
-      expect(chat.session.clarification).toMatchObject({ field: "machine", args: { machine: "press" } });
-      expect(await chat.audit("voice_slot_grounded")).toEqual([{ field: "machine", grounded: "press" }]);
+      const own = "zor ki khatkhat aawaz aa rahi hai aur niche oil bhi tapak raha is";
+      expect(chat.session.clarification).toMatchObject({ field: "machine", args: { machine: "press", issue: own } });
+      expect(await chat.audit("voice_slot_grounded")).toEqual([{ field: "machine", grounded: "press" }, { field: "issue", grounded: own }]);
 
       const again = await chat.turn(said.replace(" is.", " hai."), "ask_info", { tool: "browse_machines", slots: { action: "list" } }, "hi");
       expect(again.status).toBe("clarify");
@@ -407,6 +408,63 @@ describe("machine identity during a fault discussion", () => {
       expect(chat.session.pending).toBeNull();
       expect(count(chat.conn, "work_orders")).toBe(0);
     } finally { chat.close(); }
+  });
+
+  // Recorded live failure (29418f1): "लाइन टू की प्रेस में खटखट … ऑयल भी लीक" was paraphrased by the model, the paraphrase
+  // was dropped as not the worker's words, and after "हाइड्रोलिक प्रेस 14" Chaukas asked "मशीन में क्या दिक्कत?" again.
+  it("the fault the worker already described is kept in their own words while the machine is asked", async () => {
+    const chat = conversation();
+    try {
+      const first = await chat.turn("लाइन टू की प्रेस में खटखट आवाज आ रही है। और ऑयल भी लीक हो रहा है।", "request_action",
+        { tool: "report_breakdown", slots: { machine: "Line 2 press", issue: "knocking noise and oil leak" } }, "hi");
+      expect(first.status).toBe("clarify");
+      expect(chat.session.clarification).toMatchObject({ field: "machine",
+        args: { machine: "प्रेस", issue: "खटखट आवाज आ रही है। और ऑयल भी लीक हो रहा है" } });
+      const second = await chat.turn("हाइड्रोलिक प्रेस 14", "provide_entity", { slots: { machine: "हाइड्रोलिक प्रेस 14" } }, "hi");
+      expect(second.status).toBe("readback");
+      expect(chat.session.pending?.action).toMatchObject({ machineId: "MCH-014", issue: "खटखट आवाज आ रही है। और ऑयल भी लीक हो रहा है" });
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("a bare machine answer or a vague remark never becomes the fault", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn("हाइड्रोलिक प्रेस 14", "request_action",
+        { tool: "report_breakdown", slots: { machine: "Hydraulic Press 14", issue: "oil leak" } }, "hi");
+      expect(chat.session.clarification).toMatchObject({ field: "issue" });
+      await chat.turn("यह समस्या है", "request_action",
+        { tool: "report_breakdown", slots: { machine: "Hydraulic Press 14", issue: "oil leak" } }, "hi");
+      expect(chat.session.pending).toBeNull();
+      expect(chat.session.clarification).toMatchObject({ field: "issue" });
+    } finally { chat.close(); }
+  });
+
+  // Recorded live failure (29418f1): machine asked, then fault asked, then the fault re-asked once. Every step counted
+  // as a failed attempt, so the third blocked the request and dropped its machine: "मशीन का पूरा दर्ज नाम बताइए" looped.
+  it("answering one missing field and moving to the next is progress, not a failed attempt", async () => {
+    const env = setup();
+    const { c, s } = env.make(null, { cmmsProvider: "maintainx" });
+    c.cfg.secondListenEnabled = false;
+    try {
+      expect(await c.propose(s, "report_breakdown", { machine: "", issue: "" })).toMatchObject({ status: "clarify" });
+      expect(await c.propose(s, "report_breakdown", { machine: "Hydraulic Press 14", issue: "" })).toMatchObject({ status: "clarify", field: "issue" });
+      expect(await c.propose(s, "report_breakdown", { machine: "", issue: "14" })).toMatchObject({ status: "clarify", field: "issue" });
+      const out = await c.propose(s, "report_breakdown", { machine: "", issue: "खटखट की आवाज और ऑयल टपक रहा है" });
+      expect(out.status).toBe("readback");
+      expect(s.pending?.action).toMatchObject({ machineId: "MCH-014", issue: "खटखट की आवाज और ऑयल टपक रहा है" });
+    } finally { env.conn.close(); }
+  });
+
+  it("a request that keeps failing the same question still stops", async () => {
+    const env = setup();
+    const { c, s } = env.make(null, { cmmsProvider: "maintainx" });
+    c.cfg.secondListenEnabled = false;
+    try {
+      await c.propose(s, "report_breakdown", { machine: "Hydraulic Press 14", issue: "" });
+      await c.propose(s, "report_breakdown", { machine: "", issue: "14" });
+      expect(await c.propose(s, "report_breakdown", { machine: "", issue: "14" })).toMatchObject({ status: "blocked" });
+    } finally { env.conn.close(); }
   });
 
   it("asking for the machine list while a machine question waits still reads the list", async () => {

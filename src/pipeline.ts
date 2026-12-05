@@ -108,7 +108,10 @@ interface Clarification {
   name: string;
   args: Args;
   field: MissingField;
+  /** Unproductive asks for this field. Answering one field and moving to the next is progress, not a failed attempt. */
   attempts: number;
+  /** Every ask for this request, across fields; bounds a conversation that keeps alternating without finishing. */
+  steps?: number;
   blocked: boolean;
   lastSeq?: number;
   candidate?: { id: string; label: string; scope: string; source?: "second_listen" | "focus" };
@@ -122,6 +125,8 @@ export function isReadbackQuestion(text: string): boolean {
     || /क्या.*(?:सुना|समझा)|(?:दोबारा|फिर से).*(?:बोल|बताइ|सुन|पढ़)|(?:अनुरोध|रिपोर्ट).*(?:स्थिति|स्टेटस)|काय.*ऐक|পুনরায়.*বল|மீண்டும்.*சொல்|మళ్లీ.*చెప్పు/u.test(text);
 }
 const meaningfulIssue = (text: string) => /\p{L}/u.test(normalize(text));
+/** Total asks one waiting request may make (e.g. machine, then fault, then a re-ask) before it stops for a fresh request. */
+const CLARIFICATION_STEP_LIMIT = 6;
 const CLARIFICATION_INSTRUCTION = "A request is waiting for a missing field. For a short name, number or fault-description reply, "
   + "call clarify_request with the worker's exact words. Preserve the original action and fault. Never reinterpret an asset number as a part quantity. "
   + "Wait for new worker speech; do not repeat unchanged tool calls. Explicit cancellation cancels it; a clearly new intent uses its matching tool.";
@@ -700,8 +705,10 @@ export class Chaukas {
 
   private async awaitField(session: Session, name: string, args: Args, field: MissingField,
     previous: Clarification | null, mismatch = false): Promise<Out> {
-    const attempts = (previous?.attempts ?? 0) + 1;
-    const exhausted = attempts > this.cfg.maxUnclearReplies;
+    const sameRequest = previous?.name === name;
+    const attempts = (sameRequest && previous.field === field ? previous.attempts : 0) + 1;
+    const steps = (sameRequest ? previous.steps ?? previous.attempts : 0) + 1;
+    const exhausted = attempts > this.cfg.maxUnclearReplies || steps > CLARIFICATION_STEP_LIMIT;
     const query = field === "machine" || field === "part" ? str(args[field]).trim() : "";
     const shorthand = field === "machine" ? this.index.resolveReadMachine(query) : undefined;
     // With no machine named at all, the machine this conversation was already about is offered back as a question.
@@ -710,7 +717,7 @@ export class Chaukas {
     const candidate = !exhausted && shorthand?.readShorthand && shorthand.status === "resolved"
       ? { id: shorthand.candidates[0].id, label: shorthand.candidates[0].label, scope: await this.recordScope(session) }
       : focus ? { id: focus.machineId, label: focus.label, scope: await this.recordScope(session), source: "focus" as const } : undefined;
-    session.clarification = { name, args: structuredClone(args), field, attempts, blocked: exhausted,
+    session.clarification = { name, args: structuredClone(args), field, attempts, steps, blocked: exhausted,
       lastSeq: session.utterance?.lastSeq, candidate };
     const resolution = shorthand?.readShorthand ? shorthand
       : field === "machine" || field === "part" ? this.index.resolve(field, query) : null;
