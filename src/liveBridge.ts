@@ -33,7 +33,7 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { equipmentSpan, faultMachineName, genericEquipment, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, workerFaultWords, type FaultPhase } from "./faultConversation.js";
+import { equipmentSpan, faultMachineName, genericEquipment, MAX_MACHINE_CHOICES, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, workerFaultWords, type FaultPhase } from "./faultConversation.js";
 import { faultMismatch } from "./secondListen.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
@@ -1959,7 +1959,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       // A bare type word shared by a few groups ("press": Hydraulic Press and Drill Press) offers all of their members.
       const groups = /\d/u.test(normalize(spokenName)) ? []
         : registryGroups(options.map(([, label]) => label)).filter(group => registryGroupMatches(group, spokenName));
-      const grouped = groups.flatMap(group => group.labels).filter(offerable).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+      const grouped = groups.flatMap(group => group.labels).filter(offerable).sort((a, b) => a.localeCompare(b, "en", { numeric: true }))
+        .slice(0, MAX_MACHINE_CHOICES);
       const members = groups.length === 1 || grouped.length <= MAX_SPOKEN_GROUP_CHOICES ? grouped : [];
       state.machineGroup = members.length > 1 ? groups.length === 1 ? groups[0].name : spokenName : undefined;
       if (members.length) {

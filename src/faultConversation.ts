@@ -76,6 +76,9 @@ export function genericEquipment(span: string): boolean {
 }
 
 export type FaultPhase = "sound" | "onset" | "machine" | "pattern" | "history" | "report" | "changed";
+/** Most machine choices one fault discussion keeps (a whole registered group may be offered); persisted state is bounded by it. */
+export const MAX_MACHINE_CHOICES = 12;
+
 export interface FaultDiscussion {
   symptom: string;
   noise: boolean;

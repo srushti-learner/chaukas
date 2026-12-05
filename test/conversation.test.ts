@@ -146,6 +146,16 @@ test("bounded history rejects invalid persisted input rather than restoring arbi
   } finally { await db.close(); }
 });
 
+test("a fault discussion offering a whole machine group survives a checkpoint and restore", () => {
+  // Live crash: "press" offered all four presses; the persisted-state check allowed three and threw on socket close.
+  const session = new Session(), presses = ["Drill Press 9", "Drill Press 19", "Hydraulic Press 4", "Hydraulic Press 14"];
+  session.symptom = { symptom: "khatkhat aur oil tapak", noise: true, details: [], phase: "machine", scope: "s",
+    machineGroup: "press", machineChoices: presses };
+  const restored = new Session();
+  restore(restored, snapshot(session));
+  expect(restored.symptom?.machineChoices).toEqual(presses);
+});
+
 let app: App | undefined;
 const sockets: WebSocket[] = [];
 afterEach(async () => { for (const ws of sockets.splice(0)) ws.terminate(); await app?.close(); app = undefined; });

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Session } from "./pipeline.js";
-import type { FaultDiscussion } from "./faultConversation.js";
+import { MAX_MACHINE_CHOICES, type FaultDiscussion } from "./faultConversation.js";
 import { LANGUAGES, type Language } from "./language.js";
 import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
 import type { NumberSpeech } from "./numberSpeech.js";
@@ -76,7 +76,7 @@ function symptom(value: unknown): value is FaultDiscussion {
     && typeof value.scope === "string" && value.scope.length <= 30_000
     && ["machine", "unresolvedMachine", "machineCandidate", "description", "onset", "pattern", "lastInput"].every(k => value[k] === undefined || text(value[k]))
     && (value.rejectedMachines === undefined || Array.isArray(value.rejectedMachines) && value.rejectedMachines.length <= 8 && value.rejectedMachines.every(text))
-    && (value.machineChoices === undefined || Array.isArray(value.machineChoices) && value.machineChoices.length <= 3 && value.machineChoices.every(text))
+    && (value.machineChoices === undefined || Array.isArray(value.machineChoices) && value.machineChoices.length <= MAX_MACHINE_CHOICES && value.machineChoices.every(text))
     && (value.missingMachineCategory === undefined || typeof value.missingMachineCategory === "string"
       && assetNameCategory(value.missingMachineCategory) === value.missingMachineCategory)
     && (value.machineHelp === undefined || typeof value.machineHelp === "string" && ["list", "supervisor", "paused"].includes(value.machineHelp))

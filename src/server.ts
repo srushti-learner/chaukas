@@ -651,7 +651,10 @@ export function createApp(opts: AppOptions = {}): App {
     let saveChain = Promise.resolve();
     const checkpoint = (paused = false): Promise<void> => {
       if (!lease || !scope) return Promise.resolve();
-      const currentLease = lease, currentScope = scope, memory = snapshot(session);
+      let memory: ReturnType<typeof snapshot>;
+      // A state that fails validation must not escape as a synchronous throw (from a socket close it kills the server).
+      try { memory = snapshot(session); } catch (error) { return Promise.reject(error); }
+      const currentLease = lease, currentScope = scope;
       session.conversationDraft = memory.draft;
       const write = saveChain = saveChain.then(() => conversations.save(currentLease, currentScope, memory, paused));
       conversationWrites.add(write);
