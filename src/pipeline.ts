@@ -36,7 +36,7 @@ import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, 
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
-import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, registryGroupSpeech, type AssetCategory, type AssetFocus } from "./assetQuery.js";
+import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupMatches, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
 import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
 import { voiceTurn, VoiceIntentError } from "./voiceIntent.js";
 import type { InternalRequestFilter, InternalRequestRead } from "./plantWorkflow.js";
@@ -1211,10 +1211,23 @@ export class Chaukas {
       out = operational("clarify", text, { kind: "record_read", text });
     } else if (request.kind === "categories") {
       session.machineBrowse = undefined;
-      const text = registryGroupSpeech(this.index.options("machine").map(([, label]) => label), session.language, request.exclude, session.numberSpeech);
-      out = operational("answer", text, { kind: "record_read", text, view: { kind: "cmms", title: "registered_asset_groups",
-        subject: "Authorised scoped registry", headline: "Equipment groups",
-        fields: [{ label: "classification_basis", value: "Registered names, not verified CMMS taxonomy or physical inventory" }], rows: [] } });
+      const records = await this.registryRecords();
+      const ask = request.ask;
+      const parts = ask && !registryGroups(records).some(group => registryGroupMatches(group, ask))
+        ? partFamilyLabels(ask, this.index.options("part").map(([, label]) => label)) : [];
+      if (ask && parts.length) {
+        source = "scoped_parts";
+        const prefix = partsNotMachinesSpeech(ask, spokenQuantity(String(parts.length), session.numberSpeech.numberLanguage), session.language);
+        const stock = await this.readInventoryQuestion(session, ask, trace, signal);
+        out = { ...stock, say: `${prefix} ${stock.say}`,
+          ...(stock.operation?.kind === "record_read" ? { operation: { ...stock.operation, text: `${prefix} ${stock.operation.text}` } } : {}) };
+      } else {
+        const text = ask ? registryTypeSpeech(records, ask, session.language, session.numberSpeech)
+          : registryGroupSpeech(records, session.language, request.exclude, session.numberSpeech);
+        out = operational("answer", text, { kind: "record_read", text, view: { kind: "cmms", title: "registered_asset_groups",
+          subject: "Authorised scoped registry", headline: "Equipment groups",
+          fields: [{ label: "classification_basis", value: "CMMS record type where present, otherwise registered name; not physical inventory" }], rows: [] } });
+      }
     } else if (request.kind === "category" || request.kind === "all") {
       const category = request.kind === "category" ? request.category : undefined;
       if (request.count) {
@@ -1260,6 +1273,13 @@ export class Chaukas {
       excluded_categories: request?.kind === "categories" ? request.exclude ?? [] : [],
       status: out.status, registry_version: (await readDataVersion(asStorage(this.conn))) });
     return out;
+  }
+
+  private async registryRecords(): Promise<RegistryRecord[]> {
+    const rows = await asStorage(this.conn).all<{ id: string; type: string | null }>({
+      sqlite: "SELECT id, type FROM machines", postgres: "SELECT id, type FROM machines" });
+    const types = new Map(rows.map(row => [row.id, row.type]));
+    return this.index.options("machine").map(([id, label]) => ({ label, type: types.get(id) }));
   }
 
   private async browseMachines(session: Session, action: string, category?: AssetCategory, includeRecordId?: boolean): Promise<Out> {

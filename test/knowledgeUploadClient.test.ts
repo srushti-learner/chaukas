@@ -7,7 +7,8 @@ const html = readFileSync(new URL("../client/index.html", import.meta.url), "utf
 const source = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 if (!source) throw new Error("Missing client script.");
 const bootstrap = source.slice(source.lastIndexOf("\ninitLocalApp().catch"));
-const controller = source.slice(0, source.lastIndexOf("\ninitLocalApp().catch"));
+// The page loads playback-queue.js before its inline script.
+const controller = readFileSync(new URL("../client/playback-queue.js", import.meta.url), "utf8") + "\n" + source.slice(0, source.lastIndexOf("\ninitLocalApp().catch"));
 interface Plan {
   entries: { name: string; status: string; error?: string }[];
   assets: { tenant: string; site: string; asset: string; model: string }[];
@@ -610,6 +611,36 @@ test("ordinary primary playback keeps capture forwarding and native interruption
   expect(client.sockets).toHaveLength(1);
   tap.port.onmessage?.({ data: new Float32Array(320).fill(.1) });
   expect(socket.sent.filter(value => typeof value !== "string")).toHaveLength(2);
+  vm.runInContext("stop();", client.context);
+});
+
+test.each(["reply", "recovery", "progress"] as const)("barge-in flushes all queued %s audio synchronously; nothing stale resumes or acknowledges, and the next reply plays normally", async kind => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  const socket = client.sockets[0], send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  const controls = () => socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value));
+  if (kind === "progress") {
+    send({ type: "work_status", request_id: "CH-barge", sequence: 1, stage: "fetching_live_data", elapsed_ms: 6000 });
+    send({ type: "progress_audio", request_id: "CH-barge", text: "Checking.", data: "AAAAAA==" });
+  } else {
+    if (kind === "recovery") send({ type: "error_recovery", voice: "live", authority: "error_only", turn_id: "e", text: "Please repeat." });
+    for (let i = 0; i < 3; i++) vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+    send({ type: "turn_complete" });
+  }
+  const queued = client.playback.slice(), stale = queued.map(source => source.onended);
+  expect(queued).toHaveLength(kind === "progress" ? 1 : 3);
+  const stops = queued.map(source => vi.spyOn(source, "stop"));
+  send({ type: "interrupted" });
+  stops.forEach(stop => expect(stop).toHaveBeenCalledOnce());
+  expect(vm.runInContext("playback.size === 0 && playback.nextTime === 0 && !turnDone && recoveryVoice === undefined", client.context)).toBe(true);
+  stale.forEach(callback => callback?.());
+  expect(controls().filter(value => ["playback_done", "error_recovery_done"].includes(value.type))).toEqual([]);
+  if (kind === "progress") expect(controls()).toContainEqual({ type: "progress_done", request_id: "CH-barge" });
+  vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+  expect(vm.runInContext("playback.nextTime", client.context)).toBeCloseTo(0.11);
+  send({ type: "turn_complete" });
+  client.playback.at(-1)!.onended?.();
+  expect(controls().filter(value => ["playback_done", "error_recovery_done"].includes(value.type))).toEqual([{ type: "playback_done" }]);
   vm.runInContext("stop();", client.context);
 });
 

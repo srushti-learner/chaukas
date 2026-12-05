@@ -50,9 +50,21 @@ export const VOICE_TURN_SCHEMA = {
     observations: { type: "object", properties: {
       description: { type: "string" }, onset: { type: "string" }, pattern: { type: "string" },
     }, additionalProperties: false,
-    description: "For discuss_fault: exact quotes from the CURRENT worker words describing the symptom, timing or frequency. Unknown timing/frequency may be quoted too. Never invent or translate observations. Use an empty object when none were supplied." },
+    description: "For discuss_fault: exact quotes from the CURRENT worker words describing the symptom, timing or frequency. Unknown timing/frequency may be quoted too. Never invent or translate observations. Omit a field the worker did not mention; never fill it with a placeholder like 'unknown'. Use an empty object when none were supplied." },
   }, required: ["kind", "purpose"], additionalProperties: false,
 };
+
+/** Comparable form that only absorbs harmless ASR/script variance: Unicode form, nukta, chandrabindu, punctuation, spacing, case. */
+export function quoteForm(text: string): string {
+  return text.normalize("NFD").replace(/\u093C/gu, "").normalize("NFC").replace(/\u0901/gu, "\u0902")
+    .toLocaleLowerCase().replace(/\p{P}+/gu, " ").replace(/\s+/gu, " ").trim();
+}
+// Schema placeholders the model writes for an unmentioned field; they claim no worker words.
+const ABSENT = new Set(["unknown", "none", "null", "n a", "na", "not mentioned", "not specified", "unspecified", "not given", "not provided"]);
+export function quotedInTurn(actual: string, quote: string): boolean {
+  const form = quoteForm(quote);
+  return !!form && quoteForm(actual).includes(form);
+}
 
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new VoiceIntentError("Invalid conversational intent.");
@@ -77,8 +89,10 @@ export function voiceTurn(value: unknown, actual: string): VoiceTurn | undefined
   if (row.observations !== undefined) {
     observations = {};
     for (const [field, quote] of Object.entries(object(row.observations))) {
+      if (["onset", "pattern"].includes(field) && typeof quote === "string" && ABSENT.has(quoteForm(quote))
+        && !quotedInTurn(actual, quote)) continue;
       if (field !== "description" && field !== "onset" && field !== "pattern" || typeof quote !== "string" || !quote.trim()
-        || quote.length > 2000 || !actual.includes(quote)) throw new VoiceIntentError("Observations must quote this worker turn exactly.");
+        || quote.length > 2000 || !quotedInTurn(actual, quote)) throw new VoiceIntentError("Observations must quote this worker turn exactly.");
       observations[field] = quote;
     }
   }

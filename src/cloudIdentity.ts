@@ -4,7 +4,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 import type { Config } from "./config.js";
 import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
 import type { Storage } from "./storage.js";
-import { CloudSessions } from "./cloudSessions.js";
+import { CloudSessions, LOCAL_COOKIE } from "./cloudSessions.js";
 import { PlantMemberships, hasPlantPermission } from "./plantMembership.js";
 import { GoogleSignIn } from "./googleSignIn.js";
 import { Audit } from "./audit.js";
@@ -64,9 +64,10 @@ export class CloudIdentityService {
   readonly googleSignIn?: GoogleSignIn;
   private readonly key: JWTVerifyGetKey;
   private readonly audience: string;
-  constructor(readonly cfg: Config, private readonly storage: Storage, options: { key?: JWTVerifyGetKey; googleKey?: JWTVerifyGetKey; now?: () => number } = {}) {
+  constructor(readonly cfg: Config, private readonly storage: Storage, options: { key?: JWTVerifyGetKey; googleKey?: JWTVerifyGetKey; now?: () => number; localDemoCookie?: boolean } = {}) {
     this.now = options.now ?? Date.now;
-    this.sessions = new CloudSessions(storage, this.now, cfg.cloudAuthMode === "prototype" ? "__Host-chaukas-prototype-session"
+    if (options.localDemoCookie && (cfg.deploymentMode === "cloud-run" || cfg.cloudAuthMode !== "prototype")) throw new Error("The local demo cookie is loopback-only.");
+    this.sessions = new CloudSessions(storage, this.now, options.localDemoCookie ? LOCAL_COOKIE : cfg.cloudAuthMode === "prototype" ? "__Host-chaukas-prototype-session"
       : cfg.cloudAuthMode === "google" ? "__Host-chaukas-web-session" : "__Host-chaukas-session");
     if (cfg.plantDemoEnabled) this.memberships = new PlantMemberships(storage, cfg.plantTenant, cfg.plantSite, cfg.cloudAuthMode === "prototype");
     if (cfg.cloudAuthMode === "google") this.googleSignIn = new GoogleSignIn(cfg.googleWebClientId, this.now, options.googleKey);

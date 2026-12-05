@@ -38,6 +38,7 @@ export type OperationalReply =
   | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
       facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
       heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string;
+      rejectedCandidate?: string;
       missingMachineCategory?: FaultDiscussion["missingMachineCategory"]; machineHelp?: FaultDiscussion["machineHelp"];
       /** Defaults to true. False suppresses any suggestion to raise a request, e.g. after the bridge already offered once. */
       offerRequest?: boolean }
@@ -517,6 +518,10 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
 
   const leads: string[] = [];
   if (reply.knownMachine) leads.push(fill(KNOWN_MACHINE[language], { machine: equipment(reply.knownMachine) }));
+  if (reply.rejectedCandidate) {
+    const name = equipment(reply.rejectedCandidate);
+    leads.push(language === "mr" ? `ठीक आहे, ${name} नाही.` : language === "hi" ? `ठीक है, ${name} नहीं।` : `Okay, not ${name}.`);
+  }
   const said = [reply.acknowledgedObservation, reply.acknowledged]
     .flatMap(text => text ? [echoText(text, numbers)] : []).filter(Boolean);
   if (said.length) leads.push(fill(pick("fault_ack", FAULT_ECHO), { said: said.join(", ") }));
@@ -540,9 +545,14 @@ function machinePrompt(reply: FaultHelp, language: PhrasedLanguage, numbers: Rea
   const heard = name(reply.heardMachine ?? ""), names = reply.machineChoices?.map(name).join("; ");
   const category = reply.missingMachineCategory && registryCategoryName(reply.missingMachineCategory, language);
   const mr = language === "mr", hi = language === "hi";
-  const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}नोंदवलेल्या मशीनची यादी वाचू शकते.`
-    : hi ? `${category ? `${category} का कोई दर्ज नाम नहीं मिला। ` : ""}दर्ज मशीनों की लिस्ट सुना सकती हूँ।`
-    : `${category ? `No registered ${category} names were found. ` : ""}I can read the registered machine names.`;
+  // A motor is usually part of a machine: ask for the machine it belongs to.
+  const component = reply.missingMachineCategory === "motor";
+  const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}${component
+    ? "ही मोटर कोणत्या मशीनमध्ये आहे? त्या मशीनचे नोंदवलेले नाव सांगा, किंवा " : ""}नोंदवलेल्या मशीनची यादी वाचू शकते.`
+    : hi ? `${category ? `${category} का कोई दर्ज नाम नहीं मिला। ` : ""}${component
+    ? "यह मोटर किस मशीन में लगी है? उस मशीन का दर्ज नाम बताइए, या " : ""}दर्ज मशीनों की लिस्ट सुना सकती हूँ।`
+    : `${category ? `No registered ${category} names were found. ` : ""}${component
+    ? "Which machine is this motor part of? Say that machine's registered name, or " : ""}I can read the registered machine names.`;
   return mr ? `"${heard}" हे नाव नोंदीत सापडले नाही. ${names ? `इतर नोंदणीकृत नावे: ${names}. यापैकी कोणते असल्यास पूर्ण नाव सांगा.` : list}`
     : hi ? `"${heard}" नाम रिकॉर्ड में नहीं मिला। ${names ? `दूसरे दर्ज नाम: ${names}। इनमें से कोई है तो पूरा नाम बताइए।` : list}`
     : `I couldn't find "${heard}" in the records. ${names ? `Other registered names: ${names}. Say the full name if it's one of these.` : list}`;

@@ -1,6 +1,5 @@
 import { expect, test, vi } from "vitest";
 import { GoogleGenAI, LiveServerMessage } from "@google/genai";
-import { nativeProgressAudio } from "../src/progressAudio.js";
 import { defaultConfig } from "../src/config.js";
 import { WorkStatus, receipt } from "../src/workStatus.js";
 import { acousticEvidence, seededNoise } from "../src/acoustic.js";
@@ -99,17 +98,6 @@ test("intent mismatch, missing intent, low confidence and dropped IDs cannot bec
   ]) expect(vote(action, [evidence]).decision).toBe("unverified");
   const parsed = parseAnswer('{"machine_id":"M","parts":[{"part_id":"P","quantity":2.5}]}', [["M", "Compressor 12"]], [["P", "Bearing"]]);
   expect(parsed).toMatchObject({ intent: null, parts: [["P", null]] });
-});
-
-test("native progress cancellation returns even when the SDK connection never completes", async () => {
-  const client = new GoogleGenAI({ apiKey: "test-placeholder" });
-  const connect = vi.spyOn(client.live, "connect").mockImplementation(() => new Promise(() => {}));
-  const abort = new AbortController();
-  try {
-    const pending = nativeProgressAudio(client, defaultConfig(), "Still checking.", abort.signal);
-    abort.abort();
-    await expect(pending).rejects.toThrow("cancelled or unavailable");
-  } finally { connect.mockRestore(); }
 });
 
 test("second-listener requests carry a finite abort budget and never retry after budget cancellation", async () => {
@@ -361,4 +349,73 @@ test.each(["final response", "disconnect"])("queued progress is aborted on %s an
     expect(events.some(e => e.type === "progress_audio")).toBe(false);
     b.close();
   } finally { b.close(); vi.useRealTimers(); }
+});
+
+test.each(["generating", "playing"] as const)("barge-in with progress %s tells the client first, cancels the clip, invalidates the readback and leaves the next turn usable", async phase => {
+  vi.useFakeTimers();
+  const env = setup(); const { c, s } = env.make();
+  const events: Record<string, unknown>[] = [], replies: unknown[] = [];
+  let finish!: (value: RoutedAnswer) => void, audio!: (value: Buffer) => void, cancelled = false;
+  const answer = new Promise<RoutedAnswer>(resolve => { finish = resolve; });
+  const b = new LiveBridge(c.cfg, c, s, (kind, value) => { if (kind === "event" && !Buffer.isBuffer(value)) events.push(value); }, null, undefined,
+    async () => answer, async (_text, signal) => {
+      signal.addEventListener("abort", () => { cancelled = true; });
+      return new Promise<Buffer>(resolve => { audio = resolve; });
+    });
+  b.live = { sendToolResponse(value) { replies.push(value); }, sendRealtimeInput() {}, close() {} };
+  try {
+    const call = new LiveServerMessage();
+    call.toolCall = { functionCalls: [{ id: "q", name: "ask_general_question", args: { question: "What is a bearing?" } }] };
+    await b.onMessage(call); await vi.advanceTimersByTimeAsync(6000);
+    if (phase === "playing") { audio(pcm(0.5, 0.3)); await vi.advanceTimersByTimeAsync(0); }
+    expect(events.filter(e => e.type === "progress_audio")).toHaveLength(phase === "playing" ? 1 : 0);
+    await c.propose(s, "report_breakdown", { machine: "press 14", issue: "hydraulic leak" });
+    expect(s.pending).not.toBeNull(); expect(s.readbackPlayed).toBe(false);
+    const before = events.length;
+    const interrupt = new LiveServerMessage(); interrupt.serverContent = { interrupted: true };
+    await b.onMessage(interrupt);
+    expect(events[before]).toEqual({ type: "interrupted" });
+    expect(events.slice(before).some(e => e.type === "progress_cancel")).toBe(phase === "playing");
+    expect(cancelled).toBe(true);
+    expect(s.pending).toBeNull();
+    await c.handleReply(s, "yes");
+    expect(env.conn.prepare("SELECT COUNT(*) n FROM work_orders").get()?.n).toBe(0);
+    audio(pcm(0.5, 0.3)); await vi.advanceTimersByTimeAsync(20000);
+    expect(events.filter(e => e.type === "progress_audio")).toHaveLength(phase === "playing" ? 1 : 0);
+    finish({ status: "answer", say: "A bearing supports a shaft.", answerSource: { workflow: "general", status: "answer", text: "General knowledge" } });
+    await Promise.all([...b.calls.values()].map(pending => pending.done));
+    const next = new LiveServerMessage();
+    next.toolCall = { functionCalls: [{ id: "q2", name: "ask_general_question", args: { question: "What is a gearbox?" } }] };
+    const replyCount = replies.length;
+    const nextAnswer = new LiveBridge(c.cfg, c, s, () => {}, null, undefined, async () => ({ status: "answer", say: "It changes speed.",
+      answerSource: { workflow: "general", status: "answer", text: "General knowledge" } }));
+    nextAnswer.live = { sendToolResponse(value) { replies.push(value); }, sendRealtimeInput() {}, close() {} };
+    await nextAnswer.onMessage(next);
+    await Promise.all([...nextAnswer.calls.values()].map(pending => pending.done));
+    expect(replies.length).toBe(replyCount + 1);
+    nextAnswer.close();
+  } finally { b.close(); vi.useRealTimers(); }
+});
+
+test("the default bridge has one voice: no separate progress Live session is opened during slow work", async () => {
+  vi.useFakeTimers();
+  const { c, s } = setup().make();
+  const client = new GoogleGenAI({ apiKey: "test-placeholder" });
+  const connect = vi.spyOn(client.live, "connect").mockImplementation(() => new Promise(() => {}));
+  const events: Record<string, unknown>[] = [];
+  let finish!: (value: RoutedAnswer) => void;
+  const answer = new Promise<RoutedAnswer>(resolve => { finish = resolve; });
+  const b = new LiveBridge(c.cfg, c, s, (kind, value) => { if (kind === "event" && !Buffer.isBuffer(value)) events.push(value); },
+    client, undefined, async () => answer);
+  b.live = { sendToolResponse() {}, sendRealtimeInput() {}, close() {} };
+  try {
+    const call = new LiveServerMessage();
+    call.toolCall = { functionCalls: [{ id: "q", name: "ask_general_question", args: { question: "What is a bearing?" } }] };
+    await b.onMessage(call); await vi.advanceTimersByTimeAsync(20000);
+    expect(connect).not.toHaveBeenCalled();
+    expect(events.some(e => e.type === "progress_audio" || e.type === "progress_availability" && e.status === "ready")).toBe(false);
+    expect(events.some(e => e.type === "work_status")).toBe(true);
+    finish({ status: "answer", say: "A bearing supports a shaft.", answerSource: { workflow: "general", status: "answer", text: "General knowledge" } });
+    await Promise.all([...b.calls.values()].map(pending => pending.done));
+  } finally { connect.mockRestore(); b.close(); vi.useRealTimers(); }
 });
