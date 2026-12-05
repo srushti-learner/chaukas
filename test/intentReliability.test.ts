@@ -385,6 +385,41 @@ describe("machine identity during a fault discussion", () => {
     } finally { chat.close(); }
   });
 
+  // Recorded live failure (354b1b4): the same sentence classified as a breakdown report. The model's machine
+  // ("Line 2 ki press") was not the worker's words, so it was blanked and the worker heard "which machine?"; repeating
+  // the sentence was then routed to browse_machines and the whole registry was read out.
+  it("a reported breakdown keeps the equipment the worker named, and repeating it does not read the whole registry", async () => {
+    const chat = conversation();
+    try {
+      const first = await chat.turn(said, "request_action",
+        { tool: "report_breakdown", slots: { machine: "Line 2 ki press", issue: "press se tez khatkhat aur oil leak" } }, "hi");
+      expect(first.status).toBe("clarify");
+      expect(first.say).toMatch(/Hydraulic Press four/);
+      expect(first.say).not.toMatch(/Boiler/);
+      expect(chat.session.clarification).toMatchObject({ field: "machine", args: { machine: "press" } });
+      expect(await chat.audit("voice_slot_grounded")).toEqual([{ field: "machine", grounded: "press" }]);
+
+      const again = await chat.turn(said.replace(" is.", " hai."), "ask_info", { tool: "browse_machines", slots: { action: "list" } }, "hi");
+      expect(again.status).toBe("clarify");
+      expect(again.say).toMatch(/Hydraulic Press four/);
+      expect(again.say).not.toMatch(/Boiler|दर्ज मशीनें/);
+      expect(chat.session.clarification?.field).toBe("machine");
+      expect(chat.session.pending).toBeNull();
+      expect(count(chat.conn, "work_orders")).toBe(0);
+    } finally { chat.close(); }
+  });
+
+  it("asking for the machine list while a machine question waits still reads the list", async () => {
+    const chat = conversation();
+    try {
+      await chat.turn(said, "request_action",
+        { tool: "report_breakdown", slots: { machine: "Line 2 ki press", issue: "oil leak" } }, "hi");
+      const out = await chat.turn("मशीनों की लिस्ट सुनाओ", "ask_info", { tool: "browse_machines", slots: { action: "list" } }, "hi");
+      expect(out.say).toMatch(/Boiler one/);
+      expect(chat.session.clarification?.field).toBe("machine");
+    } finally { chat.close(); }
+  });
+
   // Workers rarely say the exact CMMS name, and ASR misspells it. The nearest registered machine to the worker's own
   // phrase is offered as a question (or, for a type word, its registered members); it is never selected or rejected.
   it.each([

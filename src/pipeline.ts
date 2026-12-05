@@ -23,7 +23,7 @@ import type { ConversationTurn } from "./conversation.js";
 import { CmmsError } from "./maintainx.js";
 import { normalize, numbers } from "./normalize.js";
 import { type Challenge, type Step, challengeFor, fingerprint, readbackSteps, sha256Hex, spokenDigits, spokenEquipment, spokenQuantity } from "./readback.js";
-import { type AliasIndex, type Kind, type Resolution, top } from "./resolve.js";
+import { AMBIGUOUS_MIN, type AliasIndex, type Kind, type Resolution, top } from "./resolve.js";
 import { Tier, tierFor } from "./risk.js";
 import { type Hint, type ListenTask, type SecondListenResult, type SecondListener, track } from "./secondListen.js";
 import { LatencyStats, TurnTrace, now } from "./timing.js";
@@ -37,8 +37,8 @@ import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } 
 import type { DialogueAct, DialoguePlan } from "./dialogueAct.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
-import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupCountSpeech, registryGroupMatches, registryGroupNamed, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
-import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
+import { assetFocus, assetNameCategory, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupCountSpeech, registryGroupMatches, registryGroupNamed, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
+import { genericEquipment, reportQualifiers, turnSpan, type FaultDiscussion } from "./faultConversation.js";
 import { voiceTurn, VoiceIntentError, quotedEntity } from "./voiceIntent.js";
 import type { InternalRequestFilter, InternalRequestRead } from "./plantWorkflow.js";
 
@@ -280,6 +280,9 @@ function race<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | t
     p.then(finish);
   });
 }
+
+/** Longest worker phrase considered when looking for the registered machine name it is closest to. */
+const MAX_NAME_WORDS = 4;
 
 export class Chaukas {
   readonly audit: Audit;
@@ -624,6 +627,58 @@ export class Chaukas {
   }
 
   /**
+   * The worker's own words that name equipment, for a machine name the model did not take verbatim from the turn
+   * ("Line 2 press" for "Line 2 pe ek press se ..."). First the longest part of the model's name the worker actually
+   * said that names equipment (a registered name, type or group, or a generic word like "motor"); otherwise the worker's
+   * phrase nearest to a registered CMMS name ("compresar 12", "conveyer b"), ranked by the machine the model meant.
+   * The model never supplies words, and the result is resolved like any spoken name: a near match is asked about,
+   * never selected. Undefined when the worker named no equipment.
+   */
+  groundMachinePhrase(text: string, supplied: string): string | undefined {
+    const groups = registryGroups(this.index.options("machine").map(([, label]) => label));
+    const words = supplied.split(/\s+/u).filter(Boolean);
+    const runs = words.flatMap((_, start) => words.slice(start).map((__, n) => words.slice(start, start + n + 1).join(" ")))
+      .sort((a, b) => b.length - a.length);
+    for (const run of runs) {
+      const said = turnSpan(text, run);
+      if (!said || /^\d+$/u.test(normalize(said))) continue;
+      if (this.index.resolve("machine", said).status !== "unknown" || genericEquipment(said)
+        || assetNameCategory(normalize(said)) || groups.some(group => registryGroupMatches(group, said))) return said;
+    }
+    const meant = this.index.resolve("machine", supplied).candidates[0];
+    const target = meant && meant.score >= AMBIGUOUS_MIN ? meant.label : undefined;
+    const spoken = text.trim().split(/\s+/u).map(word => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, ""));
+    let best: { span: string; score: number } | undefined;
+    for (let start = 0; start < spoken.length; start++)
+      for (let end = start + 1; end <= Math.min(spoken.length, start + MAX_NAME_WORDS); end++) {
+        const span = spoken.slice(start, end).join(" ").trim();
+        const q = normalize(span);
+        // A phrase must carry a name word of its own: bare numbers and one-letter tokens match too much by chance.
+        if (!q || !/\p{L}{3}/u.test(q) || genericEquipment(span)) continue;
+        const candidates = this.index.resolve("machine", span).candidates;
+        const score = target ? candidates.find(candidate => candidate.label === target)?.score ?? 0 : candidates[0]?.score ?? 0;
+        if (score >= AMBIGUOUS_MIN && (!best || score > best.score || score === best.score && span.length > best.span.length))
+          best = { span, score };
+      }
+    return best?.span;
+  }
+
+  /** A registered machine type or group the worker named in this turn ("press", "drill"), for offering its machines. */
+  spokenMachineType(text: string): string | undefined {
+    const groups = registryGroups(this.index.options("machine").map(([, label]) => label));
+    const spoken = text.trim().split(/\s+/u).map(word => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "")).filter(Boolean);
+    let found: string | undefined;
+    for (let start = 0; start < spoken.length; start++)
+      for (let end = start + 1; end <= Math.min(spoken.length, start + 2); end++) {
+        const span = spoken.slice(start, end).join(" ");
+        if (genericEquipment(span) || /\d/u.test(normalize(span)) || !this.machineTypeChoices(span).length) continue;
+        if ((assetNameCategory(normalize(span)) || groups.some(group => registryGroupMatches(group, span)))
+          && (!found || span.length > found.length)) found = span;
+      }
+    return found;
+  }
+
+  /**
    * Registered machines whose name contains every spoken word, for a bare equipment type: "प्रेस" offers Hydraulic
    * Press 4/14 and Drill Press 9/19. Only as choices to ask about, never selected. Numbers and the generic word
    * "machine" do not name a type.
@@ -939,6 +994,15 @@ export class Chaukas {
       ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_general_question",
         "ask_plant_knowledge", "answer_with_sources"].includes(str(a.requested_tool)) ? str(a.requested_tool) : name,
       a.include_record_id === true || !turn && assetIdsRequested(str(a.question) || str(a.spoken_question)));
+    // A worker answering "which machine?" by repeating their report ("Line 2 pe ek press se ...") named a type, not a
+    // wish to hear the whole registry: offer that type's machines for the waiting request.
+    const waiting = session.clarification;
+    const namedType = name === "browse_machines" && turn && str(a.action || "list") === "list" && waiting?.field === "machine"
+      && !waiting.blocked ? this.spokenMachineType(str(a.spoken_question)) : undefined;
+    if (namedType && waiting) {
+      this.recordAudit(trace.turnId, "voice_slot_grounded", { field: "machine", grounded: namedType, replaced: "browse_machines" });
+      return this.awaitField(session, waiting.name, { ...waiting.args, machine: namedType }, "machine", waiting);
+    }
     if (name === "browse_machines") {
       const out = await this.browseMachines(session, str(a.action) || "list", undefined, a.include_record_id === true ? true : undefined);
       this.recordAudit(trace.turnId, "asset_query_route", { tool: name, source: "scoped_registry", intent: "browse",
