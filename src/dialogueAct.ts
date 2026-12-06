@@ -191,7 +191,12 @@ function withoutMachineMention(words: readonly string[], machine: unknown): stri
       if (spoken.length >= shortest && spoken.every((word, i) => word === tail[i]) && (!best || end - start > best[1] - best[0])) best = [start, end];
     }
   }
-  return best ? [...words.slice(0, best[0]), ...words.slice(best[1] + 1)] : [...words];
+  if (!best) return [...words];
+  // A name without its identifier ("Hydraulic press") means the model could not read the spoken one; the word that
+  // follows the mention is that unreadable identifier ("force" for "4"), so it belongs to the mention, not the request.
+  const identified = /^(\d+|\p{L})$/u.test(name.at(-1)!);
+  const end = !identified && best[1] + 1 < words.length ? best[1] + 1 : best[1];
+  return [...words.slice(0, best[0]), ...words.slice(end + 1)];
 }
 
 /**

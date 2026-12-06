@@ -73,6 +73,12 @@ test("a fault description is discussed when the model names the registered machi
     expect(report(spoken, issue, machine), spoken).toMatchObject({ act: "discuss_fault", tool: undefined, rereadFrom: "request_action" });
   for (const asked of [`Hydraulic press 4 में ${issue}, टिकट बना दो।`, `हाइड्रोलिक प्रेस 4 की रिक्वेस्ट बना दो, ${issue}`])
     expect(report(asked, issue, "Hydraulic Press four"), asked).toMatchObject({ act: "request_action", tool: "report_breakdown" });
+  // Live 13:54 turn: ASR heard "4" as "force" and the model named only "Hydraulic press"; still just a description.
+  const heard = "khatkhat ki awaaz aa rahi hai aur oil bhi tapak raha hai";
+  expect(report(`Hydraulic press force se ${heard}.`, heard, "Hydraulic press"))
+    .toMatchObject({ act: "discuss_fault", tool: undefined, rereadFrom: "request_action" });
+  expect(report(`Hydraulic press force se ${heard}, request bana do.`, heard, "Hydraulic press"))
+    .toMatchObject({ act: "request_action", tool: "report_breakdown" });
   // Only a mention carrying the machine's number counts as naming it; "a" is not "Conveyor A".
   expect(report(`Conveyor A belt slipping, raise a request.`, "belt slipping", "Conveyor A"))
     .toMatchObject({ act: "request_action", tool: "report_breakdown" });
