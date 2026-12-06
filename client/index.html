@@ -3322,6 +3322,13 @@ function onServer(e) {
     $("conversation-language-status").textContent = "Reply language: " + ({ en: "English", hi: "Hindi", mr: "Marathi", bn: "Bengali", ta: "Tamil", te: "Telugu" }[m.language] || m.language) + " (automatic)";
   }
   else if (m.type === "knowledge") showKnowledge(m);
+  else if (m.type === "reply_voice_missing") {
+    log("voice reply missing: " + m.message);
+    if (approvedReply === undefined && typeof m.text === "string" && m.text.length <= 16000) {
+      say("chaukas", m.text); approvedReply = m.text; replyCaption = m.text; $("voice-caption").textContent = m.text;
+    }
+    $("voice-help").textContent = m.message;
+  }
   else if (m.type === "answer_source") showAnswerSource(m);
   else if (m.type === "weather_location_request") requestWeatherLocation(m.request_id);
   else if (m.type === "weather_location_cancel" && m.request_id === pendingWeatherLocationId) clearWeatherLocation("Location request cancelled.", false);

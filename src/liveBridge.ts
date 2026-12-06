@@ -262,6 +262,10 @@ export class LiveBridge implements Bridge {
   private replyAudioStarted = false;
   private unverifiedOutput = false;
   private sourceRetryAttempted = false;
+  /** Live sometimes ends a turn without speaking the tool response although its text is already on screen. */
+  private replyDelivery?: { turnId: string; say: string; nudged: boolean; timer?: ReturnType<typeof setTimeout> };
+  /** How long to wait for the first audio of a spoken tool response before asking Live to speak it again. */
+  replyAudioWaitMs = 7000;
   private weatherLocation?: WeatherLocation;
   private weatherLocationAbort = new AbortController();
   private weatherLocationTimer?: ReturnType<typeof setTimeout>;
@@ -617,6 +621,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     this.recentProgress = undefined; this.progressReplyInterrupted = false;
     this.pendingReadDelivery = undefined;
     this.sourceRetryAttempted = false;
+    this.clearReplyDelivery();
     this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
     this.live.sendClientContent({ turns: [{ role: "user", parts: [{ text }] }], turnComplete: true });
   }
@@ -709,6 +714,50 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     }
   }
 
+  private watchReplyDelivery(turnId: string, say: string): void {
+    this.clearReplyDelivery();
+    const watch: NonNullable<LiveBridge["replyDelivery"]> = { turnId, say, nudged: false };
+    this.replyDelivery = watch;
+    this.armReplyDelivery(watch);
+  }
+
+  private armReplyDelivery(watch: NonNullable<LiveBridge["replyDelivery"]>): void {
+    clearTimeout(watch.timer);
+    watch.timer = setTimeout(() => this.replyDeliveryExpired(watch), this.replyAudioWaitMs);
+    watch.timer.unref?.();
+  }
+
+  private clearReplyDelivery(): void {
+    clearTimeout(this.replyDelivery?.timer);
+    this.replyDelivery = undefined;
+  }
+
+  /** First silence: ask Live once to speak the authorised words. Second: say so instead of leaving the worker waiting. */
+  private replyDeliveryExpired(watch: NonNullable<LiveBridge["replyDelivery"]>): void {
+    if (this.replyDelivery !== watch || this.closed) return;
+    if (this.replyAudioStarted || !this.replySourceReady) { this.clearReplyDelivery(); return; }
+    // A tool call in flight replaces or re-owes this reply; check again once it has been answered.
+    if (this.calls.size) { this.armReplyDelivery(watch); return; }
+    if (!watch.nudged && this.live?.sendClientContent) {
+      watch.nudged = true;
+      this.chaukas.recordAudit(watch.turnId, "reply_audio_retry", { say_length: watch.say.length });
+      void this.chaukas.flushAudit().catch(() => undefined);
+      this.live.sendClientContent({ turns: [{ role: "user", parts: [{ text: "Gateway notice, not worker speech: your reply to the "
+        + "last tool response was not played aloud. Speak the tool response's say text now, word for word, and nothing else. "
+        + "Do not call any tool, confirm anything or treat this notice as a worker request. The say text is:\n" + watch.say }] }],
+        turnComplete: true });
+      this.armReplyDelivery(watch);
+      return;
+    }
+    this.clearReplyDelivery();
+    this.replySourceReady = this.replyTranscriptReady = false;
+    this.chaukas.recordAudit(watch.turnId, "reply_audio_missing", { say_length: watch.say.length, retried: watch.nudged });
+    void this.chaukas.flushAudit().catch(() => undefined);
+    this.toClient("event", { type: "reply_voice_missing", turn_id: watch.turnId, text: watch.say,
+      message: "The voice reply did not play. The reply is shown as text; nothing else was submitted." });
+    this.toClient("event", { type: "turn_complete", final: true, output: "voice_missing" });
+  }
+
   private failReadSpeech(): void {
     const read = this.readSpeech;
     if (!read) return;
@@ -733,6 +782,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
   }
 
   close(): void {
+    this.clearReplyDelivery();
     this.discussionClip = undefined;
     this.finishReadSpeech("incomplete");
     this.pendingReadDelivery = undefined;
@@ -776,6 +826,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       if (sc.interrupted) {
         // Barge-in: the client flushes all queued audio first; the safety invalidation below still runs in this tick.
         this.toClient("event", { type: "interrupted" });
+        this.clearReplyDelivery();
         this.failReadSpeech();
         if (this.semanticRepair) this.userText = "";
         this.semanticRepair = undefined;
@@ -793,6 +844,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         if (this.semanticRepair) this.userText = "";
         this.semanticRepair = undefined;
         this.cancelProgress(); this.cancelWeatherCalls(); this.sourceRetryAttempted = false;
+        this.clearReplyDelivery();
       }
       if (this.nativeInput && sc.inputTranscription?.finished !== undefined) this.nativeInput.complete = sc.inputTranscription.finished;
       if (sc.inputTranscription?.text && !this.replySourceReady) {
@@ -890,6 +942,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return;
     }
     this.replyAudioStarted = true;
+    this.clearReplyDelivery();
     if (this.readSpeech?.recovery) {
       this.readSpeech.recovery.bytes += data.length;
       if (this.readSpeech.recovery.bytes > 2880000) { this.failReadSpeech(); return; }
@@ -1571,6 +1624,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       if (signal.aborted || this.closed) return;
     }
     this.live.sendToolResponse({ functionResponses: [{ id, name: wireName, response }] });
+    if (this.replySourceReady && !this.progressReplyInterrupted) this.watchReplyDelivery(trace.turnId, String(response.say));
+    else this.clearReplyDelivery();
     if (!translationFailed && Array.isArray(out.requestNoticeIds) && out.requestNoticeIds.length
       && typeof out.requestNoticeScope === "string") {
       try { await this.chaukas.markRequestNoticesSent(this.session, out.requestNoticeIds as number[], out.requestNoticeScope); }
