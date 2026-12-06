@@ -116,6 +116,10 @@ export interface Config {
   // evidence, not contrary evidence. When true, a local non-critical confirmation whose live transcript fully
   // matches the read-back (including any challenge) proceeds without it; real disagreement still blocks.
   nativeConfirmOnSecondListenOutage: boolean;
+  // Operator choice for demos: "haan" is the final confirmation for every write, including external CMMS writes,
+  // critical steps and unverified hearings. The full read-back, usable confirmation audio and agreement between
+  // both hearings still apply; a second listen that is down no longer blocks a "haan" the live transcript matches.
+  haanConfirmsAllWrites: boolean;
 
   // --- storage
   dbPath: string;
@@ -197,6 +201,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     maxUnclearReplies: 2,
     activeConfirmWhenUnverified: true,
     nativeConfirmOnSecondListenOutage: true,
+    haanConfirmsAllWrites: false,
     dbPath: "chaukas.db",
     cmmsProvider: "local",
     maintainxOrganizationId: 0,
@@ -293,6 +298,7 @@ export function configFromEnv(): Config {
   d.maxClipS = n("MAX_CLIP_S", d.maxClipS);
   d.activeConfirmWhenUnverified = b("ACTIVE_CONFIRM_WHEN_UNVERIFIED", d.activeConfirmWhenUnverified);
   d.nativeConfirmOnSecondListenOutage = b("NATIVE_CONFIRM_ON_SECOND_LISTEN_OUTAGE", d.nativeConfirmOnSecondListenOutage);
+  d.haanConfirmsAllWrites = b("HAAN_CONFIRMS_ALL_WRITES", d.haanConfirmsAllWrites);
   d.gwVadThreshold = n("GW_VAD_THRESHOLD", d.gwVadThreshold);
   d.gwVadEndSilenceMs = n("GW_VAD_END_SILENCE_MS", d.gwVadEndSilenceMs);
   d.maxVoiceQty = n("MAX_VOICE_QTY", d.maxVoiceQty);

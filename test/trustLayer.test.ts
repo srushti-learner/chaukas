@@ -214,6 +214,22 @@ test("a large quantity is confirmed by saying the quantity", async () => {
   expect((await c.handleReply(s, "fifty")).status).toBe("approval_requested");
 });
 
+test("with haan confirming all writes, a critical quantity and unusable request audio end in haan, not a challenge", async () => {
+  const { conn, make } = setup();
+  const { c, s } = make(new MockSecondListener(), { haanConfirmsAllWrites: true });
+  const part = await c.propose(s, "request_part", { part: "bearing 6205", quantity: 50 });
+  expect([part.tier, part.say, part.instruction]).toEqual(["safety_critical", "Bearing six two zero five, quantity fifty. Haan?", undefined]);
+  c.onPlaybackDone(s);
+  expect((await c.handleReply(s, "haan")).status).toBe("approval_requested");
+  s.addUtterance(pcm(.1, .3));
+  const breakdown = await c.propose(s, "report_breakdown", BREAKDOWN);
+  expect(breakdown.say).not.toContain("say the machine number");
+  s.addUtterance(pcm(.5, .2));
+  c.onPlaybackDone(s);
+  expect((await c.handleReply(s, "haan")).status).toBe("executed");
+  expect(count(conn, "work_orders")).toBe(1);
+});
+
 test("a timed-out second listen still reads back, with active confirmation", async () => {
   const { make } = setup();
   const { c, s } = make(new MockSecondListener({ delayS: 0.5 }), { secondListenTimeoutS: 0.05 });
@@ -259,6 +275,13 @@ describe("a confirmation whose second listen is down", () => {
     expect((await confirmWith("haan", { sourceText: "nahin" })).committed).toBe(false);
     expect((await confirmWith("fifty", { part: true })).committed).toBe(false);
     expect((await confirmWith("haan", { cfg: { nativeConfirmOnSecondListenOutage: false } })).committed).toBe(false);
+  });
+
+  test("with haan confirming all writes, a safety-critical haan proceeds on the live transcript, a mismatch still denies", async () => {
+    const cfg = { haanConfirmsAllWrites: true };
+    const { out, native } = await confirmWith("haan", { part: true, cfg });
+    expect([out.status, native]).toEqual(["approval_requested", 1]);
+    expect((await confirmWith("haan", { part: true, cfg, sourceText: "nahin" })).out.status).not.toBe("approval_requested");
   });
 });
 

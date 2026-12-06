@@ -1297,7 +1297,7 @@ export class Chaukas {
     // unnamed parts keep their spoken challenge; critical or external writes and measured-unusable request audio
     // (too quiet, short or clipped for anyone to trust the machine heard) or missing request audio keep every challenge.
     const unheard = poorAudio || (session.requireAudioEvidence && !session.utterance?.quality);
-    const challenge = candidate?.kind === "machine" && !strict && !unheard ? null : candidate;
+    const challenge = this.cfg.haanConfirmsAllWrites || (candidate?.kind === "machine" && !strict && !unheard) ? null : candidate;
 
     // ---- build the read-back from the structured action, one order line per step
     const version = await readDataVersion(asStorage(this.conn));
@@ -1747,8 +1747,8 @@ export class Chaukas {
           // any real disagreement, stale source or external/critical write still needs both hearings.
           const outage = (state === "timeout" || state === "error")
             && failures.every(failure => SECOND_LISTEN_OUTAGE_FAILURES.has(failure))
-            && this.cfg.nativeConfirmOnSecondListenOutage && !internal && this.cfg.cmmsProvider !== "maintainx"
-            && context?.tier !== Tier.CRITICAL;
+            && this.cfg.nativeConfirmOnSecondListenOutage && (this.cfg.haanConfirmsAllWrites
+              || (!internal && this.cfg.cmmsProvider !== "maintainx" && context?.tier !== Tier.CRITICAL));
           if (failures.length && outage) {
             this.recordAudit(trace.turnId, "confirmation_native_only", { failures, second_listen: state,
               error: heard?.error ?? null, step: context?.step ?? null });
