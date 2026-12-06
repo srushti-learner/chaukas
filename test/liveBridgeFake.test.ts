@@ -2488,6 +2488,32 @@ test("interrupted registry clarification stays incomplete without claiming a suc
   } finally { b.close(); conn.close(); }
 });
 
+test("a wordless dialogue_turn re-call does not cut off a read Live has not spoken yet", async () => {
+  // Recorded on live voice: "आगे पढ़ो" routed to the continuation, then Live re-called dialogue_turn with no words
+  // 0.6 s later; the continuation was superseded with zero audio and the worker heard nothing.
+  const { b, c, s, live, conn } = makeBridge();
+  s.requireAudioEvidence = true;
+  try {
+    await b.onMessage(content({ inputTranscription: { text: "प्लांट में रोबोट की सूची बताएं।" } }));
+    await b.onMessage(call("read", "query_assets", { question: "प्लांट में रोबोट की सूची बताएं।", reply_language: "hi" }));
+    await settle(b);
+    const say = String(live.toolResponses.at(-1)?.response.say);
+    expect(say).not.toBe("");
+    await b.onMessage(content({ turnComplete: true }));
+    for (let offset = 0, noise = pcm(.4, .1); offset < noise.length; offset += 640) b.sendAudio(noise.subarray(offset, offset + 640));
+    await b.onMessage(call("wordless", "dialogue_turn", { act: "discuss_fault", confidence: .9, reply_language: "hi", purpose: "information" }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "needs_input", say });
+    await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.alloc(200).toString("base64") } }] },
+      outputTranscription: { text: say } }));
+    await b.onMessage(content({ turnComplete: true }));
+    await c.flushAudit();
+    const reads = conn.prepare("SELECT payload FROM audit WHERE kind='voice_read_speech'").all().map(row => JSON.parse(String(row.payload)));
+    expect(reads).toEqual([expect.objectContaining({ outcome: "complete", approved_words_match: true })]);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
 test.each([false, true])("automatic-update mode defers page delivery to actual playback and cannot advance an interrupted list: interrupted=%s", async interrupted => {
   const { b, c, s, live, conn } = makeBridge();
   c.cfg.automaticProgressInterruptionEnabled = true;

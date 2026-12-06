@@ -909,13 +909,22 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (this.readSpeech) this.readSpeech.forwardedAudio += data.length;
   }
 
-  private startCall(id: string, name: string, args: Record<string, unknown>, transcript: string): void {
+  /** A new worker turn replaces whatever Chaukas was still reading or fetching for the previous one. */
+  private supersedeActiveSpeech(): void {
     for (const call of this.calls.values()) if (call.name === "answer_with_sources" || call.name === "ask_plant_knowledge") call.abort.abort();
     this.finishReadSpeech("superseded");
     this.cancelProgress();
     this.recentProgress = undefined; this.progressReplyInterrupted = false;
     this.pendingReadDelivery = undefined;
     this.pendingWeatherLocation?.finish(undefined, true);
+  }
+
+  private startCall(id: string, name: string, args: Record<string, unknown>, transcript: string): void {
+    // Recorded on live voice: "आगे पढ़ो" started a continuation, then Live re-called dialogue_turn with no words
+    // 0.6 s later and the read was cut off before any audio. A call without words is not a new worker turn, so it
+    // supersedes the read only once handleCall adopts real words for it.
+    const wordless = name === "dialogue_turn" && this.session.requireAudioEvidence && !transcript.trim();
+    if (!wordless) this.supersedeActiveSpeech();
     const abort = new AbortController();
     const displaced = this.displacedEvidence(transcript);
     const input = displaced?.input ?? this.nativeInput;
@@ -949,7 +958,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       this.chaukas.recordAudit(id, "native_evidence_displaced", { tool: name, clip_seq: displaced.input.clipSeq, used: requestReply });
     }
     const done = withModelUsageContext({ session_id: this.session.id, tool_call_id: id },
-      () => this.handleCall(id, name, args, abort.signal, transcript, source)).catch((error: unknown) => {
+      () => this.handleCall(id, name, args, abort.signal, transcript, source, wordless)).catch((error: unknown) => {
       // One tool call must never reject unhandled and take the whole gateway down.
       if (error instanceof Cancelled || abort.signal.aborted) return;
       console.error(`Tool call ${name} failed:`, error);
@@ -970,7 +979,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     return heard && quoted.includes(heard) ? displaced : undefined;
   }
 
-  private async handleCall(id: string, wireName: string, suppliedArgs: Record<string, unknown>, parentSignal: AbortSignal, transcript: string, source?: NativeReplyEvidence): Promise<void> {
+  private async handleCall(id: string, wireName: string, suppliedArgs: Record<string, unknown>, parentSignal: AbortSignal, transcript: string,
+    source?: NativeReplyEvidence, supersedeOnWords = false): Promise<void> {
     let name = wireName, args = suppliedArgs;
     const inputIdentity = this.session.requireAudioEvidence ? this.nativeInput ?? this.typedTurn : this.typedTurn;
     const fromRepairSnapshot = this.session.requireAudioEvidence && !transcript.trim()
@@ -988,14 +998,21 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       if (input && !input.used && this.nativeInput === input && input.text.trim()) transcript = input.text;
     }
     const workerText = transcript.trim() || (this.session.requireAudioEvidence ? "" : this.typedInput);
+    if (supersedeOnWords && workerText) this.supersedeActiveSpeech();
     if (wireName === "dialogue_turn" && this.session.requireAudioEvidence) {
       if (workerText) this.interpretedOnset = this.inputOnset;
       else {
         // Recorded on live voice: after a tool result or a failed turn's recovery, Live re-called dialogue_turn with no
         // words (also on noise that opened a new onset). Nothing was said to interpret, so this is not a
         // misunderstanding: wait silently instead of saying "not understood" or escalating.
-        this.chaukas.recordAudit(id, "dialogue_without_input", { onset: this.inputOnset, repeated: this.interpretedOnset === this.inputOnset });
-        this.live?.sendToolResponse({ functionResponses: [{ id, name: wireName, response: {
+        // A read Live has not started speaking yet (it called the tool instead) is still owed to the worker.
+        const unread = this.readSpeech && this.readSpeech.rawAudio === 0 ? this.readSpeech.expected : "";
+        this.chaukas.recordAudit(id, "dialogue_without_input", { onset: this.inputOnset, repeated: this.interpretedOnset === this.inputOnset,
+          ...(unread ? { read_resumed: true } : {}) });
+        this.live?.sendToolResponse({ functionResponses: [{ id, name: wireName, response: unread ? {
+          status: "needs_input", say: unread,
+          instruction: "The worker has said nothing new. Your previous tool result has not been spoken yet: speak this say exactly once, verbatim, then wait for NEW worker input. Do not call a tool.",
+        } : {
           status: "needs_input", say: "",
           instruction: "The worker has said nothing new since their last turn was handled. Do not speak or call a tool. Wait for NEW worker input.",
         } }] });
