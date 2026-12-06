@@ -33,7 +33,7 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { equipmentSpan, faultMachineName, genericEquipment, MAX_MACHINE_CHOICES, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, workerFaultWords, type FaultPhase } from "./faultConversation.js";
+import { equipmentSpan, faultMachineName, genericEquipment, MAX_MACHINE_CHOICES, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, workerFaultWords, type FaultDiscussion, type FaultPhase } from "./faultConversation.js";
 import { faultMismatch } from "./secondListen.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
@@ -209,11 +209,13 @@ const MAX_SPOKEN_GROUP_CHOICES = 6;
 interface NativeInput { text: string; clipSeq?: number; used: boolean; disputed: boolean; complete?: boolean }
 
 /**
- * The document check asks about the worker's complaint and every accepted observation as one question, so search
- * translation treats it as a question rather than a statement to copy back.
+ * The document check asks about the worker's complaint, sound description and pattern as one question, so search
+ * translation treats it as a question rather than a statement to copy back. When it started is left out: timing does
+ * not find guidance, and it is usually the last answer, so leaving it out lets the question (and its slow translation)
+ * be prepared on the turn before the check instead of starting only when the worker is already waiting.
  */
-export function faultLookupQuestion(symptom: string, details: readonly string[] = []): string {
-  const said = [...new Set([symptom, ...details])].flatMap(part => part?.replace(/\s+/gu, " ").trim()
+export function faultLookupQuestion(state: Pick<FaultDiscussion, "symptom" | "description" | "pattern">): string {
+  const said = [...new Set([state.symptom, state.description, state.pattern])].flatMap(part => part?.replace(/\s+/gu, " ").trim()
     .replace(/[\s.।?!,;]+$/u, "") || []).join(". ");
   return /\p{Script=Devanagari}/u.test(said) ? `${said}, इसका कारण और जाँच क्या है?` : `${said}, iska kaaran aur jaanch kya hai?`;
 }
@@ -2014,7 +2016,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     // A machine named in this turn is acknowledged, so the worker hears that the name landed.
     const knownMachine = state.machine && state.machine !== machineBefore ? state.machine : undefined;
     if (knownMachine) await this.chaukas.noteFocus(this.session, knownMachine, state.symptom);
-    if (state.machine && !state.evidence) await this.prepareFaultLookup(state.machine, faultLookupQuestion(state.symptom, state.details));
+    if (state.machine && !state.evidence) await this.prepareFaultLookup(state.machine, faultLookupQuestion(state));
     if (!state.description) {
       state.phase = "sound";
       return prompt("sound", { fragment: !initial && !observation?.accepted, knownMachine,
@@ -2041,8 +2043,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return prompt(state.phase, { knownMachine });
     }
     state.phase = "history";
-    // The same question was prepared when the machine became known, so its search translation is usually ready by now.
-    const question = faultLookupQuestion(state.symptom, state.details);
+    // The same question was prepared on an earlier turn (it does not change with the onset answer), so its search
+    // translation is usually ready by now.
+    const question = faultLookupQuestion(state);
     // The lookup asks about the recorded symptom, which is information. This turn's purpose label describes the
     // worker's reply (often just a machine name), so it must not turn the lookup into a refused repair request.
     // A worker who asks how to repair is classified ask_info and still meets the safety gate there.

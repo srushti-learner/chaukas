@@ -1858,7 +1858,8 @@ test("read-only noise discussion asks sound/onset/identity, survives discovery a
     expect(ask).toHaveBeenCalledOnce();
     expect(ask.mock.calls[0][1]).toBe("Hydraulic Press 4");
     expect(ask.mock.calls[0][2]).toContain("A rattling sound");
-    expect(ask.mock.calls[0][2]).toContain("Earlier this morning");
+    // Timing stays in the discussion but not in the search question, so the question is stable before the onset answer.
+    expect(ask.mock.calls[0][2]).not.toContain("Earlier this morning");
     expect(ask.mock.calls[0][2]).not.toMatch(/categories|list all/);
     expect(grounded.say).toContain("continuous or intermittent");
     expect(grounded.say).not.toMatch(/blue folder|loose bearing|restart|inspect|turn off/);
@@ -2005,7 +2006,7 @@ test.each(["missing", "unsupported_safety", "provider"] as const)(
       expect(ask).not.toHaveBeenCalled();
       const answer = await turn("घरघराहट जैसी आवाज़ थी।");
       expect(ask).toHaveBeenCalledOnce();
-      expect(ask.mock.calls[0][2]).toContain("10 मिनट पहले");
+      expect(ask.mock.calls[0][2]).not.toContain("10 मिनट पहले");
       expect(ask.mock.calls[0][2]).toContain("घरघराहट");
       expect(ask.mock.calls[0][2].split("\n")).not.toContain("ग्र");
       if (outcome === "missing") {
@@ -2028,6 +2029,37 @@ test.each(["missing", "unsupported_safety", "provider"] as const)(
       expect(count(conn, "work_orders")).toBe(0);
     } finally { b.close(); unused.close(); conn.close(); }
   });
+
+test("the document question is prepared before the onset answer and is exactly the one the check then asks", async () => {
+  const { b: unused, c, s, conn, live } = makeBridge();
+  conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run("SYN-PUMP-1", "Process Pump 1", "pump");
+  conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run("SYN-PUMP-1", "Process Pump 1");
+  bumpDataVersion(conn);
+  const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
+  const prepare = vi.spyOn(knowledge, "prepareQuestion").mockImplementation(() => {});
+  const ask = vi.spyOn(knowledge, "ask").mockResolvedValue({ request_id: "offline", status: "no_evidence",
+    reason: "missing", evidence: [], escalate: false, say: "लागू सबूत नहीं मिला।" });
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  c.cfg.ragTransferApproved = true; c.cfg.ragQueryAssistance = true;
+  s.identity = demoReader;
+  const b = new LiveBridge(c.cfg, gateway, s, () => {}, null, async text => text); b.live = live;
+  const turn = async (text: string, machine?: string) => {
+    b.sendText(text);
+    await b.onMessage(call(text, "discuss_fault", { text, machine, reply_language: "hi" }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+  };
+  try {
+    await turn("प्रोसेस पंप 1 में खटखट की आवाज आ रही है।", "प्रोसेस पंप 1");
+    expect(s.symptom?.phase).toBe("onset");
+    expect(ask).not.toHaveBeenCalled();
+    const prepared = prepare.mock.calls.at(-1)?.[2];
+    expect(prepared).toContain("खटखट");
+    await turn("आज सुबह से।");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ask.mock.calls[0][2]).toBe(prepared);
+  } finally { b.close(); unused.close(); conn.close(); }
+});
 
 test("a document check that fails without any provider answer says so plainly and keeps the discussion moving", async () => {
   const { b: unused, c, s, conn, live } = makeBridge();
