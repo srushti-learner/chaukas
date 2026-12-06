@@ -1,11 +1,15 @@
-import { expect, test, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { existsSync } from "node:fs";
 import type { ExecFileOptions } from "node:child_process";
 import { drainReadback } from "../eval/voice-benchmark/lib/playback.js";
 
 const mocked = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock("node:child_process", () => ({ execFile: mocked.execute }));
-beforeEach(() => { mocked.execute.mockReset(); });
+// The renderer is mocked, so pin the macOS branch; CI containers run these on Linux.
+const realPlatform = process.platform;
+const setPlatform = (platform: NodeJS.Platform) => Object.defineProperty(process, "platform", { value: platform, configurable: true });
+beforeEach(() => { mocked.execute.mockReset(); setPlatform("darwin"); });
+afterEach(() => { setPlatform(realPlatform); });
 
 test("actual renderer completion is bounded and its temporary WAV is cleaned", async () => {
   let played = "";
@@ -35,5 +39,11 @@ test("renderer failure rejects rather than reporting a drain and cleans the temp
 test("invalid PCM and an already-aborted operation never start playback", async () => {
   await expect(drainReadback(Buffer.alloc(1))).rejects.toThrow("aligned audio");
   await expect(drainReadback(Buffer.alloc(4800), AbortSignal.abort())).rejects.toThrow();
+  expect(mocked.execute).not.toHaveBeenCalled();
+});
+
+test("other platforms reject without starting playback", async () => {
+  setPlatform("linux");
+  await expect(drainReadback(Buffer.alloc(4800))).rejects.toThrow("afplay requires macOS");
   expect(mocked.execute).not.toHaveBeenCalled();
 });
