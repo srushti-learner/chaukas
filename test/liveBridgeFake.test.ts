@@ -7,7 +7,7 @@ import { expect, test, vi } from "vitest";
 import { count, bumpDataVersion } from "../src/db.js";
 import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
 import { Chaukas } from "../src/pipeline.js";
-import { MockSecondListener, result, type Hint, type SecondListenResult } from "../src/secondListen.js";
+import { MockSecondListener, result, type Hint, type Options, type SecondListenResult } from "../src/secondListen.js";
 import { freshDb, pcm, setup, silence, sleep } from "./helpers.js";
 import { Knowledge, type KnowledgeResult } from "../src/knowledge.js";
 import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, syntheticPdf } from "../scripts/ragFixtures.js";
@@ -18,7 +18,7 @@ import { hasLanguageScript } from "../src/language.js";
 import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
 import { assetFocus, assetNotice, assetQueryFocus, categoryNameMatches } from "../src/assetQuery.js";
-import { equipmentSpan, genericEquipment, joinTranscript, reportBody, turnSpan } from "../src/faultConversation.js";
+import { contextualReportRequest, equipmentSpan, genericEquipment, joinTranscript, reportBody, turnSpan, urgentFault } from "../src/faultConversation.js";
 import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
 import type { GroundedAnswerer } from "../src/groundedAnswer.js";
@@ -228,6 +228,9 @@ test("equipment spans drop yes/no words and match the worker's words across scri
   expect(turnSpan("नहीं, मोटर पांच।", "motor 5")).toBe("मोटर पांच");
   expect(turnSpan("नहीं, मोटर पाँच", "मोटर paanch")).toBe("मोटर पाँच");
   expect(turnSpan("मोटर पार्ट से बहुत आवाज आ रही है।", "Motor Part")).toBe("मोटर पार्ट");
+  expect(turnSpan("कूलिंग टॉवर 1, हाँ।", "Cooling Tower one")).toBe("कूलिंग टॉवर 1");
+  expect(equipmentSpan("कूलिंग टॉवर 1, यस।").span).toBe("कूलिंग टॉवर 1");
+  expect(turnSpan("कूलिंग टॉवर 11, हाँ।", "Cooling Tower one")).toBeUndefined();
   expect(turnSpan("मोटर पार्ट से बहुत आवाज आ रही है।", "Grinder 5")).toBeUndefined();
   expect(genericEquipment("मोटर पार्ट")).toBe(true); expect(genericEquipment("मोटर पांच")).toBe(false);
 });
@@ -393,7 +396,8 @@ test.each([
     await nativeWorker(b, String(text));
     await b.onMessage(call("bad-audio-plan", "discuss_fault", { action: "observe", symptom_type: "sound",
       turn: { kind: "observation", purpose: "information", observations: { description: "UNRECORDED_SYNTHETIC_TEXT" } } })); await settle(b);
-    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "repair_required", worker_transcript: text,
+      instruction: expect.stringContaining("untrusted text") });
     await b.onMessage(content({ turnComplete: true }));
     await b.onMessage(call("same-audio-repaired", "discuss_fault", { action: "observe", symptom_type: "sound",
       turn: { kind: "observation", purpose: "information", observations } })); await settle(b);
@@ -698,6 +702,30 @@ test("handled interpretation recovery uses the same Live voice, buffered until v
     expect(sent.filter(([kind]) => kind === "audio")).toHaveLength(1);
     expect(sent).toContainEqual(["event", expect.objectContaining({ type: "turn_complete", final: true, output: "error_recovery" })]);
     b.onPlaybackDone(); expect(s.readbackPlayed).toBe(false); expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test("a fault interpretation error uses the localized recovery text in the visible error event", async () => {
+  const { b, s, live, sent, conn } = makeBridge();
+  const invalid = { action: "observe", machine: "Hydraulic Press 4", reply_language: "hi",
+    turn: { kind: "follow_up", purpose: "information", observations: {} } };
+  try {
+    await nativeWorker(b, "एक मशीन में से धुआं निकल रहा है।");
+    await b.onMessage(call("fault", "discuss_fault", { action: "observe", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: "धुआं निकल रहा है" } } }, ""));
+    await settle(b); await b.onMessage(content({ turnComplete: true }));
+    await nativeWorker(b, "कूलिंग टॉवर 1, हाँ।");
+    await b.onMessage(call("invalid-fault-name", "discuss_fault", invalid, "")); await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    await b.onMessage(call("invalid-fault-name-again", "discuss_fault", invalid, "")); await settle(b);
+    const events = sent.map(([, value]) => value as Record<string, unknown>);
+    const error = events.findLast(value => value.type === "error");
+    const recovery = events.findLast(value => value.type === "error_recovery");
+    expect(live.toolResponses.at(-1)?.response.status).toBe("error");
+    expect(error?.message).toBe(recovery?.text);
+    expect(error?.message).toBe(live.toolResponses.at(-1)?.response.say);
+    expect(error?.message).toMatch(/माफ़ कीजिए/u);
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });
 
@@ -2764,6 +2792,570 @@ test("an interrupted readback can be explicitly repeated, but stale yes never re
   await b.onMessage(call("fresh-yes", "user_reply", { text: "haan" })); await settle(b);
   expect(count(conn, "work_orders")).toBe(1);
   b.close();
+});
+
+test("Hindi smoke discussion stays safety-first, retains names and hands off a contextual request without writing", async () => {
+  const { b: unused, c, s, conn, live } = makeBridge();
+  conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run("SYN-PUMP-6", "Cooling Water Pump 6", "pump");
+  conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')")
+    .run("SYN-PUMP-6", "Cooling Water Pump 6");
+  bumpDataVersion(conn);
+  const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
+  vi.spyOn(knowledge, "ask").mockResolvedValue({ request_id: "missing", status: "no_evidence",
+    reason: "missing", evidence: [], escalate: false, say: "I have no applicable approved source for that machine." });
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  c.cfg.ragTransferApproved = true;
+  const b = new LiveBridge(c.cfg, gateway, s, () => {}, null);
+  b.live = live;
+  const speak = async (text: string, args: Record<string, unknown>, turn: Record<string, unknown>,
+    name = "discuss_fault", language = "hi") => {
+    b.sendText(text);
+    await b.onMessage(call(text, name, { action: "observe", symptom_type: "other", reply_language: language,
+      ...args, turn: { kind: "observation", purpose: "information", ...turn } }));
+    await settle(b);
+    const reply = live.toolResponses.at(-1)!.response;
+    await b.onMessage(content({ turnComplete: true }));
+    return String(reply.say);
+  };
+  try {
+    const first = await speak("एक मशीन में से धुआं निकल रहा है, मैं क्या करूं?",
+      { supportive_opening: "आपकी बात समझ गई। मैं आपकी मदद करती हूँ।" },
+      { observations: { description: "धुआं निकल रहा है" } });
+    expect(first).toMatch(/^आपकी बात समझ गई। मैं आपकी मदद करती हूँ।/u);
+    expect(first).toContain("सुरक्षित दूरी");
+    expect(first).toContain("तुरंत सुपरवाइज़र");
+    expect(first).not.toMatch(/पहली बार|कब से|लगातार|रुक-रुक/);
+    expect(s.symptom?.phase).toBe("machine");
+    const named = await speak("Cooling Water Pump six, हाँ।", { machine: "Cooling Water Pump six", machine_relation: "mention",
+      supportive_opening: "मैं सुन रही हूँ।" },
+      { reference: "machine", observations: { description: "Cooling Water Pump six, हाँ।" } }, "discuss_fault", "en");
+    expect(s.language).toBe("hi");
+    expect(s.symptom?.machine).toBe("Cooling Water Pump 6");
+    expect(s.symptom?.description).toBe("धुआं निकल रहा है");
+    expect(named).toMatch(/^मैं सुन रही हूँ।/u);
+    expect(named).toContain("Cooling Water Pump six");
+    expect(named).toContain("आपातकालीन टीम");
+    expect(named).not.toMatch(/I have|continuous|intermittent|लगातार|रुक-रुक/);
+    const detail = await speak("काला रंग का धुआं लगातार निकल रहा है।", { supportive_opening: "मैं आपकी बात समझ गई।" },
+      { observations: { description: "काला रंग का धुआं", pattern: "लगातार" } });
+    expect(detail).toMatch(/^मैं आपकी बात समझ गई।/u);
+    expect(detail).toContain("काला रंग का धुआं");
+    expect(detail).not.toContain("पुराना रिकॉर्ड");
+    expect(detail).not.toMatch(/पहली बार|कब से|रुक-रुक/);
+    const acknowledgement = await speak("जी।", { supportive_opening: "मैं आपकी मदद नहीं करूँगी।" }, { observations: {} });
+    expect(acknowledgement).toContain("तुरंत सुपरवाइज़र");
+    expect(acknowledgement).not.toContain("मदद नहीं");
+    const state = s.symptom;
+    const request = await speak("आप रिक्वेस्ट बना दीजिए।", { machine: "", issue: "" },
+      { kind: "create_request", reference: "machine" }, "report_breakdown");
+    expect(request).toContain("Cooling Water Pump six");
+    expect(request).toContain("काला रंग का धुआं");
+    expect(request).toContain("ये बातें मुझे याद हैं");
+    expect(request).toContain("एक साथ एक बार");
+    expect(request).not.toContain("किस मशीन की बात");
+    expect(request).not.toContain("जाँच के निर्देश नहीं मिले");
+    expect(s.symptom).toBe(state);
+    expect(s.pending).toBeNull();
+    expect(s.clarification).toBeNull();
+    expect(count(conn, "work_orders")).toBe(0);
+    await speak("Please speak English now.", { topic: "language" }, { kind: "preference" }, "converse", "en");
+    expect(s.language).toBe("en");
+  } finally { b.close(); unused.close(); conn.close(); }
+});
+
+test.each([
+  ["आप रिक्वेस्ट बना दीजिए।", true],
+  ["रिक्वेस्ट बनाइए।", true],
+  ["Create a request", true],
+  ["रिक्वेस्ट मत बनाइए।", false],
+  ["Create a request and order two seals", false],
+  ["क्या मुझे रिक्वेस्ट बनानी चाहिए?", false],
+] as const)("only a simple current-fault request can use retained speech: %s", (text, expected) => {
+  expect(contextualReportRequest(text)).toBe(expected);
+});
+
+test.each([
+  ["Latin equipment name", "Cooling Tower one, हाँ।", "Cooling Tower one", "", false],
+  ["Devanagari equipment transcription", "कूलिंग टॉवर 1, हाँ।", "Cooling Tower 1", "", false],
+  ["a repeated prior observation", "कूलिंग टॉवर 1, यस।", "Cooling Tower 1", "धुआं निकल रहा है", false],
+  ["a repeated prior observation in the request", "Cooling Tower one, हाँ।", "Cooling Tower one", "", true],
+])("native Hindi fault context with %s is independently heard before one readback and fresh confirmation", async (_label, machine, machinePlan, copiedObservation, copiedRequestObservation) => {
+  const first = "एक मशीन में से धुआं निकल रहा है।";
+  const acknowledgement = "जी।";
+  const request = "रिक्वेस्ट बनाइए।";
+  const listened: number[] = [];
+  const spoken: number[] = [];
+  class Listener extends MockSecondListener {
+    override async listen(p: Buffer, machines: Options, parts: Options, hint: Hint) {
+      listened.push(p.length);
+      return super.listen(p, machines, parts, hint);
+    }
+  }
+  const listener = new Listener({ fn: hint => result(hint.confirmation
+    ? { transcript: "सही है", confidence: .99 }
+    : { intent: "report_breakdown", machineId: "MCH-030", issue: "धुआं निकल रहा है",
+      transcript: `${first} ${machine} ${acknowledgement} ${request}`, confidence: .99 }) });
+  const { b, s, live, conn } = makeBridge(listener);
+  const speak = async (text: string, name: string, args: Record<string, unknown>) => {
+    await nativeWorker(b, text);
+    spoken.push(s.utterance!.pcm.length);
+    await b.onMessage(call(text, name, args, "")); await settle(b);
+    const out = live.toolResponses.at(-1)!.response;
+    await b.onMessage(content({ turnComplete: true }));
+    return out;
+  };
+  try {
+    await speak(first, "discuss_fault", { action: "observe", symptom_type: "other", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: "धुआं निकल रहा है" } } });
+    await speak(machine, "discuss_fault", { action: "observe", machine: machinePlan, machine_relation: "mention", reply_language: "en",
+      turn: { kind: "observation", purpose: "information", reference: "machine", observations: { description: copiedObservation || machine } } });
+    expect(s.symptom).toMatchObject({ machine: "Cooling Tower 1", description: "धुआं निकल रहा है" });
+    expect(s.language).toBe("hi");
+    await speak(acknowledgement, "discuss_fault", { action: "observe", reply_language: "hi",
+      turn: { kind: "follow_up", purpose: "information", observations: {} } });
+    const out = await speak(request, "report_breakdown", { machine: "", issue: "", reply_language: "hi",
+      turn: { kind: "create_request", purpose: "information", reference: "machine",
+        ...(copiedRequestObservation ? { observations: { description: "धुआं निकल रहा है" } } : {}) } });
+    expect(out.status).toBe("readback");
+    expect(s.pending?.action).toMatchObject({ machineId: "MCH-030", issue: "धुआं निकल रहा है" });
+    expect(listened).toContain(spoken.reduce((sum, length) => sum + length, 0));
+    expect(s.readbackPlayed).toBe(false);
+    expect(count(conn, "work_orders")).toBe(0);
+    await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+    b.onPlaybackDone();
+    expect(s.readbackPlayed).toBe(true);
+    const confirmed = await speak("सही है।", "user_reply", { text: "सही है", reply_language: "hi" });
+    expect(confirmed.status).toBe("executed");
+    expect(count(conn, "work_orders")).toBe(1);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each([
+  ["रिक्वेस्ट बनाइए।", "आग लग रही है"],
+  ["रिक्वेस्ट बनाइए, आग भी है।", "धुआं निकल रहा है"],
+])("a request with invented or newly changed fault details cannot reuse old observations: %s", async (request, description) => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    await beginContext(b);
+    await contextualTurn(b, request, "report_breakdown", { ...contextRequestArgs,
+      turn: { ...contextRequestArgs.turn, observations: { description } } });
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.symptom?.description).toBe("धुआं निकल रहा है");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("a stale observation is not ignored when the worker also describes a new fault", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    await contextualTurn(b, contextFault, "discuss_fault", contextFaultArgs);
+    await nativeWorker(b, "कूलिंग टॉवर 1 में आग भी है।");
+    await b.onMessage(call("stale-and-new", "discuss_fault", { action: "observe", machine: "Cooling Tower 1",
+      turn: { kind: "observation", purpose: "information", observations: { description: "धुआं निकल रहा है" } } }, ""));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    expect(s.symptom?.description).toBe("धुआं निकल रहा है");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test("contextual reports cannot lose a spoken synthetic qualifier", async () => {
+  const first = "यह सिंथेटिक टेस्ट है। एक मशीन में से धुआं निकल रहा है।";
+  const listener = new MockSecondListener({ fn: () => result({ intent: "report_breakdown", machineId: "MCH-030",
+    issue: "धुआं निकल रहा है", transcript: `${first} ${contextMachine} ${contextRequest}`, confidence: .99 }) });
+  const { b, s, live, conn } = makeBridge(listener);
+  try {
+    await contextualTurn(b, first, "discuss_fault", contextFaultArgs);
+    await contextualTurn(b, contextMachine, "discuss_fault", contextMachineArgs);
+    await contextualTurn(b, contextRequest, "report_breakdown", contextRequestArgs);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    const audit = conn.prepare("SELECT payload FROM audit WHERE kind='contextual_report_verification'").get() as { payload: string };
+    expect(JSON.parse(audit.payload).status).toBe("qualifier_missing");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["wrong-machine", "negation", "wrong-issue", "missing-issue", "timeout"] as const)(
+  "conflicting contextual hearing (%s) cannot create a pending request", async failure => {
+    const first = "एक मशीन में से धुआं निकल रहा है।";
+    const machine = "Cooling Tower one, हाँ।";
+    const request = "रिक्वेस्ट बनाइए।";
+    const listened: number[] = [];
+    class Listener extends MockSecondListener {
+      override async listen(p: Buffer, machines: Options, parts: Options, hint: Hint) {
+        listened.push(p.length);
+        return super.listen(p, machines, parts, hint);
+      }
+    }
+    const listener = new Listener({ delayS: failure === "timeout" ? .02 : 0, fn: () =>
+      result({ intent: "report_breakdown", machineId: failure === "wrong-machine" ? "MCH-004" : "MCH-030",
+        issue: failure === "missing-issue" ? null : failure === "wrong-issue" ? "आवाज़ आ रही है" : "धुआं निकल रहा है",
+        transcript: `${first} ${machine} ${request}${failure === "negation" ? " नहीं" : ""}`, confidence: .99 }) });
+    const { b, c, s, live, conn } = makeBridge(listener);
+    if (failure === "timeout") c.cfg.secondListenTimeoutS = .001;
+    const speak = async (text: string, name: string, args: Record<string, unknown>) => {
+      await nativeWorker(b, text);
+      await b.onMessage(call(text, name, args, "")); await settle(b);
+      await b.onMessage(content({ turnComplete: true }));
+    };
+    try {
+      await speak(first, "discuss_fault", { action: "observe", reply_language: "hi",
+        turn: { kind: "observation", purpose: "information", observations: { description: "धुआं निकल रहा है" } } });
+      await speak(machine, "discuss_fault", { action: "observe", machine: "Cooling Tower one", reply_language: "hi",
+        turn: { kind: "observation", purpose: "information", observations: {} } });
+      await speak(request, "report_breakdown", { machine: "", issue: "", reply_language: "hi",
+        turn: { kind: "create_request", purpose: "information" } });
+      expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+      expect(listened.some(length => length > 32000)).toBe(true);
+      const audit = conn.prepare("SELECT payload FROM audit WHERE kind='contextual_report_verification'").get() as { payload: string };
+      expect(JSON.parse(audit.payload).status).toBe(failure === "timeout" ? "timeout" : "conflict");
+      expect(s.pending).toBeNull();
+      expect(count(conn, "work_orders")).toBe(0);
+    } finally { b.close(); conn.close(); }
+  });
+
+const contextFault = "एक मशीन में से धुआं निकल रहा है।";
+const contextMachine = "Cooling Tower one, हाँ।";
+const contextRequest = "रिक्वेस्ट बनाइए।";
+const contextFaultArgs = { action: "observe", reply_language: "hi",
+  turn: { kind: "observation", purpose: "information", observations: { description: "धुआं निकल रहा है" } } };
+const contextMachineArgs = { action: "observe", machine: "Cooling Tower one", reply_language: "hi",
+  turn: { kind: "observation", purpose: "information", observations: {} } };
+const contextRequestArgs = { machine: "", issue: "", reply_language: "hi",
+  turn: { kind: "create_request", purpose: "information", reference: "machine" } };
+
+async function contextualTurn(b: LiveBridge, text: string, name: string, args: Record<string, unknown>, id = text) {
+  await nativeWorker(b, text);
+  await b.onMessage(call(id, name, args, "")); await settle(b);
+  await b.onMessage(content({ turnComplete: true }));
+}
+
+async function beginContext(b: LiveBridge) {
+  await contextualTurn(b, contextFault, "discuss_fault", contextFaultArgs);
+  await contextualTurn(b, contextMachine, "discuss_fault", contextMachineArgs);
+}
+
+test.each(["fault", "machine"] as const)("a late %s transcript fragment invalidates retained fault audio", async late => {
+  const listener = new MockSecondListener({ fn: () => result({ intent: "report_breakdown", machineId: "MCH-030",
+    issue: "धुआं निकल रहा है", transcript: `${contextFault} ${contextMachine} ${contextRequest}`, confidence: .99 }) });
+  const { b, s, live, conn } = makeBridge(listener);
+  try {
+    await contextualTurn(b, contextFault, "discuss_fault", contextFaultArgs);
+    if (late === "fault") await b.onMessage(content({ inputTranscription: { text: " नहीं", finished: true } }));
+    await contextualTurn(b, contextMachine, "discuss_fault", contextMachineArgs);
+    if (late === "machine") await b.onMessage(content({ inputTranscription: { text: " नहीं", finished: true } }));
+    await contextualTurn(b, contextRequest, "report_breakdown", contextRequestArgs);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+    expect(String(live.toolResponses.at(-1)?.response.say)).toContain("एक साथ एक बार");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+    expect(conn.prepare("SELECT COUNT(*) AS n FROM audit WHERE kind='contextual_report_verification'").get()).toEqual({ n: 0 });
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["correction", "unregistered", "owner", "scope", "expired", "missing-audio", "unhandled-speech"] as const)(
+  "stale or incomplete fault context (%s) cannot be promoted to a request", async change => {
+    const listener = new MockSecondListener({ fn: () => result({ intent: "report_breakdown", machineId: "MCH-030",
+      issue: "धुआं निकल रहा है", transcript: `${contextFault} ${contextMachine} ${contextRequest}`, confidence: .99 }) });
+    const { b, s, live, conn } = makeBridge(listener);
+    let clock: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      await contextualTurn(b, contextFault, "discuss_fault", contextFaultArgs);
+      if (change === "unregistered") {
+        await contextualTurn(b, "Unknown Tower ninety nine", "discuss_fault", { ...contextMachineArgs, machine: "Unknown Tower ninety nine" });
+      } else {
+        await contextualTurn(b, contextMachine, "discuss_fault", contextMachineArgs);
+      }
+      if (change === "correction") {
+        await contextualTurn(b, "Hydraulic Press four", "discuss_fault", { action: "observe", machine: "Hydraulic Press four",
+          reply_language: "hi", turn: { kind: "correction", purpose: "information", observations: {} } });
+      } else if (change === "owner") {
+        s.user = "another-worker";
+      } else if (change === "scope") {
+        bumpDataVersion(conn);
+      } else if (change === "expired") {
+        const now = Date.now();
+        clock = vi.spyOn(Date, "now").mockReturnValue(now + 121_000);
+      } else if (change === "missing-audio") {
+        b.sendText("जी।");
+        await b.onMessage(call("typed-ack", "discuss_fault", { action: "observe", reply_language: "hi",
+          turn: { kind: "follow_up", purpose: "information", observations: {} } }));
+        await settle(b); await b.onMessage(content({ turnComplete: true }));
+      } else if (change === "unhandled-speech") {
+        await nativeWorker(b, "नहीं, अब धुआं नहीं है।");
+      }
+      await contextualTurn(b, contextRequest, "report_breakdown", contextRequestArgs);
+      expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+      expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+      expect(conn.prepare("SELECT COUNT(*) AS n FROM audit WHERE kind='contextual_report_verification'").get()).toEqual({ n: 0 });
+    } finally { clock?.mockRestore(); b.close(); conn.close(); }
+  });
+
+test("a new fault does not reuse the previous machine or symptom audio", async () => {
+  const next = "Air Compressor twelve से आवाज़ आ रही है।";
+  const lengths: number[] = [];
+  class Listener extends MockSecondListener {
+    override async listen(p: Buffer, machines: Options, parts: Options, hint: Hint) {
+      lengths.push(p.length);
+      return super.listen(p, machines, parts, hint);
+    }
+  }
+  const listener = new Listener({ fn: () => result({ intent: "report_breakdown", machineId: "MCH-012",
+    issue: "आवाज़ आ रही है", transcript: `${next} ${contextRequest}`, confidence: .99 }) });
+  const { b, s, live, conn } = makeBridge(listener);
+  try {
+    await beginContext(b);
+    await contextualTurn(b, next, "discuss_fault", { action: "observe", machine: "Air Compressor twelve",
+      task_relation: "new_fault", reply_language: "hi",
+      turn: { kind: "observation", purpose: "information", observations: { description: "आवाज़ आ रही है" } } });
+    await contextualTurn(b, contextRequest, "report_breakdown", contextRequestArgs);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("readback");
+    expect(s.pending?.action).toMatchObject({ machineId: "MCH-012", issue: "आवाज़ आ रही है" });
+    expect(Math.max(...lengths)).toBe(64000);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["new-speech", "tool-cancel"] as const)(
+  "a %s during independent contextual hearing cannot leave a pending request", async interruption => {
+    let start!: () => void, release!: () => void;
+    const started = new Promise<void>(resolve => { start = resolve; });
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    class Listener extends MockSecondListener {
+      override async listen(p: Buffer, machines: Options, parts: Options, hint: Hint) {
+        if (p.length > 32000) { start(); await waiting; }
+        return super.listen(p, machines, parts, hint);
+      }
+    }
+    const listener = new Listener({ fn: () => result({ intent: "report_breakdown", machineId: "MCH-030",
+      issue: "धुआं निकल रहा है", transcript: `${contextFault} ${contextMachine} ${contextRequest}`, confidence: .99 }) });
+    const { b, s, live, conn } = makeBridge(listener);
+    try {
+      await beginContext(b);
+      await nativeWorker(b, contextRequest);
+      await b.onMessage(call("context-pending", "report_breakdown", contextRequestArgs, ""));
+      await started;
+      const calls = [...b.calls.values()].map(call => call.done);
+      if (interruption === "new-speech") await nativeWorker(b, "नहीं, रिक्वेस्ट मत बनाइए।");
+      else await b.onMessage({ toolCallCancellation: { ids: ["context-pending"] } } as LiveServerMessage);
+      release(); await Promise.all(calls);
+      expect(live.toolResponses.some(response => response.id === "context-pending")).toBe(false);
+      expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+      await b.onMessage(content({ turnComplete: true }));
+      await contextualTurn(b, contextRequest, "report_breakdown", contextRequestArgs, "retry-context");
+      expect(live.toolResponses.at(-1)?.response.status).toBe("clarify");
+      expect(s.pending).toBeNull();
+    } finally { release(); b.close(); conn.close(); }
+  });
+
+test("the model can compose different openings, while unsafe proposals are rejected without weakening safety", async () => {
+  const replies: string[] = [];
+  for (const opening of ["आपकी बात समझ गई। मैं आपकी मदद करती हूँ।",
+    "शुक्रिया, आपने जो बताया, मैंने सुना है। मैं साथ हूँ।",
+    "मैं आपकी मदद करती हूँ। मशीन चालू करें।"]) {
+    const { b, s, live, conn } = makeBridge();
+    try {
+      b.sendText("मशीन से धुआं निकल रहा है।");
+      await b.onMessage(call("opening", "discuss_fault", { action: "observe", symptom_type: "other",
+        reply_language: "hi", supportive_opening: opening,
+        turn: { kind: "observation", purpose: "information", observations: { description: "धुआं निकल रहा है" } } }));
+      await settle(b);
+      const say = String(live.toolResponses.at(-1)!.response.say);
+      replies.push(say);
+      expect(say).toContain("सुरक्षित दूरी");
+      expect(say).toContain("तुरंत सुपरवाइज़र");
+      expect(s.pending).toBeNull();
+      const rejected = conn.prepare("SELECT payload FROM audit WHERE kind='supportive_opening_rejected'").all();
+      if (opening.includes("चालू")) {
+        expect(say).not.toContain("चालू");
+        expect(rejected).toHaveLength(1);
+        expect(JSON.stringify(rejected)).not.toContain(opening);
+      } else {
+        expect(say.startsWith(opening)).toBe(true);
+        expect(rejected).toHaveLength(0);
+      }
+    } finally { b.close(); conn.close(); }
+  }
+  expect(replies[0]).not.toBe(replies[1]);
+});
+
+test("a Bengali generated opening is added after translating the gateway-owned fault prompt", async () => {
+  const translate = vi.fn(async (_text: string) => "সমস্যা কবে থেকে হচ্ছে?");
+  const { b, live, conn } = makeBridge(undefined, translate);
+  try {
+    b.sendText("মেশিনে শব্দ হচ্ছে");
+    await b.onMessage(call("bengali-opening", "discuss_fault", { action: "observe", symptom_type: "other",
+      reply_language: "bn", supportive_opening: "আমি আপনার কথা শুনেছি। আমি সাহায্য করছি।",
+      turn: { kind: "observation", purpose: "information", observations: { description: "শব্দ হচ্ছে" } } }));
+    await settle(b);
+    expect(translate).toHaveBeenCalledOnce();
+    expect(String(translate.mock.calls[0][0])).not.toContain("আমি আপনার কথা শুনেছি");
+    expect(live.toolResponses.at(-1)!.response.say)
+      .toBe("আমি আপনার কথা শুনেছি। আমি সাহায্য করছি। সমস্যা কবে থেকে হচ্ছে?");
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["आप रिक्वेस्ट बना दीजिए।", "रिक्वेस्ट बना दें।", "कृपया रिपोर्ट दर्ज कर दीजिए।"])(
+  "polite Hindi request intent is recognised: %s", text => {
+    expect(reportBody(text)).toBe(text);
+  });
+
+test("a smoke report naming an exact machine responds immediately without waiting on document retrieval", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("press 4 is emitting smoke");
+    await b.onMessage(call("known-smoke", "discuss_fault", { action: "observe", machine: "press 4",
+      reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "emitting smoke" } } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).toContain("safe distance");
+    expect(reply).toContain("immediately");
+    expect(reply).not.toMatch(/first notice|continuous|intermittent|source failed/);
+    expect(s.symptom?.evidence).toBeUndefined();
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test("smoke reported after a known machine's noise gets immediate safety guidance", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("Press 4 is making a rattling noise.");
+    await b.onMessage(call("noise-first", "discuss_fault", { action: "observe", machine: "Press 4",
+      machine_relation: "mention", reply_language: "en", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "rattling noise" } } }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    expect(s.symptom?.machine).toBe("Hydraulic Press 4");
+
+    b.sendText("Smoke is coming out now.");
+    await b.onMessage(call("smoke-next", "discuss_fault", { action: "observe", reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "Smoke is coming out", onset: "now" } } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).toContain("safe distance");
+    expect(reply).toContain("immediately");
+    expect(s.symptom?.evidence).toBeUndefined();
+    await b.onMessage(content({ turnComplete: true }));
+
+    b.sendText("It is black.");
+    await b.onMessage(call("smoke-detail", "discuss_fault", { action: "observe", reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "black" } } }));
+    await settle(b);
+    const followup = String(live.toolResponses.at(-1)!.response.say);
+    expect(followup).toContain("urgent attention");
+    expect(followup).not.toMatch(/first notice|continuous|intermittent|Plant documents/);
+  } finally { b.close(); conn.close(); }
+});
+
+test("an unknown machine does not hide an affirmative Hindi smoke report", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("मशीन में आज से खड़खड़ हो रही है।");
+    await b.onMessage(call("unknown-noise", "discuss_fault", { action: "observe", reply_language: "hi", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "खड़खड़", onset: "आज से" } } }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    expect(s.symptom?.phase).toBe("machine");
+
+    b.sendText("मुझे नहीं पता किस मशीन से धुआं निकल रहा है।");
+    await b.onMessage(call("unknown-smoke", "discuss_fault", { action: "observe", machine_relation: "unknown",
+      reply_language: "hi", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: {} } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).toContain("सुरक्षित दूरी");
+    expect(reply).toContain("तुरंत सुपरवाइज़र");
+  } finally { b.close(); conn.close(); }
+});
+
+test("a newly mentioned hazard takes precedence over a requested discussion summary", async () => {
+  const { b, live, conn } = makeBridge();
+  try {
+    b.sendText("Press 4 is making a rattling noise.");
+    await b.onMessage(call("noise-before-summary", "discuss_fault", { action: "observe", machine: "Press 4",
+      machine_relation: "mention", reply_language: "en", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "rattling noise" } } }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+
+    b.sendText("It is also smoking. Summarize that.");
+    await b.onMessage(call("smoke-summary", "discuss_fault", { action: "summary", reply_language: "en", symptom_type: "other",
+      turn: { kind: "question", purpose: "information", observations: { description: "smoking" } } }));
+    await settle(b);
+    expect(String(live.toolResponses.at(-1)!.response.say)).toContain("safe distance");
+  } finally { b.close(); conn.close(); }
+});
+
+test("a distinct new fault on the same machine does not inherit an earlier emergency", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("Press 4 is emitting smoke.");
+    await b.onMessage(call("old-smoke", "discuss_fault", { action: "observe", machine: "Press 4",
+      machine_relation: "mention", reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "emitting smoke" } } }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+
+    b.sendText("A new problem: Press 4 has a rattling sound.");
+    await b.onMessage(call("new-noise", "discuss_fault", { action: "observe", machine: "Press 4",
+      machine_relation: "mention", task_relation: "new_fault", reply_language: "en", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "rattling sound" } } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).not.toContain("urgent attention");
+    expect(s.symptom?.description).toBe("rattling sound");
+    expect(s.symptom?.phase).toBe("onset");
+  } finally { b.close(); conn.close(); }
+});
+
+test("resuming an urgent discussion does not assume the previous safety advice was heard", async () => {
+  const { b, c, s, conn } = makeBridge();
+  let resumedBridge: LiveBridge | undefined;
+  try {
+    b.sendText("A machine is emitting smoke.");
+    await b.onMessage(call("before-resume", "discuss_fault", { action: "observe", reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "emitting smoke" } } }));
+    await settle(b);
+    const memory = snapshot(s);
+    const resumed = new Session();
+    restore(resumed, memory);
+    const live = new FakeLive();
+    resumedBridge = new LiveBridge(c.cfg, c, resumed, () => {}, null);
+    resumedBridge.live = live;
+
+    resumedBridge.sendText("I don't know.");
+    await resumedBridge.onMessage(call("after-resume", "discuss_fault", { action: "observe", machine_relation: "unknown",
+      reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: {} } }));
+    await settle(resumedBridge);
+    expect(String(live.toolResponses.at(-1)!.response.say)).toContain("safe distance");
+  } finally { resumedBridge?.close(); b.close(); conn.close(); }
+});
+
+test.each(["No smoke.", "No smoke or fire.", "The machine is not on fire.", "धुआं नहीं निकल रहा है।", "Synthetic demo smoke.", "टेस्ट में धुआं दिखाया गया।",
+  "Fire Pump has a leak.", "The smoke detector has a fault.", "आगे मशीन से आवाज आ रही है।"])(
+  "negated and demonstration smoke is not treated as a live emergency: %s", text => {
+    expect(urgentFault(text)).toBe(false);
+  });
+
+test.each(["No flames, but smoke is coming out.", "आग नहीं है लेकिन धुआं निकल रहा है।",
+  "मुझे नहीं पता किस मशीन से धुआं निकल रहा है।", "The machine is not running and smoke is coming out.",
+  "The test pump is emitting smoke."])(
+  "negating one hazard does not hide another reported hazard: %s", text => {
+    expect(urgentFault(text)).toBe(true);
+  });
+
+test("a registered part name and numeric reply cannot change Hindi prose language", async () => {
+  const { b, s, conn } = makeBridge();
+  try {
+    s.language = "hi";
+    for (const text of ["Bearing 6205", "6205", "six two zero five"]) {
+      b.sendText(text);
+      await b.onMessage(call(text, "check_stock", { part: text, reply_language: "en" }));
+      await settle(b);
+      expect(s.language).toBe("hi");
+    }
+  } finally { b.close(); conn.close(); }
 });
 
 test("detected languages switch per turn in one session and ambiguous turns retain the last language", async () => {

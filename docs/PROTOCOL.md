@@ -108,6 +108,47 @@ missing machine/fault fields. The gateway retains that action and asks one missi
 field at a time in the worker's language; `converse` and free model clarification
 are not substitutes. Required tool fields do not require inventing their values.
 
+The established prose language survives equipment/part-name-only turns and numeric
+replies, even if Live incorrectly labels an English equipment name as an English
+conversation. A genuine conversational language switch or explicit preference
+still changes the reply language; identifier pronunciation remains independent.
+
+On a fault turn, Live can propose its own short interpersonal acknowledgement alongside
+the tool call. The gateway accepts it only in the current language and from a
+bounded vocabulary that cannot express plant facts, instructions, identifiers,
+questions, diagnoses or guarantees. Rejected wording is audited without its content;
+the gateway omits it rather than delaying safety advice. No additional model call is
+needed. Affirmative smoke, fire or spark reports prioritise gateway-owned safe-distance
+and immediate supervisor/site emergency-team guidance, not routine timing questions.
+This also applies when a hazard is mentioned later or the machine is unknown; the
+urgency stays with that discussion even if a later detail replaces its description.
+Later observations are acknowledged rather than repeating the same emergency message
+on every turn; the safety reminder remains available when there is no new detail.
+Urgent discussion does not wait for document retrieval. After reconnecting, the
+next discussion turn repeats the safety advice instead of assuming it was heard.
+This is general personal-safety escalation, not a diagnosis, machine-operation
+instruction, or physical clearance. Negated and synthetic/demo/test observations do
+not assert a live emergency. A maintenance request or recorded history is not emergency help.
+
+An explicit contextual request such as "आप रिक्वेस्ट बना दीजिए" retains the scoped
+discussion. When usable native audio for every discussion turn is still available,
+the gateway combines it with the new request and independently rehears the whole
+clip. The current worker, scope, exact registered machine, quoted observations,
+transcript, intent and fault must agree. Each retained clip stays bound to its
+original native input; late transcript changes, corrections, cancellation, new
+unhandled speech, scope changes, disagreement or expiry invalidate the shortcut.
+Qualifiers such as synthetic or test from the fault discussion must remain in the
+quoted issue; otherwise the worker is asked for a complete statement.
+On a simple contextual request, an observation copied verbatim from the retained
+discussion is not treated as a new claim; invented or changed observations still fail validation.
+If an observation quote fails validation, the single internal repair receives the current
+worker transcription as untrusted text to quote; it does not create new hearing evidence.
+Audio is kept only in the live session, for at most 120 seconds and within the
+configured clip-size limit. The regular readback and fresh confirmation remain
+mandatory. If any evidence is missing or uncertain, the gateway recaps the known
+facts and asks for a complete machine/problem statement instead; remembered text
+alone never authorises a write.
+
 During read-only fault discussion, a current explicit report command takes precedence
 over continued diagnosis, even if Live chooses a discussion, clarification,
 browsing or read-only question tool. Hindi commands after the machine or symptom, including "रिकॉर्ड दर्ज
@@ -515,10 +556,14 @@ blames a correctly matched equipment name: Hindi/Marathi recovery asks for a who
 new answer after speech ends, explains the separate keyboard/new-request option,
 and retains cancellation and the same bounded retry limit. These diagnostics do
 not reconstruct the original recording or relax any source/capture/negation gate.
-Actual second-listener results include intent and bounded numeric confidence; missing/invalid metadata,
-confidence below0.5, errors and unregistered IDs abstain. High confidence never overrides disagreement.
+Request second-listener results include intent and bounded numeric confidence. Confirmation hearing uses
+a smaller whole-clip transcription and scoped machine-ID schema rather than extracting a new intent or
+parts; it does not see Live's answer. Missing/invalid evidence, confidence below0.5, errors and
+unregistered IDs abstain. High confidence never overrides disagreement.
 The underlying request has an abort budget of at least15s (or configured remaining-wait duration if longer);
-the existing five-second default remaining wait is unchanged. No retry follows request-budget cancellation.
+the default remaining wait is eight seconds. After full readback playback, a usable confirmation clip starts
+its second hearing as soon as the gateway detects its end; source, capture and wording vetoes still apply.
+No retry follows request-budget cancellation.
 
 Fault evidence includes original-language `issue` words. A bounded English/Hindi/Roman-Hindi
 fault/component/polarity comparison asks for clarification on supported contradictions, including

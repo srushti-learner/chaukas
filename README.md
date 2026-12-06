@@ -137,8 +137,9 @@ Unknown identity advances to a list/already safely visible label, then superviso
 without selecting equipment or automatically creating a request.
 Discussion and unclear registry reads consume the current audio's second-listen result as
 an explicitly confirmable candidate only. Abstention/timeouts retain normal identification
-help. Its transcript never replaces worker observations; later writes need their own fresh
-clip, independent vote, readback and confirmation.
+help. For a simple request about a current fault, bounded original discussion audio may
+be reheard with the fresh request; unavailable, changed or conflicting evidence requires
+a complete restatement. Independent verification, readback and confirmation still apply.
 `SECOND_LISTEN_HINT_DIAGNOSTICS_ENABLED=true` optionally records only status
 (`ok/none/timeout/error/not_started`) and whether a candidate was offered, including in
 production. It defaults off and includes no audio, transcript or equipment identity.

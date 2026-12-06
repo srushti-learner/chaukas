@@ -177,7 +177,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     vadPrefixMs: 150,
     secondListenEnabled: true,
     speculativeSecondListen: true,
-    secondListenTimeoutS: 5,
+    secondListenTimeoutS: 8,
     secondListenCandidates: "full",
     shortlistSize: 8,
     secondListenThinkingBudget: 0,

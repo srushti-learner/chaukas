@@ -612,8 +612,8 @@ Short/quiet/clipped PCM is a veto (duration 300ms, RMS 150, clipped fraction 10%
 Audio confirmations require fresh measured evidence; casual **हाँ/yes** cannot satisfy the machine challenge.
 Actual second-listen intent, IDs and positive integer quantities are checked; missing/invalid confidence,
 confidence below 0.5, errors or dropped IDs cannot corroborate a write. Confidence is not calibrated probability.
-Requests now have a finite at-least 15s cloud abort budget; the existing five-second remaining-wait default
-is unchanged. Measured unusable audio skips cloud verification and gets a repeat-back challenge instead.
+Requests have a finite at-least 15s cloud abort budget and an eight-second remaining-wait default.
+Measured unusable audio skips cloud verification and gets a repeat-back challenge instead.
 Both recognizers are Gemini and can share errors. Gemini 3.8's ambient filtering is an existing model default,
 not a newly added safeguard. An exact directed-bystander answer still does not authenticate its speaker.
 
@@ -701,7 +701,7 @@ and status requests do not become approval. Confirmations incur an additional me
 their whole-clip second hearing is not a claim of statistically independent errors.
 
 One automatic-VAD clean check initially abstained when its confirmation hearing exceeded the
-unchanged five-second remaining wait. The audio endpoint rejected `thinkingBudget`, and model-default
+then-current five-second remaining wait. The audio endpoint rejected `thinkingBudget`, and model-default
 thinking was sometimes too slow. Typed `ThinkingLevel.MINIMAL` was then accepted by Gemini 3.5 Flash:
 the actual scoped listener contract retained the machine and compound negation/cancellation in two
 synthetic probes (3655 ms and 1397 ms). That model-specific setting is used only after the exact

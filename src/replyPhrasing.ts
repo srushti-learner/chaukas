@@ -1,9 +1,41 @@
 import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "./numberSpeech.js";
+import { foreignScriptLeak, hasLanguageScript, type Language } from "./language.js";
 
 /** Languages with reviewed, locally varied conversational scaffolding. Others keep a single reviewed form. */
 export type PhrasedLanguage = "en" | "hi" | "mr";
 export type Phrase = Readonly<Record<PhrasedLanguage, string>>;
 export type Variants<T> = readonly [T, ...T[]];
+
+// Only interpersonal wording is permitted in a model-proposed opening. Plant facts, instructions,
+// identifiers, and safety advice remain gateway-owned rather than passing through this vocabulary.
+export const SUPPORTIVE_WORDS: Record<Language, string> = {
+  en: "i i'm i’ll i'll me my we we're we’ll we'll us our you you're you've your what that this it is are am have has had and but for to with here together hear heard hearing listen listening understand understood see appreciate thank thanks telling sharing said say saying shared told help helping support can will let let's please work through don't don’t panic",
+  hi: "मैं मैंने मुझे मेरी मेरे मेरा हम हमें हमारी हमारा आप आपको आपकी आपके आपका आपने तुम तुम्हारी तुम्हारे तुम्हें इस इसे यह ये उस उसके उसकी जो बात बातें बारे कहा कहने बता बताया बताई बताने सुना सुनी सुन सुनकर सुनती सुनूँगी सुनूंगी समझ समझती समझी समझा समझकर समझूँगी समझूंगी गई गया रही रहा हूँ हूं है हैं हो साथ साथ-साथ मदद करती करता करूँगी करूंगी करूँ करू कर सकते सकती सकते हैं करेंगे करें चलिए बताइए कृपया घबराइए घबराएं घबराएँ मत नहीं चिंता फिक्र फ़िक्र कीजिए कीजिये के की का को में और लिए यहाँ यहां जी अच्छा ज़रूर जरूर बिल्कुल धन्यवाद शुक्रिया",
+  mr: "मी मला माझी माझ्या आपण आपणाला आपली आपल्या तुमची तुमच्या तुमचे तुम्ही तुम्हाला तुमच्यासोबत सोबत हे ही या जे जेव्हा म्हणालात सांगितले सांगितलं सांगता सांगितल्याबद्दल ऐकले ऐकलं ऐकते ऐकून समजले समजलं समजते समजून आहे आहोत आहेत मदत करते करेन करू शकते करूया चला नक्की घाबरू नका धन्यवाद आणि बद्दल ची च्या साठी",
+  bn: "আমি আমাকে আমার আমরা আমাদের আপনি আপনার আপনাকে আপনারা এই এটি যা যে কথা কথাটি কথাটা সম্পর্কে বললেন বলেছেন বলার বলারজন্য শুনেছি শুনছি শুনে বুঝেছি বুঝতে বুঝলাম পারছি পাশে সঙ্গে আছি আছে সাহায্য করছি করব করতে পারি চলুন ধন্যবাদ এবং জন্য একসাথে",
+  ta: "நான் எனக்கு என்னுடைய நாம் நீங்கள் உங்கள் உங்களுக்கு இந்த இது அதை இதைப் அதைப் பற்றி சொன்ன சொன்னதை சொன்னது சொல்வதை கூறிய கூறியது கேட்டேன் கேட்டு புரிகிறது புரிந்தது புரிந்துகொண்டேன் புரிந்து இருக்கிறேன் இருக்கிறோம் உதவி உதவுகிறேன் உதவுவேன் செய்ய செய்கிறேன் செய்யலாம் முடியும் சேர்ந்து உடன் நன்றி மற்றும்",
+  te: "నేను నాకు నా మనం మన మీరు మీ మీకు మీతో మీతోనే ఈ అది విషయం గురించి మాట మాటలు చెప్పిన చెప్పింది చెప్పినది చెప్పినందుకు విన్నాను వింటున్నాను అర్థమైంది అర్థం చేసుకున్నాను అర్థమవుతోంది ఉన్నాను ఉన్నాం సహాయం చేస్తాను చేస్తున్నాను చేయగలను చేయడానికి కలిసి ధన్యవాదాలు మరియు",
+};
+
+/** Accept a generated acknowledgement only when it cannot carry plant facts or operational instructions. */
+export function supportiveOpening(value: unknown, language: Language): string | undefined {
+  if (typeof value !== "string") return;
+  const text = value.normalize("NFKC").trim();
+  if (!text || text.length > 160 || /[^\p{L}\p{M}\s.,!।'’-]/u.test(text)
+    || !hasLanguageScript(text, language) || foreignScriptLeak(text, language)) return;
+  const words = text.toLowerCase().replace(/’/gu, "'").match(/[\p{L}\p{M}]+(?:'[\p{L}\p{M}]+)*/gu) ?? [];
+  const allowed = new Set(SUPPORTIVE_WORDS[language].normalize("NFKC").toLowerCase().replace(/’/gu, "'").split(/\s+/u));
+  if (words.length < 2 || words.length > 25 || words.some(word => !allowed.has(word))) return;
+  if (language === "hi") {
+    const calm = new Set(["घबराइए", "घबराएं", "घबराएँ"]);
+    for (let i = 0; i < words.length; i++) {
+      if (words[i] === "नहीं" && !calm.has(words[i - 1])) return;
+      if (words[i] === "मत" && !calm.has(words[i - 1]) && !calm.has(words[i + 1])
+        && !(["चिंता", "फिक्र", "फ़िक्र"].includes(words[i - 1]) && ["कीजिए", "कीजिये", "करें"].includes(words[i + 1]))) return;
+    }
+  }
+  return /[.!।]$/u.test(text) ? text : `${text}${language === "hi" || language === "bn" ? "।" : "."}`;
+}
 
 /**
  * Per-session conversational memory for read-only scaffolding.

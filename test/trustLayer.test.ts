@@ -3,7 +3,7 @@
  *   #5 the second listen answers only with real IDs
  *   #1 the slot vote decides act / ask which / repeat; a voter that heard nothing is "unverified", not a "no"
  *   #7 read-backs say digits one by one, one order line per step, and risky actions need active confirmation
- * plus the second-listen fixes: all speech since the last request, no speculation on replies or short clips.
+ * plus the second-listen fixes: all speech since the last request and bounded speculation.
  */
 import type { LiveServerMessage } from "@google/genai";
 import { expect, test, vi } from "vitest";
@@ -25,8 +25,10 @@ const BREAKDOWN = { machine: "press 14", issue: "hydraulic leak", parts: [{ part
 /** Agrees like the default mock, and remembers how much audio it was given each time. */
 class Recorder extends MockSecondListener {
   lens: number[] = [];
+  hints: Hint[] = [];
   override async listen(p: Buffer, m: Options, q: Options, h: Hint): Promise<SecondListenResult> {
     this.lens.push(p.length);
+    this.hints.push(h);
     return super.listen(p, m, q, h);
   }
 }
@@ -312,7 +314,7 @@ test("bridge: a pause mid-sentence gives the second listen both halves", () => {
   expect(rec.lens[1]).toBeGreaterThan(rec.lens[0] + 16000); // the second clip carries both utterances
 });
 
-test("bridge: no speculative second listen on a short clip or while a read-back waits", async () => {
+test("bridge: no speculative second listen on a short proposal or before readback playback", async () => {
   const rec = new Recorder();
   const { b, s } = makeBridge(rec);
   s.utterance = null;
@@ -326,6 +328,21 @@ test("bridge: no speculative second listen on a short clip or while a read-back 
   const before = rec.lens.length;
   feed(b, Buffer.concat([pcm(0.2, 0), pcm(0.8, 0.3), pcm(0.4, 0)])); // the worker answers the read-back
   expect(rec.lens.length).toBe(before);
+});
+
+test("bridge: a usable short confirmation starts a confirmation hearing after playback", async () => {
+  const rec = new Recorder();
+  const { b, c, s } = makeBridge(rec);
+  try {
+    await c.propose(s, "report_breakdown", BREAKDOWN);
+    c.onPlaybackDone(s);
+    const before = rec.lens.length;
+    feed(b, Buffer.concat([pcm(.2, 0), pcm(.32, .3), pcm(.4, 0)]));
+    expect(s.utterance?.quality?.usable).toBe(true);
+    expect(s.utterance!.pcm.length).toBeLessThan(c.cfg.minSpeculativeMs * 32);
+    expect(rec.lens.length).toBe(before + 1);
+    expect(rec.hints.at(-1)).toEqual({ confirmation: true });
+  } finally { b.close(); }
 });
 
 test("bridge: after a 'details changed' re-read, the confirm counts once it has played", async () => {

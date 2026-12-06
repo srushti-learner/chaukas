@@ -3,7 +3,7 @@ import { normalize } from "./normalize.js";
 import { quoteForm } from "./voiceIntent.js";
 
 const NEGATION = /^(?:नहीं|नही|नहिं|ना|nahi|nahin|nahii|nai|no|nope|not)$/iu;
-const SPAN_FILLER = /^(?:हाँ|हां|जी|haan|han|yes|yeah|ok|okay|ओके|अरे|arre|बल्कि|balki|actually|मतलब|matlab|यानी|yaani)$/iu;
+const SPAN_FILLER = /^(?:हाँ|हां|जी|यस|haan|han|yes|yeah|ok|okay|ओके|अरे|arre|बल्कि|balki|actually|मतलब|matlab|यानी|yaani)$/iu;
 const SPAN_TERMS: Record<string, string> = { "पार्ट": "part", "पार्ट्स": "part", parts: "part", "equipment": "machine" };
 const GENERIC_TERMS = new Set(["machine", "motor", "pump", "part"]);
 const bare = (word: string) => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "");
@@ -75,8 +75,22 @@ export interface FaultDiscussion {
   pattern?: string;
   lastInput?: string;
   evidence?: "missing" | "answered" | "unavailable";
+  urgent?: boolean;
   observedAt?: number;
   onsetObservedAt?: number;
+}
+
+/** Smoke/fire reports need human escalation, not a routine onset/frequency interview. */
+export function urgentFault(text: string): boolean {
+  const hazards = /\b(?:smoke(?!\s+(?:detector|alarm))|smoking|fire(?!\s+(?:pump|alarm|extinguisher|drill))|flames?|sparks?)\b|धुआं|धुआँ|धुए|आग(?![\p{L}\p{M}])|चिंगारी|धूर/giu;
+  for (const match of text.matchAll(hazards)) {
+    const before = text.slice(0, match.index), after = text.slice(match.index! + match[0].length);
+    const negatedBefore = /\b(?:no|without)\s+(?:any\s+)?(?:(?:signs?|traces?)\s+of\s+)?(?:(?:smoke|fire|flames?|sparks?)\s*(?:,|or|and)\s*)*$|\bnot\s+(?:(?:on|emitting|producing|seeing|detecting)\s+)?$|(?:नहीं|नही|नाही)\s+(?:(?:कोई|भी|है)\s+)*$/iu.test(before);
+    const negatedAfter = /^\s*(?:(?:is|was|were|has|had|does|did|अब|अभी|भी|बिल्कुल|तो|ही|दिखाई|दिख|निकल|निकलता|निकलती|निकला|आता|आती|आ|नज़र)\s+){0,4}(?:\b(?:not|never)\b|नहीं|नही|नाही)/iu.test(after);
+    const simulated = /(?:\b(?:synthetic|simulated|fake|demo|test)(?:\s+(?:of|with|for))?\s+|(?:सिंथेटिक|कृत्रिम|डेमो|टेस्ट|परीक्षण)(?:\s+(?:में|का|की|के लिए))?\s*)$/iu.test(before);
+    if (!negatedBefore && !negatedAfter && !simulated) return true;
+  }
+  return false;
 }
 
 export function faultMachineName(text: string): string | undefined {
@@ -102,7 +116,7 @@ export function observeFault(state: FaultDiscussion, text: string, initial = fal
   }
   const onset = /\b(?:ago|since|yesterday|today|morning|afternoon|evening|started|first noticed|just now|earlier|recently|last night)\b|\b(?:\d+|one|two|five|ten)\s+(?:seconds?|minutes?|hours?|days?)\b|पहले|सुबह|शाम|दोपहर|कल|आज|अभी|थोड़ी देर|से शुरू|[0-9०-९]+\s*(?:मिनट|घंटे?|दिन)|(?:[0-9०-९]+|एक|एका|दोन|तीन|चार|पाच|सहा|सात|आठ|नऊ|दहा|पंधरा|वीस|काही|अर्ध्या)\s*(?:सेकंद|मिनिट|तास|दिवस)(?:ां|ा|े)?\s*(?:आधी|पूर्वी|पासून)|आत्ताच|सकाळपासून|काल\s*(?:सकाळी|संध्याकाळी|रात्री)/iu.test(text);
   const pattern = /\b(?:continuous|continuously|intermittent|intermittently|constant|constantly|always|sometimes|occasionally|on and off|comes and goes|every few)\b|लगातार|रुक[- ]रुक|बीच[- ]बीच|कभी[- ]कभी|बार[- ]बार|सतत|मधून[- ]?मधून|अधून[- ]?मधून/iu.test(text);
-  const descriptive = /\b(?:rattl|grind|squeal|hiss|bang|knock|buzz|hum|click|scrap|metallic|loud|soft|groan|growl|clank|thump|whin|leak|vibrat|overheat)\w*|घरघर|खड़खड़|खडखड|कर्कश|घासल्यासारख|धडधड|गळती|थरथर|चीख|सीटी|घिस|धक|खट|भनभन|तेज़|तेज|धीमी|कंपन|रिसाव|लीक|गरम|गर्म/iu.test(text);
+  const descriptive = /\b(?:rattl|grind|squeal|hiss|bang|knock|buzz|hum|click|scrap|metallic|loud|soft|groan|growl|clank|thump|whin|leak|vibrat|overheat|smoke|fire|flame|spark)\w*|धुआं|धुआँ|धुए|आग|चिंगारी|धूर|घरघर|खड़खड़|खडखड|कर्कश|घासल्यासारख|धडधड|गळती|थरथर|चीख|सीटी|घिस|धक|खट|भनभन|तेज़|तेज|धीमी|कंपन|रिसाव|लीक|गरम|गर्म/iu.test(text);
   const unknown = /\b(?:not sure|don['’]?t know|cannot describe|can['’]?t describe|no idea|don['’]?t remember)\b|पता नहीं|नहीं पता|मालूम नहीं|नहीं मालूम|याद नहीं|बता नहीं|माहित नाही|आठवत नाही|सांगता येत नाही/iu.test(text);
   if (onset) { state.onset = text; state.onsetObservedAt = Date.now(); }
   if (pattern) state.pattern = text;
@@ -120,17 +134,24 @@ export function observeFault(state: FaultDiscussion, text: string, initial = fal
 
 export function reportBody(text: string): string | undefined {
   if (/\b(?:do not|don't|never)\s+(?:report|create|raise|log|record)\b|(?:मत|नको|नका)\s+(?:(?:रिपोर्ट|रिकॉर्ड|रिक्वेस्ट|अनुरोध|टिकट)\s+)?(?:दर्ज|बना|कर|नोंद)|(?:रिपोर्ट|रिकॉर्ड|रिक्वेस्ट|अनुरोध|टिकट)[^।.!?\n]{0,20}(?:दर्ज|बना|नोंद)[^।.!?\n]{0,10}(?:मत|नहीं|नको|नका)/iu.test(text)) return;
-  const match = text.trim().match(/^(?:(?:(?:I (?:want|need|would like) to|(?:could|can|would) you(?: please)?|please)\s+)?report\b|(?:please\s+)?(?:create|raise|log|record)\s+(?:a\s+)?(?:maintenance\s+)?(?:request|report|ticket|breakdown)\b|(?:इसकी\s+)?(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन)\s+(?:दर्ज\s+कर(?:ो|ें| दो)|बनाओ|बना दो|करो|कर दो)|(?:report karo|request banao))[\s:,-]*(.*)$/iu);
+  const match = text.trim().match(/^(?:(?:(?:I (?:want|need|would like) to|(?:could|can|would) you(?: please)?|please)\s+)?report\b|(?:please\s+)?(?:create|raise|log|record)\s+(?:a\s+)?(?:maintenance\s+)?(?:request|report|ticket|breakdown)\b|(?:इसकी\s+)?(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन)\s+(?:दर्ज\s+कर(?:ो|ें| दो)|बनाओ|बनाइए|बनाएं|बनाएँ|बना दो|करो|कर दो)|(?:report karo|request banao))[\s:,-]*(.*)$/iu);
   if (match) return match[1].trim();
   if (!/^\s*(?:अगर|यदि|जब|मान\s*लो)(?:\s|[,।:])|कैसे|कब|क्यों|क्या.*(?:चाहिए|सकते|सकती)|\b(?:how|when|why|should|if|suppose)\b/iu.test(text)
-    && /(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन|रिकॉर्ड)\s+(?:दर्ज\s+कर(?:ो|ें| दो)|बनाओ|बना दो|करो|कर दो)/u.test(text)) return text.trim();
+    && /(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन|रिकॉर्ड)\s+(?:दर्ज\s+कर(?:ो|ें| दो| दीजिए)|बनाओ|बनाइए|बनाएं|बनाएँ|बना\s+(?:दो|दीजिए|दें)|करो|कर दो)/u.test(text)) return text.trim();
   if (/(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|ब्रेकडाउन).{0,30}(?:दर्ज करना है|दर्ज करनी है|बनानी है|नोंदवा|नोंदवायच[ाी] आहे)|(?:রিপোর্ট|অভিযোগ).{0,20}(?:করুন|করতে চাই)|(?:புகார்|கோரிக்கை).{0,30}(?:பதிவு செய்|பதிவு செய்ய)|(?:ఫిర్యాదు|అభ్యర్థన).{0,30}(?:నమోదు చేయి|నమోదు చేయండి)/u.test(text)) return text.trim();
   return undefined;
 }
 
+/** A simple request for the current fault, with no new fields or other action. */
+export function contextualReportRequest(text: string): boolean {
+  const request = quoteForm(text);
+  return /^(?:(?:please|can you|could you|would you)\s+)?(?:create|raise|file|make|log|submit|send)\s+(?:(?:a|the|this|my)\s+)?(?:(?:maintenance|breakdown)\s+)?(?:request|ticket|report)(?:\s+(?:for it|for this|please))?$/u.test(request)
+    || /^(?:(?:जी|हाँ|हां|कृपया|आप|इसकी|इसके लिए|एक)\s+)*(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट)\s+(?:बनाइए|बनाएं|बनाएँ|बनाओ|बना\s+(?:दो|दीजिए|दें)|दर्ज\s+कर(?:ो|ें|\s+(?:दो|दीजिए|दें))|कर(?:ो|ें|\s+(?:दो|दीजिए|दें)))(?:\s+कृपया)?$/u.test(request);
+}
+
 export function symptomObservation(text: string): boolean {
   return /\b(?:machine|pump|motor|compressor|equipment)\b|मशीन|पंप|मोटर|कंप्रेसर/iu.test(text)
-    && /\b(?:noise|sound|rattl|leak|vibrat|overheat|not working)\w*|आवाज़|आवाज|शोर|कंपन|रिसाव|लीक|गरम|गर्म|खराब/iu.test(text);
+    && /\b(?:noise|sound|rattl|leak|vibrat|overheat|smoke|fire|flame|spark|not working)\w*|धुआं|धुआँ|धुए|आग|चिंगारी|धूर|आवाज़|आवाज|शोर|कंपन|रिसाव|लीक|गरम|गर्म|खराब/iu.test(text);
 }
 
 const qualifierPatterns = [
