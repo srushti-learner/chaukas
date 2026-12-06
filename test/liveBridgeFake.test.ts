@@ -4122,12 +4122,16 @@ test("a tool reply Live never speaks is re-requested once with its exact words, 
     b.sendText("तुम कौन हो?");
     await b.onMessage(call("identity", "converse", { reply_language: "hi" })); await settle(b);
     const say = String(live.toolResponses.at(-1)?.response.say);
-    await b.onMessage(content({ turnComplete: true }));
+    // Live answers the re-request immediately, so the re-armed 20 ms deadline cannot win on a slow runner.
+    let answered: Promise<void> | undefined;
+    const request = live.sendClientContent.bind(live);
+    live.sendClientContent = p => { request(p); answered = b.onMessage(replyAudio()); };
     const before = live.textIn.length;
-    await sleep(40);
+    await b.onMessage(content({ turnComplete: true }));
+    await vi.waitFor(() => expect(answered).toBeDefined(), { timeout: 2000, interval: 5 });
+    await answered;
     expect(live.textIn.length).toBe(before + 1);
     expect(live.textIn.at(-1)!.turns[0].parts[0].text).toContain(say);
-    await b.onMessage(replyAudio());
     await sleep(60);
     expect(live.textIn.length).toBe(before + 1);
     expect(sent.some(([, e]) => (e as { type?: string }).type === "reply_voice_missing")).toBe(false);
