@@ -18,7 +18,7 @@ import { hasLanguageScript } from "../src/language.js";
 import type { WebProvider } from "../src/sourceAnswers.js";
 import { renderOperationalReply } from "../src/operationalReply.js";
 import { assetFocus, assetNotice, assetQueryFocus, categoryNameMatches } from "../src/assetQuery.js";
-import { equipmentSpan, genericEquipment, joinTranscript, reportBody, turnSpan } from "../src/faultConversation.js";
+import { equipmentSpan, genericEquipment, joinTranscript, reportBody, symptomObservation, turnSpan, urgentFault } from "../src/faultConversation.js";
 import { remember, restore, snapshot } from "../src/conversation.js";
 import { Session } from "../src/pipeline.js";
 import type { GroundedAnswerer } from "../src/groundedAnswer.js";
@@ -3879,4 +3879,187 @@ test("an all-assets count of a worker-named registered group is repaired to grou
     await ask("total", total, { count_scope: "all_assets" }); await settle(b);
     expect(live.toolResponses.at(-1)?.response.status).toBe("answer");
   } finally { b.close(); conn.close(); }
+});
+
+// Ported from PR #24 (safety escalation and language persistence).
+test("a smoke report naming an exact machine responds immediately without waiting on document retrieval", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("press 4 is emitting smoke");
+    await b.onMessage(call("known-smoke", "discuss_fault", { action: "observe", machine: "press 4",
+      reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "emitting smoke" } } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).toContain("safe distance");
+    expect(reply).toContain("immediately");
+    expect(reply).not.toMatch(/first notice|continuous|intermittent|source failed/);
+    expect(s.symptom?.evidence).toBeUndefined();
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test("smoke reported after a known machine's noise gets immediate safety guidance", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("Press 4 is making a rattling noise.");
+    await b.onMessage(call("noise-first", "discuss_fault", { action: "observe", machine: "Press 4",
+      machine_relation: "mention", reply_language: "en", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "rattling noise" } } }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    expect(s.symptom?.machine).toBe("Hydraulic Press 4");
+
+    b.sendText("Smoke is coming out now.");
+    await b.onMessage(call("smoke-next", "discuss_fault", { action: "observe", reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "Smoke is coming out", onset: "now" } } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).toContain("safe distance");
+    expect(reply).toContain("immediately");
+    expect(s.symptom?.evidence).toBeUndefined();
+    await b.onMessage(content({ turnComplete: true }));
+
+    b.sendText("It is black.");
+    await b.onMessage(call("smoke-detail", "discuss_fault", { action: "observe", reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "black" } } }));
+    await settle(b);
+    const followup = String(live.toolResponses.at(-1)!.response.say);
+    expect(followup).toContain("urgent attention");
+    expect(followup).not.toMatch(/first notice|continuous|intermittent|Plant documents/);
+  } finally { b.close(); conn.close(); }
+});
+
+test("an unknown machine does not hide an affirmative Hindi smoke report", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("मशीन में आज से खड़खड़ हो रही है।");
+    await b.onMessage(call("unknown-noise", "discuss_fault", { action: "observe", reply_language: "hi", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "खड़खड़", onset: "आज से" } } }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    expect(s.symptom?.phase).toBe("machine");
+
+    b.sendText("मुझे नहीं पता किस मशीन से धुआं निकल रहा है।");
+    await b.onMessage(call("unknown-smoke", "discuss_fault", { action: "observe", machine_relation: "unknown",
+      reply_language: "hi", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: {} } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).toContain("सुरक्षित दूरी");
+    expect(reply).toContain("तुरंत सुपरवाइज़र");
+  } finally { b.close(); conn.close(); }
+});
+
+test("a newly mentioned hazard takes precedence over a requested discussion summary", async () => {
+  const { b, live, conn } = makeBridge();
+  try {
+    b.sendText("Press 4 is making a rattling noise.");
+    await b.onMessage(call("noise-before-summary", "discuss_fault", { action: "observe", machine: "Press 4",
+      machine_relation: "mention", reply_language: "en", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "rattling noise" } } }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+
+    b.sendText("It is also smoking. Summarize that.");
+    await b.onMessage(call("smoke-summary", "discuss_fault", { action: "summary", reply_language: "en", symptom_type: "other",
+      turn: { kind: "question", purpose: "information", observations: { description: "smoking" } } }));
+    await settle(b);
+    expect(String(live.toolResponses.at(-1)!.response.say)).toContain("safe distance");
+  } finally { b.close(); conn.close(); }
+});
+
+test("a distinct new fault on the same machine does not inherit an earlier emergency", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    b.sendText("Press 4 is emitting smoke.");
+    await b.onMessage(call("old-smoke", "discuss_fault", { action: "observe", machine: "Press 4",
+      machine_relation: "mention", reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "emitting smoke" } } }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+
+    b.sendText("A new problem: Press 4 has a rattling sound.");
+    await b.onMessage(call("new-noise", "discuss_fault", { action: "observe", machine: "Press 4",
+      machine_relation: "mention", task_relation: "new_fault", reply_language: "en", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "rattling sound" } } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).not.toContain("urgent attention");
+    expect(s.symptom?.description).toBe("rattling sound");
+    expect(s.symptom?.phase).toBe("onset");
+  } finally { b.close(); conn.close(); }
+});
+
+test("resuming an urgent discussion does not assume the previous safety advice was heard", async () => {
+  const { b, c, s, conn } = makeBridge();
+  let resumedBridge: LiveBridge | undefined;
+  try {
+    b.sendText("A machine is emitting smoke.");
+    await b.onMessage(call("before-resume", "discuss_fault", { action: "observe", reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: { description: "emitting smoke" } } }));
+    await settle(b);
+    const memory = snapshot(s);
+    const resumed = new Session();
+    restore(resumed, memory);
+    const live = new FakeLive();
+    resumedBridge = new LiveBridge(c.cfg, c, resumed, () => {}, null);
+    resumedBridge.live = live;
+
+    resumedBridge.sendText("I don't know.");
+    await resumedBridge.onMessage(call("after-resume", "discuss_fault", { action: "observe", machine_relation: "unknown",
+      reply_language: "en", symptom_type: "other",
+      turn: { kind: "observation", purpose: "information", observations: {} } }));
+    await settle(resumedBridge);
+    expect(String(live.toolResponses.at(-1)!.response.say)).toContain("safe distance");
+  } finally { resumedBridge?.close(); b.close(); conn.close(); }
+});
+
+test.each(["No smoke.", "No smoke or fire.", "The machine is not on fire.", "धुआं नहीं निकल रहा है।", "Synthetic demo smoke.", "टेस्ट में धुआं दिखाया गया।",
+  "Fire Pump has a leak.", "The smoke detector has a fault.", "आगे मशीन से आवाज आ रही है।"])(
+  "negated and demonstration smoke is not treated as a live emergency: %s", text => {
+    expect(urgentFault(text)).toBe(false);
+  });
+
+test.each(["No flames, but smoke is coming out.", "आग नहीं है लेकिन धुआं निकल रहा है।",
+  "मुझे नहीं पता किस मशीन से धुआं निकल रहा है।", "The machine is not running and smoke is coming out.",
+  "The test pump is emitting smoke."])(
+  "negating one hazard does not hide another reported hazard: %s", text => {
+    expect(urgentFault(text)).toBe(true);
+  });
+
+test("a registered part name and numeric reply cannot change Hindi prose language", async () => {
+  const { b, s, conn } = makeBridge();
+  try {
+    s.language = "hi";
+    for (const text of ["Bearing 6205", "6205", "six two zero five"]) {
+      b.sendText(text);
+      await b.onMessage(call(text, "check_stock", { part: text, reply_language: "en" }));
+      await settle(b);
+      expect(s.language).toBe("hi");
+    }
+  } finally { b.close(); conn.close(); }
+});
+
+ 
+
+test("an urgent fault keeps its safety reply in the conversation language and never asks routine questions", async () => {
+  const { b, s, live, conn } = makeBridge();
+  try {
+    s.language = "hi";
+    b.sendText("Hydraulic press 4 से धुआं निकल रहा है।");
+    await b.onMessage(call("hi-smoke", "discuss_fault", { action: "observe", machine: "Hydraulic press 4", reply_language: "hi",
+      symptom_type: "other", turn: { kind: "observation", purpose: "information", observations: { description: "धुआं निकल रहा है" } } }));
+    await settle(b);
+    const reply = String(live.toolResponses.at(-1)!.response.say);
+    expect(reply).toContain("सुरक्षित दूरी");
+    expect(reply).not.toMatch(/कब|पहली बार/);
+    expect(s.symptom?.urgent).toBe(true);
+    expect(s.pending).toBeNull();
+  } finally { b.close(); conn.close(); }
+});
+
+test.each(["आगे पढ़ो", "आगे बताओ"])("a continuation request is not a hazard or a fault observation: %s", text => {
+  expect(urgentFault(text)).toBe(false);
+  expect(symptomObservation(`मशीन ${text}`)).toBe(false);
 });

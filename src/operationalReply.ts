@@ -36,6 +36,8 @@ export type OperationalReply =
   | { kind: "request_preview"; machine: string; issue: string; priority?: string }
   | { kind: "assistant_help"; topic: "identity" }
   | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
+      /** Smoke/fire/sparks: skip the routine interview; urgentAlert marks the turn that first gives safety guidance. */
+      urgent?: boolean; urgentAlert?: boolean;
       facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
       heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string;
       rejectedCandidate?: string;
@@ -282,6 +284,21 @@ const LOOKUP_UNAVAILABLE: Phrase = {
   en: "I couldn't check the plant docs just now.",
   hi: "अभी plant docs चेक नहीं हो पाए।",
   mr: "आत्ता plant docs तपासता आले नाहीत.",
+};
+const URGENT_SAFETY: Phrase = {
+  en: "Stay at a safe distance and alert your supervisor or site emergency team immediately. Don't approach the machine to inspect it.",
+  hi: "सुरक्षित दूरी पर रहिए और तुरंत सुपरवाइज़र या प्लांट की आपातकालीन टीम को बताइए। जाँच के लिए मशीन के पास मत जाइए।",
+  mr: "सुरक्षित अंतरावर राहा आणि लगेच पर्यवेक्षक किंवा प्लांटच्या आपत्कालीन पथकाला कळवा. तपासणीसाठी मशीनजवळ जाऊ नका.",
+};
+const URGENT_HISTORY: Phrase = {
+  en: "These observations need urgent attention from your supervisor or site emergency team. A recorded history or maintenance request does not replace that help.",
+  hi: "आपने जो बताया है, उसके लिए तुरंत सुपरवाइज़र या प्लांट की आपातकालीन टीम की मदद ज़रूरी है। पुराना रिकॉर्ड या रिक्वेस्ट उस मदद की जगह नहीं ले सकता।",
+  mr: "या निरीक्षणांसाठी लगेच पर्यवेक्षक किंवा प्लांटच्या आपत्कालीन पथकाची मदत आवश्यक आहे. जुना इतिहास किंवा विनंती त्या मदतीची जागा घेऊ शकत नाही.",
+};
+const URGENT_REMINDER: Phrase = {
+  en: "Please alert your supervisor or site emergency team immediately.",
+  hi: "कृपया तुरंत सुपरवाइज़र या प्लांट की आपातकालीन टीम को बताइए।",
+  mr: "कृपया लगेच पर्यवेक्षक किंवा प्लांटच्या आपत्कालीन पथकाला कळवा.",
 };
 const SUMMARY_LABELS: Readonly<Record<PhrasedLanguage, readonly [string, string, string, string]>> = {
   en: ["Machine", "You described", "First noticed", "Pattern"],
@@ -532,7 +549,11 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
   const equipment = (label: string) => spokenEquipment(label, numbers.numberLanguage, false, numbers);
   let prompt: string;
   if (reply.phase === "machine") prompt = machinePrompt(reply, language, numbers);
-  else if (reply.phase === "history" && reply.guided) {
+  else if (reply.phase === "history" && reply.urgent) {
+    prompt = !reply.urgentAlert && offerOnce(memory, reply, "urgent_history") ? URGENT_HISTORY[language] : "";
+    if (!reply.urgentAlert && reply.offerRequest !== false && offerOnce(memory, reply, "request_offer"))
+      prompt = [prompt, REQUEST_OFFER[language]].filter(Boolean).join(" ");
+  } else if (reply.phase === "history" && reply.guided) {
     prompt = GUIDED[reply.offerRequest !== false && offerOnce(memory, reply, "request_offer") ? "offer" : "plain"][language];
     if (reply.canReadHistory !== false) prompt += ` ${GUIDED.history[language]}`;
   } else if (reply.phase === "history") {
@@ -543,6 +564,7 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
   else prompt = pick(`fault_${reply.phase}`, FAULT_QUESTIONS[reply.phase]);
 
   const leads: string[] = [];
+  if (reply.urgent && reply.urgentAlert) leads.push(URGENT_SAFETY[language]);
   if (reply.knownMachine) leads.push(fill(KNOWN_MACHINE[language], { machine: equipment(reply.knownMachine) }));
   if (reply.rejectedCandidate) {
     const name = equipment(reply.rejectedCandidate);
@@ -560,6 +582,7 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
   const guidance = reply.noGuidance ? NO_GUIDANCE[language] : reply.lookupUnavailable ? LOOKUP_UNAVAILABLE[language] : "";
   if (!leads.length && !summary && !guidance && (reply.phase === "sound" || reply.phase === "onset" || reply.phase === "pattern"))
     leads.push(pick("fault_ack", FAULT_ACK));
+  if (reply.urgent && !prompt && !leads.length && !summary && !guidance) prompt = URGENT_REMINDER[language];
   return [summary && `${summary}${language === "hi" ? "।" : "."}`, guidance, ...leads, prompt].filter(Boolean).join(" ");
 }
 

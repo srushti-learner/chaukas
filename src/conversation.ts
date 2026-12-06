@@ -83,6 +83,7 @@ function symptom(value: unknown): value is FaultDiscussion {
     && (value.machinePromptFingerprint === undefined || typeof value.machinePromptFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.machinePromptFingerprint))
     && (value.requestOffered === undefined || typeof value.requestOffered === "boolean")
     && (value.historyDeclined === undefined || typeof value.historyDeclined === "boolean")
+    && (value.urgent === undefined || typeof value.urgent === "boolean")
     && (value.observedAt === undefined || time(value.observedAt))
     && (value.onsetObservedAt === undefined || time(value.onsetObservedAt));
 }

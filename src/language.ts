@@ -84,6 +84,7 @@ export const NATIVE_TERMS = nativeWords({
   "मशीन": "machine", "नंबर": "number", "क्रमांक": "number",
   "कंप्रेसर": "compressor", "कॉम्प्रेसर": "compressor", "कम्प्रेसर": "compressor", "एयर": "air", "एअर": "air",
   "लेथ": "lathe", "लॅथ": "lathe", "मिल": "mill", "सीएनसी": "cnc", "पंप": "pump", "प्रोसेस": "process",
+  "वॉटर": "water", "वाटर": "water",
   "सील": "seal", "फिल्टर": "filter", "तेल": "oil", "बेल्ट": "belt",
   "कन्वेयर": "conveyor", "कनवेयर": "conveyor", "कंवेयर": "conveyor", "कन्वेयॉर": "conveyor", "कन्वेअर": "conveyor",
   "बॉयलर": "boiler", "बोयलर": "boiler", "बायलर": "boiler", "ग्राइंडर": "grinder", "ग्राईंडर": "grinder",

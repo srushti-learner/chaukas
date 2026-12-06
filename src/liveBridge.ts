@@ -33,7 +33,7 @@ import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { equipmentSpan, faultMachineName, genericEquipment, MAX_MACHINE_CHOICES, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, workerFaultWords, type FaultDiscussion, type FaultPhase } from "./faultConversation.js";
+import { equipmentSpan, faultMachineName, genericEquipment, MAX_MACHINE_CHOICES, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, urgentFault, workerFaultWords, type FaultDiscussion, type FaultPhase } from "./faultConversation.js";
 import { faultMismatch } from "./secondListen.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
@@ -293,6 +293,7 @@ export class LiveBridge implements Bridge {
   private typedInput = "";
   private typedTurn = 0;
   private faultInput?: object | number;
+  private urgentGuidance?: FaultDiscussion;
   private discussionClip?: { input: object | number; owner: string; clip: NonNullable<Session["utterance"]> };
   private publicInput?: object | number;
   private publicSearchCount = 0;
@@ -1174,7 +1175,21 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       browserLocation = name === "get_weather" && needsBrowserWeatherLocation(args.location) ? this.weatherLocation : undefined;
       if (!numberLanguageRequest && args.reply_language !== undefined && args.reply_language !== "und") {
         if (typeof args.reply_language !== "string") throw new Error("Invalid detected conversation language.");
-        language = parseLanguage(args.reply_language);
+        const detected = parseLanguage(args.reply_language);
+        // A turn that is only an equipment/part name or a number ("Hydraulic Press 4") says nothing about the worker's
+        // language: keep the established one instead of switching a Hindi conversation to English.
+        const edges = equipmentSpan(workerText), label = edges.span;
+        const englishCorrection = detected === "en" && (edges.leadingNegation || edges.trailingNegation)
+          && /\b(?:no|nope|not)\b/iu.test(workerText);
+        const exact = (match: ReturnType<typeof this.chaukas.index.resolve>) => match.status === "resolved"
+          && match.candidates[0].score === 1 && match.candidates[0].alias === normalize(label);
+        const labelOnly = !englishCorrection && !!label && (
+          [args.machine, args.part, args.name].some(value => typeof value === "string" && value.trim()
+            && normalize(label) === normalize(equipmentSpan(value).span))
+          || exact(this.chaukas.index.resolveReadMachine(label)) || exact(this.chaukas.index.resolve("part", label))
+          || /^[\p{N}\s.,-]+$/u.test(label) || /^\d+(?: \d+)*$/u.test(normalize(label)));
+        language = labelOnly ? this.session.language : detected;
+        if (labelOnly && detected !== language) trace.notes.language_kept = language;
         this.session.language = language;
         this.toClient("event", { type: "language", language, mode: "auto" });
         this.warmProgress(language);
@@ -1638,12 +1653,13 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     return { status: "clarify", say: reply.say, localized: reply.localized, recovery: reply.step };
   }
 
-  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean; guided?: boolean; lookupUnavailable?: boolean } = {}): Out {
+  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean; guided?: boolean; lookupUnavailable?: boolean; urgent?: boolean; urgentAlert?: boolean } = {}): Out {
     const state = this.session.symptom;
     const nextHelp = (): NonNullable<NonNullable<Session["symptom"]>["machineHelp"]> => state?.machineHelp === "list" ? "supervisor"
       : state?.machineHelp === "supervisor" ? "paused" : state?.machineHelp === "paused" ? "supervisor" : "list";
     if (state && options.identityUnknown) state.machineHelp = nextHelp();
     const operation = { kind: "fault_help" as const, phase, noise: state?.noise ?? false, ...options,
+      urgent: options.urgent ?? !!state?.urgent,
       offerRequest: (phase === "history" || phase === "report") && !!state && !state.requestOffered,
       canReadHistory: !!this.chaukas.executor.cmmsRead && !state?.historyDeclined,
       heardMachine: state?.unresolvedMachine, machineChoices: state?.machineChoices, machineCandidate: state?.machineCandidate,
@@ -1895,8 +1911,19 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       throw new VoiceIntentError("Use a supported equipment-reference relation.");
     if (turn && args.task_relation !== undefined && args.task_relation !== "continue" && args.task_relation !== "new_fault")
       throw new VoiceIntentError("Use continue or new_fault for the fault episode.");
-    if (turn && args.action === "summary") return this.faultPrompt(state.phase, { includeFacts: true });
-    if ((args.machine_relation === "unknown" || !turn && uncertainAssetIdentity(text))
+    if (turn && args.task_relation === "new_fault" && !initial) {
+      state.symptom = text; state.noise = args.symptom_type === "sound"; state.details = [];
+      state.description = state.onset = state.pattern = state.evidence = undefined;
+      state.onsetAsks = state.onsetSkipped = undefined;
+      state.urgent = undefined; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
+      initial = true;
+    }
+    // Smoke, fire or sparks reported as a fault (not classified as an emergency) skip the routine interview: the
+    // first such turn on this bridge leads with safety guidance and human escalation (again after a resumed session,
+    // since the earlier advice may not have been heard), later turns only collect the machine.
+    const urgentAlert = (!!state.urgent || urgentFault(text) || urgentFault(state.symptom)) && this.urgentGuidance !== state;
+    if (turn && args.action === "summary" && !urgentAlert) return this.faultPrompt(state.phase, { includeFacts: true });
+    if (!urgentAlert && (args.machine_relation === "unknown" || !turn && uncertainAssetIdentity(text))
       && (identityReply || state.phase === "machine" || turn?.reference === "machine" || !turn && missingAssetId(text))) {
       if (state.machine) return this.faultPrompt(state.phase, { knownMachine: state.machine });
       state.phase = "machine";
@@ -2010,7 +2037,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       && !numberReply && match.candidates[0].alias === normalize(spokenName ?? mentions[0] ?? "")) {
       if (state.machine && state.machine !== match.candidates[0].label && turn?.kind !== "correction") {
         state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = undefined;
-        state.details = []; state.symptom = text; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
+        state.details = []; state.symptom = text; state.urgent = undefined; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
       }
       if (state.machine !== match.candidates[0].label) state.evidence = undefined;
       state.machine = match.candidates[0].label;
@@ -2019,7 +2046,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     } else if (spokenName) {
       if (state.machine && state.machine !== match.candidates[0]?.label && turn?.kind !== "correction") {
         state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = undefined;
-        state.details = []; state.symptom = text; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
+        state.details = []; state.symptom = text; state.urgent = undefined; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
       }
       state.machine = undefined;
       state.evidence = undefined;
@@ -2061,19 +2088,30 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         state.machineChoices = members.length > 1 ? members : [];
         state.machineCandidate = members.length === 1 ? members[0] : undefined;
       }
-      await this.offerDiscussionHint(state, trace, signal);
+      if (!urgentAlert) await this.offerDiscussionHint(state, trace, signal);
     }
 
     if (turn && state.phase === "history" && args.history_consent === false) {
       state.historyDeclined = true;
       return { status: "conversation", say: "Okay. We can leave the history for now." };
     }
-    if (state.machine && this.chaukas.executor.cmmsRead && (turn ? args.action === "history"
+    if (!urgentAlert && state.machine && this.chaukas.executor.cmmsRead && (turn ? args.action === "history"
       : state.phase === "history" && /^(?:yes|sure|please|yes please|हाँ|हां|जी|सुनाइए|सुनाओ)[.!?।]*$/iu.test(text.trim()))) {
       return this.chaukas.propose(this.session, "read_cmms", { operation: "asset_history", machine: state.machine }, trace, signal);
     }
     const identityOnly = !!spokenName && normalize(text) === normalize(spokenName);
     const observation = identityOnly ? undefined : observeFault(state, text, initial, turn ? turn.observations ?? {} : undefined);
+    if (urgentAlert || state.urgent && urgentFault(state.symptom)) {
+      if (urgentAlert) {
+        state.urgent = true;
+        this.urgentGuidance = state;
+        this.chaukas.recordAudit(trace.turnId, "fault_urgent", { machine: state.machine ?? null });
+      }
+      const knownMachine = state.machine && state.machine !== machineBefore ? state.machine : undefined;
+      if (knownMachine) await this.chaukas.noteFocus(this.session, knownMachine, state.symptom);
+      state.phase = state.machine ? "history" : "machine";
+      return prompt(state.phase, { urgent: true, urgentAlert, knownMachine });
+    }
     if (!state.machine && state.unresolvedMachine) {
       state.phase = "machine";
       return prompt("machine", {
