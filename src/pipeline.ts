@@ -39,6 +39,7 @@ import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./nu
 import { inventoryClarification } from "./answers.js";
 import { assetFocus, assetNameCategory, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupCountSpeech, registryGroupMatches, registryGroupNamed, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
 import { genericEquipment, reportQualifiers, turnSpan, type FaultDiscussion } from "./faultConversation.js";
+import type { InvestigationReport } from "./investigation.js";
 import { voiceTurn, VoiceIntentError, quotedEntity } from "./voiceIntent.js";
 import type { InternalRequestFilter, InternalRequestRead } from "./plantWorkflow.js";
 
@@ -91,6 +92,8 @@ export interface Pending {
   steps: Step[];
   step: number;
   check: Decision; // what the vote said: agree, or unverified
+  /** Diagnosis that led to this breakdown request; linked to the request once it is created. */
+  investigation?: InvestigationReport;
 }
 /** See Session.focus. */
 export interface WorkingFocus {
@@ -146,6 +149,8 @@ export class Session {
   unknownStreak = 0;
   clarification: Clarification | null = null;
   symptom?: FaultDiscussion;
+  /** Diagnosis for the breakdown proposal being drafted; moves onto Pending only for this exact machine. */
+  investigation?: { machineId: string; report: InvestigationReport };
   utterance: Clip | null = null;
   lastAudioIn = 0;
   identity?: PlantIdentity;
@@ -1284,7 +1289,11 @@ export class Chaukas {
       [fingerprint(action, version), readbackSteps(action, { confirmWord: this.cfg.confirmWord, challenge, numbers: session.numberSpeech })] as const);
     const text = steps[0].text;
     const check: Decision = unverified ? "unverified" : "agree";
-    session.pending = { action, fingerprint: fp, tier, turnId: trace.turnId, readback: text, steps, step: 0, check }; // set last, synchronously
+    const investigation = action.name === "report_breakdown" && session.investigation?.machineId === action.machineId
+      ? session.investigation.report : undefined;
+    session.investigation = undefined;
+    session.pending = { action, fingerprint: fp, tier, turnId: trace.turnId, readback: text, steps, step: 0, check,
+      ...(investigation ? { investigation } : {}) }; // set last, synchronously
     if (action.machineId && focusScope !== undefined)
       session.focus = { machineId: action.machineId, label: action.machineLabel, issue: action.issue || undefined, scope: focusScope, at: Date.now() };
     session.readbackPlayed = false;
@@ -1896,9 +1905,20 @@ export class Chaukas {
         session.onSubmission?.(false);
       }
       this.recordAudit(p.turnId, out.ok ? "executed" : "cmms_" + out.kind, { result: out, idem_key: idem });
+      const requestId = out.ok && out.kind === "approval" && typeof out.id === "number"
+        && Number.isSafeInteger(out.id) && out.id > 0 ? out.id : undefined;
+      if (requestId !== undefined && out.created && p.action.name === "report_breakdown" && p.investigation
+        && this.executor.recordInvestigation) {
+        try {
+          await this.executor.recordInvestigation(requestId, p.investigation);
+          this.recordAudit(p.turnId, "investigation_recorded", { request: requestId, guidance: p.investigation.guidance.length });
+        } catch (error) {
+          // The request itself is already saved; a missing report must not turn it into a reported failure.
+          this.recordAudit(p.turnId, "investigation_failed", { request: requestId, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
       if (internal) {
-        const accepted = out.ok && out.kind === "approval" && typeof out.id === "number"
-          && Number.isSafeInteger(out.id) && out.id > 0;
+        const accepted = requestId !== undefined;
         return this.internalReply(operational(accepted ? "approval_requested" : "error", accepted
           ? `Internal request ${spokenDigits(String(out.id), session.numberSpeech.identifierLanguage)} ${out.created ? "submitted" : "already submitted"} for engineer review.`
           : "No successful internal review submission was confirmed.",
@@ -2094,6 +2114,7 @@ export class Chaukas {
     session.clarification = null;
     if (session.conversationSave && session.symptom) delete session.symptom.evidence;
     else session.symptom = undefined;
+    session.investigation = undefined;
     session.replayable = null;
     session.consumeSpeech(session.utterance);
   }

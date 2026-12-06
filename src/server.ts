@@ -240,7 +240,7 @@ export function createApp(opts: AppOptions = {}): App {
       expires: signedIn ? await identities!.sessions.require(principal!.appSession!, identity.subject) : Date.now() + CONVERSATION_LIFETIME };
   };
   const memberships = identities?.memberships;
-  const workflow = memberships ? new PlantWorkflow(memberships.db, memberships, cfg) : undefined;
+  const workflow = memberships ? new PlantWorkflow(memberships.db, memberships, cfg, { localWorkOrders: cfg.cmmsProvider === "local" }) : undefined;
   const enterpriseReview = memberships && workflow && knowledge ? new PlantReview(cfg, memberships, workflow, knowledge, opts.enterpriseHttp) : undefined;
   const principals = new WeakMap<http.IncomingMessage, CloudPrincipal>();
   const scopedIndices = new WeakMap<http.IncomingMessage, AliasIndex>();

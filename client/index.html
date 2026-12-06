@@ -81,7 +81,7 @@
   summary::after { content: "+"; color: var(--text-dim); font-size: 18px; line-height: 1; }
   details[open] > summary::after { content: "\2212"; }
   summary:hover { color: var(--text-dim); }
-  #order, #work-status, #receipts, #cmms-reads, #knowledge { background: rgba(0,0,0,.88); padding: 20px; margin-bottom: 16px; border: 1px solid var(--line-strong); }
+  #order, #work-status, #receipts, #knowledge { background: rgba(0,0,0,.88); padding: 20px; margin-bottom: 16px; border: 1px solid var(--line-strong); }
   #order { display: none; border-color: #fff; }
   #order.critical { border-width: 2px; }
   #order h2 { margin: 0 0 12px; font-size: 20px; font-weight: 400; }
@@ -203,7 +203,7 @@
   #conversation-language-status { text-align: left; color: #b9b8bb; font: 400 11px/1.6 "Inter",sans-serif; }
   .card { border-color: var(--line); }
   summary { font: 500 13px/1.5 "Inter",sans-serif; letter-spacing: 0; text-transform: none; }
-  #order, #work-status, #receipts, #cmms-reads, #knowledge { border-radius: 12px; background: #15141d; border: 1px solid var(--line-strong); }
+  #order, #work-status, #receipts, #knowledge { border-radius: 12px; background: #15141d; border: 1px solid var(--line-strong); }
   #order { border-color: #ffb595; }
   input[type="checkbox"] { accent-color: #a28bff; }
   input[type="file"]::file-selector-button { border-radius: 8px; }
@@ -554,6 +554,10 @@
   .rc-quote::before { content: "\201C"; position: absolute; left: 14px; top: 6px; color: #ff7a4d; font: 400 40px/1 "DM Sans",sans-serif; }
   .rc-facts { display: flex; flex-wrap: wrap; gap: 8px; }
   .rc-facts div { padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.035); }
+  .rc-investigation { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line-strong); border-radius: 14px; }
+  .rc-investigation h4 { margin: 0; font: 600 15px/1.3 "DM Sans",sans-serif; }
+  .rc-investigation cite { display: block; margin-top: 6px; color: var(--muted, #aaa); font: 400 13px/1.4 "Inter",sans-serif; font-style: normal; }
+  .rc-work-order { font-weight: 600; }
   .rc-facts dt { color: #ffb595; font: 500 10px/1.2 "Inter",sans-serif; letter-spacing: .12em; text-transform: uppercase; }
   .rc-facts dd { margin: 4px 0 0; font-size: 14px; font-weight: 550; }
   .rc-facts [data-key="urgency"] { border-color: rgba(255,213,138,.35); background: rgba(255,213,138,.07); }
@@ -865,7 +869,6 @@
     <button id="progress-interrupt" class="secondary" hidden>Interrupt update and speak</button>
   </div>
   <div class="card" id="receipts" hidden aria-label="Request receipts"></div>
-  <div class="card" id="cmms-reads" hidden aria-label="CMMS read results"></div>
   <div class="card" id="knowledge" hidden aria-live="polite">
     <div class="source-panel"><div id="knowledge-answer" class="muted" role="status">Plant answers use approved sources. Answers do not authorise maintenance.</div><div id="knowledge-sources"></div></div>
   </div>
@@ -1336,7 +1339,7 @@ function stopForLogout() {
   spokenCaption = replyCaption = "";
   progressAvailability.clear(); lats.length = 0;
   submissionBusy = receiptOnly = false;
-  for (const id of ["chat", "order", "receipts", "cmms-reads", "knowledge-answer", "knowledge-sources", "gemini-answer", "trace",
+  for (const id of ["chat", "order", "receipts", "knowledge-answer", "knowledge-sources", "gemini-answer", "trace",
     "document-content", "folder-preview", "folder-management", "folder-details", "folder-status", "folder-action-status",
     "document-status", "plant-context", "voice-caption", "progress-caption", "work-stage", "work-detail", "assignment-context"]) {
     $(id).textContent = "";
@@ -2025,6 +2028,27 @@ function boardRequestReport(payload) {
   if (facts.children.length) nodes.push(facts);
   return nodes;
 }
+function boardInvestigation(report) {
+  if (!report || typeof report !== "object" || typeof report.symptom !== "string") return [];
+  const section = boardNode("section", undefined, "rc-investigation");
+  section.append(boardNode("h4", "Investigation report"));
+  const facts = boardNode("dl", undefined, "rc-facts");
+  for (const [label, value] of [["Symptom", report.symptom], ["Since", report.onset], ["Pattern", report.pattern],
+    ["Worker asked", report.requestWords]]) {
+    if (typeof value !== "string" || !value) continue;
+    const item = boardNode("div"); item.append(boardNode("dt", label), boardNode("dd", value)); facts.append(item);
+  }
+  section.append(facts);
+  const guidance = Array.isArray(report.guidance) ? report.guidance : [];
+  section.append(boardNode("p", guidance.length ? "Checks suggested from approved documents before this request:"
+    : "No approved document guidance applied before this request.", "rc-meta"));
+  for (const item of guidance) {
+    const quote = boardNode("blockquote", item.quote, "rc-quote");
+    quote.append(boardNode("cite", ` — ${item.title}${item.revision ? " rev " + item.revision : ""}, page ${item.page}`));
+    section.append(quote);
+  }
+  return [section];
+}
 function boardRequestRecord(request) {
   const row = boardNode("article", undefined, `plant-record request-card status-${request.status}`), message = boardRequestMessages.get(request.id);
   const feedback = boardNode("p", message?.text || "", `request-feedback state-${message?.tone || "neutral"}`);
@@ -2044,12 +2068,18 @@ function boardRequestRecord(request) {
   row.append(head,
     boardStateBadge("Request", request.status), boardStateBadge("CMMS dispatch", request.cmms?.state || "not_dispatched"),
     ...boardRequestReport(request.payload),
+    ...boardInvestigation(request.investigation),
     boardNode("p", `Created ${new Date(request.created_at * 1000).toLocaleString()}${request.decided_at ? " · Decided " + new Date(request.decided_at * 1000).toLocaleString() : ""}`, "rc-time"),
     boardNode("p", request.reason ? `Decision note: ${request.reason}${request.decided_by ? " · Reviewer: " + request.decided_by : ""}` : "No decision yet.", "rc-decision"));
   if (notice) row.append(boardNode("p", notice, "rc-time"));
   if (request.cmms) row.append(boardNode("p", request.cmms.receipt?.say || "No verified receipt yet; reconcile only.", "rc-decision"));
-  row.append(boardNode("p", request.status === "pending" ? "Approving doesn't create a MaintainX work order or clear anyone to start work."
-    : "This decision didn't change MaintainX or clear anyone to start work.", "rc-note"), feedback);
+  if (Number.isSafeInteger(request.work_order_id) && request.work_order_id > 0)
+    row.append(boardNode("p", `Work order ${request.work_order_id} created in the local demo CMMS.`, "rc-decision rc-work-order"));
+  row.append(boardNode("p", request.status === "pending"
+    ? request.workOrderOnApproval === true ? "Approving opens a work order in the local demo CMMS. It doesn't clear anyone to start work."
+      : "Approving doesn't create a MaintainX work order or clear anyone to start work."
+    : request.work_order_id ? "This decision opened a local demo work order. It didn't change MaintainX or clear anyone to start work."
+      : "This decision didn't change MaintainX or clear anyone to start work.", "rc-note"), feedback);
   if (request.prototypeSelfApprovalEligible === true || request.reviewMode === "prototype-self-approval") {
     row.append(boardNode("span", "Self-approval: not independent review", "state-badge state-pending"));
   } else if (request.demoSelfReviewEligible === true || request.reviewMode === "single-account-synthetic-demo") {
@@ -2165,8 +2195,8 @@ async function refreshBoardRequests() {
             if (active()) {
               saved = true;
               report(`Request ${request.id} ${result.status}. ${result.message || ""} ${result.status === "approved"
-                ? "CMMS is separate: use the approved request's preview below if authorised; approval never dispatches automatically."
-                : "Rejected requests cannot be dispatched to CMMS."}`, result.status === "approved" ? "approved" : "rejected");
+                ? Number.isSafeInteger(result.workOrderId) ? "" : "CMMS is separate: use the approved request's preview below if authorised; approval never dispatches automatically."
+                : "Rejected requests cannot be dispatched to CMMS."}`.trim(), result.status === "approved" ? "approved" : "rejected");
               boardOpenRequests.add(request.id);
               const refreshed = await refreshBoardRequests();
               if (refreshed && boardActive(generation) && boardTabName === "requests") {
@@ -3274,23 +3304,8 @@ function onServer(e) {
     }
     if (receiptOnly && conversationContinuity && !submissionBusy) queueMicrotask(() => { void pauseVoice(); });
   }
-  else if (m.type === "cmms_read") {
-    const panel = $("cmms-reads"); panel.hidden = false;
-    const entry = document.createElement("div");
-    const result = m.result;
-    entry.textContent = result.kind === "cmms"
-      ? `${result.title} · ${result.subject}\n${result.headline}\n`
-        + result.fields.map(field => `${field.label}: ${field.value}`).join("\n") + "\n"
-        + result.rows.map(row => `${row.id} · ${row.label} · ${row.value}${row.recordedAt ? ` · recorded at ${row.recordedAt}` : ""}`).join("\n")
-      : result.kind === "stock"
-      ? `${result.label}${result.recordId ? ` · CMMS part ID ${result.recordId}` : ""} · Available stock: ${result.quantity}`
-      : `${result.machine}: ${result.orders.length} open work orders\n`
-        + result.orders.map(order => `${order.id} · ${order.status || ""} · ${order.issue || ""}`).join("\n");
-    entry.style.whiteSpace = "pre-wrap";
-    entry.append(document.createTextNode(`\n${m.provider} · ${m.observed_at} · Trace ${m.turn_id}`));
-    panel.prepend(entry);
-    while (panel.children.length > 6) panel.lastChild.remove();
-  }
+  // Raw CMMS read records stay in the trace; the worker hears the answer, so no registry card is shown.
+  else if (m.type === "cmms_read") { /* not rendered */ }
   else if (m.type === "order") showOrder(m.card);
   else if (m.type === "submission_state") {
     submissionBusy = m.in_flight === true; updateVoiceControls();

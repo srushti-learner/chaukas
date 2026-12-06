@@ -35,6 +35,8 @@ export interface OperationalExecutor {
   prepareNote?(ticketId: number, note: string): Promise<Action>;
   prepareEdit?(operation: import("./cmmsOperations.js").TicketEdit["operation"], ticketId: number, value: string): Promise<Action>;
   prepareEffect?(request: import("./cmmsOperations.js").EffectRequest): Promise<Action>;
+  /** Links the fault discussion that preceded a newly created internal request; never creates or changes a request. */
+  recordInvestigation?(requestId: number, report: import("./investigation.js").InvestigationReport): Promise<void>;
 }
 
 const nowS = () => Date.now() / 1000;

@@ -1888,6 +1888,61 @@ test("a described fault reads approved troubleshooting first and offers a reques
   } finally { b.close(); unused.close(); conn.close(); }
 });
 
+test("a request after unsuccessful document checks carries an investigation report of the diagnosis", async () => {
+  const { b: unused, c, s, conn, live } = makeBridge();
+  const step = "Place a drip tray and absorbent under the leak and mark the floor so nobody slips.";
+  const provider = new DemoKnowledgeProvider();
+  provider.retrieve = async (query, files) => Object.keys(files).map(id => provider.chunks.get(id)!)
+    .filter(chunk => chunk?.text.includes("drip tray") && /knock|oil/iu.test(query)).map(chunk => ({ chunkId: chunk.id, quote: step }));
+  const knowledge = new Knowledge(conn, c.index, provider);
+  await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  const { manifest, bytes } = demoTroubleshootingDocument("MCH-004");
+  const doc = await knowledge.ingest(demoEngineer, manifest, bytes);
+  await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Synthetic review");
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  const recordInvestigation = vi.fn(async () => {});
+  gateway.executor.recordInvestigation = recordInvestigation;
+  vi.spyOn(gateway.executor, "execute").mockResolvedValue({ kind: "approval", ok: true, created: true, id: 7,
+    say: "Internal request 7 is pending engineer review." });
+  s.identity = demoReader; c.cfg.ragTransferApproved = true; c.cfg.secondListenEnabled = false; s.utterance = null;
+  const b = new LiveBridge(c.cfg, gateway, s, () => {}, null); b.live = live;
+  const text = "Press 4 started knocking ten minutes ago and oil is dripping; it is intermittent.";
+  try {
+    b.sendText(text);
+    await b.onMessage(call("discussion", "dialogue_turn", { act: "discuss_fault", confidence: .9,
+      purpose: "information", reply_language: "en", slots: { machine: "Press 4" },
+      observations: { description: "started knocking and oil is dripping", onset: "ten minutes ago", pattern: "intermittent" } }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)!.response.say).toContain(step);
+    const ask = "I tried those checks and it still knocks. Raise a request for Press 4.";
+    b.sendText(ask);
+    await b.onMessage(call("request", "dialogue_turn", { act: "request_action", confidence: .9,
+      purpose: "information", reply_language: "en", reference: "fault", observations: {},
+      tool: "report_breakdown", slots: { machine: "Press 4", issue: "" } }));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status, JSON.stringify(live.toolResponses.at(-1)?.response)).toBe("readback");
+    expect(s.pending?.action.machineId).toBe("MCH-004");
+    expect(s.pending?.investigation).toMatchObject({ schemaVersion: 1, machine: "Hydraulic Press 4", requestWords: ask,
+      guidance: [{ quote: step, page: expect.any(Number) }] });
+    expect(s.pending?.investigation?.symptom).toMatch(/knock/iu);
+    expect(recordInvestigation).not.toHaveBeenCalled();
+    await b.onMessage(content({ modelTurn: { parts: [{ inlineData: { data: Buffer.from([0, 1]).toString("base64") } }] } }));
+    b.onPlaybackDone();
+    b.sendText("haan");
+    await b.onMessage(call("confirm", "user_reply", { text: "haan" }));
+    await settle(b);
+    // Write confirmation asks for the machine number before anything is submitted.
+    expect(live.toolResponses.at(-1)?.response.status).toBe("unclear");
+    expect(recordInvestigation).not.toHaveBeenCalled();
+    b.sendText("4");
+    await b.onMessage(call("challenge", "user_reply", { text: "4" }));
+    await settle(b);
+    expect(recordInvestigation).toHaveBeenCalledOnce();
+    expect(recordInvestigation).toHaveBeenCalledWith(7, expect.objectContaining({ machine: "Hydraulic Press 4", requestWords: ask }));
+    expect(s.pending).toBeNull(); expect(s.investigation).toBeUndefined();
+  } finally { b.close(); unused.close(); conn.close(); }
+});
+
 test.each(["missing", "unsupported_safety", "provider"] as const)(
   "noise discussion retains out-of-order onset without accepting a native fragment (%s)", async outcome => {
     const { b: unused, c, s, conn, live } = makeBridge();

@@ -44,7 +44,8 @@ import { AFFIRMATION_MISREADS, DIALOGUE_TOOLS, dialogueInstruction, dialogueSche
 import { classifyReply, confirmationCore } from "./confirm.js";
 import { groundedAnswerer, groundedNotice, type GroundedAnswerer } from "./groundedAnswer.js";
 import { assetFocus, assetIdsRequested, assetNameCategory, categoryNameMatches, missingAssetId, registryGroupMatches, registryGroups, uncertainAssetIdentity } from "./assetQuery.js";
-import type { KnowledgeResult } from "./knowledge.js";
+import type { Citation, KnowledgeResult } from "./knowledge.js";
+import { buildInvestigationReport, investigationGuidance } from "./investigation.js";
 import { cmmsConversationalSpeech, cmmsDetailsSpeech, RECORD_ACTIONS } from "./recordConversation.js";
 import { asStorage, readDataVersion } from "./storage.js";
 import { groundedWebProvider, SourceConversation, SOURCE_ACTIONS, validatePublicQuery,
@@ -1595,6 +1596,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     signal?: AbortSignal, trace?: TurnTrace): Promise<Record<string, unknown>> {
     const draft = { ...args };
     delete draft.report_source;
+    this.session.investigation = undefined;
     if (semantic) {
       const machine = typeof draft.machine === "string" ? draft.machine : "";
       const state = this.session.symptom;
@@ -1619,6 +1621,13 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         if (reference === "fault" && sameMachine) {
           draft.issue = [...new Set([currentIssue ? String(draft.issue) : state.description, state.onset, state.pattern]
             .filter((value): value is string => !!value))].join("; ");
+          const resolved = newMachine.status === "resolved" ? newMachine : oldMachine.status === "resolved" ? oldMachine : undefined;
+          const machineId = resolved?.candidates[0].id;
+          const report = machineId ? buildInvestigationReport({
+            machine: this.chaukas.index.label("machine", machineId), symptom: state.description ?? state.symptom,
+            onset: state.onset, pattern: state.pattern, guidance: state.guidance, requestWords: workerText,
+            observedAt: Date.now() / 1000 }) : null;
+          if (machineId && report) this.session.investigation = { machineId, report };
         } else if (!currentIssue) {
           draft.issue = "";
         }
@@ -2031,6 +2040,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const noEvidence = source?.reason === "insufficient" || !!record && typeof record === "object" && "status" in record && record.status === "no_evidence"
       && "reason" in record && (record.reason === "missing" || record.reason === "insufficient");
     state.evidence = noEvidence ? "missing" : source?.status === "answer" ? "answered" : "unavailable";
+    if (state.evidence === "answered" && record && typeof record === "object" && "status" in record
+      && record.status === "success" && "evidence" in record && Array.isArray(record.evidence))
+      state.guidance = investigationGuidance(record.evidence as Citation[]);
     if (state.evidence === "unavailable") return out;
     state.phase = noEvidence && !state.pattern ? "pattern" : "history";
     const nextPrompt = this.faultPrompt(state.phase, { guided: state.phase === "history" && state.evidence === "answered" });

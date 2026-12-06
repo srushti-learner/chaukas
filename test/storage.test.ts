@@ -35,7 +35,7 @@ test("startup refuses old schemas until additive dispatch and review-mode migrat
       raw.prepare("INSERT INTO schema_migrations VALUES(?,?)").run(migration.version, migration.checksum);
     }
     await expect(checkPostgresSchema(db)).resolves.toBeUndefined();
-    expect(raw.prepare("SELECT * FROM plant_requests").get()).toEqual({ ...before, review_mode: null });
+    expect(raw.prepare("SELECT * FROM plant_requests").get()).toEqual({ ...before, review_mode: null, work_order_id: null });
     expect(raw.prepare("SELECT status,version,vendor_ticket_id FROM plant_requests").get())
       .toMatchObject({ status: "pending", version: 1, vendor_ticket_id: null });
     expect(raw.prepare("SELECT COUNT(*) AS count FROM plant_cmms_dispatch").get()?.count).toBe(0);

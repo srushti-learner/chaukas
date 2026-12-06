@@ -123,6 +123,8 @@ export function snapshot(session: Session): ConversationMemory {
   const memory: ConversationMemory = { version: 1, turns: session.conversationTurns.slice(-MAX_TURNS),
     language: session.language, numbers: { ...session.numberSpeech },
     ...(session.symptom ? { symptom: structuredClone(session.symptom) } : {}), ...(draft ? { draft } : {}) };
+  // Document quotations are re-read after a resume (evidence is dropped on restore), so they are never stored.
+  if (memory.symptom) delete memory.symptom.guidance;
   return decode(JSON.stringify(memory));
 }
 export function restore(session: Session, memory: ConversationMemory): void {
@@ -133,6 +135,7 @@ export function restore(session: Session, memory: ConversationMemory): void {
   if (memory.symptom) {
     session.symptom = structuredClone(memory.symptom);
     delete session.symptom.evidence;
+    delete session.symptom.guidance;
   }
 }
 export function modelConversationContext(memory: ConversationMemory): string {

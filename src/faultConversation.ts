@@ -1,6 +1,7 @@
 import { assetNameCategory, type AssetCategory } from "./assetQuery.js";
 import { normalize } from "./normalize.js";
 import { quoteForm } from "./voiceIntent.js";
+import type { InvestigationGuidance } from "./investigation.js";
 
 const NEGATION = /^(?:नहीं|नही|नहिं|ना|nahi|nahin|nahii|nai|no|nope|not)$/iu;
 // Forms of address ("सर 12 है क्या?") frame the answer; they are never part of a registered machine name.
@@ -106,6 +107,8 @@ export interface FaultDiscussion {
   pattern?: string;
   lastInput?: string;
   evidence?: "missing" | "answered" | "unavailable";
+  /** Exact approved-document quotations the worker was given, kept for the request's investigation report. */
+  guidance?: InvestigationGuidance[];
   observedAt?: number;
   onsetObservedAt?: number;
 }
