@@ -208,6 +208,16 @@ const MAX_SPOKEN_GROUP_CHOICES = 6;
 /** What Gemini heard for one voiced onset, and whether a tool call has already used it as evidence. */
 interface NativeInput { text: string; clipSeq?: number; used: boolean; disputed: boolean; complete?: boolean }
 
+/**
+ * The document check asks about the worker's complaint and every accepted observation as one question, so search
+ * translation treats it as a question rather than a statement to copy back.
+ */
+export function faultLookupQuestion(symptom: string, details: readonly string[] = []): string {
+  const said = [...new Set([symptom, ...details])].flatMap(part => part?.replace(/\s+/gu, " ").trim()
+    .replace(/[\s.।?!,;]+$/u, "") || []).join(". ");
+  return /\p{Script=Devanagari}/u.test(said) ? `${said}, इसका कारण और जाँच क्या है?` : `${said}, iska kaaran aur jaanch kya hai?`;
+}
+
 export class LiveBridge implements Bridge {
   live: LiveLike | null = null;
   private semanticContractAdvertised = false;
@@ -1564,7 +1574,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     return { status: "clarify", say: reply.say, localized: reply.localized, recovery: reply.step };
   }
 
-  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean; guided?: boolean } = {}): Out {
+  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean; guided?: boolean; lookupUnavailable?: boolean } = {}): Out {
     const state = this.session.symptom;
     const nextHelp = (): NonNullable<NonNullable<Session["symptom"]>["machineHelp"]> => state?.machineHelp === "list" ? "supervisor"
       : state?.machineHelp === "supervisor" ? "paused" : state?.machineHelp === "paused" ? "supervisor" : "list";
@@ -1618,7 +1628,11 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         const currentIssue = typeof draft.issue === "string" && draft.issue.trim()
           && quotedEntity(workerText, draft.issue);
         const reference = semanticTurn?.reference;
-        if (reference === "fault" && sameMachine) {
+        // "Thik hai, request bana do" right after discussing a fault is about that fault even when the model leaves the
+        // reference unset or points at the machine: a request that names no new problem keeps the discussed one.
+        const discussedFault = reference === "fault"
+          || (reference === undefined || reference === "machine") && !currentIssue && !!state.machine && !!state.description;
+        if (discussedFault && sameMachine) {
           draft.issue = [...new Set([currentIssue ? String(draft.issue) : state.description, state.onset, state.pattern]
             .filter((value): value is string => !!value))].join("; ");
           const resolved = newMachine.status === "resolved" ? newMachine : oldMachine.status === "resolved" ? oldMachine : undefined;
@@ -2000,6 +2014,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     // A machine named in this turn is acknowledged, so the worker hears that the name landed.
     const knownMachine = state.machine && state.machine !== machineBefore ? state.machine : undefined;
     if (knownMachine) await this.chaukas.noteFocus(this.session, knownMachine, state.symptom);
+    if (state.machine && !state.evidence) await this.prepareFaultLookup(state.machine, faultLookupQuestion(state.symptom, state.details));
     if (!state.description) {
       state.phase = "sound";
       return prompt("sound", { fragment: !initial && !observation?.accepted, knownMachine,
@@ -2026,9 +2041,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return prompt(state.phase, { knownMachine });
     }
     state.phase = "history";
-    // One line: question assistance rejects control characters, so a newline would silently disable Hinglish translation.
-    const parts = [...new Set([state.symptom, ...state.details])].map(part => part.replace(/\s+/gu, " ").trim()).filter(Boolean);
-    const question = parts.length === 1 ? parts[0] : parts.map(part => part.replace(/[\s.।?!]+$/u, "")).join(". ");
+    // The same question was prepared when the machine became known, so its search translation is usually ready by now.
+    const question = faultLookupQuestion(state.symptom, state.details);
     // The lookup asks about the recorded symptom, which is information. This turn's purpose label describes the
     // worker's reply (often just a machine name), so it must not turn the lookup into a refused repair request.
     // A worker who asks how to repair is classified ask_info and still meets the safety gate there.
@@ -2043,7 +2057,11 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (state.evidence === "answered" && record && typeof record === "object" && "status" in record
       && record.status === "success" && "evidence" in record && Array.isArray(record.evidence))
       state.guidance = investigationGuidance(record.evidence as Citation[]);
-    if (state.evidence === "unavailable") return out;
+    if (state.evidence === "unavailable" && !record) {
+      // The check failed before any provider answer (no refusal or provider message to relay): say so plainly and move on.
+      this.chaukas.recordAudit(trace.turnId, "fault_lookup_unavailable", { status: out.status });
+      return this.faultPrompt("history", { lookupUnavailable: true });
+    }
     state.phase = noEvidence && !state.pattern ? "pattern" : "history";
     const nextPrompt = this.faultPrompt(state.phase, { guided: state.phase === "history" && state.evidence === "answered" });
     let followup = renderOperationalReply(nextPrompt.operation, language, this.session.numberSpeech);
@@ -2056,6 +2074,19 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       out.operation.text = out.say;
     }
     return out;
+  }
+
+  /** Best effort: starts the document check's slow search translation while the worker is still answering questions. */
+  private async prepareFaultLookup(machine: string, question: string): Promise<void> {
+    const knowledge = this.chaukas.knowledge;
+    if (!knowledge || !this.cfg.ragQueryAssistance) return;
+    try {
+      const identity = await this.chaukas.authoriseSession(this.session);
+      if (identity) knowledge.prepareQuestion(identity, machine, question,
+        () => this.chaukas.authoriseSession(this.session), true);
+    } catch (error) {
+      if (error instanceof Cancelled) throw error;
+    }
   }
 
   private async offerDiscussionHint(state: NonNullable<Session["symptom"]>, trace: TurnTrace, signal: AbortSignal): Promise<void> {

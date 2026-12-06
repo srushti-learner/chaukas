@@ -1411,9 +1411,11 @@ function showAnswerSource(m) {
   const label = m.workflow === "clock" ? "Current date/time - Chaukas clock"
     : m.workflow === "weather" ? "Live outdoor weather"
     : m.workflow === "web" ? "Grounded public web information - not plant authority"
-    : m.workflow === "mixed" ? "Separate source-backed answers"
+    : m.workflow === "mixed" ? ((m.components || []).length && m.components.every(component => component.source === "documents")
+      ? "Plant documents" : "Plant sources")
     : m.workflow === "general" ? "General knowledge - not verified plant information" : "Answer source not verified";
-  $("knowledge-answer").textContent = `${label} (${m.status})`;
+  const outcome = { answer: "answered", partial: "partly answered", blocked: "no matching guidance", error: "unavailable" }[m.status] || m.status;
+  $("knowledge-answer").textContent = `${label} (${outcome})`;
   $("knowledge-sources").textContent = "";
   if (m.provider) {
     const source = document.createElement("p");

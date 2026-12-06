@@ -217,3 +217,17 @@ test("a nonresponding translation shares the Knowledge deadline; aborting the ca
   controller.abort();
   await expect(pending).rejects.toThrow();
 });
+test("a prepared question translation is reused by the later ask, which still retrieves and cites current sources", async () => {
+  const { k, call, add, authorise } = await setup(true, 50);
+  await add();
+  k.prepareQuestion(demoReader, "press 4", tamil, authorise);
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+  // The prepared work did not cost this ask its own deadline: the translation is not repeated.
+  const result = await k.ask(demoReader, "press 4", tamil, undefined, authorise);
+  expect(result).toMatchObject({ status: "success", evidence: [{ quote: "The label on the synthetic motor is blue." }],
+    retrieval: { original_question: tamil, mode: "assisted" } });
+  expect(call).toHaveBeenCalledTimes(2);
+  // A preparation is used once; a repeated question is translated afresh.
+  await k.ask(demoReader, "press 4", tamil, undefined, authorise);
+  expect(call).toHaveBeenCalledTimes(4);
+});

@@ -239,3 +239,15 @@ test.each([{ args: [] }, { args: ["--allow-google", "--fixture=synthetic-not-ope
     expect(JSON.parse(result.stderr)).toMatchObject({ status: "failed", stage: "inputs", providerCalls: [] });
     expect(result.stderr).toContain("budgets are required");
   });
+test("a translation that only drops the final question mark is still verified and used; declaratives stay rejected", async () => {
+  const hinglish = "zor se khatkhat ki awaaz aa rahi hai aur niche oil tapak raha hai, iska kaaran kya ho sakta hai?";
+  const unmarked = "Loud knocking sound and oil dripping underneath, what could be the cause";
+  const { assistant, call } = setup([{ language: "hi", query: unmarked }, { verdict: "equivalent" }]);
+  expect(await assistant.assist(hinglish, new AbortController().signal, async () => {}, { romanized: true }))
+    .toEqual({ status: "ready", query: `${unmarked}?`, language: "hi" });
+  expect(call).toHaveBeenCalledTimes(2);
+  vi.restoreAllMocks();
+  const declarative = setup([{ language: "hi", query: "Oil is dripping." }]);
+  await expect(declarative.assistant.assist(hinglish, new AbortController().signal, async () => {}, { romanized: true }))
+    .rejects.toMatchObject({ reason: "invalid_output" });
+});

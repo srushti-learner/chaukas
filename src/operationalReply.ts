@@ -43,6 +43,8 @@ export type OperationalReply =
       machineGroup?: string;
       /** Approved troubleshooting guidance was just read out: ask the worker to try it before any request. */
       guided?: boolean;
+      /** The document check could not be completed (timeout or service failure); the discussion still moves on. */
+      lookupUnavailable?: boolean;
       /** Defaults to true. False suppresses any suggestion to raise a request, e.g. after the bridge already offered once. */
       offerRequest?: boolean }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
@@ -275,6 +277,11 @@ const NO_GUIDANCE: Phrase = {
   en: "I didn't find approved guidance for this in the plant docs.",
   hi: "approve हुए docs में इन बातों के लिए जाँच के निर्देश नहीं मिले।",
   mr: "या निरीक्षणांसाठी मंजूर दस्तऐवजांत तपासणीचे निर्देश सापडले नाहीत.",
+};
+const LOOKUP_UNAVAILABLE: Phrase = {
+  en: "I couldn't check the plant docs just now.",
+  hi: "अभी plant docs चेक नहीं हो पाए।",
+  mr: "आत्ता plant docs तपासता आले नाहीत.",
 };
 const SUMMARY_LABELS: Readonly<Record<PhrasedLanguage, readonly [string, string, string, string]>> = {
   en: ["Machine", "You described", "First noticed", "Pattern"],
@@ -550,7 +557,7 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
   const values = facts ? [facts.machine, facts.description, facts.onset, facts.pattern] : [];
   const summary = values.flatMap((value, index) => !value || values.indexOf(value) !== index ? []
     : [`${labels[index]}: "${index === 0 ? equipment(value) : spokenNumericText(value, numbers)}"`]).join(language === "hi" ? "। " : ". ");
-  const guidance = reply.noGuidance ? NO_GUIDANCE[language] : "";
+  const guidance = reply.noGuidance ? NO_GUIDANCE[language] : reply.lookupUnavailable ? LOOKUP_UNAVAILABLE[language] : "";
   if (!leads.length && !summary && !guidance && (reply.phase === "sound" || reply.phase === "onset" || reply.phase === "pattern"))
     leads.push(pick("fault_ack", FAULT_ACK));
   return [summary && `${summary}${language === "hi" ? "।" : "."}`, guidance, ...leads, prompt].filter(Boolean).join(" ");

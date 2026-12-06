@@ -175,6 +175,30 @@ test("a request can retain scoped discussed facts but not inherit fresh write-ta
   } finally { b.close(); conn.close(); }
 });
 
+test.each([undefined, "machine"] as const)(
+  "a request with no fault reference (%s) after a fault discussion keeps the discussed issue instead of restarting", async reference => {
+  const { b, c, s, conn } = makeBridge();
+  c.cfg.secondListenEnabled = false; s.utterance = null;
+  b.liveConfig();
+  try {
+    b.sendText("Hydraulic press 4 mein zor se khatkhat ki awaaz aa rahi hai.");
+    await b.onMessage(call("discussion", "dialogue_turn", { act: "discuss_fault", confidence: .9,
+      purpose: "information", reply_language: "hi",
+      observations: { description: "zor se khatkhat ki awaaz", onset: "aaj subah se" },
+      slots: { machine: "Hydraulic press 4" } })); await settle(b);
+    expect(s.symptom?.machine).toBe("Hydraulic Press 4");
+    b.sendText("Thik hai, request bana do.");
+    await b.onMessage(call("request", "dialogue_turn", { act: "request_action", confidence: .9,
+      purpose: "information", reply_language: "hi", ...(reference ? { reference } : {}), observations: {},
+      tool: "report_breakdown", slots: { machine: "", issue: "" } })); await settle(b);
+    // The write target must still be heard afresh, but the worker is not asked to describe the fault again.
+    expect(s.clarification?.field).toBe("machine");
+    expect(s.clarification?.args.issue).toContain("khatkhat");
+    expect(s.pending).toBeNull(); expect(count(conn, "approvals")).toBe(0);
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); conn.close(); }
+});
+
 test("a different requested machine cannot silently inherit the discussed fault", async () => {
   const { b, c, s, conn } = makeBridge();
   c.cfg.secondListenEnabled = false; s.utterance = null;
@@ -2005,6 +2029,36 @@ test.each(["missing", "unsupported_safety", "provider"] as const)(
     } finally { b.close(); unused.close(); conn.close(); }
   });
 
+test("a document check that fails without any provider answer says so plainly and keeps the discussion moving", async () => {
+  const { b: unused, c, s, conn, live } = makeBridge();
+  conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run("SYN-PUMP-1", "Process Pump 1", "pump");
+  conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run("SYN-PUMP-1", "Process Pump 1");
+  bumpDataVersion(conn);
+  const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
+  const ask = vi.spyOn(knowledge, "ask").mockRejectedValue(new Error("synthetic lookup failure"));
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  c.cfg.ragTransferApproved = true;
+  const b = new LiveBridge(c.cfg, gateway, s, () => {}, null, async text => text); b.live = live;
+  const turn = async (text: string, machine?: string) => {
+    b.sendText(text);
+    await b.onMessage(call(text, "discuss_fault", { text, machine, reply_language: "hi" }));
+    await settle(b);
+    const reply = live.toolResponses.at(-1)!.response;
+    await b.onMessage(content({ turnComplete: true }));
+    return reply;
+  };
+  try {
+    await turn("प्रोसेस पंप 1 में आवाज आ रही है।", "प्रोसेस पंप 1");
+    await turn("10 मिनट पहले।");
+    const reply = await turn("घरघराहट जैसी आवाज़ थी।");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(reply.say).toContain("docs चेक नहीं हो पाए");
+    expect(reply.say).not.toMatch(/साफ़ नहीं|source/u);
+    expect(s.symptom?.phase).toBe("history");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); unused.close(); conn.close(); }
+});
+
 test.each(["rich", "uncertain"] as const)("symptom questions skip supplied observations and accept honest uncertainty (%s)", async mode => {
   const { b: unused, c, s, conn, live } = makeBridge();
   const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
@@ -2034,7 +2088,7 @@ test.each(["rich", "uncertain"] as const)("symptom questions skip supplied obser
       expect(reply.say).toContain("recorded history");
       expect(reply.say).not.toContain("When did you");
       expect(reply.say).not.toContain("continuous or intermittent");
-      expect(ask.mock.calls[0][2]).toBe(text);
+      expect(ask.mock.calls[0][2]).toBe("Press 4 started rattling ten minutes ago; it was intermittent, iska kaaran aur jaanch kya hai?");
     } else {
       await turn("Press 4 is making a noise");
       for (const fragment of ["gr", "a strange sound", "yes"]) {

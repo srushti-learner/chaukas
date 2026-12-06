@@ -12,7 +12,7 @@ export interface RetrievalAssistance {
   search_question?: string;
   reason?: AssistanceReason;
 }
-type AssistanceResult = { status: "ready"; query: string; language: Language }
+export type AssistanceResult = { status: "ready"; query: string; language: Language }
   | { status: "not_used"; reason: AssistanceReason };
 export interface QueryAssistant {
   /** `romanized`: the caller vouches that the question is the worker's own recorded words, so a Latin-script question may be
@@ -64,10 +64,13 @@ function protectQuestion(question: string) {
   });
   return {
     masked,
-    restore(query: unknown): string {
-      if (typeof query !== "string" || !query.trim() || query.length > 2000 || CONTROL.test(query)) {
+    restore(output: unknown): string {
+      if (typeof output !== "string" || !output.trim() || output.length > 2000 || CONTROL.test(output)) {
         throw new QueryAssistanceError("invalid_output");
       }
+      let query = output;
+      // Translators often drop the final question mark; only a missing mark is restored, a declarative "." stays rejected.
+      if (!query.includes("?") && /[A-Za-z)"']\s*$/u.test(query)) query = query.trimEnd() + "?";
       let remaining = query;
       if (JSON.stringify(query.match(/ZXQ[A-Z]+XZ/g) ?? []) !== JSON.stringify([...values.keys()])) {
         throw new QueryAssistanceError("invalid_output");

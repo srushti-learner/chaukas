@@ -9,7 +9,7 @@ import { Audit } from "./audit.js";
 import type { AliasIndex } from "./resolve.js";
 import { normalize } from "./normalize.js";
 import { unsafeKnowledgeText, physicalWorkInstruction } from "./language.js";
-import { QueryAssistanceError, type QueryAssistant, type RetrievalAssistance } from "./queryAssistance.js";
+import { QueryAssistanceError, type AssistanceResult, type QueryAssistant, type RetrievalAssistance } from "./queryAssistance.js";
 import type { ReviewEvidence, ReviewQualification } from "./enterpriseReview.js";
 
 export interface PlantIdentity {
@@ -193,6 +193,13 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+const PREPARED_ASSISTANCE_TTL_MS = 5 * 60_000;
+const PREPARED_ASSISTANCE_LIMIT = 16;
+function identityScope(value: PlantIdentity): string {
+  return JSON.stringify([value.subject, value.tenant, value.site, value.role,
+    [...value.groups].sort(), [...value.assets].sort(), [...(value.parts ?? [])].sort()]);
+}
+
 export class Knowledge {
   private audit: Audit;
   private store: Storage;
@@ -201,6 +208,8 @@ export class Knowledge {
   private decisions = new Set<Promise<StoredDocument>>();
   private closing = false;
   private closePromise?: Promise<void>;
+  /** Search translations started ahead of a known lookup, keyed by authority scope and exact question. */
+  private preparedAssistance = new Map<string, { at: number; controller: AbortController; result: Promise<AssistanceResult | undefined> }>();
   constructor(conn: Db | Storage, private index: AliasIndex, private provider: KnowledgeProvider, private timeoutMs = 15_000,
     private originals?: OriginalStore, private queryAssistant?: QueryAssistant) {
     if (!("dialect" in conn)) initKnowledge(conn);
@@ -213,6 +222,8 @@ export class Knowledge {
     if (this.closePromise) return this.closePromise;
     this.closing = true;
     this.closePromise = (async () => {
+      for (const prepared of this.preparedAssistance.values()) prepared.controller.abort();
+      this.preparedAssistance.clear();
       for (const controller of this.indexing.values()) controller.abort();
       // Include decisions awaiting a durable claim when shutdown began.
       await Promise.allSettled([...this.decisions]);
@@ -526,6 +537,66 @@ export class Knowledge {
       source_ref: `/api/v1/knowledge/pdfs/${chunk.id}#page=${chunk.page}`, quote };
   }
 
+  /**
+   * Starts the slow question translation for a lookup the caller will make shortly (for example the document check at
+   * the end of a fault discussion), so the worker does not wait for it. Only the search wording is prepared: the later
+   * `ask` still re-checks authority, retrieves, selects and cites from current documents. Failures are silent and the
+   * later `ask` then behaves exactly as without preparation.
+   */
+  prepareQuestion(identity: PlantIdentity, machine: string, query: string,
+    refreshIdentity: () => PlantIdentity | undefined | Promise<PlantIdentity | undefined>, romanizedQuestion = false): void {
+    if (!this.queryAssistant || this.closing || !query.trim() || query.length > 2000) return;
+    const now = Date.now();
+    for (const [key, prepared] of this.preparedAssistance) if (now - prepared.at > PREPARED_ASSISTANCE_TTL_MS) {
+      prepared.controller.abort();
+      this.preparedAssistance.delete(key);
+    }
+    const key = JSON.stringify([identityScope(identity), query, romanizedQuestion]);
+    if (this.preparedAssistance.has(key)) return;
+    if (this.preparedAssistance.size >= PREPARED_ASSISTANCE_LIMIT) {
+      const [oldest, prepared] = this.preparedAssistance.entries().next().value!;
+      prepared.controller.abort();
+      this.preparedAssistance.delete(oldest);
+    }
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.timeoutMs * 2)]);
+    const expectedScope = identityScope(identity);
+    const result = (async (): Promise<AssistanceResult | undefined> => {
+      await this.index.refreshFromStorage(this.store);
+      const resolution = this.index.resolve("machine", machine);
+      const asset = resolution.status === "resolved" ? resolution.candidates[0]?.id : undefined;
+      if (!asset || !identity.assets.includes(asset)) return undefined;
+      const row = await this.repository.model(identity, asset);
+      const docs = (await this.documents(identity)).filter(d => this.eligible(d, identity, asset) && d.manifest.model === row?.model);
+      const english = docs.filter(d => d.manifest.language === "en");
+      if (!english.length || hasConcurrentVersions(docs)) return undefined;
+      const files = Object.assign({}, ...docs.map(d => d.files)) as Record<string, string>;
+      if ((await bounded(this.provider.retrieve(query, files, signal), signal)).length) return undefined;
+      return await bounded(this.queryAssistant!.assist(query, signal, async () => {
+        signal.throwIfAborted();
+        const fresh = await refreshIdentity();
+        signal.throwIfAborted();
+        if (!fresh || identityScope(fresh) !== expectedScope) throw new QueryAssistanceError("context_changed");
+      }, { romanized: romanizedQuestion }), signal);
+    })();
+    // Observed here; the consuming `ask` receives the rejection itself.
+    result.catch(() => undefined);
+    this.preparedAssistance.set(key, { at: now, controller, result });
+  }
+
+  /** A prepared translation for exactly this scope and question, awaited within the caller's own deadline. */
+  private async takePreparedAssistance(identity: PlantIdentity, query: string, romanized: boolean,
+    abort: AbortSignal): Promise<AssistanceResult | undefined> {
+    const key = JSON.stringify([identityScope(identity), query, romanized]);
+    const prepared = this.preparedAssistance.get(key);
+    if (!prepared) return undefined;
+    this.preparedAssistance.delete(key);
+    if (Date.now() - prepared.at > PREPARED_ASSISTANCE_TTL_MS) { prepared.controller.abort(); return undefined; }
+    const stop = () => prepared.controller.abort();
+    abort.addEventListener("abort", stop, { once: true });
+    try { return await bounded(prepared.result, abort); } finally { abort.removeEventListener("abort", stop); }
+  }
+
   async ask(identity: PlantIdentity | undefined, machine: string, query: string, signal?: AbortSignal,
     refreshIdentity?: () => PlantIdentity | undefined | Promise<PlantIdentity | undefined>,
     allowQueryAssistance = true, readPurpose?: "information" | "physical_work", multiple = false,
@@ -573,14 +644,12 @@ export class Knowledge {
             if (!concurrentVersions && !evidence.length && englishIds.size && allowQueryAssistance) {
               assistanceStarted = true;
               let currentFiles: Record<string, string> = {};
-              const scope = (value: PlantIdentity) => JSON.stringify([value.subject, value.tenant, value.site, value.role,
-                [...value.groups].sort(), [...value.assets].sort(), [...(value.parts ?? [])].sort()]);
-              const expectedScope = scope(identity);
+              const expectedScope = identityScope(identity);
               checkAssistanceContext = async () => {
                 abort.throwIfAborted();
                 const fresh = await refreshIdentity?.();
                 abort.throwIfAborted();
-                if (!fresh || scope(fresh) !== expectedScope) throw new QueryAssistanceError("context_changed");
+                if (!fresh || identityScope(fresh) !== expectedScope) throw new QueryAssistanceError("context_changed");
                 const currentModel = await this.repository.model(fresh, asset);
                 const currentDocs = (await this.documents(fresh)).filter(d => this.eligible(d, fresh, asset) && d.manifest.model === row?.model);
                 const applicable = currentDocs.filter(d => englishIds.has(d.id) && d.manifest.language === "en");
@@ -590,7 +659,8 @@ export class Knowledge {
                 currentFiles = Object.assign({}, ...applicable.map(d => d.files)) as Record<string, string>;
                 abort.throwIfAborted();
               };
-              const assisted = await bounded(this.queryAssistant.assist(query, abort, checkAssistanceContext,
+              const prepared = await this.takePreparedAssistance(identity, query, romanizedQuestion, abort);
+              const assisted = prepared ?? await bounded(this.queryAssistant.assist(query, abort, checkAssistanceContext,
                 { romanized: romanizedQuestion }), abort);
               await bounded(checkAssistanceContext(), abort);
               if (assisted.status === "ready") {
