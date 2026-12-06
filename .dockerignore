@@ -28,3 +28,7 @@
 !test/**/*.ts
 !integration/
 !integration/**/*.ts
+!eval/
+!eval/voice-benchmark/
+!eval/voice-benchmark/lib/
+!eval/voice-benchmark/lib/**/*.ts
