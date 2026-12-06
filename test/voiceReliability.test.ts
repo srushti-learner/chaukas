@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { GenerateContentResponse, GoogleGenAI, LiveServerMessage, MediaModality } from "@google/genai";
+import { GenerateContentResponse, GoogleGenAI, LiveServerMessage, MediaModality, Type } from "@google/genai";
 import { approvedVocabulary } from "../src/vocabulary.js";
 import { ModelUsage, listPriceObservation, modelFailure } from "../src/modelUsage.js";
 import { faultMismatch, GeminiSecondListener, MockSecondListener, result } from "../src/secondListen.js";
@@ -197,6 +197,9 @@ test("fault verification catches contradictory faults, negation and invented com
   expect(faultMismatch("तेल लीक हो रहा है", "तेल लीक नहीं है।")).toBe(true);
   expect(faultMismatch("Oil leak", "No, oil leak")).toBe(true);
   expect(faultMismatch("Oil leak", "Abnormal vibration")).toBe(true);
+  expect(faultMismatch("धुआं निकल रहा है", "Smoke is coming out")).toBe(false);
+  expect(faultMismatch("धुआं निकल रहा है", "The machine is on fire")).toBe(true);
+  expect(faultMismatch("काली चिंगारी", "धुआं")).toBe(true);
   expect(faultMismatch("कंप्रेसर वाल्व से तेल लीक हो रहा है", "तेल लीक हो रहा है")).toBe(true);
   expect(faultMismatch("Oil leak", null)).toBe(true);
   expect(faultMismatch("synthetic demo microphone test noise", "test noise")).toBe(true);
@@ -672,6 +675,40 @@ test("recorded mixing meets active-speech SNR without counting quiet padding as 
   expect(Math.abs(measured - 10)).toBeLessThan(.02);
   expect(mixed.active_samples).toBe(speech.length / 2);
   expect(mixed.clipped_samples).toBe(0);
+});
+
+test("confirmation hearing transcribes the complete reply without seeing the proposed answer or parts", async () => {
+  const client = new GoogleGenAI({ apiKey: "test-placeholder" });
+  const response = (value: object) => {
+    const r = new GenerateContentResponse();
+    r.candidates = [{ content: { parts: [{ text: JSON.stringify(value) }] } }];
+    return r;
+  };
+  const generate = vi.spyOn(client.models, "generateContent")
+    .mockResolvedValueOnce(response({ transcript: "नहीं, प्रेस 14", machine_id: "MCH-014", confidence: .9 }))
+    .mockResolvedValueOnce(response({ transcript: null, machine_id: "MCH-999", confidence: 1.5 }));
+  try {
+    const listener = new GeminiSecondListener(defaultConfig(), client);
+    const machines: [string, string][] = [["MCH-014", "Hydraulic Press 14"]];
+    const heard = await listener.listen(pcm(.6, .2), machines, [["BRG-6205", "Bearing 6205"]],
+      { confirmation: true, machineId: "MCH-099", parts: [["BRG-6205", 2]] });
+    expect(heard).toMatchObject({ transcript: "नहीं, प्रेस 14", machineId: "MCH-014", confidence: .9, parts: [], error: null });
+    const request = generate.mock.calls[0][0];
+    expect(request.config?.responseSchema).toEqual({
+      type: Type.OBJECT,
+      properties: {
+        transcript: { type: Type.STRING, nullable: true },
+        machine_id: { type: Type.STRING, enum: ["MCH-014", "none"] },
+        confidence: { type: Type.NUMBER, nullable: true },
+      },
+      required: ["transcript", "machine_id", "confidence"],
+    });
+    expect(JSON.stringify(request.contents)).not.toContain("MCH-099");
+    expect(JSON.stringify(request.contents)).not.toContain("BRG-6205");
+
+    const invalid = await listener.listen(pcm(.6, .2), machines, [], { confirmation: true });
+    expect(invalid).toMatchObject({ transcript: null, machineId: null, confidence: null, dropped: ["MCH-999"] });
+  } finally { generate.mockRestore(); }
 });
 
 test("budget compatibility is cached only after the exact observed rejection, while network/quota failures are not retried", async () => {

@@ -122,6 +122,15 @@ Return transcript as the verbatim words of the WHOLE clip in the original langua
 cancellation, background discussion and status questions. Never shorten it to just a machine name.
 Return JSON: {"intent": the intent, "issue": fault words or null, "transcript": whole clip words or null, "machine_id": an ID or "${NONE}", "parts": [{"part_id": an ID or "${NONE}", "quantity": integer or null}], "confidence": number between 0 and 1}`;
 
+const CONFIRMATION_PROMPT = (machines: Options) => `Transcribe the WHOLE audio reply from a plant technician speaking ${Object.values(LANGUAGE_NAMES).join(", ")} or mixed-language speech.
+Keep the original language and every spoken word, including negation, cancellation, corrections, questions and other speakers. Do not translate, shorten, guess missing words or infer approval. If the reply is unclear, return null.
+If the words actually spoken identify exactly one machine from the list by name, ID or an unambiguous number, return its ID. Otherwise return "${NONE}". Never guess a machine.
+
+MACHINES:
+${machines.map(([i, n]) => `${i}: ${n}`).join("\n")}
+
+Return JSON: {"transcript": whole clip words or null, "machine_id": an ID or "${NONE}", "confidence": number between 0 and 1}`;
+
 /**
  * The response schema lists the real IDs as an enum, so the model cannot answer with a record that does not
  * exist (technique #5 in the blueprint). "none" is the only other allowed value.
@@ -148,6 +157,18 @@ export function responseSchema(machines: Options, parts: Options) {
       confidence: { type: Type.NUMBER, nullable: true },
     },
     required: ["intent", "issue", "transcript", "machine_id", "parts", "confidence"],
+  };
+}
+
+function confirmationSchema(machines: Options) {
+  return {
+    type: Type.OBJECT,
+    properties: {
+      transcript: { type: Type.STRING, nullable: true },
+      machine_id: { type: Type.STRING, enum: [...machines.map(([i]) => i), NONE] },
+      confidence: { type: Type.NUMBER, nullable: true },
+    },
+    required: ["transcript", "machine_id", "confidence"],
   };
 }
 
@@ -187,6 +208,7 @@ export function faultMismatch(first: string, second: string | null): boolean {
     /leak|लीक|रिसाव|गळ/iu, /noise|sound|आवाज|आवाज़|शोर/iu,
     /overheat|hot|heat|गरम|गर्म/iu, /vibrat|कंपन/iu,
     /stopp|not working|not running|बंद|काम नहीं/iu,
+    /smoke|धुआं|धुआँ|धुए|धूर/iu, /\b(?:fire|flame)\w*\b|आग/iu, /spark|चिंगारी/iu,
   ].flatMap((pattern, index) => pattern.test(value) ? [index] : []);
   const components = (value: string) => [
     /\bvalve\b|वाल्व|वल्व/iu, /\bbearing\b|बेयरिंग/iu, /\bmotor\b|मोटर/iu,
@@ -216,11 +238,11 @@ export class GeminiSecondListener implements SecondListener {
         role: "user",
         parts: [
           { inlineData: { data: pcmToWav(pcm16k).toString("base64"), mimeType: "audio/wav" } },
-          { text: PROMPT(machines, parts) + (hint.confirmation
-            ? "\nThis is a reply after readback, not a new request. Transcribe every word, including negation and other speakers. Do not infer approval from equipment mention, background discussion or overlapping speech." : "") },
+          { text: hint.confirmation ? CONFIRMATION_PROMPT(machines) : PROMPT(machines, parts) },
         ],
       }];
-      const base = { responseMimeType: "application/json", responseSchema: responseSchema(machines, parts), temperature: 0, abortSignal };
+      const base = { responseMimeType: "application/json",
+        responseSchema: hint.confirmation ? confirmationSchema(machines) : responseSchema(machines, parts), temperature: 0, abortSignal };
       const fallback = this.cfg.secondListenModel === "gemini-3.5-flash"
         ? { ...base, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : base;
       const budget = this.audioThinkingBudgetRejected ? null : this.cfg.secondListenThinkingBudget;

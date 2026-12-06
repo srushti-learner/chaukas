@@ -58,9 +58,15 @@ export class Cancelled extends Error {
 export interface Clip {
   pcm: Buffer;
   task: ListenTask | null;
+  firstSeq?: number; // the oldest utterance inside this clip
   lastSeq?: number; // the newest utterance inside this clip
   quality?: AcousticEvidence;
   rawPcm?: Buffer;
+}
+export interface ContextualReportHearing {
+  clip: Clip;
+  generation: number;
+  isCurrent: () => Promise<boolean>;
 }
 export interface NativeReplyEvidence {
   clipSeq: number | undefined;
@@ -189,7 +195,8 @@ export class Session {
   private rebuild(): Clip {
     const pcm = Buffer.concat(this.utterances.map((u) => u.pcm));
     const rawPcm = Buffer.concat(this.utterances.map((u) => u.rawPcm));
-    this.utterance = { pcm, rawPcm, quality: acousticEvidence(rawPcm), task: null, lastSeq: this.utterances.at(-1)?.seq };
+    this.utterance = { pcm, rawPcm, quality: acousticEvidence(rawPcm), task: null,
+      firstSeq: this.utterances[0]?.seq, lastSeq: this.utterances.at(-1)?.seq };
     return this.utterance;
   }
 }
@@ -510,6 +517,10 @@ export class Chaukas {
     return label;
   }
 
+  async discussionReportHearing(session: Session, clip: Clip, trace: TurnTrace, signal: AbortSignal): Promise<[SecondListenResult | null, string]> {
+    return trace.stageAsync("second_listen_wait", () => this.secondListenResult(session, {}, {}, trace, signal, clip));
+  }
+
   private async secondListenResult(session: Session, args: Args, hint: Hint, trace: TurnTrace, signal?: AbortSignal, clip = session.utterance, logError = true):
     Promise<[SecondListenResult | null, string]> {
     if (!clip) return [null, "no_audio"];
@@ -725,9 +736,12 @@ export class Chaukas {
   }
 
   // ------------------------------------------------------------------ propose
-  async propose(session: Session, name: string, args: Args | null, trace?: TurnTrace, signal?: AbortSignal): Promise<Out> {
+  async propose(session: Session, name: string, args: Args | null, trace?: TurnTrace, signal?: AbortSignal,
+    contextualHearing?: ContextualReportHearing): Promise<Out> {
     await this.authoriseSession(session);
     await this.flushAudit();
+    if (contextualHearing && (name !== "report_breakdown" || !contextualHearing.clip.quality?.usable
+      || session.requestGeneration !== contextualHearing.generation || !await contextualHearing.isCurrent())) throw new Cancelled();
     const previousRead = session.lastRead;
     if (["read_record", "browse_machines"].includes(name) && args?.action === "repeat"
       && previousRead?.name === "query_assets" && assetQueryFocus(str(previousRead.args.question), previousRead.args)?.kind === "categories") {
@@ -741,7 +755,7 @@ export class Chaukas {
     const clip = session.utterance; // the speech this request was made of
     let out: Out;
     try {
-      out = await this.proposeInner(session, name, args ?? {}, tr, signal);
+      out = await this.proposeInner(session, name, args ?? {}, tr, signal, contextualHearing);
     } catch (error) {
       if (!(error instanceof CmmsError)) throw error;
       this.recordAudit(tr.turnId, "cmms_error", { code: error.code, http_status: error.httpStatus });
@@ -750,6 +764,11 @@ export class Chaukas {
     } finally {
       await this.flushAudit();
       this.stats.recordTrace(tr);
+    }
+    if (contextualHearing && (signal?.aborted || ![contextualHearing.generation, contextualHearing.generation + 1]
+      .includes(session.requestGeneration) || !await contextualHearing.isCurrent())) {
+      if (session.pending?.turnId === tr.turnId) this.dropPending(session, "contextual_source_changed", tr.turnId);
+      throw new Cancelled();
     }
     // Finished (not cancelled): this speech belongs to this request. A cancelled call keeps it, because Live will
     // call again for the same, longer turn.
@@ -762,7 +781,8 @@ export class Chaukas {
       ? this.internalReply(out) : out;
   }
 
-  private async proposeInner(session: Session, name: string, a: Args, trace: TurnTrace, signal?: AbortSignal): Promise<Out> {
+  private async proposeInner(session: Session, name: string, a: Args, trace: TurnTrace, signal?: AbortSignal,
+    contextualHearing?: ContextualReportHearing): Promise<Out> {
     if (session.executing) return operational("in_progress", "A confirmed CMMS submission is still in progress. Wait for its result.", { kind: "in_progress" });
     await this.authoriseSession(session);
     if (session.conversationSubmissionBlocked && !["set_number_speech", "query_assets", "browse_machines",
@@ -827,6 +847,8 @@ export class Chaukas {
     }
     if (previous?.name === name && previous.field === "machine" && meaningfulIssue(str(previous.args.issue))
       && !meaningfulIssue(str(a.issue))) a = { ...a, issue: previous.args.issue };
+    if (contextualHearing && (session.requestGeneration !== contextualHearing.generation
+      || !await contextualHearing.isCurrent())) throw new Cancelled();
     const generation = this.beginRequest(session, trace, name === "ask_plant_knowledge");
     if (name === "report_breakdown" && typeof a.report_source === "string"
       && reportQualifiers(a.report_source).join(",") !== reportQualifiers(str(a.issue)).join(",")) {
@@ -1001,13 +1023,17 @@ export class Chaukas {
     if (this.cfg.secondListenEnabled && this.sl) {
       const hint: Hint = { machineId: action.machineId, parts: action.effect && action.effect.operation !== "update_pm_schedule"
         ? action.effect.parts.map(p => [p.localId, p.quantity]) : action.parts.map((p): [string, number] => [p.partId, p.qty]) };
-      [second, state] = await trace.stageAsync("second_listen_wait", () => this.secondListenResult(session, a, hint, trace, signal));
+      [second, state] = await trace.stageAsync("second_listen_wait",
+        () => this.secondListenResult(session, a, hint, trace, signal, contextualHearing?.clip ?? session.utterance));
     }
     if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
+    if (contextualHearing && (state !== "ok" || second?.intent !== "report_breakdown"
+      || !second.issue || !second.transcript || !await contextualHearing.isCurrent())) throw new Cancelled();
 
     // ---- the slot vote: Live is the first voter; every other hearing votes per slot (machine, part, quantity)
-    const poorAudio = session.utterance?.quality?.usable === false;
-    trace.notes.acoustic_quality = session.utterance?.quality ?? "not_measured";
+    const hearingClip = contextualHearing?.clip ?? session.utterance;
+    const poorAudio = hearingClip?.quality?.usable === false;
+    trace.notes.acoustic_quality = hearingClip?.quality ?? "not_measured";
     const heardRecordIds: string[] = recordSpeech(second?.transcript ?? "").match(/\d+/g) ?? [];
     if (action.effect && (state !== "ok" || poorAudio || second?.intent !== action.effect.operation
       || (second.confidence ?? 0) < .5 || second.dropped?.length || !effectHeard(action.effect, second?.transcript ?? "", second?.parts ?? []))) {
@@ -1075,6 +1101,8 @@ export class Chaukas {
 
     // ---- build the read-back from the structured action, one order line per step
     const version = await readDataVersion(asStorage(this.conn));
+    if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
+    if (contextualHearing && !await contextualHearing.isCurrent()) throw new Cancelled();
     if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
     const [fp, steps] = trace.stage("readback_build", () =>
       [fingerprint(action, version), readbackSteps(action, { confirmWord: this.cfg.confirmWord, challenge, numbers: session.numberSpeech })] as const);

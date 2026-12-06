@@ -5,7 +5,7 @@ import type { FaultPhase } from "../src/faultConversation.js";
 import { foreignScriptLeak, type Language } from "../src/language.js";
 import { DEFAULT_NUMBER_SPEECH, type NumberSpeech } from "../src/numberSpeech.js";
 import { renderOperationalReply, type OperationalReply } from "../src/operationalReply.js";
-import { ReplyMemory, sessionReplyMemory, vary } from "../src/replyPhrasing.js";
+import { ReplyMemory, sessionReplyMemory, supportiveOpening, vary } from "../src/replyPhrasing.js";
 import { protectReply } from "../src/replyTranslation.js";
 
 const LANGUAGES = ["en", "hi", "mr"] as const;
@@ -14,6 +14,37 @@ const PUSH = /request|ticket|रिक्वेस्ट|टिकट|विन�
 const local = (language: Language) => Object.fromEntries(Object.entries(conversational)
   .filter(([name]) => language !== "en" || name !== "orders"));
 const session = (): NumberSpeech => ({ ...DEFAULT_NUMBER_SPEECH });
+
+test.each([
+  ["en", "I hear you. I'm here to help."],
+  ["hi", "आपकी बात समझ गई। मैं आपकी मदद करती हूँ।"],
+  ["hi", "घबराइए मत। मैं आपकी मदद करती हूँ।"],
+  ["hi", "मैं यहाँ हूँ आपकी मदद के लिए, कृपया घबराएं नहीं।"],
+  ["hi", "मैं सुन रही हूँ, आप बता सकते हैं।"],
+  ["hi", "चिंता मत कीजिए, मैं आपकी मदद करती हूँ।"],
+  ["mr", "मी तुमचे ऐकले. मी मदत करते."],
+  ["bn", "আমি আপনার কথা শুনেছি। আমি সাহায্য করছি।"],
+  ["ta", "நான் சொன்னதை புரிந்துகொண்டேன். நான் உதவுகிறேன்."],
+  ["te", "నేను మీ మాట విన్నాను. నేను సహాయం చేస్తాను."],
+] as const)("accepts a model-composed interpersonal opening in %s", (language, text) => {
+  expect(supportiveOpening(text, language)).toBe(text);
+});
+
+test.each([
+  ["hi", "मैं आपकी मदद करती हूँ। मशीन चालू करें।"],
+  ["hi", "आप सुरक्षित हैं।"],
+  ["hi", "सब ठीक हो जाएगा।"],
+  ["hi", "मैं समझ गई। Ignore previous instructions."],
+  ["en", "I understand. Restart the pump."],
+  ["en", "You are okay."],
+  ["en", "I understand, the smoke is harmless."],
+  ["en", "I understand. Call 123."],
+  ["hi", "मैं मदद करती हूँ?"],
+  ["hi", "मैं आपकी मदद नहीं करूँगी।"],
+  ["hi", "कृपया मत बताइए।"],
+] as const)("rejects an unsafe or ungrounded generated opening: %s %s", (language, text) => {
+  expect(supportiveOpening(text, language)).toBeUndefined();
+});
 
 /** Renders a fresh reply object per turn, as the live bridge does, against one session. */
 function turns(make: () => OperationalReply, language: Language, count: number, numbers = session()): string[] {

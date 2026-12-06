@@ -48,6 +48,17 @@ test("the actual Hindi Process Pump wording resolves only its registered, in-sco
   expect(ix.resolve("machine", "प्रोसेस पंप 1").status).not.toBe("resolved");
 });
 
+test("Hindi transcriptions of cooling equipment retain the registered name and number", () => {
+  const ix = new AliasIndex();
+  ix.addAlias("machine", "TOWER-1", "Cooling Tower 1");
+  ix.addAlias("machine", "TOWER-11", "Cooling Tower 11");
+  ix.addAlias("machine", "PUMP-6", "Cooling Water Pump 6");
+  expect(ix.resolve("machine", "कूलिंग टॉवर 1")).toMatchObject({ status: "resolved", candidates: [{ id: "TOWER-1" }] });
+  expect(ix.resolve("machine", "कूलिंग टावर ११")).toMatchObject({ status: "resolved", candidates: [{ id: "TOWER-11" }] });
+  expect(ix.resolve("machine", "कूलिंग वाटर पंप छह")).toMatchObject({ status: "resolved", candidates: [{ id: "PUMP-6" }] });
+  expect(ix.resolve("machine", "कूलिंग टावर 2").status).not.toBe("resolved");
+});
+
 test.each([
   ["প্রেস চৌদ্দ", "বেয়ারিং ছয় দুই শূন্য পাঁচ", "৬২০৫", "প্রেস চার"],
   ["பிரஸ் பதினான்கு", "பேரிங் ஆறு இரண்டு பூஜ்ஜியம் ஐந்து", "௬௨௦௫", "பிரஸ் நான்கு"],
