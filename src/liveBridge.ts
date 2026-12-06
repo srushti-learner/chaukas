@@ -1578,6 +1578,17 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     return this.chaukas.readReference(this.session, field);
   }
 
+  /**
+   * Whether newer worker input replaced this answer's turn. A voice onset alone (background noise, a cough) opens a new
+   * input before any words exist; dropping the answer for it would leave the worker in silence if that noise never
+   * becomes a turn. Only a newer input that carries words, or a barge-in that cleared the input, supersedes the answer.
+   */
+  private supersededBy(input: NativeInput | number | undefined): boolean {
+    const current = this.nativeInput ?? this.typedTurn;
+    if (current === input) return false;
+    return typeof current !== "object" || !!current.text.trim() || current.used;
+  }
+
   private async verifyDocumentEvidence(result: Extract<KnowledgeResult, { status: "success" }>): Promise<void> {
     const identity = await this.chaukas.authoriseSession(this.session);
     if (!identity || !this.chaukas.knowledge) throw new Error("Document authority is no longer available.");
@@ -2257,7 +2268,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           text = knowledge.evidence.map(citation => `${words[0]}: ${spokenNumericText(citation.quote, this.session.numberSpeech)} `
             + `${words[1]}: ${spokenNumericText(citation.title, this.session.numberSpeech)}, ${words[2]} ${spokenDigits(citation.revision, this.session.numberSpeech.identifierLanguage)}, `
             + `${words[3]} ${spokenQuantity(String(citation.page_start), this.session.numberSpeech.numberLanguage)}.`).join("\n");
-          if (request.turn && this.composeDocument) {
+          // The fault check reads a troubleshooting excerpt back verbatim: the summariser refuses procedures and can take
+          // its full deadline, which would leave the worker waiting in silence for an answer it never gives.
+          if (request.turn && this.composeDocument && !verbatimDocumentQuestion) {
             try {
               await this.verifyDocumentEvidence(knowledge);
               const reply = await trace.stageAsync("grounded_answer", () => this.composeDocument!(request.question,
@@ -2338,7 +2351,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         if (request.source === "web") validatePublicQuery(request.question, workerText, this.chaukas.index);
       }, signal, piece => piece.source === "web" ? this.publicSource(piece, language) : piece);
     signal.throwIfAborted();
-    if ((await this.sourceScope()) !== scope || (this.nativeInput ?? this.typedTurn) !== input) throw new Cancelled();
+    if ((await this.sourceScope()) !== scope || this.supersededBy(input)) throw new Cancelled();
     const complete = operation.sources.every(source => source.status === "answer" && source.reason !== "summary_unavailable");
     const status = complete ? "answer" : operation.sources.some(source => source.status === "answer") ? "partial" : "blocked";
     return { status, say: operation.text, localized: true, operation,

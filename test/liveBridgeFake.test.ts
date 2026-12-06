@@ -2096,6 +2096,53 @@ test("the document question is prepared before the onset answer and is exactly t
   } finally { b.close(); unused.close(); conn.close(); }
 });
 
+test("the fault check reads the approved remedy without the summariser, and background noise does not drop it", async () => {
+  // Incident: the summariser refused the procedure or ran out its 10 s deadline; a noise onset meanwhile cancelled the
+  // turn and the worker heard nothing.
+  const { b: unused, c, s, conn, live } = makeBridge();
+  conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run("SYN-PUMP-1", "Process Pump 1", "pump");
+  conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run("SYN-PUMP-1", "Process Pump 1");
+  bumpDataVersion(conn);
+  const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
+  vi.spyOn(knowledge, "prepareQuestion").mockImplementation(() => {});
+  const citation = { chunk_id: "chunk-1", document_id: "doc-1", revision: "2", title: "Pump troubleshooting", page_start: 3,
+    page_end: 3, source_ref: "doc-1#3", quote: "Stop the cycle and place a drip tray under the leak.", source: "synthetic" };
+  vi.spyOn(knowledge, "source").mockResolvedValue(citation);
+  let b!: LiveBridge;
+  const ask = vi.spyOn(knowledge, "ask").mockImplementation(async () => {
+    // Factory noise arrives while the documents are checked; no words are ever transcribed for it.
+    const audio = pcm(.5, .2);
+    for (let offset = 0; offset < audio.length; offset += 640) b.sendAudio(audio.subarray(offset, offset + 640));
+    return { request_id: "offline", status: "success", answer: citation.quote, say: citation.quote, evidence: [citation],
+      resolved_machine: { asset_id: "SYN-PUMP-1", model: "pump" }, retrieved_at: new Date().toISOString() };
+  });
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  c.cfg.ragTransferApproved = true; c.cfg.ragQueryAssistance = true;
+  s.identity = demoReader;
+  const compose = vi.fn<GroundedAnswerer>(async () => { throw new Error("summary refused"); });
+  b = new LiveBridge(c.cfg, gateway, s, () => {}, null, async text => text, undefined, undefined, undefined, compose);
+  b.live = live;
+  const turn = async (text: string, machine?: string) => {
+    const responses = live.toolResponses.length;
+    b.sendText(text);
+    await b.onMessage(call(text, "discuss_fault", { text, machine, reply_language: "hi" }));
+    await settle(b);
+    await b.onMessage(content({ turnComplete: true }));
+    return live.toolResponses.length > responses ? live.toolResponses.at(-1)!.response : undefined;
+  };
+  try {
+    await turn("प्रोसेस पंप 1 में खटखट की आवाज आ रही है।", "प्रोसेस पंप 1");
+    const onsets = (b as unknown as { inputOnset: number }).inputOnset;
+    const reply = await turn("आज सुबह से।");
+    expect((b as unknown as { inputOnset: number }).inputOnset).toBeGreaterThan(onsets);
+    expect(ask).toHaveBeenCalledOnce();
+    expect(compose).not.toHaveBeenCalled();
+    expect(reply?.say).toContain(citation.quote);
+    expect(s.symptom?.phase).toBe("history");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); unused.close(); conn.close(); }
+});
+
 test("a document check that fails without any provider answer says so plainly and keeps the discussion moving", async () => {
   const { b: unused, c, s, conn, live } = makeBridge();
   conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run("SYN-PUMP-1", "Process Pump 1", "pump");
