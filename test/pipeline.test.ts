@@ -72,13 +72,14 @@ test("a second-listen service error is visible and cannot count as agreement", a
   const { c, s } = make(new MockSecondListener({ fn: () => result({ error }) }));
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out).toMatchObject({ status: "readback", second_listen: "error", vote: "unverified" });
-  expect(out.say).toContain("say the machine number");
+  expect(s.pending?.check).toBe("unverified");
   expect(await c.audit.forTurn(s.pending!.turnId)).toEqual(expect.arrayContaining([
     expect.objectContaining({ kind: "readback", payload: expect.objectContaining({ second_listen: "error", vote: "unverified" }) }),
   ]));
+  // An unverified hearing never counts as agreement, but the read-back names the machine, so "haan" confirms it.
   c.onPlaybackDone(s);
-  expect((await c.handleReply(s, "haan")).status).toBe("unclear");
-  expect(count(conn, "work_orders")).toBe(0);
+  expect((await c.handleReply(s, "haan")).status).toBe("executed");
+  expect(count(conn, "work_orders")).toBe(1);
 });
 
 test("a second-listen part or quantity mismatch is caught", async () => {

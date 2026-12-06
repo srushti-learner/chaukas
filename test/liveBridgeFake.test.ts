@@ -2018,12 +2018,8 @@ test("a request after unsuccessful document checks carries an investigation repo
     b.sendText("haan");
     await b.onMessage(call("confirm", "user_reply", { text: "haan" }));
     await settle(b);
-    // Write confirmation asks for the machine number before anything is submitted.
-    expect(live.toolResponses.at(-1)?.response.status).toBe("unclear");
-    expect(recordInvestigation).not.toHaveBeenCalled();
-    b.sendText("4");
-    await b.onMessage(call("challenge", "user_reply", { text: "4" }));
-    await settle(b);
+    // The read-back named Hydraulic Press 4, so the worker's "haan" submits it with the investigation report.
+    expect(live.toolResponses.at(-1)?.response.status).toBe("approval_requested");
     expect(recordInvestigation).toHaveBeenCalledOnce();
     expect(recordInvestigation).toHaveBeenCalledWith(7, expect.objectContaining({ machine: "Hydraulic Press 4", requestWords: ask }));
     expect(s.pending).toBeNull(); expect(s.investigation).toBeUndefined();

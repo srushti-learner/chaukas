@@ -1290,9 +1290,14 @@ export class Chaukas {
 
     // ---- how strong the worker's confirm must be: a missing second opinion makes the human check stronger
     const unverified = v.decision !== "agree";
-    const active = tier === Tier.CRITICAL || this.cfg.cmmsProvider === "maintainx" || this.internalRequest(name, action)
-      || (unverified && this.cfg.activeConfirmWhenUnverified);
-    const challenge = active ? challengeFor(action, this.cfg.maxVoiceQty) : null;
+    const strict = tier === Tier.CRITICAL || this.cfg.cmmsProvider === "maintainx" || this.internalRequest(name, action);
+    const candidate = strict || (unverified && this.cfg.activeConfirmWhenUnverified) ? challengeFor(action, this.cfg.maxVoiceQty) : null;
+    // A missing second opinion alone does not justify replacing "haan" with a machine-name challenge: the read-back
+    // already names the machine, so the worker's "haan" confirms what they heard. Record IDs, large quantities and
+    // unnamed parts keep their spoken challenge; critical or external writes and measured-unusable request audio
+    // (too quiet, short or clipped for anyone to trust the machine heard) or missing request audio keep every challenge.
+    const unheard = poorAudio || (session.requireAudioEvidence && !session.utterance?.quality);
+    const challenge = candidate?.kind === "machine" && !strict && !unheard ? null : candidate;
 
     // ---- build the read-back from the structured action, one order line per step
     const version = await readDataVersion(asStorage(this.conn));
@@ -1841,13 +1846,21 @@ export class Chaukas {
       : confirmAct && classified === "correct" ? "unclear" : classified;
     const step = p.steps[p.step];
     const ch = step.challenge;
-    const answer = ch ? this.checkChallenge(ch, replyText) : null;
+    const confirmationAct = !dialogueAct || dialogueAct === "confirm";
+    // A plain "haan" read-back still checks any machine the worker names while confirming: "haan, Press 4 ke liye"
+    // confirms Press 4, while "yes, for Compressor 12" against a Press 4 read-back is a conflict, never a submit.
+    const implicit: Challenge | null = !ch && confirmationAct && p.action.machineId && !p.action.parts.length
+      && !p.action.note && !p.action.edit && !p.action.effect
+      ? { kind: "machine", expect: p.action.machineId, prompt: /\d/.test(p.action.machineLabel) ? "machine number" : "machine name", step: p.step }
+      : null;
+    const implicitAnswer = implicit ? this.checkChallenge(implicit, replyText) : "none";
+    const check = ch ?? (implicitAnswer !== "none" ? implicit : null);
+    const answer = ch ? this.checkChallenge(ch, replyText) : check ? implicitAnswer : null;
     this.recordAudit(p.turnId, "reply", { text, class: kind, challenge: answer, step: p.step, readback_played: session.readbackPlayed,
       ...(dialogueAct ? { act: dialogueAct } : {}), ...(replyText !== text ? { confirmation_core: replyText } : {}) });
 
     // With a challenge, the worker's words must match the expected number or name; "haan" alone is not enough.
-    const confirmationAct = !dialogueAct || dialogueAct === "confirm";
-    const confirmed = confirmationAct && (ch ? answer === "match" : kind === "confirm");
+    const confirmed = confirmationAct && (check ? answer === "match" : kind === "confirm");
     if (kind === "reject") {
       this.dropPending(session, "rejected", p.turnId);
       // A refused read-back may have had the wrong machine; it is not offered back as the conversation's subject.
@@ -1962,12 +1975,12 @@ export class Chaukas {
     }
     // "Yes, confirm for Press 4" against a readback for Compressor 12 contradicts itself. Neither submit nor guess
     // which half was meant: keep the request, say whose it is, and let the worker confirm or correct explicitly.
-    if (confirmAct && answer === "mismatch" && ch?.kind === "machine" && session.unclearCount < this.cfg.maxUnclearReplies) {
+    if (confirmAct && answer === "mismatch" && check?.kind === "machine" && session.unclearCount < this.cfg.maxUnclearReplies) {
       session.unclearCount += 1;
-      const expected = this.index.label("machine", ch.expect);
-      this.recordAudit(trace.turnId, "confirmation_conflict", { expected: ch.expect, step: p.step, retry_count: session.unclearCount });
+      const expected = this.index.label("machine", check.expect);
+      this.recordAudit(trace.turnId, "confirmation_conflict", { expected: check.expect, step: p.step, retry_count: session.unclearCount });
       return say("unclear", `That machine does not match this request for ${expected}. No request was submitted. `
-        + `To confirm ${expected}, say the ${ch.prompt}. To change the machine, say the correct machine.`, {
+        + `To confirm ${expected}, say ${ch ? `the ${ch.prompt}` : this.cfg.confirmWord}. To change the machine, say the correct machine.`, {
         instruction: "The worker's confirmation named a different machine. Speak only this say. Do not confirm, correct or "
           + "re-propose on their behalf; wait for their next reply and pass it to user_reply.",
       });

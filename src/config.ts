@@ -108,8 +108,9 @@ export interface Config {
   maxVoiceQty: number; // larger quantities are treated as safety-critical (need approval)
   confirmWord: string;
   maxUnclearReplies: number;
-  // When no second opinion confirmed a write (timeout, error, a voter heard nothing), the worker must say the
-  // machine number (or quantity) back instead of "haan". Lockouts and large quantities always need this.
+  // When no second opinion confirmed a write (timeout, error, a voter heard nothing), the worker must say a
+  // record ID, large quantity or part back instead of "haan". A plain machine read-back still accepts "haan";
+  // critical actions (lockouts, large quantities) and external CMMS writes always need the spoken challenge.
   activeConfirmWhenUnverified: boolean;
   // A second listen that is down (timeout, service error, or a transcript too long for the clip) is missing
   // evidence, not contrary evidence. When true, a local non-critical confirmation whose live transcript fully

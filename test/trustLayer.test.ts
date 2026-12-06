@@ -138,19 +138,34 @@ test("a breakdown with two parts is confirmed line by line, each after its own r
   expect(count(conn, "part_requests")).toBe(2);
 });
 
-test("when the second listen heard no machine, the worker must say the machine number", async () => {
+test("when the second listen heard no machine, the read-back names it and haan confirms", async () => {
   const { conn, make } = setup();
   const deaf = new MockSecondListener({ fn: () => result({ machineId: null, parts: [["BRG-6205", 2]] }) });
   const { c, s } = make(deaf);
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out.status).toBe("readback"); // was a false "disagreement" before
   expect(out.vote).toBe("unverified");
+  expect(out.say).toContain("Hydraulic Press fourteen");
+  expect(out.say).not.toMatch(/say the machine number/);
+  expect(out.instruction).toBeUndefined();
+  c.onPlaybackDone(s);
+  expect((await c.handleReply(s, "haan")).status).toBe("executed");
+  expect(count(conn, "work_orders")).toBe(1);
+});
+
+test("measured unusable request audio still needs the machine number, not haan", async () => {
+  const { conn, make } = setup();
+  const { c, s } = make(new MockSecondListener());
+  s.addUtterance(pcm(.1, .3));
+  const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out.say).toMatch(/To confirm, say the machine number\.$/);
   expect(out.instruction).toBe(CHALLENGE_INSTRUCTION);
+  s.addUtterance(pcm(.5, .2));
   c.onPlaybackDone(s);
   const h = await c.handleReply(s, "haan");
   expect([h.status, h.say]).toEqual(["unclear", "Please say the machine number to confirm, or no to cancel."]);
   expect(count(conn, "work_orders")).toBe(0);
+  s.addUtterance(pcm(.5, .2));
   expect((await c.handleReply(s, "chaudah")).status).toBe("executed"); // Hindi 14
 });
 
@@ -165,13 +180,11 @@ test("a different number in the answer is a correction, never a confirm", async 
   expect(count(conn, "work_orders")).toBe(0);
 });
 
-test("the answer can be spoken digits, a teen word or the full name", async () => {
-  for (const said of ["one four", "fourteen", "14", "press number 14 haan"]) {
-    const { c, s } = setup().make(null); // a fresh plant each time, so the request is never a duplicate
-    await c.propose(s, "report_breakdown", BREAKDOWN);
-    c.onPlaybackDone(s);
-    expect((await c.handleReply(s, said)).status, said).toBe("executed");
-  }
+test("the answer can be spoken digits, a teen word or the full name", () => {
+  const { c } = setup().make(null);
+  const ch = { kind: "machine" as const, expect: "MCH-014", prompt: "machine number", step: 0 };
+  for (const said of ["one four", "fourteen", "14", "press number 14 haan", "chaudah"])
+    expect(c.checkChallenge(ch, said), said).toBe("match");
 });
 
 test("a machine without a number is confirmed by its name", async () => {
@@ -206,7 +219,8 @@ test("a timed-out second listen still reads back, with active confirmation", asy
   const { c, s } = make(new MockSecondListener({ delayS: 0.5 }), { secondListenTimeoutS: 0.05 });
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect([out.status, out.second_listen]).toEqual(["readback", "timeout"]);
-  expect(out.say).toContain("say the machine number");
+  expect(s.pending?.check).toBe("unverified");
+  expect(out.say).not.toContain("say the machine number");
 });
 
 // Recorded on live voice: the confirmation second listen timed out (Vertex 14-20 s, 429) on every "हां" and every

@@ -131,12 +131,9 @@ describe("confirming a readback by meaning", () => {
       expect(chat.session.pending).not.toBeNull();
       chat.session.readbackPlayed = true;
       const out = await chat.turn("हाँ, सही है, भेज दो", "confirm", {}, "hi");
-      expect(out.status).not.toBe("executed");
       expect(out.say).not.toMatch(/does not match|match नहीं/);
-      expect(chat.session.pending).not.toBeNull();
-      expect(count(chat.conn, "work_orders")).toBe(0);
-      chat.session.readbackPlayed = true;
-      expect((await chat.turn("प्रेस 4", "confirm", {}, "hi")).status).toBe("executed");
+      expect(out.status).toBe("executed");
+      expect(chat.session.pending).toBeNull();
       expect(count(chat.conn, "work_orders")).toBe(1);
     } finally { chat.close(); }
   });
@@ -693,11 +690,10 @@ describe("a bare affirmation while a read-back waits", () => {
         expect(chat.session.clarification).toBeNull();
         expect(await chat.audit("pending_dropped")).toHaveLength(0);
         expect((await chat.audit("dialogue_act")).at(-1)).toMatchObject({ act: "confirm", settled_from: act });
-        // The trust layer still decides: here the read-back challenge needs the machine before anything is written.
-        expect(chat.session.pending?.action.machineId).toBe("MCH-012");
-        expect(count(chat.conn, "work_orders")).toBe(0);
-        chat.session.readbackPlayed = true;
-        expect((await chat.turn("Compressor 12", "confirm")).status).toBe("executed");
+        // The settled confirmation answers the read-back, which names the machine, so it submits exactly once.
+        expect(out.status).toBe("executed");
+        expect(chat.session.pending).toBeNull();
+        expect(count(chat.conn, "work_orders")).toBe(1);
       } finally { chat.close(); }
     });
   }
