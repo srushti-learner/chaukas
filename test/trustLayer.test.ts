@@ -6,7 +6,8 @@
  * plus the second-listen fixes: all speech since the last request, no speculation on replies or short clips.
  */
 import type { LiveServerMessage } from "@google/genai";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { acousticEvidence } from "../src/acoustic.js";
 import { type Action, newAction } from "../src/actions.js";
 import { defaultConfig } from "../src/config.js";
 import * as genai from "../src/genai.js";
@@ -15,7 +16,7 @@ import { LiveBridge, type LiveLike } from "../src/liveBridge.js";
 import { CHALLENGE_INSTRUCTION } from "../src/pipeline.js";
 import { challengeFor, readbackSteps, spokenDigits } from "../src/readback.js";
 import {
-  GeminiSecondListener, type Hint, MockSecondListener, type Options, type SecondListenResult, result,
+  GeminiSecondListener, type Hint, MockSecondListener, type Options, plausibleTranscript, type SecondListenResult, result,
 } from "../src/secondListen.js";
 import { vote } from "../src/vote.js";
 import { pcm, setup, silence } from "./helpers.js";
@@ -206,6 +207,82 @@ test("a timed-out second listen still reads back, with active confirmation", asy
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect([out.status, out.second_listen]).toEqual(["readback", "timeout"]);
   expect(out.say).toContain("say the machine number");
+});
+
+// Recorded on live voice: the confirmation second listen timed out (Vertex 14-20 s, 429) on every "हां" and every
+// spoken machine number, so a confirmation that the live transcript fully matched could never be accepted.
+describe("a confirmation whose second listen is down", () => {
+  const capture = () => {
+    const buffer = pcm(1, .2);
+    return { pcm: buffer, task: null, lastSeq: 7, quality: acousticEvidence(buffer) };
+  };
+  const confirmWith = async (reply: string, opts: { cfg?: Partial<Parameters<typeof defaultConfig>[0]>; part?: boolean;
+    sourceText?: string } = {}) => {
+    const { make, conn } = setup();
+    const listener = new MockSecondListener();
+    const { c, s } = make(listener, { activeConfirmWhenUnverified: false, ...opts.cfg });
+    s.requireAudioEvidence = true;
+    const proposal = opts.part
+      ? await c.propose(s, "request_part", { part: "bearing 6205", quantity: 50 })
+      : await c.propose(s, "report_breakdown", BREAKDOWN);
+    expect(proposal.status).toBe("readback");
+    c.onPlaybackDone(s);
+    listener.opts.fn = () => result({ error: "Request timed out" });
+    s.utterance = capture();
+    const out = await c.handleReply(s, reply, undefined, { text: opts.sourceText ?? reply, clipSeq: 7, isCurrent: () => true });
+    await c.flushAudit();
+    const native = conn.prepare("SELECT count(*) n FROM audit WHERE kind='confirmation_native_only'").get() as { n: number };
+    return { out, native: native.n, committed: out.status === "executed" };
+  };
+
+  test("a matching local confirmation proceeds on the live transcript alone, and is audited", async () => {
+    const { out, native, committed } = await confirmWith("haan");
+    expect(committed, JSON.stringify(out)).toBe(true);
+    expect(native).toBe(1);
+  });
+
+  test("a mismatched live transcript, a safety-critical step or the switch turned off still deny", async () => {
+    expect((await confirmWith("haan", { sourceText: "nahin" })).committed).toBe(false);
+    expect((await confirmWith("fifty", { part: true })).committed).toBe(false);
+    expect((await confirmWith("haan", { cfg: { nativeConfirmOnSecondListenOutage: false } })).committed).toBe(false);
+  });
+});
+
+test("a confirmation transcribed before its recording closes waits for the clip instead of failing as unbound", async () => {
+  // Recorded on live voice: Live transcribed a short "हां" before the gateway VAD heard the silence that closes the
+  // clip, so the reply was denied with native_clip_unbound and the worker was asked to repeat a valid confirmation.
+  const { make } = setup();
+  const listener = new MockSecondListener();
+  const { c, s } = make(listener, { activeConfirmWhenUnverified: false });
+  s.requireAudioEvidence = true;
+  expect((await c.propose(s, "report_breakdown", BREAKDOWN)).status).toBe("readback");
+  c.onPlaybackDone(s);
+  listener.opts.fn = () => result({ transcript: "haan", confidence: .99 });
+  const buffer = pcm(1, .2);
+  const source: { clipSeq: number | undefined; text: string; isCurrent: () => boolean; bound: (ms: number) => Promise<void> } = {
+    clipSeq: undefined, text: "haan", isCurrent: () => source.clipSeq !== undefined,
+    bound: async () => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      s.utterance = { pcm: buffer, task: null, lastSeq: 9, quality: acousticEvidence(buffer) };
+      source.clipSeq = 9;
+    },
+  };
+  expect((await c.handleReply(s, "haan", undefined, source)).status).toBe("executed");
+});
+
+test("a second-listen transcript far longer than its clip is rejected as hallucinated", async () => {
+  // Recorded on Vertex: a 0.3 s "हां" came back as a whole part request for Lathe 13.
+  expect(plausibleTranscript("हां", .3)).toBe(true);
+  expect(plausibleTranscript("Lathe 13 ke liye bearing 6304 do piece chahiye, jaldi bhej do please", .3)).toBe(false);
+  expect(plausibleTranscript("Hydraulic press 4 mein zor se khatkhat ki awaaz aa rahi hai", 3.5)).toBe(true);
+  const generate = vi.fn().mockResolvedValue({ text: JSON.stringify({
+    transcript: "Lathe 13 ke liye bearing 6304 do piece chahiye, jaldi bhej do please", machine_id: "MCH-013", confidence: .9 }) });
+  const listener = new GeminiSecondListener(defaultConfig({ useVertex: false }),
+    { models: { generateContent: generate } } as unknown as ConstructorParameters<typeof GeminiSecondListener>[1]);
+  const heard = await listener.listen(pcm(.3, .2), [["MCH-013", "Lathe 13"]], [["PRT-6304", "Bearing 6304"]], { confirmation: true });
+  expect(generate).toHaveBeenCalled();
+  expect(heard.error).toBe("implausible_transcript");
+  expect(heard.machineId ?? null).toBeNull();
 });
 
 test("active confirmation for unverified writes can be switched off", async () => {

@@ -46,6 +46,11 @@ import type { InternalRequestFilter, InternalRequestRead } from "./plantWorkflow
 export const newId = (): string => randomBytes(5).toString("hex");
 
 /** Thrown when Live cancels a function call while it is still being handled: send nothing, set nothing. */
+/** Failures that only say the second listen produced nothing usable, never that it heard something else. */
+const SECOND_LISTEN_OUTAGE_FAILURES: ReadonlySet<string> = new Set([
+  "second_listen_timeout", "second_listen_error", "transcript_missing", "confidence_insufficient", "machine_identity_mismatch",
+]);
+
 export class Cancelled extends Error {
   constructor() {
     super("cancelled");
@@ -69,7 +74,15 @@ export interface NativeReplyEvidence {
   text: string;
   isCurrent: () => boolean;
   failureReasons?: () => string[];
+  /**
+   * Resolves once the reply's recording is bound to a closed clip, or after `ms`. Live can transcribe a short "हां"
+   * before the gateway VAD has heard the trailing silence that closes the clip.
+   */
+  bound?: (ms: number) => Promise<void>;
 }
+
+/** How long a confirmation waits for its recording to close (VAD end silence plus network jitter). */
+const CLIP_BIND_WAIT_MS = 1500;
 
 export interface PlantRequestNotice {
   id: number;
@@ -1671,6 +1684,8 @@ export class Chaukas {
     await this.flushAudit();
     if (!dialogueAct && !session.executing && numberPreference(text).kind !== "none")
       return this.propose(session, "set_number_speech", { text }, trace);
+    if (session.requireAudioEvidence && source && source.clipSeq === undefined && source.text.trim())
+      await source.bound?.(CLIP_BIND_WAIT_MS);
     const clip = session.utterance;
     const internal = this.internalRequest((session.pending ?? session.replayable)?.action.name ?? "",
       (session.pending ?? session.replayable)?.action);
@@ -1722,7 +1737,18 @@ export class Chaukas {
             heard?.transcript && !matches(heard.transcript) ? "second_wording_mismatch" : null,
           ].filter((failure): failure is string => failure !== null);
           if (!source.isCurrent()) failures.push(...source.failureReasons?.() ?? []);
-          if (failures.length) {
+          // A second listen that is down carries no evidence: its only failures are its own absence. When the live
+          // transcript fully matches the read-back (and any challenge), a local non-critical confirmation proceeds;
+          // any real disagreement, stale source or external/critical write still needs both hearings.
+          const outage = (state === "timeout" || state === "error")
+            && failures.every(failure => SECOND_LISTEN_OUTAGE_FAILURES.has(failure))
+            && this.cfg.nativeConfirmOnSecondListenOutage && !internal && this.cfg.cmmsProvider !== "maintainx"
+            && context?.tier !== Tier.CRITICAL;
+          if (failures.length && outage) {
+            this.recordAudit(trace.turnId, "confirmation_native_only", { failures, second_listen: state,
+              error: heard?.error ?? null, step: context?.step ?? null });
+            out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
+          } else if (failures.length) {
             const onlySourceChanged = failures.every(failure => failure === "native_source_changed"
               || failure === "native_audio_generation_changed" || failure === "native_transcript_changed"
               || failure === "native_transcript_partial" || failure === "native_source_consumed"

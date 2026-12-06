@@ -201,6 +201,16 @@ export function faultMismatch(first: string, second: string | null): boolean {
     || components(first).join(",") !== components(second).join(",");
 }
 
+/**
+ * Audio models can invent a whole request for a near-silent clip (a 0.3 s "हां" came back as a three-line part
+ * order). Nobody speaks more than about six words a second, so a longer transcript is not a hearing of this
+ * clip and must not be used as evidence either way.
+ */
+export function plausibleTranscript(transcript: string | null | undefined, seconds: number): boolean {
+  if (!transcript) return true;
+  return transcript.split(/\s+/u).filter(Boolean).length <= Math.ceil(seconds * 6) + 3;
+}
+
 export class GeminiSecondListener implements SecondListener {
   private client: GoogleGenAI;
   private audioThinkingBudgetRejected = false;
@@ -242,7 +252,10 @@ export class GeminiSecondListener implements SecondListener {
         // Cache only an observed compatibility rejection, never retry quota/network failures.
         resp = await generateContent(this.client, { model: this.cfg.secondListenModel, contents, config: fallback }, "second_listen_retry", this.pricingLocation);
       }
-      return result({ ...parseAnswer(resp.text ?? "", machines, parts), latencyMs: now() - t });
+      const answer = parseAnswer(resp.text ?? "", machines, parts);
+      if (!plausibleTranscript(answer.transcript, pcm16k.length / 32000))
+        return result({ error: "implausible_transcript", raw: answer.raw, latencyMs: now() - t });
+      return result({ ...answer, latencyMs: now() - t });
     } catch (e) {
       // network, quota, parse: report, never throw into the audio path
       return result({ latencyMs: now() - t, error: errText(e) });

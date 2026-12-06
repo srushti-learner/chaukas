@@ -94,6 +94,27 @@ test("one advertised dialogue act handles alternatives, unknown answers and a Hi
   } finally { b.close(); conn.close(); }
 });
 
+test("a dialogue_turn that arrives before Live's transcription of new speech waits for the words", async () => {
+  // Recorded on live voice: Live called dialogue_turn on fresh speech before its input transcription arrived; the empty
+  // call was answered "Invalid dialogue plan." and the worker heard a generic failure for words that came 0.3 s later.
+  const { b, s, live, conn } = makeBridge();
+  b.liveConfig();
+  const heard = "Hydraulic press 4 mein zor se khatkhat ki awaaz aa rahi hai.";
+  try {
+    const audio = Buffer.concat([pcm(.5, .2), silence(28800)]);
+    for (let offset = 0; offset < audio.length; offset += 640) b.sendAudio(audio.subarray(offset, offset + 640));
+    await b.onMessage(call("early", "dialogue_turn", { act: "discuss_fault", confidence: .9, purpose: "information",
+      reply_language: "hi", observations: { description: "zor se khatkhat ki awaaz" }, slots: { machine: "Hydraulic press 4" } }));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    await b.onMessage(content({ inputTranscription: { text: heard, finished: true } }));
+    await settle(b);
+    const reply = live.toolResponses.at(-1)?.response;
+    expect(reply?.status, JSON.stringify(reply)).not.toMatch(/error|repair_required/);
+    expect(reply?.say).not.toBe("");
+    expect(s.symptom?.machine).toBe("Hydraulic Press 4");
+  } finally { b.close(); conn.close(); }
+});
+
 test("a fault report whose quote still mis-echoes the heard words after repair becomes a discussion; a no-words re-call waits", async () => {
   // Recorded on live voice: ASR heard "tapak raha is", the model's whole-turn quote said "hai" on both attempts, and a
   // later no-words re-call escalated to "I still didn't understand. No request was submitted…".
@@ -121,7 +142,7 @@ test("a fault report whose quote still mis-echoes the heard words after repair b
     await b.onMessage(call("no-words", "dialogue_turn", { ...plan, act: "discuss_fault", tool: undefined, request_quote: undefined }));
     await settle(b);
     expect(live.toolResponses.length).toBe(responses + 1);
-    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "needs_input", say: "" });
+    expect(live.toolResponses.at(-1)?.response, JSON.stringify(live.toolResponses.at(-1)?.response)).toMatchObject({ status: "needs_input", say: "" });
     await c.flushAudit();
     expect(conn.prepare("SELECT count(*) n FROM audit WHERE kind='intent_recovery'").get()).toEqual({ n: 0 });
     expect(conn.prepare("SELECT count(*) n FROM audit WHERE kind='dialogue_without_input'").get()).toEqual({ n: 1 });
@@ -187,8 +208,8 @@ test("providing an entity after readback is not submission consent", async () =>
   } finally { b.close(); conn.close(); }
 });
 
-test("a request can retain scoped discussed facts but not inherit fresh write-target hearing", async () => {
-  const { b, c, s, conn } = makeBridge();
+test("a request carries the discussed machine and facts into a read-back, never a write", async () => {
+  const { b, c, s, live, conn } = makeBridge();
   c.cfg.secondListenEnabled = false; s.utterance = null;
   b.liveConfig();
   try {
@@ -202,17 +223,19 @@ test("a request can retain scoped discussed facts but not inherit fresh write-ta
     await b.onMessage(call("request", "dialogue_turn", { act: "request_action", confidence: .9,
       purpose: "information", reply_language: "en", reference: "fault", observations: {},
       tool: "report_breakdown", slots: { machine: "", issue: "" } })); await settle(b);
-    expect(s.clarification?.field).toBe("machine");
-    expect(s.clarification?.args.issue).toContain("makes noise");
-    expect(s.clarification?.args.issue).toContain("ten minutes");
-    expect(s.pending).toBeNull(); expect(count(conn, "approvals")).toBe(0);
+    // The discussed machine is carried, but only into a read-back: nothing is written before the worker confirms it.
+    expect(s.clarification).toBeNull();
+    expect(s.pending?.action).toMatchObject({ name: "report_breakdown", machineId: "MCH-004" });
+    expect(s.pending?.action.issue).toContain("makes noise");
+    expect(s.pending?.action.issue).toContain("ten minutes");
+    expect(count(conn, "approvals")).toBe(0);
     expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });
 
 test.each([undefined, "machine"] as const)(
   "a request with no fault reference (%s) after a fault discussion keeps the discussed issue instead of restarting", async reference => {
-  const { b, c, s, conn } = makeBridge();
+  const { b, c, s, live, conn } = makeBridge();
   c.cfg.secondListenEnabled = false; s.utterance = null;
   b.liveConfig();
   try {
@@ -226,10 +249,14 @@ test.each([undefined, "machine"] as const)(
     await b.onMessage(call("request", "dialogue_turn", { act: "request_action", confidence: .9,
       purpose: "information", reply_language: "hi", ...(reference ? { reference } : {}), observations: {},
       tool: "report_breakdown", slots: { machine: "", issue: "" } })); await settle(b);
-    // The write target must still be heard afresh, but the worker is not asked to describe the fault again.
-    expect(s.clarification?.field).toBe("machine");
-    expect(s.clarification?.args.issue).toContain("khatkhat");
-    expect(s.pending).toBeNull(); expect(count(conn, "approvals")).toBe(0);
+    // Recorded on live voice: "request bana do" after the discussion asked "which machine?" again. The discussed
+    // machine and fault go straight to a read-back; the worker's confirmation is still required before any write.
+    // (The fake has no Hindi translator, so only the operation is checked here, not the spoken read-back.)
+    expect(s.clarification).toBeNull();
+    expect(live.toolResponses.at(-1)?.response.operation_status).toBe("readback");
+    expect(s.replayable?.action).toMatchObject({ name: "report_breakdown", machineId: "MCH-004" });
+    expect(s.replayable?.action.issue).toContain("khatkhat");
+    expect(count(conn, "approvals")).toBe(0);
     expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); conn.close(); }
 });

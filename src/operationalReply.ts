@@ -453,7 +453,7 @@ function confirm(challenge: Challenge | null, word: string): string | null {
   if (!challenge) return ["haan", "हाँ", "हां"].includes(word) ? "सही है तो हाँ कहिए, नहीं तो नहीं।" : null;
   return challenge.kind === "record" ? "confirm करने के लिए टिकट आईडी के सभी अंक अलग-अलग बोलिए।"
     : challenge.kind === "quantity" ? "confirm करने के लिए quantity बोलिए।"
-    : challenge.kind === "machine" ? "confirm करने के लिए मशीन का पूरा नाम या अंक अलग-अलग बोलिए।"
+    : challenge.kind === "machine" ? "पक्का करने के लिए हाँ की जगह मशीन का नाम या नंबर दोबारा बोलिए।"
     : "confirm करने के लिए पार्ट का नंबर या पूरा नाम बोलिए।";
 }
 

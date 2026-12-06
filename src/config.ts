@@ -111,6 +111,10 @@ export interface Config {
   // When no second opinion confirmed a write (timeout, error, a voter heard nothing), the worker must say the
   // machine number (or quantity) back instead of "haan". Lockouts and large quantities always need this.
   activeConfirmWhenUnverified: boolean;
+  // A second listen that is down (timeout, service error, or a transcript too long for the clip) is missing
+  // evidence, not contrary evidence. When true, a local non-critical confirmation whose live transcript fully
+  // matches the read-back (including any challenge) proceeds without it; real disagreement still blocks.
+  nativeConfirmOnSecondListenOutage: boolean;
 
   // --- storage
   dbPath: string;
@@ -191,6 +195,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     confirmWord: "haan",
     maxUnclearReplies: 2,
     activeConfirmWhenUnverified: true,
+    nativeConfirmOnSecondListenOutage: true,
     dbPath: "chaukas.db",
     cmmsProvider: "local",
     maintainxOrganizationId: 0,
@@ -286,6 +291,7 @@ export function configFromEnv(): Config {
   d.minSpeculativeMs = n("MIN_SPECULATIVE_MS", d.minSpeculativeMs);
   d.maxClipS = n("MAX_CLIP_S", d.maxClipS);
   d.activeConfirmWhenUnverified = b("ACTIVE_CONFIRM_WHEN_UNVERIFIED", d.activeConfirmWhenUnverified);
+  d.nativeConfirmOnSecondListenOutage = b("NATIVE_CONFIRM_ON_SECOND_LISTEN_OUTAGE", d.nativeConfirmOnSecondListenOutage);
   d.gwVadThreshold = n("GW_VAD_THRESHOLD", d.gwVadThreshold);
   d.gwVadEndSilenceMs = n("GW_VAD_END_SILENCE_MS", d.gwVadEndSilenceMs);
   d.maxVoiceQty = n("MAX_VOICE_QTY", d.maxVoiceQty);
