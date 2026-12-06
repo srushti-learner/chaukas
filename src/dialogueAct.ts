@@ -112,7 +112,7 @@ export function dialogueSchema(tools: readonly ToolSchema[]): Record<string, unk
         + tools.map(([name, description, schema]) => `${name}: ${description} Required slots: ${JSON.stringify(schema.required)}.`).join("\n") },
     slots: { type: "object", properties, additionalProperties: false,
       description: "Only fields for the selected operation. Exact spoken names; never inherit a write ID from a read." },
-    request_quote: { type: "string", description: "For an actual write request, quote the ENTIRE current worker turn, including negations and qualifiers." },
+    request_quote: { type: "string", description: "For an actual write request, quote the ENTIRE current worker turn exactly as transcribed, including negations, qualifiers and words that look misheard; never correct it." },
   }, required: ["act", "confidence", "reply_language", "purpose", "observations", "slots"] };
 }
 
@@ -235,8 +235,11 @@ function slotMismatch(tool: DialogueTool, schema: Record<string, unknown>, slots
  * - an act routed by context ignores its operation, so an unusable/write operation there is discarded;
  * - undeclared or null slot keys are dropped;
  * - an observation that is not an exact current-turn quote is dropped, so no ungrounded fact enters a record.
+ * With `afterRepair` (the one automatic repair was already spent on this turn), a fault report whose whole-turn quote
+ * still does not match is reread as the read-only fault discussion rather than failing the worker's turn.
  */
-export function parseDialoguePlan(value: unknown, actual: string, tools: readonly ToolSchema[]): DialoguePlan {
+export function parseDialoguePlan(value: unknown, actual: string, tools: readonly ToolSchema[],
+  options: { afterRepair?: boolean } = {}): DialoguePlan {
   const supplied = row(value);
   if (!actual.trim()) throw new VoiceIntentError("Invalid dialogue plan.");
   const normalized: string[] = [];
@@ -309,8 +312,16 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
     && (typeof data.request_quote !== "string" || requestQuoteForm(data.request_quote) !== requestQuoteForm(actual))) {
     // The whole-turn quote guards a write against dropped negations; a correction or reply proposes none, so a
     // re-worded echo there is noise and must not fail the worker's turn.
-    if (finalAct === "request_action" && tool && WRITE_DIALOGUE_TOOLS.includes(tool))
-      throw new VoiceIntentError("A request quote must preserve this entire worker turn.");
+    if (finalAct === "request_action" && tool && WRITE_DIALOGUE_TOOLS.includes(tool)) {
+      // Recorded on live voice: ASR heard "tapak raha is" and the model's quote corrected it to "hai", twice. The
+      // quote cannot vouch for this write, so no write survives; but the worker did describe a fault, so discuss it
+      // (diagnosis, documents, an offer to raise a request) instead of a generic failure that loses what they said.
+      if (!options.afterRepair || tool !== "report_breakdown")
+        throw new VoiceIntentError("A request quote must preserve this entire worker turn. Copy the transcript exactly as "
+          + "heard, including words that look misheard; do not correct, translate or spell out numbers differently.");
+      rereadFrom = act; finalAct = "discuss_fault"; normalized.push("act", "tool"); tool = undefined;
+      slots = Object.fromEntries(Object.entries(row(slots)).filter(([key]) => key === "machine" || key === "symptom_type"));
+    }
     normalized.push("request_quote");
   }
   if (act === "ask_info" && tool && !READ_TOOLS.includes(tool))

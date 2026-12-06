@@ -94,6 +94,41 @@ test("one advertised dialogue act handles alternatives, unknown answers and a Hi
   } finally { b.close(); conn.close(); }
 });
 
+test("a fault report whose quote still mis-echoes the heard words after repair becomes a discussion; a no-words re-call waits", async () => {
+  // Recorded on live voice: ASR heard "tapak raha is", the model's whole-turn quote said "hai" on both attempts, and a
+  // later no-words re-call escalated to "I still didn't understand. No request was submitted…".
+  const { b, c, s, live, conn } = makeBridge();
+  b.liveConfig();
+  const heard = "Hydraulic press 4 mein zor se khatkhat ki awaaz aa rahi hai aur niche oil tapak raha is.";
+  const plan = { act: "request_action", confidence: .9, reply_language: "hi", purpose: "physical_work", reference: "machine",
+    observations: {}, tool: "report_breakdown",
+    request_quote: "Hydraulic press 4 mein zor se khatkhat ki awaaz aa rahi hai aur niche oil tapak raha hai.",
+    slots: { machine: "Hydraulic press 4", issue: "zor se khatkhat ki awaaz aur oil tapak raha hai" } };
+  try {
+    await nativeWorker(b, heard);
+    await b.onMessage(call("first", "dialogue_turn", plan));
+    await settle(b);
+    expect(live.toolResponses.at(-1)?.response.status).toBe("repair_required");
+    await b.onMessage(call("repaired", "dialogue_turn", plan));
+    await settle(b);
+    const discussed = live.toolResponses.at(-1)!.response;
+    expect(discussed.status, JSON.stringify(discussed)).not.toMatch(/error|repair_required/);
+    expect(String(discussed.say)).not.toMatch(/समझ नहीं|didn't understand/i);
+    expect(s.symptom?.machine).toBe("Hydraulic Press 4");
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0); expect(count(conn, "approvals")).toBe(0);
+    await b.onMessage(content({ turnComplete: true }));
+    const responses = live.toolResponses.length;
+    await b.onMessage(call("no-words", "dialogue_turn", { ...plan, act: "discuss_fault", tool: undefined, request_quote: undefined }));
+    await settle(b);
+    expect(live.toolResponses.length).toBe(responses + 1);
+    expect(live.toolResponses.at(-1)?.response).toMatchObject({ status: "needs_input", say: "" });
+    await c.flushAudit();
+    expect(conn.prepare("SELECT count(*) n FROM audit WHERE kind='intent_recovery'").get()).toEqual({ n: 0 });
+    expect(conn.prepare("SELECT count(*) n FROM audit WHERE kind='dialogue_without_input'").get()).toEqual({ n: 1 });
+    expect(s.symptom?.machine).toBe("Hydraulic Press 4");
+  } finally { b.close(); conn.close(); }
+});
+
 test("discussion words never become a proposal; a named-tool bypass of the dialogue contract repairs", async () => {
   const { b, s, live, conn } = makeBridge();
   b.liveConfig();

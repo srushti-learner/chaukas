@@ -117,6 +117,23 @@ test("a re-worded request quote fails only a write; numerals spoken as words sti
     slots: { machine: "Hydraulic Press 14", issue: "" } }), request, TOOLS)).toThrow("entire");
 });
 
+test("after the one repair, a fault report with a mis-echoed quote is discussed read-only; other writes still fail", () => {
+  const heard = "Hydraulic press 4 mein khatkhat ki awaaz aa rahi hai aur oil tapak raha is.";
+  const report = plan("request_action", { tool: "report_breakdown", request_quote: heard.replace(" is.", " hai."),
+    slots: { machine: "Hydraulic press 4", issue: "khatkhat aur oil leak" } });
+  expect(() => parseDialoguePlan(report, heard, TOOLS)).toThrow("entire");
+  const discussed = parseDialoguePlan(report, heard, TOOLS, { afterRepair: true });
+  expect(discussed).toMatchObject({ act: "discuss_fault", rereadFrom: "request_action", tool: undefined,
+    requestQuote: undefined, slots: { machine: "Hydraulic press 4" } });
+  expect(routeDialogue(discussed, context, heard).name).toBe("discuss_fault");
+  // A negation the quote dropped still cannot write: it, too, is only discussed.
+  expect(parseDialoguePlan(plan("request_action", { tool: "report_breakdown", request_quote: "Submit a request for Pump 3.",
+    slots: { machine: "Pump 3", issue: "noise" } }), "Don't submit a request for Pump 3.", TOOLS, { afterRepair: true }))
+    .toMatchObject({ act: "discuss_fault", tool: undefined });
+  expect(() => parseDialoguePlan(plan("request_action", { tool: "request_part", request_quote: "belt mangwa do",
+    slots: { part: "belt", quantity: 1 } }), "belt mat mangwao", TOOLS, { afterRepair: true })).toThrow("entire");
+});
+
 test("invented observations and unsupported operation slots repair rather than becoming facts", () => {
   const invented = parseDialoguePlan(plan("discuss_fault", { observations: { description: "bearing failure", onset: "noise" } }),
     "There is noise.", TOOLS);

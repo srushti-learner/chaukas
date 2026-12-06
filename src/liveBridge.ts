@@ -239,6 +239,8 @@ export class LiveBridge implements Bridge {
   /** Local speech onsets; a tool call consumes the transcript so the next onset's speech starts a fresh one. */
   private inputOnset = 0;
   private consumedAtOnset?: number;
+  /** The spoken utterance (input onset) whose words the last dialogue_turn interpreted. */
+  private interpretedOnset?: number;
   private nativeInput?: NativeInput;
   /**
    * The finished, transcribed answer that a later voiced onset displaced before its tool call arrived. Another voice or a
@@ -969,6 +971,19 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     // Live tool-turn completion may clear ASR; this retry text is not fresh hearing evidence.
     if (fromRepairSnapshot && this.semanticRepair) transcript = this.semanticRepair.text;
     const workerText = transcript.trim() || (this.session.requireAudioEvidence ? "" : this.typedInput);
+    if (wireName === "dialogue_turn" && this.session.requireAudioEvidence) {
+      if (workerText) this.interpretedOnset = this.inputOnset;
+      else if (this.interpretedOnset === this.inputOnset) {
+        // Recorded on live voice: after a failed turn's spoken recovery, Live re-called dialogue_turn with no words.
+        // Nothing new was said, so this is not a second misunderstanding: wait silently instead of escalating.
+        this.chaukas.recordAudit(id, "dialogue_without_input", { onset: this.inputOnset });
+        this.live?.sendToolResponse({ functionResponses: [{ id, name: wireName, response: {
+          status: "needs_input", say: "",
+          instruction: "The worker has said nothing new since their last turn was handled. Do not speak or call a tool. Wait for NEW worker input.",
+        } }] });
+        return;
+      }
+    }
     let dialoguePlan: DialoguePlan | undefined, dialogueError: unknown;
     let repairDrift: { from: DialoguePlan["act"]; to: DialoguePlan["act"]; route: string } | undefined;
     try {
@@ -978,7 +993,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           machineListOffered: this.session.symptom?.phase === "machine" && !this.session.symptom.machineCandidate
             && !this.session.symptom.machineChoices?.length,
           previewPending: !!this.preview };
-        dialoguePlan = settlePendingReply(parseDialoguePlan(suppliedArgs, workerText, this.dialogueTools()), context, workerText);
+        dialoguePlan = settlePendingReply(parseDialoguePlan(suppliedArgs, workerText, this.dialogueTools(),
+          { afterRepair: this.repairedInput === inputIdentity && this.semanticRepair?.input === inputIdentity }), context, workerText);
         const routed = routeDialogue(dialoguePlan, context, workerText);
         name = routed.name;
         args = { ...routed.args, dialogue_act: dialoguePlan.act };
