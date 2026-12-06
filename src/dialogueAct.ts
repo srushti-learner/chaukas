@@ -1,4 +1,5 @@
 import { classifyReply, confirmationCore } from "./confirm.js";
+import { normalize } from "./normalize.js";
 import { asciiDigits, DIGIT_NAMES, LANGUAGES, NATIVE_DIGITS, NATIVE_NUMBERS, TEEN_NAMES, type Language } from "./language.js";
 import { groundedObservation, quoteForm, voiceTurn, VoiceIntentError, VOICE_FIELDS, type VoiceTurn } from "./voiceIntent.js";
 
@@ -164,9 +165,33 @@ function descriptionOnly(actual: string, description: unknown, slots: unknown): 
   const quoted = fault.find(form => rest.includes(` ${form} `));
   if (!quoted) return false;
   rest = rest.replace(` ${quoted} `, " ");
-  const machine = plain(slots) ? text(slots.machine) : "";
-  if (machine) rest = rest.replace(` ${machine} `, " ");
-  return rest.split(" ").filter(Boolean).length <= 1;
+  const words = withoutMachineMention(rest.split(" ").filter(Boolean), plain(slots) ? slots.machine : undefined);
+  return words.length <= 1;
+}
+
+/**
+ * Removes the worker's own mention of the machine the model named. Models often return the registered label
+ * ("Hydraulic Press four") rather than the spoken span ("हाइड्रोलिक प्रेस 4", "Hydraulic press 4", "press 4"),
+ * so spans are compared in the registry's normal form (Latin terms, digits). The longest contiguous span whose
+ * normal form is the whole name, or trailing words of it that include its number, is removed once.
+ */
+function withoutMachineMention(words: readonly string[], machine: unknown): string[] {
+  const name = typeof machine === "string" ? normalize(machine).split(" ").filter(Boolean) : [];
+  if (!name.length) return [...words];
+  // A partial mention must keep the identifying number ("press 4"); a bare trailing word like "a" in "Conveyor A" is not one.
+  const shortest = /^\d+$/u.test(name.at(-1)!) ? 1 : name.length;
+  const forms = words.map(word => normalize(word).split(" ").filter(Boolean));
+  let best: [number, number] | undefined;
+  for (let start = 0; start < words.length; start++) {
+    const spoken: string[] = [];
+    for (let end = start; end < words.length; end++) {
+      spoken.push(...forms[end]);
+      if (spoken.length > name.length) break;
+      const tail = name.slice(name.length - spoken.length);
+      if (spoken.length >= shortest && spoken.every((word, i) => word === tail[i]) && (!best || end - start > best[1] - best[0])) best = [start, end];
+    }
+  }
+  return best ? [...words.slice(0, best[0]), ...words.slice(best[1] + 1)] : [...words];
 }
 
 /**

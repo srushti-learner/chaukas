@@ -61,6 +61,23 @@ test("a fault description labelled request_action is discussed, but any request 
   }
 });
 
+test("a fault description is discussed when the model names the registered machine instead of the spoken words", () => {
+  const report = (actual: string, description: string, machine: string) => parseDialoguePlan(plan("request_action", {
+    purpose: "physical_work", tool: "report_breakdown", observations: { description }, slots: { machine, issue: description },
+  }), actual, TOOLS);
+  const issue = "जोर से खटखट की आवाज आ रही है और नीचे ऑयल टपक रहा है";
+  // Live 17:36 turn: the machine slot was the registry label ("Hydraulic Press four"), not the worker's "Hydraulic press 4".
+  for (const [spoken, machine] of [[`Hydraulic press 4 में ${issue}।`, "Hydraulic Press four"],
+    [`हाइड्रोलिक प्रेस 4 में ${issue}।`, "Hydraulic Press 4"], [`हाइड्रोलिक प्रेस चार में ${issue}।`, "Hydraulic Press four"],
+    [`प्रेस 4 में ${issue}।`, "Hydraulic Press 4"]])
+    expect(report(spoken, issue, machine), spoken).toMatchObject({ act: "discuss_fault", tool: undefined, rereadFrom: "request_action" });
+  for (const asked of [`Hydraulic press 4 में ${issue}, टिकट बना दो।`, `हाइड्रोलिक प्रेस 4 की रिक्वेस्ट बना दो, ${issue}`])
+    expect(report(asked, issue, "Hydraulic Press four"), asked).toMatchObject({ act: "request_action", tool: "report_breakdown" });
+  // Only a mention carrying the machine's number counts as naming it; "a" is not "Conveyor A".
+  expect(report(`Conveyor A belt slipping, raise a request.`, "belt slipping", "Conveyor A"))
+    .toMatchObject({ act: "request_action", tool: "report_breakdown" });
+});
+
 test("a fault description is still discussed when the model's description quote was dropped as ungrounded", () => {
   // Live 19:42 turn: the description observation was a paraphrase (dropped); only the issue slot quoted the turn.
   const issue = "khat khat ki awaaz aa rahi hai aur oil bhi tapak raha hai";
