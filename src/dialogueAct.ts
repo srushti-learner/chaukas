@@ -151,18 +151,21 @@ const CONTEXT_SLOTS = ["machine", "part", "text", "quantity", "issue", "value", 
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /**
- * Whether a turn is wholly a fault description: removing the model's description quote and the machine it named
- * leaves at most one connective word ("mein", "में", "on"). Any request wording, in any language, survives removal.
+ * Whether a turn is wholly a fault description: removing the fault the model quoted (its description observation or,
+ * when that observation was dropped as ungrounded, the request's `issue` slot) and the machine it named leaves at most
+ * one connective word ("se", "mein", "में", "on"). Any request wording, in any language, survives removal.
  * This is structural, not a phrase list: it only asks whether unexplained worker words remain.
  */
 function descriptionOnly(actual: string, description: unknown, slots: unknown): boolean {
-  if (typeof description !== "string" || !description.trim()) return false;
+  const text = (value: unknown) => typeof value === "string" ? quoteForm(value) : "";
+  const fault = [text(description), plain(slots) ? text(slots.issue) : ""].filter(Boolean);
   let rest = ` ${quoteForm(actual)} `;
-  const machine = plain(slots) && typeof slots.machine === "string" ? slots.machine : "";
-  for (const quote of [description, machine]) {
-    const form = quoteForm(quote);
-    if (form) rest = rest.replace(` ${form} `, " ");
-  }
+  // Only a fault quoted verbatim from this turn counts; a paraphrased issue removes nothing and keeps the request.
+  const quoted = fault.find(form => rest.includes(` ${form} `));
+  if (!quoted) return false;
+  rest = rest.replace(` ${quoted} `, " ");
+  const machine = plain(slots) ? text(slots.machine) : "";
+  if (machine) rest = rest.replace(` ${machine} `, " ");
   return rest.split(" ").filter(Boolean).length <= 1;
 }
 

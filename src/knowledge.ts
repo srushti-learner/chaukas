@@ -528,7 +528,8 @@ export class Knowledge {
 
   async ask(identity: PlantIdentity | undefined, machine: string, query: string, signal?: AbortSignal,
     refreshIdentity?: () => PlantIdentity | undefined | Promise<PlantIdentity | undefined>,
-    allowQueryAssistance = true, readPurpose?: "information" | "physical_work", multiple = false): Promise<KnowledgeResult> {
+    allowQueryAssistance = true, readPurpose?: "information" | "physical_work", multiple = false,
+    romanizedQuestion = false): Promise<KnowledgeResult> {
     const request_id = randomUUID();
     const absent = (reason: "missing" | "insufficient" | "unsupported_safety" | "unknown_machine", say: string): Extract<KnowledgeResult, { status: "no_evidence" }> =>
       ({ request_id, status: "no_evidence", reason, say, evidence: [], escalate: reason === "unsupported_safety" });
@@ -589,7 +590,8 @@ export class Knowledge {
                 currentFiles = Object.assign({}, ...applicable.map(d => d.files)) as Record<string, string>;
                 abort.throwIfAborted();
               };
-              const assisted = await bounded(this.queryAssistant.assist(query, abort, checkAssistanceContext), abort);
+              const assisted = await bounded(this.queryAssistant.assist(query, abort, checkAssistanceContext,
+                { romanized: romanizedQuestion }), abort);
               await bounded(checkAssistanceContext(), abort);
               if (assisted.status === "ready") {
                 retrieval = { mode: "assisted", status: "used", original_question: query, search_question: assisted.query };

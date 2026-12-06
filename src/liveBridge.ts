@@ -1563,7 +1563,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     return { status: "clarify", say: reply.say, localized: reply.localized, recovery: reply.step };
   }
 
-  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean } = {}): Out {
+  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean; guided?: boolean } = {}): Out {
     const state = this.session.symptom;
     const nextHelp = (): NonNullable<NonNullable<Session["symptom"]>["machineHelp"]> => state?.machineHelp === "list" ? "supervisor"
       : state?.machineHelp === "supervisor" ? "paused" : state?.machineHelp === "paused" ? "supervisor" : "list";
@@ -2017,13 +2017,15 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return prompt(state.phase, { knownMachine });
     }
     state.phase = "history";
-    const question = [...new Set([state.symptom, ...state.details])].join("\n");
+    // One line: question assistance rejects control characters, so a newline would silently disable Hinglish translation.
+    const parts = [...new Set([state.symptom, ...state.details])].map(part => part.replace(/\s+/gu, " ").trim()).filter(Boolean);
+    const question = parts.length === 1 ? parts[0] : parts.map(part => part.replace(/[\s.।?!]+$/u, "")).join(". ");
     // The lookup asks about the recorded symptom, which is information. This turn's purpose label describes the
     // worker's reply (often just a machine name), so it must not turn the lookup into a refused repair request.
     // A worker who asks how to repair is classified ask_info and still meets the safety gate there.
     const out = await this.handleSources({ action: "ask", requests: [
       { source: "documents", machine: state.machine, question },
-    ] }, language, trace, signal, text, false, turn && { ...turn, purpose: "information" });
+    ] }, language, trace, signal, text, false, turn && { ...turn, purpose: "information" }, true);
     const source = out.operation?.kind === "sourced_answer" ? out.operation.sources.find(piece => piece.source === "documents") : undefined;
     const record = source?.record;
     const noEvidence = source?.reason === "insufficient" || !!record && typeof record === "object" && "status" in record && record.status === "no_evidence"
@@ -2031,7 +2033,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     state.evidence = noEvidence ? "missing" : source?.status === "answer" ? "answered" : "unavailable";
     if (state.evidence === "unavailable") return out;
     state.phase = noEvidence && !state.pattern ? "pattern" : "history";
-    const nextPrompt = this.faultPrompt(state.phase);
+    const nextPrompt = this.faultPrompt(state.phase, { guided: state.phase === "history" && state.evidence === "answered" });
     let followup = renderOperationalReply(nextPrompt.operation, language, this.session.numberSpeech);
     if (followup === null) {
       if (!this.translateReply) throw new Error("Symptom reply translation is not configured.");
@@ -2086,7 +2088,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
   }
 
   private async handleSources(args: Record<string, unknown>, language: Language, trace: TurnTrace,
-    signal: AbortSignal, workerText: string, originalDocumentQuestion = true, turn?: VoiceTurn): Promise<Out> {
+    signal: AbortSignal, workerText: string, originalDocumentQuestion = true, turn?: VoiceTurn,
+    verbatimDocumentQuestion = false): Promise<Out> {
     this.awaitingReadbackAudio = this.readbackAudioStarted = false;
     if (this.session.executing) return { status: "in_progress", say: "A confirmed submission is still in progress. Wait for its result." };
     const action = args.action;
@@ -2126,6 +2129,12 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         requests[0].question = original;
         requests[0].original_document_question = !turn ? true : undefined;
       }
+      // Internal callers only (never model arguments): the question is the worker's own recorded words, so a literal
+      // English search translation may be tried when a romanised Hinglish question finds no native excerpt.
+      if (verbatimDocumentQuestion && requests.length === 1 && requests[0].source === "documents") {
+        requests[0].original_document_question = true;
+        requests[0].romanized_question = true;
+      }
     }
     this.chaukas.beginRequest(this.session, trace,
       action !== "ask" || requests.length === 1 && requests[0].source === "documents");
@@ -2150,7 +2159,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
             { machine: request.machine ?? "", query: request.question,
               turn: request.turn,
               compose_evidence: !!request.turn && !!this.composeDocument && this.cfg.ragTransferApproved,
-              query_assistance_allowed: request.original_document_question === true }, trace, signal) : await this.documentSource({}, language, signal);
+              query_assistance_allowed: request.original_document_question === true,
+              romanized_question: request.romanized_question === true }, trace, signal) : await this.documentSource({}, language, signal);
           if (!this.chaukas.knowledge && out.operation?.kind === "sourced_answer") return out.operation.sources[0];
           if (!this.cfg.ragTransferApproved && out.knowledge && typeof out.knowledge === "object"
             && "status" in out.knowledge && out.knowledge.status === "success") {

@@ -5,7 +5,7 @@ import { connect } from "../src/db.js";
 import { createLocalDemoAccounts } from "../src/localAccounts.js";
 import { createApp } from "../src/server.js";
 import { AUDIT_TRAIL_DIR, AuditTrail } from "./auditTrail.js";
-import { demoEngineer, demoHistoryReader, demoObservationDocument } from "./ragFixtures.js";
+import { demoEngineer, demoHistoryReader, demoObservationDocument, demoTroubleshootingDocument } from "./ragFixtures.js";
 
 for (const file of ["secrets.env", ".env"]) if (existsSync(file)) process.loadEnvFile(file);
 const port = Number(process.env.DEMO_PORT ?? 8111);
@@ -16,6 +16,8 @@ const cfg = defaultConfig({
   dbPath: ":memory:", environment: "development", deploymentMode: "local",
   cmmsProvider: "local", maintainxWritesEnabled: false, webAnswersEnabled: false,
   ragEnabled: true, ragTransferApproved: true,
+  // Indexed English guidance needs a literal English search translation for romanised Hinglish fault descriptions.
+  ragQueryAssistance: process.argv.includes("--index-documents"),
   plantTenant: demoEngineer.tenant, plantSite: demoEngineer.site,
   voicePlanDiagnosticsEnabled: true, secondListenHintDiagnosticsEnabled: true,
   secondListenEnabled: !process.argv.includes("--without-second-listen"),
@@ -43,11 +45,12 @@ const close = async () => {
 };
 try {
   for (const asset of demoEngineer.assets) {
-    const { manifest, bytes } = demoObservationDocument(asset);
-    await app.chaukas.knowledge!.registerAsset(demoEngineer, asset, manifest.model);
-    const doc = await app.chaukas.knowledge!.ingest(demoEngineer, manifest, bytes);
-    if (process.argv.includes("--index-documents")) await app.chaukas.knowledge!.decide(demoEngineer, doc.id,
-      doc.checksum, "approved", "Synthetic fixture author reviewed this exact reference; no real plant approval is asserted.");
+    await app.chaukas.knowledge!.registerAsset(demoEngineer, asset, demoObservationDocument(asset).manifest.model);
+    for (const { manifest, bytes } of [demoObservationDocument(asset), demoTroubleshootingDocument(asset)]) {
+      const doc = await app.chaukas.knowledge!.ingest(demoEngineer, manifest, bytes);
+      if (process.argv.includes("--index-documents")) await app.chaukas.knowledge!.decide(demoEngineer, doc.id,
+        doc.checksum, "approved", "Synthetic fixture author reviewed this exact reference; no real plant approval is asserted.");
+    }
   }
   await new Promise<void>((resolve, reject) => {
     app.server.once("error", reject);

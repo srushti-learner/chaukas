@@ -61,6 +61,20 @@ test("a fault description labelled request_action is discussed, but any request 
   }
 });
 
+test("a fault description is still discussed when the model's description quote was dropped as ungrounded", () => {
+  // Live 19:42 turn: the description observation was a paraphrase (dropped); only the issue slot quoted the turn.
+  const issue = "khat khat ki awaaz aa rahi hai aur oil bhi tapak raha hai";
+  const report = (actual: string, slotIssue: string) => parseDialoguePlan(plan("request_action", {
+    purpose: "physical_work", reference: "machine", tool: "report_breakdown", request_quote: actual,
+    observations: { description: "press is knocking and leaking" }, slots: { machine: "Press", issue: slotIssue },
+  }), actual, TOOLS);
+  const spoken = `Press se ${issue}.`;
+  expect(report(spoken, issue)).toMatchObject({ act: "discuss_fault", tool: undefined, rereadFrom: "request_action" });
+  expect(report(`Press se ${issue}, ticket bana do.`, issue)).toMatchObject({ act: "request_action", tool: "report_breakdown" });
+  // A paraphrased issue does not account for the worker's words, so the request is kept for the read-back to check.
+  expect(report(spoken, "press knocking with oil leak")).toMatchObject({ act: "request_action", tool: "report_breakdown" });
+});
+
 test("uncertain requests clarify instead of proposing an action; source quotes cannot drop negation", () => {
   const actual = "Don't submit a request for Pump 3.";
   expect(() => parseDialoguePlan(plan("request_action", { tool: "report_breakdown",

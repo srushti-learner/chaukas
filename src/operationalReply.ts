@@ -41,6 +41,8 @@ export type OperationalReply =
       rejectedCandidate?: string;
       missingMachineCategory?: FaultDiscussion["missingMachineCategory"]; machineHelp?: FaultDiscussion["machineHelp"];
       machineGroup?: string;
+      /** Approved troubleshooting guidance was just read out: ask the worker to try it before any request. */
+      guided?: boolean;
       /** Defaults to true. False suppresses any suggestion to raise a request, e.g. after the bridge already offered once. */
       offerRequest?: boolean }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
@@ -243,6 +245,18 @@ const HISTORY: Record<"read" | "share", Variants<Phrase>> = {
       hi: "अच्छा, ये काम की जानकारी है। इंजीनियर को ज़रूर बताइए।",
       mr: "ही माहिती उपयोगी आहे. ती अभियंत्याला नक्की सांगा." },
   ],
+};
+/** After cited troubleshooting guidance: try the checks first; a request is the fallback, not the default. */
+const GUIDED: Record<"offer" | "plain" | "history", Phrase> = {
+  offer: { en: "Try these checks first. If they don't fix it, tell me and I'll raise a maintenance request.",
+    hi: "पहले ये जाँच करके देखिए। इनसे ठीक न हो तो बताइए, मैं मेंटेनेंस रिक्वेस्ट बना दूँगी।",
+    mr: "आधी या तपासण्या करून पाहा. यानेही ठीक झाले नाही तर सांगा, मी देखभाल विनंती तयार करेन." },
+  plain: { en: "Try these checks first, and tell me how it goes.",
+    hi: "पहले ये जाँच करके देखिए, फिर बताइए क्या हुआ।",
+    mr: "आधी या तपासण्या करून पाहा, मग काय झाले ते सांगा." },
+  history: { en: "I can also read this machine's recorded history.",
+    hi: "चाहें तो मशीन की पिछली history भी सुना सकती हूँ।",
+    mr: "हवे असल्यास मशीनचा नोंदवलेला इतिहासही वाचू शकते." },
 };
 /** The single soft request offer of a read-only discussion; never repeated within a session or when the caller opts out. */
 const REQUEST_OFFER: Phrase = {
@@ -511,7 +525,10 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
   const equipment = (label: string) => spokenEquipment(label, numbers.numberLanguage, false, numbers);
   let prompt: string;
   if (reply.phase === "machine") prompt = machinePrompt(reply, language, numbers);
-  else if (reply.phase === "history") {
+  else if (reply.phase === "history" && reply.guided) {
+    prompt = GUIDED[reply.offerRequest !== false && offerOnce(memory, reply, "request_offer") ? "offer" : "plain"][language];
+    if (reply.canReadHistory !== false) prompt += ` ${GUIDED.history[language]}`;
+  } else if (reply.phase === "history") {
     prompt = pick("fault_history", HISTORY[reply.canReadHistory === false ? "share" : "read"]);
     if (reply.offerRequest !== false && offerOnce(memory, reply, "request_offer")) prompt += ` ${REQUEST_OFFER[language]}`;
   } else if (reply.noise === false && (reply.phase === "sound" || reply.phase === "onset"))

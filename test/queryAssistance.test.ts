@@ -75,6 +75,24 @@ test("recognised English questions keep native retrieval without a remote transf
   expect(call).not.toHaveBeenCalled();
   expect(check).not.toHaveBeenCalled();
 });
+test("a verbatim worker question in Latin script is classified by meaning, so romanized Hinglish is translated", async () => {
+  const hinglish = "Press se khat khat ki awaaz aa rahi hai aur oil bhi tapak raha hai";
+  const search = "Why is the press making a knocking sound and leaking oil?";
+  const { assistant, call } = setup([{ language: "hi", query: search }, { verdict: "equivalent" }]);
+  expect(await assistant.assist(hinglish, new AbortController().signal, async () => {}))
+    .toMatchObject({ status: "not_used", reason: "english_question" });
+  expect(call).not.toHaveBeenCalled();
+  expect(await assistant.assist(hinglish, new AbortController().signal, async () => {}, { romanized: true }))
+    .toEqual({ status: "ready", query: search, language: "hi" });
+  expect(call).toHaveBeenCalledTimes(2);
+});
+test("romanized opt-in keeps English questions native and fails closed on native script labelled English", async () => {
+  const { assistant } = setup([{ language: "en", query: english }, { language: "en", query: english }]);
+  expect(await assistant.assist(english, new AbortController().signal, async () => {}, { romanized: true }))
+    .toEqual({ status: "not_used", reason: "english_question" });
+  await expect(assistant.assist(tamil, new AbortController().signal, async () => {}, { romanized: true }))
+    .rejects.toMatchObject({ reason: "invalid_output" });
+});
 test.each([
   "मोटर का लेबल नीला नहीं है?", "மோட்டாரில் இல்லாத லேபிள் எது?",
   "మోటారు లేబుల్ నీలం కాదు?", "লেবেল নীল নয়?", "जर मोटर बंद असेल तर लेबल कुठे आहे?",

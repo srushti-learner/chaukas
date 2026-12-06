@@ -1041,7 +1041,8 @@ export class Chaukas {
       const identity = await this.authoriseSession(session);
       const result = await trace.stageAsync("knowledge", () => this.knowledge!.ask(identity,
         typeof a.machine === "string" ? a.machine : "", typeof a.query === "string" ? a.query : "", signal,
-        () => this.authoriseSession(session), a.query_assistance_allowed !== false, turn?.purpose, a.compose_evidence === true));
+        () => this.authoriseSession(session), a.query_assistance_allowed !== false, turn?.purpose, a.compose_evidence === true,
+        a.romanized_question === true));
       if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
       await this.authoriseSession(session);
       const status = result.status === "error" ? "error" : result.status === "ambiguous_machine" ? "clarify"

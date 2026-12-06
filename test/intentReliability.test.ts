@@ -651,7 +651,7 @@ describe("a spoken machine correction", () => {
     it(`${label}: naming the machine already read back keeps the request and replays the read-back`, async () => {
       const chat = conversation();
       try {
-        await chat.turn("Hydraulic Press 4 तेल लीक", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
+        await chat.turn("Hydraulic Press 4 तेल लीक, टिकट बना दो", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
         const before = chat.session.pending;
         expect(before?.action.machineId).toBe("MCH-004");
         const out = await chat.turn(correction, "correction", extra, "hi");
@@ -664,7 +664,7 @@ describe("a spoken machine correction", () => {
     it(`${label}: naming a different registered machine re-proposes the same issue for it`, async () => {
       const chat = conversation();
       try {
-        await chat.turn("Hydraulic Press 14 तेल लीक", ...workOrder("Hydraulic Press 14", "तेल लीक"), "hi");
+        await chat.turn("Hydraulic Press 14 तेल लीक, टिकट बना दो", ...workOrder("Hydraulic Press 14", "तेल लीक"), "hi");
         expect(chat.session.pending?.action.machineId).toBe("MCH-014");
         const out = await chat.turn(correction, "correction", extra, "hi");
         expect(out.status).toBe("readback");
@@ -731,7 +731,7 @@ describe("the conversation's working focus", () => {
   it("a new request without a machine offers the machine already being discussed, and हाँ proposes it", async () => {
     const chat = conversation();
     try {
-      await chat.turn("Hydraulic Press 4 तेल लीक", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
+      await chat.turn("Hydraulic Press 4 तेल लीक, टिकट बना दो", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
       const asked = await chat.turn("Create a work order, oil leak", ...unnamed);
       expect(asked.status).toBe("clarify");
       expect(asked.say).toMatch(/Hydraulic Press four/);
@@ -746,7 +746,7 @@ describe("the conversation's working focus", () => {
   it("नहीं to the offered machine forgets it and asks for the machine", async () => {
     const chat = conversation();
     try {
-      await chat.turn("Hydraulic Press 4 तेल लीक", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
+      await chat.turn("Hydraulic Press 4 तेल लीक, टिकट बना दो", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
       await chat.turn("Create a work order, oil leak", ...unnamed);
       const out = await chat.turn("नहीं।", "deny", {}, "hi");
       expect(out.say).not.toMatch(/Hydraulic Press four/);
@@ -760,7 +760,7 @@ describe("the conversation's working focus", () => {
   it("cancel forgets it", async () => {
     const chat = conversation();
     try {
-      await chat.turn("Hydraulic Press 4 तेल लीक", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
+      await chat.turn("Hydraulic Press 4 तेल लीक, टिकट बना दो", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
       await chat.turn("रहने दो", "cancel", {}, "hi");
       expect(chat.session.focus).toBeUndefined();
       const out = await chat.turn("Create a work order, oil leak", ...unnamed);
@@ -773,7 +773,7 @@ describe("the conversation's working focus", () => {
     const chat = conversation();
     const fault = ["discuss_fault", { slots: { action: "observe", symptom_type: "sound" } }] as const;
     try {
-      await chat.turn("Hydraulic Press 4 तेल लीक", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
+      await chat.turn("Hydraulic Press 4 तेल लीक, टिकट बना दो", ...workOrder("Hydraulic Press 4", "तेल लीक"), "hi");
       chat.session.readbackPlayed = true;
       expect((await chat.turn("Hydraulic Press 4", "confirm", {}, "hi")).status).toBe("executed");
       await chat.turn("मशीन से तेज खटखट की आवाज आ रही है", ...fault, "hi");

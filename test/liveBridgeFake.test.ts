@@ -10,7 +10,7 @@ import { Chaukas } from "../src/pipeline.js";
 import { MockSecondListener, result, type Hint, type SecondListenResult } from "../src/secondListen.js";
 import { freshDb, pcm, setup, silence, sleep } from "./helpers.js";
 import { Knowledge, type KnowledgeResult } from "../src/knowledge.js";
-import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, syntheticPdf } from "../scripts/ragFixtures.js";
+import { DemoKnowledgeProvider, demoEngineer, demoReader, demoManifest, demoTroubleshootingDocument, syntheticPdf } from "../scripts/ragFixtures.js";
 import { protectReply, type TranslateReply } from "../src/replyTranslation.js";
 import { answerer, type Answerer, type WeatherLocation } from "../src/answers.js";
 import { AliasIndex } from "../src/resolve.js";
@@ -1850,6 +1850,40 @@ test("read-only noise discussion asks sound/onset/identity, survives discovery a
     expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
     gateway.resetSession(s, "test_stop");
     expect(s.symptom).toBeUndefined();
+    expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); unused.close(); conn.close(); }
+});
+
+test("a described fault reads approved troubleshooting first and offers a request only if the checks don't fix it", async () => {
+  const { b: unused, c, s, conn, live } = makeBridge();
+  const step = "Place a drip tray and absorbent under the leak and mark the floor so nobody slips.";
+  // Test double: any knocking/leak question retrieves the drip-tray step of the approved troubleshooting reference.
+  const provider = new DemoKnowledgeProvider();
+  provider.retrieve = async (query, files) => Object.keys(files).map(id => provider.chunks.get(id)!)
+    .filter(chunk => chunk?.text.includes("drip tray") && /knock|oil/iu.test(query)).map(chunk => ({ chunkId: chunk.id, quote: step }));
+  const knowledge = new Knowledge(conn, c.index, provider);
+  await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  const { manifest, bytes } = demoTroubleshootingDocument("MCH-004");
+  const doc = await knowledge.ingest(demoEngineer, manifest, bytes);
+  await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Synthetic review");
+  const ask = vi.spyOn(knowledge, "ask");
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  s.identity = demoReader; c.cfg.ragTransferApproved = true;
+  const b = new LiveBridge(c.cfg, gateway, s, () => {}, null); b.live = live;
+  const text = "Press 4 started knocking ten minutes ago and oil is dripping; it is intermittent.";
+  try {
+    b.sendText(text);
+    await b.onMessage(call(text, "discuss_fault", { text, reply_language: "en" }));
+    await settle(b);
+    const reply = live.toolResponses.at(-1)!.response;
+    expect(ask).toHaveBeenCalledOnce();
+    // The lookup question is the worker's own words, so a literal search translation may be tried for Hinglish.
+    expect(ask.mock.calls[0][5]).toBe(true);
+    expect(ask.mock.calls[0][8]).toBe(true);
+    expect(ask.mock.calls[0][2]).not.toMatch(/[\r\n]/);
+    expect(reply.say).toContain(step);
+    expect(reply.say).toContain("Try these checks first. If they don't fix it, tell me and I'll raise a maintenance request.");
+    expect(s.pending).toBeNull(); expect(s.clarification).toBeNull();
     expect(count(conn, "work_orders")).toBe(0);
   } finally { b.close(); unused.close(); conn.close(); }
 });
