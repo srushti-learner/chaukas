@@ -2286,6 +2286,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       if (verbatimDocumentQuestion && requests.length === 1 && requests[0].source === "documents") {
         requests[0].original_document_question = true;
         requests[0].romanized_question = true;
+        requests[0].verbatim_excerpt = true;
       }
     }
     this.chaukas.beginRequest(this.session, trace,
@@ -2349,7 +2350,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
             + `${words[3]} ${spokenQuantity(String(citation.page_start), this.session.numberSpeech.numberLanguage)}.`).join("\n");
           // The fault check reads a troubleshooting excerpt back verbatim: the summariser refuses procedures and can take
           // its full deadline, which would leave the worker waiting in silence for an answer it never gives.
-          if (request.turn && this.composeDocument && !verbatimDocumentQuestion) {
+          if (request.turn && this.composeDocument && !verbatimDocumentQuestion && !request.verbatim_excerpt) {
             try {
               await this.verifyDocumentEvidence(knowledge);
               const reply = await trace.stageAsync("grounded_answer", () => this.composeDocument!(request.question,

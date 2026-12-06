@@ -4063,3 +4063,51 @@ test.each(["आगे पढ़ो", "आगे बताओ"])("a continuation 
   expect(urgentFault(text)).toBe(false);
   expect(symptomObservation(`मशीन ${text}`)).toBe(false);
 });
+
+test("आगे पढ़ो after the fault check continues the verbatim excerpt instead of re-summarising it", async () => {
+  // Live incident (395c2fe): Live routed "आगे पढ़ो" to answer_with_sources continue with a turn. The re-fetched request
+  // went through the summariser, its text differed from what was read, and continue failed as "source changed".
+  const { b: unused, c, s, conn, live } = makeBridge();
+  conn.prepare("INSERT INTO machines(id,name,type) VALUES(?,?,?)").run("SYN-PUMP-1", "Process Pump 1", "pump");
+  conn.prepare("INSERT INTO aliases(kind,record_id,alias,status) VALUES('machine',?,?,'approved')").run("SYN-PUMP-1", "Process Pump 1");
+  bumpDataVersion(conn);
+  const knowledge = new Knowledge(conn, c.index, new DemoKnowledgeProvider());
+  vi.spyOn(knowledge, "prepareQuestion").mockImplementation(() => {});
+  const quote = (n: number) => `Step ${n}: check the oil level at the sight glass, tighten the fitting by hand and wipe the drip area clean before restarting the cycle.`;
+  const citations = [1, 2, 3, 4].map(n => ({ chunk_id: `chunk-${n}`, document_id: "doc-1", revision: "2", title: "Pump troubleshooting",
+    page_start: n, page_end: n, source_ref: `doc-1#${n}`, quote: quote(n), source: "synthetic" }));
+  vi.spyOn(knowledge, "source").mockImplementation(async (_identity, id) => citations.find(item => item.chunk_id === id) ?? citations[0]);
+  const ask = vi.spyOn(knowledge, "ask").mockImplementation(async () => ({ request_id: "offline", status: "success", answer: quote(1),
+    say: quote(1), evidence: citations, resolved_machine: { asset_id: "SYN-PUMP-1", model: "pump" }, retrieved_at: new Date().toISOString() }));
+  const gateway = new Chaukas(c.cfg, conn, c.index, c.sl, c.stats, knowledge);
+  c.cfg.ragTransferApproved = true; c.cfg.ragQueryAssistance = true;
+  s.identity = demoReader;
+  const compose = vi.fn<GroundedAnswerer>(async () => { throw new Error("summary refused"); });
+  const b = new LiveBridge(c.cfg, gateway, s, () => {}, null, async text => text, undefined, undefined, undefined, compose);
+  b.live = live;
+  const send = async (text: string, name: string, args: Record<string, unknown>) => {
+    b.sendText(text);
+    await b.onMessage(call(text, name, args));
+    await settle(b);
+    const reply = live.toolResponses.at(-1)!.response;
+    await b.onMessage(content({ turnComplete: true }));
+    b.onPlaybackDone();
+    return reply;
+  };
+  try {
+    await send("प्रोसेस पंप 1 में खटखट की आवाज आ रही है।", "discuss_fault", { text: "प्रोसेस पंप 1 में खटखट की आवाज आ रही है।", machine: "प्रोसेस पंप 1", reply_language: "hi",
+      action: "observe", symptom_type: "sound", turn: { kind: "observation", purpose: "physical_work", observations: { description: "खटखट की आवाज" } } });
+    const first = await send("आज सुबह से।", "discuss_fault", { text: "आज सुबह से।", reply_language: "hi",
+      action: "observe", symptom_type: "other", turn: { kind: "observation", purpose: "physical_work", observations: { onset: "आज सुबह से" } } });
+    expect(String(first.say)).toContain("Step one");
+    expect(String(first.say)).toContain("आगे पढ़ो");
+    const next = await send("आगे पढ़ो।", "answer_with_sources", { action: "continue", reply_language: "hi",
+      turn: { kind: "question", purpose: "information", observations: {} } });
+    expect(String(next.say)).toMatch(/Step (?:two|three|four)/);
+    expect(String(next.say)).not.toContain("Step one");
+    expect(next.status).not.toBe("error");
+    expect(compose).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(s.pending).toBeNull(); expect(count(conn, "work_orders")).toBe(0);
+  } finally { b.close(); unused.close(); conn.close(); }
+});
