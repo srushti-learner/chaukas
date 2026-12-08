@@ -1,0 +1,4 @@
+# Generated synthetic PCM (regenerate with: scripts/voice-benchmark.ts generate-audio). The manifest is committed.
+*.pcm
+*.wav
+*.aiff
