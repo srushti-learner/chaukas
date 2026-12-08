@@ -25,7 +25,7 @@ test("a write needs the full read-back before the confirm counts", async () => {
   const { c, s } = make();
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out.status).toBe("readback");
-  expect(out.say).toBe("Hydraulic Press fourteen, hydraulic leak. Bearing six two zero five, quantity two. Haan?");
+  expect(out.say).toBe("Hydraulic Press fourteen, hydraulic leak. Bearing six two zero five, quantity two. This raises a maintenance request. Haan?");
   // an early "haan", before the read-back finished playing, does nothing
   const early = await c.handleReply(s, "haan");
   expect(early.status).toBe("ignored_early");
@@ -52,10 +52,10 @@ test("a second-listen disagreement asks and writes nothing", async () => {
   expect(count(conn, "work_orders")).toBe(0);
 });
 
-test("a machine vote split retains the fault and accepts an explicit new machine reply, never a majority guess", async () => {
+for (const provider of ["local", "maintainx"] as const) test(`a machine vote split (${provider}) retains the fault and accepts an explicit new machine reply, never a majority guess`, async () => {
   const { conn, make } = setup();
   const listener = new MockSecondListener({ fn: () => result({ machineId: "MCH-004", parts: [["BRG-6205", 2]], confidence: .9 }) });
-  const { c, s } = make(listener, { cmmsProvider: "maintainx" });
+  const { c, s } = make(listener, provider === "maintainx" ? { cmmsProvider: "maintainx" } : {});
   expect(await c.propose(s, "report_breakdown", BREAKDOWN)).toMatchObject({ status: "clarify", reason: "vote_split" });
   expect(s.clarification).toMatchObject({ field: "machine", args: { issue: "hydraulic leak" } });
   expect((await c.handleReply(s, "haan")).status).not.toBe("executed");
@@ -72,13 +72,14 @@ test("a second-listen service error is visible and cannot count as agreement", a
   const { c, s } = make(new MockSecondListener({ fn: () => result({ error }) }));
   const out = await c.propose(s, "report_breakdown", BREAKDOWN);
   expect(out).toMatchObject({ status: "readback", second_listen: "error", vote: "unverified" });
-  expect(out.say).toContain("say the machine number");
+  expect(s.pending?.check).toBe("unverified");
   expect(await c.audit.forTurn(s.pending!.turnId)).toEqual(expect.arrayContaining([
     expect.objectContaining({ kind: "readback", payload: expect.objectContaining({ second_listen: "error", vote: "unverified" }) }),
   ]));
+  // An unverified hearing never counts as agreement, but the read-back names the machine, so "haan" confirms it.
   c.onPlaybackDone(s);
-  expect((await c.handleReply(s, "haan")).status).toBe("unclear");
-  expect(count(conn, "work_orders")).toBe(0);
+  expect((await c.handleReply(s, "haan")).status).toBe("executed");
+  expect(count(conn, "work_orders")).toBe(1);
 });
 
 test("a second-listen part or quantity mismatch is caught", async () => {

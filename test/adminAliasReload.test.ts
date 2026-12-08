@@ -52,7 +52,7 @@ test("an approved alias goes live without a restart", async () => {
   const conn = connect(":memory:");
   seed(conn);
   const index = AliasIndex.fromDb(conn);
-  expect(index.resolve("machine", "bada press").status).toBe("unknown");
+  expect(index.resolve("machine", "bada press").status).not.toBe("resolved");
 
   // The engineer's app adds the alias a worker's correction produced, then approves it.
   conn.prepare("INSERT INTO aliases(kind,record_id,alias,lang,source,status) VALUES(?,?,?,?,?,?)")
@@ -72,7 +72,7 @@ test("an approved alias goes live without a restart", async () => {
 test("a running session picks up a newly approved alias on its next request", async () => {
   const { conn, make } = setup();
   const { c, s } = make();
-  expect((await c.propose(s, "report_breakdown", { machine: "bada press", issue: "leak" })).status).toBe("unknown");
+  expect((await c.propose(s, "report_breakdown", { machine: "bada press", issue: "leak" })).status).toBe("clarify");
 
   conn.prepare("INSERT INTO aliases(kind,record_id,alias,lang,source,status) VALUES(?,?,?,?,?,?)")
     .run("machine", "MCH-014", "bada press", "hi", "learned", "approved");

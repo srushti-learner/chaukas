@@ -235,6 +235,28 @@ test("Pause stops microphone immediately, Resume reuses its opaque ID, and End s
   } finally { vm.runInContext("stop();", client.context); }
 });
 
+test("Resume of a conversation the server no longer has forgets it instead of retrying it forever", async () => {
+  const client = geminiClient(false, undefined, "ack", { conversationContinuityEnabled: true });
+  syntheticMicrophone(client);
+  try {
+    await vm.runInContext("initLocalApp();", client.context);
+    await client.element("start").onclick!();
+    await client.element("stop").onclick!();
+    expect(client.element("start").textContent).toBe("Resume voice");
+    // The server restarted: resuming its old ID is refused with conversation_unavailable.
+    vm.runInContext(`onServer({data: JSON.stringify({type: "conversation_error", code: "conversation_unavailable",
+      message: "This conversation ended, expired, or its access/plant data changed."})});`, client.context);
+    expect(client.stored.size).toBe(0);
+    expect(client.element("start").textContent).toBe("Talk to Chaukas");
+    expect(client.element("conversation-status").textContent).toContain("start a new one");
+    // Any other lifecycle error keeps the conversation so a saved turn can still resume.
+    await client.element("start").onclick!();
+    vm.runInContext(`onServer({data: JSON.stringify({type: "conversation_error", code: "conversation_save_failed",
+      message: "Conversation could not be saved."})});`, client.context);
+    expect(client.stored.size).toBe(1);
+  } finally { vm.runInContext("stop();", client.context); }
+});
+
 test("hidden-page pause retains context and returning to the page never restarts the mic", async () => {
   const client = geminiClient(false, undefined, "ack", { conversationContinuityEnabled: true }), mic = syntheticMicrophone(client);
   try {
@@ -273,28 +295,14 @@ test("two-minute idle pause excludes processing and playback, without treating a
   } finally { vm.runInContext("stop();", client.context); vi.useRealTimers(); }
 });
 
-test("CMMS read panels retain all verified order IDs and zero-stock identity without parsing issue HTML", () => {
+test("CMMS read results are not rendered as a registry card in the worker UI", () => {
+  expect(html).not.toContain('id="cmms-reads"');
   const client = geminiClient();
-  const orders = [131381767, 131340072, 131336991, 131336582].map(id => ({ id, status: "OPEN", issue: "<img src=x onerror=alert(1)>" }));
-  const send = (result: unknown) => {
-    client.context.readResult = { type: "cmms_read", provider: "maintainx", observed_at: "test timestamp", turn_id: "test", result };
-    vm.runInContext("onServer({data: JSON.stringify(readResult)});", client.context);
-  };
-  send({ kind: "orders", machine: "Compressor 12", orders });
-  const panel = client.element("cmms-reads");
-  expect(panel.hidden).toBe(false);
-  for (const order of orders) expect(panel.textContent).toContain(String(order.id));
-  expect(panel.textContent).toContain("<img src=x onerror=alert(1)>");
-  send({ kind: "stock", label: "Bearing 6205", recordId: "21004210", quantity: 0 });
-  expect(panel.textContent).toContain("Bearing 6205 · CMMS part ID 21004210 · Available stock: 0");
-  send({ kind: "cmms", title: "asset_history", subject: "Demo Pump 1", headline: "2 matching tickets",
-    fields: [{ label: "storage", value: "<script>unsafe()</script>" }],
-    rows: [{ id: "123", label: "Synthetic only", value: "OPEN" }, { id: "124", label: "Earlier record", value: "DONE" }] });
-  expect(panel.textContent).toContain("123 · Synthetic only · OPEN");
-  expect(panel.textContent).toContain("124 · Earlier record · DONE");
-  expect(panel.textContent).toContain("storage: <script>unsafe()</script>");
-  for (let i = 0; i < 8; i++) send({ kind: "stock", label: "Bearing 6205", recordId: "21004210", quantity: 0 });
-  expect(panel.children).toHaveLength(6);
+  client.context.readResult = { type: "cmms_read", provider: "maintainx", observed_at: "test timestamp", turn_id: "test",
+    result: { kind: "cmms", title: "registered_machines", subject: "Authorised scoped registry", headline: "20 machines",
+      fields: [{ label: "registry_version", value: "1" }], rows: [{ id: "MX-1", label: "Boiler 1", value: "MCH-001" }] } };
+  vm.runInContext("onServer({data: JSON.stringify(readResult)});", client.context);
+  expect(client.element("cmms-reads").textContent).toBe("");
   expect(client.sockets).toHaveLength(0);
 });
 

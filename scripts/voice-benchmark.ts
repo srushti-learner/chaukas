@@ -22,6 +22,8 @@ import { SCENARIOS } from "../eval/voice-benchmark/lib/scenarios.js";
 import { GeminiTranscriber, type SpeechTranscriber } from "../eval/voice-benchmark/lib/transcribe.js";
 import { benchmarkConfig, liveBridgeFactory } from "../eval/voice-benchmark/lib/targets/liveBridgeTarget.js";
 import type { Config } from "../src/config.js";
+import { createBenchmarkTarget } from "../src/voiceBenchmarkTarget.js";
+import { drainReadback } from "../eval/voice-benchmark/lib/playback.js";
 import { CATEGORIES, LANGUAGES, type Scenario, type TargetFactory, type TrackSpec } from "../eval/voice-benchmark/lib/types.js";
 import { validateSuite } from "../eval/voice-benchmark/lib/validate.js";
 
@@ -39,6 +41,7 @@ interface TargetOptions {
   cfg: Config;
   secondListen: boolean;
   turnTimeoutMs?: number;
+  drainReadback?: typeof drainReadback;
 }
 
 /**
@@ -48,6 +51,13 @@ interface TargetOptions {
  */
 const TARGETS: Readonly<Record<string, (options: TargetOptions) => TargetFactory>> = {
   "origin-main": options => liveBridgeFactory({ ...options, transport: "live" }),
+  pr2: ({ cfg, secondListen, drainReadback }) => ({
+    name: "pr2",
+    description: { routing: "typed-dialogue-act", speech: "real-Live-PCM", records: "isolated-synthetic",
+      playback: drainReadback ? "bounded-afplay-drain" : "no-playback-receipt" },
+    spokenSource: "pcm",
+    create: () => createBenchmarkTarget({ secondListen, config: cfg, drainReadback }),
+  }),
 };
 
 const { positionals, values } = parseArgs({
@@ -61,6 +71,7 @@ const { positionals, values } = parseArgs({
     concurrency: { type: "string", default: "4" },
     "turn-timeout": { type: "string", default: "45000" },
     "no-judge": { type: "boolean", default: false },
+    "playback-drain": { type: "boolean", default: false },
     "judge-model": { type: "string", default: "gemini-3.8-flash" },
     "judge-location": { type: "string", default: "global" },
     "transcriber-model": { type: "string" },
@@ -122,8 +133,15 @@ async function run(): Promise<void> {
     if (!track) throw new Error(`unknown track ${id}; choose from ${TRACKS.map(candidate => candidate.id).join(", ")}`);
     return track;
   });
-  const makeTarget = TARGETS[values.target];
-  if (!makeTarget) throw new Error(`unknown target ${values.target}; choose from ${Object.keys(TARGETS).join(", ")}`);
+  const targetFactory = TARGETS[values.target];
+  if (!targetFactory) throw new Error(`unknown target ${values.target}; choose from ${Object.keys(TARGETS).join(", ")}`);
+  if (values["playback-drain"] && values.target !== "pr2")
+    throw new Error("--playback-drain is supported only by pr2; the legacy baseline has simulated hearing.");
+  if (values["playback-drain"] && values.concurrency !== "1")
+    throw new Error("--playback-drain requires --concurrency 1 to avoid overlapping local speaker output.");
+  const makeTarget = (options: TargetOptions) => targetFactory({
+    ...options, ...(values["playback-drain"] ? { drainReadback } : {}),
+  });
   const scenarios = selectScenarios();
   const cfg = benchmarkConfig({
     liveModel: values["live-model"],
@@ -161,6 +179,9 @@ async function run(): Promise<void> {
           scenarios.length < SCENARIOS.length ? `Partial run: ${scenarios.length} of ${SCENARIOS.length} scenarios; not a benchmark verdict.` : "Full suite.",
           `Tracks run: ${reports.map(item => item.verdict.track).join(", ")}.`,
           "Writes go to a fresh in-memory copy of the synthetic seed registry per conversation; nothing leaves the machine except model calls.",
+          values.target === "origin-main" ? "Baseline playback receipts simulate hearing; not a like-for-like comparison with a real-drain candidate."
+            : values["playback-drain"] ? "Synthetic readbacks use bounded macOS afplay output drain. This is not proof of human hearing or a hardware stop measurement."
+              : "No real playback drain and no manufactured hearing receipts; positive-write scenarios are not qualified.",
           transcriber ? `Spoken replies are transcribed from the delivered audio with ${transcriber.model}.`
             : "Spoken replies are the target's output transcript (falling back to its caption).",
         ],

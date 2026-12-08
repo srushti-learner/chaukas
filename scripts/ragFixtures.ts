@@ -58,6 +58,28 @@ export function demoObservationDocument(asset = "MCH-004"): { manifest: Manifest
   ]) };
 }
 
+/**
+ * Synthetic interim troubleshooting reference for the demo hydraulic presses (MCH-004, MCH-014). Each guidance sentence
+ * is one retrievable excerpt, so a cited answer carries the whole set of worker-safe checks. The steps stay outside
+ * guards and pressurised parts: opening, adjusting, refilling or repairing is left to authorised maintenance.
+ */
+export function demoTroubleshootingDocument(asset = "MCH-004"): { manifest: Manifest; bytes: Buffer } {
+  return { manifest: { ...demoManifest(asset, "1"), documentId: `troubleshooting-${asset}`,
+    title: `Synthetic ${asset} interim troubleshooting: knocking noise or oil leak` }, bytes: syntheticPdf([
+    "Synthetic evaluation reference only.\nThis is not a real plant maintenance procedure.\nInterim guidance until an engineer reviews the press.",
+    [
+      "If the press makes a knocking noise or leaks oil, first stop the cycle with the normal stop control,",
+      "keep hands away from the ram and die area, check the oil level in the sight glass from outside,",
+      "and note from a distance where the oil is dripping without touching hoses or fittings.",
+      "Place a drip tray and absorbent under the leak and mark the floor so nobody slips.",
+      "If the oil level is low, the oil keeps dripping, or the knocking continues, keep the press stopped",
+      "and raise a maintenance request.",
+      "Do not open guards, loosen fittings, refill oil or restart the press to test it; that work is for",
+      "authorised maintenance after lockout.",
+    ].join("\n"),
+  ]) };
+}
+
 export function demoHistoryReader(conn: Db): (query: CmmsQuery) => Promise<CmmsView> {
   return async query => {
     if (!["asset_history", "find_tickets"].includes(query.operation))

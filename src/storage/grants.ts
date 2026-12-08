@@ -19,6 +19,7 @@ export async function grantRuntimeAccess(db: Storage, role: string): Promise<voi
     await tx.run({ sqlite: "", postgres: `GRANT SELECT ON plant_access TO ${identifier}` });
     await tx.run({ sqlite: "", postgres: `GRANT SELECT,UPDATE ON plant_guard TO ${identifier}` });
     await tx.run({ sqlite: "", postgres: `GRANT SELECT,INSERT,UPDATE ON plant_members,plant_requests,plant_cmms_dispatch TO ${identifier}` });
+    await tx.run({ sqlite: "", postgres: `GRANT SELECT,INSERT ON plant_investigations TO ${identifier}` });
     await tx.run({ sqlite: "", postgres: `GRANT SELECT ON plant_admissions TO ${identifier}` });
     await tx.run({ sqlite: "", postgres: `GRANT INSERT(email,desired_version,updated_at),
       UPDATE(desired_version,updated_at,dispatch_error) ON plant_admissions TO ${identifier}` });

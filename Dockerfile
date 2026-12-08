@@ -16,6 +16,7 @@ COPY client/ client/
 COPY scripts/ scripts/
 COPY test/ test/
 COPY integration/ integration/
+COPY eval/voice-benchmark/lib/ eval/voice-benchmark/lib/
 RUN --network=none npm run typecheck && npm test
 
 FROM dependencies AS production-dependencies

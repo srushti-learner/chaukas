@@ -65,12 +65,21 @@ test("disabled assistance preserves native abstention without any metadata, Goog
   expect(call).not.toHaveBeenCalled();
   expect(authorise).not.toHaveBeenCalled();
 });
-test("recognised negation returns native abstention and visible clarification metadata rather than translating around it", async () => {
+test("a negation-changing translation is rejected by independent screening before assisted retrieval", async () => {
   const { k, call, add, authorise } = await setup();
   await add();
+  call.mockImplementationOnce(async () => {
+    const result = new GenerateContentResponse();
+    result.candidates = [{ finishReason: FinishReason.STOP, content: { parts: [{ text: JSON.stringify({ language: "ta", query: english }) }] } }];
+    return result;
+  }).mockImplementationOnce(async () => {
+    const result = new GenerateContentResponse();
+    result.candidates = [{ finishReason: FinishReason.STOP, content: { parts: [{ text: JSON.stringify({ verdict: "different" }) }] } }];
+    return result;
+  });
   expect(await k.ask(demoReader, "press 4", "மோட்டாரில் இல்லாத லேபிள் எது?", undefined, authorise))
-    .toMatchObject({ status: "no_evidence", retrieval: { status: "not_used", reason: "unsupported_question" } });
-  expect(call).not.toHaveBeenCalled();
+    .toMatchObject({ status: "no_evidence", retrieval: { status: "not_used", reason: "meaning_unverified" } });
+  expect(call).toHaveBeenCalledTimes(2);
 });
 test("known concurrent approved revisions abstain and escalate without remote assistance transfers", async () => {
   const { k, call, add, authorise, provider } = await setup();
@@ -207,4 +216,18 @@ test("a nonresponding translation shares the Knowledge deadline; aborting the ca
   const pending = k.ask(demoReader, "press 4", tamil, controller.signal, authorise);
   controller.abort();
   await expect(pending).rejects.toThrow();
+});
+test("a prepared question translation is reused by the later ask, which still retrieves and cites current sources", async () => {
+  const { k, call, add, authorise } = await setup(true, 50);
+  await add();
+  k.prepareQuestion(demoReader, "press 4", tamil, authorise);
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+  // The prepared work did not cost this ask its own deadline: the translation is not repeated.
+  const result = await k.ask(demoReader, "press 4", tamil, undefined, authorise);
+  expect(result).toMatchObject({ status: "success", evidence: [{ quote: "The label on the synthetic motor is blue." }],
+    retrieval: { original_question: tamil, mode: "assisted" } });
+  expect(call).toHaveBeenCalledTimes(2);
+  // A preparation is used once; a repeated question is translated afresh.
+  await k.ask(demoReader, "press 4", tamil, undefined, authorise);
+  expect(call).toHaveBeenCalledTimes(4);
 });

@@ -17,6 +17,8 @@ export const NUM_MISMATCH_PENALTY = 0.6;
 export const RESOLVE_MIN = 0.88; // best score needed to resolve without asking
 export const RESOLVE_MARGIN = 0.12; // lead over the runner-up needed to resolve without asking
 export const AMBIGUOUS_MIN = 0.6; // below this the name is treated as unknown
+/** Words that say "a machine" without saying which kind, so they never narrow a lookup to a type. */
+const GENERIC_EQUIPMENT_WORDS = new Set(["machine", "machines", "mashin", "मशीन", "equipment", "asset", "unit", "line", "लाइन"]);
 
 export type Kind = "machine" | "part";
 
@@ -297,7 +299,20 @@ export class AliasIndex {
       if (family.length) return { status: "ambiguous", query: q,
         candidates: family.map(([id, label]) => ({ kind, id, label, score: 1, alias: q })) };
     }
-    const scored = this.scored(kind, q);
+    let scored = this.scored(kind, q);
+    if (kind === "machine") {
+      // A whole equipment word the worker said ("press") names a type; letter-level fuzz must not trade it for a
+      // record that merely contains those letters ("com-press-or 2") because the number happens to agree.
+      const typed = this.typeMatches(q);
+      if (typed.size) {
+        const qn = numbers(q), fuzzed = new Map(scored.map(c => [c.id, c]));
+        scored = [...typed].map(id => fuzzed.get(id) ?? { kind, id, label: this.label(kind, id), score: 0, alias: q })
+          .sort((x, y) => y.score - x.score || (x.label < y.label ? -1 : 1));
+        // The type is certain even when no number agrees: every record of it is a candidate to offer, never "unknown".
+        if (!scored.some(c => c.score >= RESOLVE_MIN && numbers(normalize(c.label)) === qn))
+          return { status: "ambiguous", query: q, candidates: scored.map(c => ({ ...c, score: Math.max(c.score, AMBIGUOUS_MIN) })) };
+      }
+    }
     if (!scored.length) return { status: "unknown", query: q, candidates: [] };
     const first = scored[0];
     const second = scored.length > 1 ? scored[1].score : 0;
@@ -306,6 +321,16 @@ export class AliasIndex {
     }
     if (first.score >= AMBIGUOUS_MIN) return { status: "ambiguous", query: q, candidates: scored.slice(0, 3) };
     return { status: "unknown", query: q, candidates: scored.slice(0, 3) };
+  }
+
+  /** Machines one of whose names contains a whole, specific word of the query (generic words like "machine" excluded). */
+  private typeMatches(q: string): Set<string> {
+    const words = new Set(q.split(" ").filter(w => w.length >= 3 && /^\p{L}+$/u.test(w) && !GENERIC_EQUIPMENT_WORDS.has(w)));
+    const found = new Set<string>(), b = this.b.machine;
+    if (!words.size) return found;
+    for (let i = 0; i < b.norms.length; i++)
+      if (b.norms[i].split(" ").some(w => words.has(w))) found.add(b.ids[i]);
+    return found;
   }
 
   shortlist(kind: Kind, text: string, n = 8): [string, string][] {

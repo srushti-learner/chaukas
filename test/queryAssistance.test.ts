@@ -68,15 +68,51 @@ test.each([undefined, FinishReason.MAX_TOKENS, FinishReason.SAFETY, FinishReason
       .rejects.toMatchObject({ reason: "invalid_output" });
     expect(call).toHaveBeenCalledTimes(1);
   });
-test.each([
-  "What color is the label?", "मोटर का लेबल नीला नहीं है?", "மோட்டாரில் இல்லாத லேபிள் எது?",
-  "మోటారు లేబుల్ నీలం కాదు?", "লেবেল নীল নয়?", "जर मोटर बंद असेल तर लेबल कुठे आहे?",
-  "மற்ற மோட்டாரை விட இந்த லேபிள் பெரியதா?", "अगर मोटर बंद है तो लेबल कहाँ है?",
-])("recognised English or complex questions keep native retrieval without a remote transfer: %s", async question => {
+test("recognised English questions keep native retrieval without a remote transfer", async () => {
   const { assistant, call } = setup(), check = vi.fn(async () => {});
-  expect(await assistant.assist(question, new AbortController().signal, check)).toMatchObject({ status: "not_used" });
+  expect(await assistant.assist("What color is the label?", new AbortController().signal, check))
+    .toMatchObject({ status: "not_used", reason: "english_question" });
   expect(call).not.toHaveBeenCalled();
   expect(check).not.toHaveBeenCalled();
+});
+test("a verbatim worker question in Latin script is classified by meaning, so romanized Hinglish is translated", async () => {
+  const hinglish = "Press se khat khat ki awaaz aa rahi hai aur oil bhi tapak raha hai";
+  const search = "Why is the press making a knocking sound and leaking oil?";
+  const { assistant, call } = setup([{ language: "hi", query: search }, { verdict: "equivalent" }]);
+  expect(await assistant.assist(hinglish, new AbortController().signal, async () => {}))
+    .toMatchObject({ status: "not_used", reason: "english_question" });
+  expect(call).not.toHaveBeenCalled();
+  expect(await assistant.assist(hinglish, new AbortController().signal, async () => {}, { romanized: true }))
+    .toEqual({ status: "ready", query: search, language: "hi" });
+  expect(call).toHaveBeenCalledTimes(2);
+});
+test("romanized opt-in keeps English questions native and fails closed on native script labelled English", async () => {
+  const { assistant } = setup([{ language: "en", query: english }, { language: "en", query: english }]);
+  expect(await assistant.assist(english, new AbortController().signal, async () => {}, { romanized: true }))
+    .toEqual({ status: "not_used", reason: "english_question" });
+  await expect(assistant.assist(tamil, new AbortController().signal, async () => {}, { romanized: true }))
+    .rejects.toMatchObject({ reason: "invalid_output" });
+});
+test.each([
+  "मोटर का लेबल नीला नहीं है?", "மோட்டாரில் இல்லாத லேபிள் எது?",
+  "మోటారు లేబుల్ నీలం కాదు?", "লেবেল নীল নয়?", "जर मोटर बंद असेल तर लेबल कुठे आहे?",
+  "மற்ற மோட்டாரை விட இந்த லேபிள் பெரியதா?", "अगर मोटर बंद है तो लेबल कहाँ है?",
+])("semantic screening can decline a native question without retrieval: %s", async question => {
+  const { assistant, call } = setup([{ language: "hi", query: "" }]), check = vi.fn(async () => {});
+  expect(await assistant.assist(question, new AbortController().signal, check))
+    .toMatchObject({ status: "not_used", reason: "unsupported_question" });
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(check).toHaveBeenCalledTimes(1);
+});
+test("negation does not itself prohibit a factual question, but changed meaning is independently rejected", async () => {
+  const question = "मोटर का लेबल नीला नहीं है?";
+  const preserved = setup([{ language: "hi", query: "Is the motor label not blue?" }, { verdict: "equivalent" }]);
+  expect(await preserved.assistant.assist(question, new AbortController().signal, async () => {}))
+    .toMatchObject({ status: "ready", query: "Is the motor label not blue?" });
+  const changed = setup([{ language: "hi", query: "Is the motor label blue?" }, { verdict: "different" }]);
+  expect(await changed.assistant.assist(question, new AbortController().signal, async () => {}))
+    .toEqual({ status: "not_used", reason: "meaning_unverified" });
+  expect(changed.call).toHaveBeenCalledTimes(2);
 });
 test("protected identifiers, units and native numerals survive exact-count markers without disclosure", async () => {
   const { assistant, call } = setup([
@@ -203,3 +239,15 @@ test.each([{ args: [] }, { args: ["--allow-google", "--fixture=synthetic-not-ope
     expect(JSON.parse(result.stderr)).toMatchObject({ status: "failed", stage: "inputs", providerCalls: [] });
     expect(result.stderr).toContain("budgets are required");
   });
+test("a translation that only drops the final question mark is still verified and used; declaratives stay rejected", async () => {
+  const hinglish = "zor se khatkhat ki awaaz aa rahi hai aur niche oil tapak raha hai, iska kaaran kya ho sakta hai?";
+  const unmarked = "Loud knocking sound and oil dripping underneath, what could be the cause";
+  const { assistant, call } = setup([{ language: "hi", query: unmarked }, { verdict: "equivalent" }]);
+  expect(await assistant.assist(hinglish, new AbortController().signal, async () => {}, { romanized: true }))
+    .toEqual({ status: "ready", query: `${unmarked}?`, language: "hi" });
+  expect(call).toHaveBeenCalledTimes(2);
+  vi.restoreAllMocks();
+  const declarative = setup([{ language: "hi", query: "Oil is dripping." }]);
+  await expect(declarative.assistant.assist(hinglish, new AbortController().signal, async () => {}, { romanized: true }))
+    .rejects.toMatchObject({ reason: "invalid_output" });
+});

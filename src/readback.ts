@@ -132,7 +132,8 @@ export function readbackSteps(action: Action, opts: { confirmWord?: string; chal
   } else if (action.name === "report_breakdown") {
     let s = `${m}, ${spokenNumericText(action.issue.trim(), numbers)}.`;
     if (action.parts[0]) s += ` ${line(action.parts[0])}.`;
-    lines.push(s);
+    // The worker confirms an action, not just a summary: say what "haan" will do.
+    lines.push(`${s} This raises a maintenance request.`);
     for (const p of action.parts.slice(1)) lines.push(`Also ${line(p)}.`);
   } else if (action.name === "request_part") {
     const where = action.machineId ? `, for ${m}` : "";

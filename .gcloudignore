@@ -23,6 +23,7 @@
 !client/fonts/*.woff2
 !client/fonts/*-OFL.txt
 !client/progress-speech.js
+!client/playback-queue.js
 !client/voice-start-buffer.js
 !scripts/
 !scripts/**/*.ts
@@ -32,3 +33,7 @@
 !test/**/*.ts
 !integration/
 !integration/**/*.ts
+!eval/
+!eval/voice-benchmark/
+!eval/voice-benchmark/lib/
+!eval/voice-benchmark/lib/**/*.ts

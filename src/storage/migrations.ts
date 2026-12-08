@@ -94,4 +94,11 @@ CREATE TABLE voice_conversations(
  expires_at DOUBLE PRECISION NOT NULL);
 CREATE INDEX voice_conversations_expiry ON voice_conversations(expires_at);
 `,
+}, {
+  version: 7,
+  sql: `
+CREATE TABLE plant_investigations(
+ request_id INTEGER PRIMARY KEY REFERENCES plant_requests(id),report TEXT NOT NULL,created_at DOUBLE PRECISION NOT NULL);
+ALTER TABLE plant_requests ADD COLUMN work_order_id INTEGER;
+`,
 }].map(migration => ({ ...migration, checksum: createHash("sha256").update(migration.sql).digest("hex") }));

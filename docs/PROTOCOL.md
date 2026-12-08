@@ -38,7 +38,23 @@ present in that Live message. Intermediate tool-call completion is suppressed ev
 after PCM starts. `output:"routing_error"` marks exhausted source routing with no
 approved answer audio. A final generation marker is not a playback/hearing receipt.
 
-The semantic `preview_request` tool accepts `show`, `confirm_machine`, `reject_machine`
+Normal Live sessions advertise only `dialogue_turn`. The names below remain the
+operation catalog, selected in `tool` with that operation's validated `slots`;
+they are not additional callable Live functions. A typical discussion plan is:
+
+```json
+{"act":"discuss_fault","confidence":0.9,"reply_language":"hi","purpose":"information","reference":"machine","observations":{"description":"बहुत आवाजें आ रही है"},"slots":{"machine":"मोटर पांच"}}
+```
+
+The gateway chooses the route from the act and current context. Only
+`request_action` can propose a write; `confirm` still requires independent actual
+hearing and complete readback. Low confidence clarifies. Unknowns, corrections and
+entity replies use the active conversation without manufacturing missing facts.
+The optional request quote must equal the entire current input; the gateway binds
+the actual input even when the model omits it. Normal calls cannot bypass the
+wrapper using a named operation. See [the full contract and audit](VOICE_INTENT.md).
+
+The semantic `preview_request` operation accepts `show`, `confirm_machine`, `reject_machine`
 or `cancel`, with turn kind `preview_request`/`correction` and operation `preview_request`
 (cancel may use kind `cancel`). Machine/issue and optional priority quote are exact current
 input spans. Priority is `NONE|LOW|MEDIUM|HIGH`; `priority_relation:set|remove` distinguishes

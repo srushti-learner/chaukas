@@ -240,7 +240,7 @@ export function createApp(opts: AppOptions = {}): App {
       expires: signedIn ? await identities!.sessions.require(principal!.appSession!, identity.subject) : Date.now() + CONVERSATION_LIFETIME };
   };
   const memberships = identities?.memberships;
-  const workflow = memberships ? new PlantWorkflow(memberships.db, memberships, cfg) : undefined;
+  const workflow = memberships ? new PlantWorkflow(memberships.db, memberships, cfg, { localWorkOrders: cfg.cmmsProvider === "local" }) : undefined;
   const enterpriseReview = memberships && workflow && knowledge ? new PlantReview(cfg, memberships, workflow, knowledge, opts.enterpriseHttp) : undefined;
   const principals = new WeakMap<http.IncomingMessage, CloudPrincipal>();
   const scopedIndices = new WeakMap<http.IncomingMessage, AliasIndex>();
@@ -651,7 +651,10 @@ export function createApp(opts: AppOptions = {}): App {
     let saveChain = Promise.resolve();
     const checkpoint = (paused = false): Promise<void> => {
       if (!lease || !scope) return Promise.resolve();
-      const currentLease = lease, currentScope = scope, memory = snapshot(session);
+      let memory: ReturnType<typeof snapshot>;
+      // A state that fails validation must not escape as a synchronous throw (from a socket close it kills the server).
+      try { memory = snapshot(session); } catch (error) { return Promise.reject(error); }
+      const currentLease = lease, currentScope = scope;
       session.conversationDraft = memory.draft;
       const write = saveChain = saveChain.then(() => conversations.save(currentLease, currentScope, memory, paused));
       conversationWrites.add(write);

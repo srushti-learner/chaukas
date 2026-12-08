@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
+import path from "node:path";
 import { configFromEnv, defaultConfig } from "../src/config.js";
 import { connect } from "../src/db.js";
 import { createLocalDemoAccounts } from "../src/localAccounts.js";
 import { createApp } from "../src/server.js";
-import { demoEngineer, demoHistoryReader, demoObservationDocument } from "./ragFixtures.js";
+import { AUDIT_TRAIL_DIR, AuditTrail } from "./auditTrail.js";
+import { demoEngineer, demoHistoryReader, demoObservationDocument, demoTroubleshootingDocument } from "./ragFixtures.js";
 
 for (const file of ["secrets.env", ".env"]) if (existsSync(file)) process.loadEnvFile(file);
 const port = Number(process.env.DEMO_PORT ?? 8111);
@@ -14,6 +16,8 @@ const cfg = defaultConfig({
   dbPath: ":memory:", environment: "development", deploymentMode: "local",
   cmmsProvider: "local", maintainxWritesEnabled: false, webAnswersEnabled: false,
   ragEnabled: true, ragTransferApproved: true,
+  // Indexed English guidance needs a literal English search translation for romanised Hinglish fault descriptions.
+  ragQueryAssistance: process.argv.includes("--index-documents"),
   plantTenant: demoEngineer.tenant, plantSite: demoEngineer.site,
   voicePlanDiagnosticsEnabled: true, secondListenHintDiagnosticsEnabled: true,
   secondListenEnabled: !process.argv.includes("--without-second-listen"),
@@ -28,14 +32,25 @@ const conn = connect(":memory:");
 const localAccounts = await createLocalDemoAccounts(cfg, conn);
 const app = createApp({ cfg, conn, localDemo: true, localDemoLive: true, secondListener: "auto", localAccounts });
 app.chaukas.executor.cmmsRead = demoHistoryReader(conn);
-const close = async () => { try { await app.close(); } finally { conn.close(); } };
+// The in-memory audit would vanish with the process; mirror it to a gitignored file for `npm run audit-view`.
+const auditTrail = new AuditTrail(conn, path.join(AUDIT_TRAIL_DIR,
+  `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.env.DEMO_SOURCE_REVISION ?? "working-tree"}-${port}.jsonl`));
+auditTrail.start();
+const close = async () => {
+  try { await app.close(); } finally {
+    try { await app.chaukas.flushAudit(); } catch { /* the trail still keeps every row already written */ }
+    auditTrail.stop();
+    conn.close();
+  }
+};
 try {
   for (const asset of demoEngineer.assets) {
-    const { manifest, bytes } = demoObservationDocument(asset);
-    await app.chaukas.knowledge!.registerAsset(demoEngineer, asset, manifest.model);
-    const doc = await app.chaukas.knowledge!.ingest(demoEngineer, manifest, bytes);
-    if (process.argv.includes("--index-documents")) await app.chaukas.knowledge!.decide(demoEngineer, doc.id,
-      doc.checksum, "approved", "Synthetic fixture author reviewed this exact reference; no real plant approval is asserted.");
+    await app.chaukas.knowledge!.registerAsset(demoEngineer, asset, demoObservationDocument(asset).manifest.model);
+    for (const { manifest, bytes } of [demoObservationDocument(asset), demoTroubleshootingDocument(asset)]) {
+      const doc = await app.chaukas.knowledge!.ingest(demoEngineer, manifest, bytes);
+      if (process.argv.includes("--index-documents")) await app.chaukas.knowledge!.decide(demoEngineer, doc.id,
+        doc.checksum, "approved", "Synthetic fixture author reviewed this exact reference; no real plant approval is asserted.");
+    }
   }
   await new Promise<void>((resolve, reject) => {
     app.server.once("error", reject);
@@ -46,7 +61,8 @@ try {
     synthetic: true, database: "disposable memory", cmmsWrites: "local store only",
     signIn: "Home → Sign in → Sign in as Worker / Engineer / Admin (sample @plant.example aliases)",
     secondListen: cfg.secondListenEnabled, redactedHintTrace: true,
-    indexedDocuments: process.argv.includes("--index-documents") }));
+    indexedDocuments: process.argv.includes("--index-documents"),
+    auditTrail: auditTrail.file, auditView: "npm run audit-view -- --follow" }));
   console.log("Gemini calls bill to the configured account/project. No live plant records or cloud deployment are used.");
   console.log("Documents are synthetic. Without --index-documents, retrieval is deliberately unqualified/unapproved.");
   process.once("SIGTERM", () => void close().then(() => process.exit(0)));

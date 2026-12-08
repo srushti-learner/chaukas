@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Session } from "./pipeline.js";
-import type { FaultDiscussion } from "./faultConversation.js";
+import { MAX_MACHINE_CHOICES, type FaultDiscussion } from "./faultConversation.js";
 import { LANGUAGES, type Language } from "./language.js";
 import { KnowledgeError, type PlantIdentity } from "./knowledge.js";
 import type { NumberSpeech } from "./numberSpeech.js";
@@ -76,11 +76,14 @@ function symptom(value: unknown): value is FaultDiscussion {
     && typeof value.scope === "string" && value.scope.length <= 30_000
     && ["machine", "unresolvedMachine", "machineCandidate", "description", "onset", "pattern", "lastInput"].every(k => value[k] === undefined || text(value[k]))
     && (value.rejectedMachines === undefined || Array.isArray(value.rejectedMachines) && value.rejectedMachines.length <= 8 && value.rejectedMachines.every(text))
-    && (value.machineChoices === undefined || Array.isArray(value.machineChoices) && value.machineChoices.length <= 3 && value.machineChoices.every(text))
+    && (value.machineChoices === undefined || Array.isArray(value.machineChoices) && value.machineChoices.length <= MAX_MACHINE_CHOICES && value.machineChoices.every(text))
     && (value.missingMachineCategory === undefined || typeof value.missingMachineCategory === "string"
       && assetNameCategory(value.missingMachineCategory) === value.missingMachineCategory)
     && (value.machineHelp === undefined || typeof value.machineHelp === "string" && ["list", "supervisor", "paused"].includes(value.machineHelp))
     && (value.machinePromptFingerprint === undefined || typeof value.machinePromptFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.machinePromptFingerprint))
+    && (value.requestOffered === undefined || typeof value.requestOffered === "boolean")
+    && (value.historyDeclined === undefined || typeof value.historyDeclined === "boolean")
+    && (value.urgent === undefined || typeof value.urgent === "boolean")
     && (value.observedAt === undefined || time(value.observedAt))
     && (value.onsetObservedAt === undefined || time(value.onsetObservedAt));
 }
@@ -121,6 +124,8 @@ export function snapshot(session: Session): ConversationMemory {
   const memory: ConversationMemory = { version: 1, turns: session.conversationTurns.slice(-MAX_TURNS),
     language: session.language, numbers: { ...session.numberSpeech },
     ...(session.symptom ? { symptom: structuredClone(session.symptom) } : {}), ...(draft ? { draft } : {}) };
+  // Document quotations are re-read after a resume (evidence is dropped on restore), so they are never stored.
+  if (memory.symptom) delete memory.symptom.guidance;
   return decode(JSON.stringify(memory));
 }
 export function restore(session: Session, memory: ConversationMemory): void {
@@ -131,6 +136,7 @@ export function restore(session: Session, memory: ConversationMemory): void {
   if (memory.symptom) {
     session.symptom = structuredClone(memory.symptom);
     delete session.symptom.evidence;
+    delete session.symptom.guidance;
   }
 }
 export function modelConversationContext(memory: ConversationMemory): string {

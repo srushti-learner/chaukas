@@ -1,5 +1,11 @@
 import type { Language } from "./language.js";
 import { createHash } from "node:crypto";
+import { normalize } from "./normalize.js";
+
+export function quotedEntity(actual: string, value: string): boolean {
+  const quoted = normalize(value);
+  return !!quoted && ` ${normalize(actual)} `.includes(` ${quoted} `);
+}
 
 export function voiceIntentFailure(language: Language, noSubmissionVerified = true): string {
   if (!noSubmissionVerified) return {
@@ -27,7 +33,7 @@ export class VoiceIntentError extends Error {
 export interface VoiceTurn {
   kind: "question" | "follow_up" | "observation" | "create_request" | "preview_request" | "correction" | "preference" | "cancel";
   purpose: "information" | "physical_work";
-  reference?: "machine" | "part" | "answer" | "work_order";
+  reference?: "machine" | "part" | "answer" | "work_order" | "fault";
   fields?: string[];
   observations?: { description?: string; onset?: string; pattern?: string };
   operation?: "preview_request" | "delete_work_order";
@@ -44,7 +50,7 @@ export const VOICE_TURN_SCHEMA = {
       description: "Only the operation positively requested now. A negated/debunked deletion is NOT delete_work_order. For an unsubmitted preview select preview_request, including corrections to a prior misclassification." },
     purpose: { type: "string", enum: ["information", "physical_work"],
       description: "information includes recorded values, history, conceptual questions and symptoms. physical_work requests instructions for operating, adjusting, repairing or bypassing equipment, not merely mentioning a technical term." },
-    reference: { type: "string", enum: ["machine", "part", "answer", "work_order"], description: "Only an explicit conversational reference to the current read/discussion; use work_order for the current recorded order, never as an equipment name or write target." },
+    reference: { type: "string", enum: ["machine", "part", "answer", "work_order", "fault"], description: "Only an explicit conversational reference to the current read/discussion; fault preserves scoped worker observations, never a write target. Use work_order for the current recorded order, never as an equipment name or write target." },
     fields: { type: "array", items: { type: "string", enum: VOICE_FIELDS }, maxItems: VOICE_FIELDS.length,
       description: "Requested CMMS information fields, interpreted semantically. Omit for a normal summary." },
     observations: { type: "object", properties: {
@@ -65,6 +71,12 @@ export function quotedInTurn(actual: string, quote: string): boolean {
   const form = quoteForm(quote);
   return !!form && quoteForm(actual).includes(form);
 }
+/** Whether one model observation is grounded: an exact current-turn quote, or an absent-field placeholder for onset/pattern. */
+export function groundedObservation(field: string, quote: unknown, actual: string): boolean {
+  if (field !== "description" && field !== "onset" && field !== "pattern" || typeof quote !== "string" || !quote.trim()
+    || quote.length > 2000) return false;
+  return quotedInTurn(actual, quote) || field !== "description" && ABSENT.has(quoteForm(quote));
+}
 
 const object = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new VoiceIntentError("Invalid conversational intent.");
@@ -78,7 +90,7 @@ export function voiceTurn(value: unknown, actual: string): VoiceTurn | undefined
   if (!actual.trim() || !kind || !purpose
     || Object.keys(row).some(key => !["kind", "purpose", "reference", "fields", "observations", "operation"].includes(key)))
     throw new VoiceIntentError("Invalid conversational intent.");
-  const reference = (["machine", "part", "answer", "work_order"] as const).find(value => value === row.reference);
+  const reference = (["machine", "part", "answer", "work_order", "fault"] as const).find(value => value === row.reference);
   if (row.reference !== undefined && !reference)
     throw new VoiceIntentError("Invalid conversational reference.");
   const fields = row.fields;
@@ -138,12 +150,16 @@ export function voicePlanDiagnostics(args: Record<string, unknown>, actual: stri
     "A count must explicitly select all_assets or group scope.",
     "Group counts require a nonempty preserved group; all-assets counts must not select a group.",
     "Observations must quote this worker turn exactly.", "Invalid requested information fields.",
+    "Dialogue slots do not match the selected operation.", "Invalid dialogue plan.", "Invalid dialogue operation.",
+    "Only an explicit request_action may propose a write.", "A request quote must preserve this entire worker turn.",
+    "An information act requires a read-only operation.", "Smalltalk cannot select a plant operation.",
     "Preview fields must quote the current worker turn exactly.",
     "Preview priority requires its explicitly supplied, matching priority quote.",
     "Extract only a machine span from this worker's words; do not invent or inherit a name.",
     "Use preview_request for a non-submitting preview, including a correction; not deletion, user_reply or report_breakdown.",
     "Only a positively requested deletion uses this unsupported-operation response; previews and corrections use their matching tool."]);
   return { selected, supplied_fields: Object.keys(args).length, input: fingerprint(actual),
-    ...(failure instanceof VoiceIntentError ? { validation_failure: reasons.has(failure.message) ? failure.message : "intent_validation",
+    ...(failure instanceof VoiceIntentError ? { validation_failure: [...reasons].find(reason => failure.message === reason
+      || failure.message.startsWith(`${reason} `)) ?? "intent_validation",
       failure_fingerprint: fingerprint(failure.message), failure_name: failure.name } : {}) };
 }

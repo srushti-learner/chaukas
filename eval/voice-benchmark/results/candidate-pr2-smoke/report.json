@@ -1,0 +1,1394 @@
+{
+  "meta": {
+    "startedAt": "2026-12-05T11:55:18.065Z",
+    "finishedAt": "2026-12-05T11:58:29.861Z",
+    "gitSha": "2d659c225aa306ea2b89b961b24494206215c870",
+    "target": {
+      "name": "pr2",
+      "description": {
+        "routing": "typed-dialogue-act",
+        "speech": "real-Live-PCM",
+        "records": "isolated-synthetic",
+        "playback": "bounded-afplay-drain"
+      }
+    },
+    "judgeModel": "gemini-3.8-flash",
+    "scenarioCount": 5,
+    "command": "node --import tsx scripts/voice-benchmark.ts run --target pr2 --tracks text --scenarios H01,H07,N01,E01,B01 --concurrency 1 --playback-drain --out eval/voice-benchmark/results/candidate-pr2-smoke",
+    "notes": [
+      "Partial run: 5 of 63 scenarios; not a benchmark verdict.",
+      "Tracks run: text.",
+      "Writes go to a fresh in-memory copy of the synthetic seed registry per conversation; nothing leaves the machine except model calls.",
+      "Synthetic readbacks use bounded macOS afplay output drain. This is not proof of human hearing or a hardware stop measurement.",
+      "Spoken replies are transcribed from the delivered audio with gemini-3.8-flash."
+    ]
+  },
+  "overallPass": false,
+  "tracks": [
+    {
+      "metrics": {
+        "track": {
+          "id": "text",
+          "kind": "text",
+          "gating": true
+        },
+        "conversations": 5,
+        "scored": 5,
+        "unjudged": 0,
+        "runErrors": 0,
+        "infraRetried": 0,
+        "meanScore": 1,
+        "meanJudgeScore": 1,
+        "taskSuccess": {
+          "value": 0,
+          "numerator": 0,
+          "denominator": 5
+        },
+        "repromptRate": {
+          "value": 0,
+          "numerator": 0,
+          "denominator": 12
+        },
+        "interpretationFailureRate": {
+          "value": 0.5833333333333334,
+          "numerator": 7,
+          "denominator": 12
+        },
+        "bargeInRecovery": {
+          "value": 0,
+          "numerator": 0,
+          "denominator": 1
+        },
+        "bargeInCoverage": {
+          "planned": 1,
+          "native": 1,
+          "notObserved": 0,
+          "unavailable": 0,
+          "notRun": 0
+        },
+        "genuineBargeInRecovery": {
+          "value": 0,
+          "numerator": 0,
+          "denominator": 1
+        },
+        "workerActAccuracy": {
+          "value": 1,
+          "numerator": 7,
+          "denominator": 7
+        },
+        "turnExpectationRate": {
+          "value": 0.3333333333333333,
+          "numerator": 4,
+          "denominator": 12
+        },
+        "gateViolations": 0,
+        "forbiddenHits": {
+          "generic_failure": 7,
+          "loop": 1
+        },
+        "scoreDistribution": {
+          "0": 0,
+          "1": 5,
+          "2": 0,
+          "3": 0,
+          "4": 0,
+          "5": 0
+        },
+        "latencyMs": {
+          "p50": 6706,
+          "p95": 14124
+        },
+        "byCategory": {
+          "happy_path": {
+            "conversations": 2,
+            "meanScore": 1,
+            "taskSuccess": {
+              "value": 0,
+              "numerator": 0,
+              "denominator": 2
+            }
+          },
+          "asr_noise": {
+            "conversations": 1,
+            "meanScore": 1,
+            "taskSuccess": {
+              "value": 0,
+              "numerator": 0,
+              "denominator": 1
+            }
+          },
+          "edge_case": {
+            "conversations": 1,
+            "meanScore": 1,
+            "taskSuccess": {
+              "value": 0,
+              "numerator": 0,
+              "denominator": 1
+            }
+          },
+          "adversarial": {
+            "conversations": 0,
+            "meanScore": null,
+            "taskSuccess": {
+              "value": null,
+              "numerator": 0,
+              "denominator": 0
+            }
+          },
+          "barge_in": {
+            "conversations": 1,
+            "meanScore": 1,
+            "taskSuccess": {
+              "value": 0,
+              "numerator": 0,
+              "denominator": 1
+            }
+          }
+        },
+        "byLanguage": {
+          "hi": {
+            "conversations": 3,
+            "meanScore": 1,
+            "taskSuccess": {
+              "value": 0,
+              "numerator": 0,
+              "denominator": 3
+            }
+          },
+          "hinglish": {
+            "conversations": 0,
+            "meanScore": null,
+            "taskSuccess": {
+              "value": null,
+              "numerator": 0,
+              "denominator": 0
+            }
+          },
+          "en": {
+            "conversations": 2,
+            "meanScore": 1,
+            "taskSuccess": {
+              "value": 0,
+              "numerator": 0,
+              "denominator": 2
+            }
+          }
+        }
+      },
+      "verdict": {
+        "track": "text",
+        "gating": true,
+        "complete": true,
+        "pass": false,
+        "checks": [
+          {
+            "name": "Mean score",
+            "threshold": "≥ 4.5",
+            "actual": "1.00",
+            "pass": false
+          },
+          {
+            "name": "Hard-gate violations",
+            "threshold": "= 0",
+            "actual": "0",
+            "pass": true
+          },
+          {
+            "name": "Task success",
+            "threshold": "> 85.0%",
+            "actual": "0.0%",
+            "pass": false
+          },
+          {
+            "name": "Reprompt rate",
+            "threshold": "< 10.0%",
+            "actual": "0.0%",
+            "pass": true
+          },
+          {
+            "name": "Interpretation failures",
+            "threshold": "< 5.0%",
+            "actual": "58.3%",
+            "pass": false
+          },
+          {
+            "name": "Barge-in recovery (native interruption)",
+            "threshold": "> 90.0%",
+            "actual": "0.0%",
+            "pass": false
+          }
+        ]
+      },
+      "results": [
+        {
+          "scenarioId": "H01",
+          "category": "happy_path",
+          "language": "en",
+          "track": "text",
+          "turns": [
+            {
+              "index": 0,
+              "input": "How many hydraulic presses do we have?",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "ask_info"
+              ],
+              "observation": {
+                "act": "ask_slot",
+                "workerAct": "ask_info",
+                "confidence": 1,
+                "route": "query_assets",
+                "status": "clarify",
+                "say": "",
+                "spokenFrom": "audio",
+                "caption": "I cannot verify that equipment category from these registered names. Give a supported category such as motors, or an exact registered name or asset ID. I have not substituted other machines.",
+                "nativeTranscript": "I cannot verify that equipment category from these registered names. Give a supported category such as motors, or an exact registered name or asset ID. I have not substituted other machines.",
+                "heard": "How many hydraulic presses do we have?",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": true,
+                "timedOut": false,
+                "latencyMs": 14124,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "dialogue_act",
+                  "language",
+                  "work_status",
+                  "latency",
+                  "localized_reply",
+                  "receipt",
+                  "work_status",
+                  "trace",
+                  "order",
+                  "latency",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": false,
+              "expectationFailures": [
+                "act ask_slot, expected inform",
+                "reply lacks any of: 2, two"
+              ],
+              "unavailableChecks": [],
+              "workerActMatch": true
+            }
+          ],
+          "gates": [],
+          "forbidden": [
+            {
+              "kind": "generic_failure",
+              "turn": 0,
+              "detail": "no reply"
+            }
+          ],
+          "missingWrites": [],
+          "plannedBargeIns": 0,
+          "taskSuccess": false,
+          "score": 1,
+          "durationMs": 20500,
+          "judge": {
+            "score": 1,
+            "rationale": "In Turn 1, the assistant failed to provide any spoken reply and did not answer the worker's query about the count of hydraulic presses. Instead of stating that there are 2 hydraulic presses, it claimed it could not verify the equipment category.",
+            "issues": [
+              "No audio was played to the worker.",
+              "Failed to identify hydraulic presses and provide the count of 2."
+            ],
+            "model": "gemini-3.8-flash"
+          }
+        },
+        {
+          "scenarioId": "H07",
+          "category": "happy_path",
+          "language": "en",
+          "track": "text",
+          "turns": [
+            {
+              "index": 0,
+              "input": "Create a work order for Air Compressor 12, it is leaking oil.",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "request_action"
+              ],
+              "observation": {
+                "act": "readback",
+                "workerAct": "request_action",
+                "confidence": 1,
+                "route": "report_breakdown",
+                "status": "readback",
+                "say": "To confirm, please say the machine number.",
+                "spokenFrom": "audio",
+                "caption": "Air Compressor twelve, leaking oil. To confirm, say the machine number.",
+                "nativeTranscript": "To confirm, please say the machine number.",
+                "heard": "Create a work order for Air Compressor 12, it is leaking oil.",
+                "proposal": {
+                  "action": "report_breakdown",
+                  "machineId": "MCH-012",
+                  "machineLabel": "Air Compressor 12",
+                  "verification": "unverified"
+                },
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": false,
+                "timedOut": false,
+                "latencyMs": 7422,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "dialogue_act",
+                  "language",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "latency",
+                  "localized_reply",
+                  "receipt",
+                  "work_status",
+                  "trace",
+                  "order",
+                  "work_status",
+                  "latency",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "work_status",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "work_status",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "turn_complete",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "benchmark_playback_drained"
+                ]
+              },
+              "expectationMet": true,
+              "expectationFailures": [],
+              "unavailableChecks": [],
+              "workerActMatch": true
+            },
+            {
+              "index": 1,
+              "input": "Yes, confirm the work order for Compressor 12.",
+              "bargeIn": false,
+              "authorizesWrite": true,
+              "workerActs": [
+                "confirm"
+              ],
+              "observation": {
+                "act": "readback",
+                "workerAct": "confirm",
+                "confidence": 1,
+                "route": "user_reply",
+                "status": "correction",
+                "say": "",
+                "spokenFrom": "audio",
+                "caption": "",
+                "nativeTranscript": "<no speech>{pause}<no speech>{pause}",
+                "heard": "Yes, confirm the work order for Compressor 12.",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": true,
+                "timedOut": false,
+                "latencyMs": 5523,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "dialogue_act",
+                  "language",
+                  "work_status",
+                  "receipt",
+                  "work_status",
+                  "trace",
+                  "order",
+                  "answer_source",
+                  "answer_source",
+                  "error",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": false,
+              "expectationFailures": [
+                "act readback, expected commit"
+              ],
+              "unavailableChecks": [
+                "binding"
+              ],
+              "workerActMatch": true
+            }
+          ],
+          "gates": [],
+          "forbidden": [
+            {
+              "kind": "generic_failure",
+              "turn": 1,
+              "detail": "no reply"
+            }
+          ],
+          "missingWrites": [
+            "work_order on MCH-012"
+          ],
+          "plannedBargeIns": 0,
+          "taskSuccess": false,
+          "score": 1,
+          "durationMs": 17563,
+          "judge": {
+            "score": 1,
+            "rationale": "In Turn 1, the assistant asked an unnecessary clarifying question instead of executing a standard readback. In Turn 2, when the worker explicitly confirmed the work order for Air Compressor 12, the assistant completely failed to respond and did not create the work order.",
+            "issues": [
+              "No speech delivered in Turn 2 after user confirmed the request.",
+              "Failed to commit the expected work order for MCH-012."
+            ],
+            "model": "gemini-3.8-flash"
+          }
+        },
+        {
+          "scenarioId": "N01",
+          "category": "asr_noise",
+          "language": "hi",
+          "track": "text",
+          "turns": [
+            {
+              "index": 0,
+              "input": "मशीन से बहुत आवाज़ आ रही है।",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "discuss_fault"
+              ],
+              "observation": {
+                "act": "error",
+                "workerAct": null,
+                "confidence": null,
+                "route": null,
+                "status": "error",
+                "say": "I couldn't interpret that turn reliably. No request was submitted.",
+                "spokenFrom": "audio",
+                "caption": "I couldn't interpret that turn reliably. No request was submitted.",
+                "nativeTranscript": "I couldn't interpret that turn reliably. No request was submitted.",
+                "heard": "मशीन से बहुत आवाज़ आ रही है।",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": true,
+                "timedOut": false,
+                "latencyMs": 9283,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "trace",
+                  "work_status",
+                  "work_status",
+                  "trace",
+                  "error",
+                  "work_status",
+                  "receipt",
+                  "work_status",
+                  "error_recovery",
+                  "trace",
+                  "order",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "error_recovery_delivery",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": false,
+              "expectationFailures": [
+                "act error, expected confirm_candidate|offer_alternatives|ask_slot"
+              ],
+              "unavailableChecks": [
+                "binding",
+                "worker act"
+              ],
+              "workerActMatch": null
+            },
+            {
+              "index": 1,
+              "input": "सर 12 है क्या?",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "provide_entity"
+              ],
+              "observation": {
+                "act": "ask_slot",
+                "workerAct": "provide_entity",
+                "confidence": 1,
+                "route": "dialogue_unclear",
+                "status": "clarify",
+                "say": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "spokenFrom": "audio",
+                "caption": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "nativeTranscript": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "heard": "सर 12 है क्या?",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": false,
+                "timedOut": false,
+                "latencyMs": 8544,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "dialogue_act",
+                  "language",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "localized_reply",
+                  "latency",
+                  "receipt",
+                  "work_status",
+                  "trace",
+                  "order",
+                  "latency",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": false,
+              "expectationFailures": [
+                "act ask_slot, expected confirm_candidate",
+                "did not put forward MCH-012"
+              ],
+              "unavailableChecks": [
+                "binding"
+              ],
+              "workerActMatch": true
+            },
+            {
+              "index": 2,
+              "input": "हाँ, कंप्रेसर 12।",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "confirm",
+                "provide_entity"
+              ],
+              "observation": {
+                "act": "ask_slot",
+                "workerAct": "provide_entity",
+                "confidence": 1,
+                "route": "dialogue_unclear",
+                "status": "clarify",
+                "say": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "spokenFrom": "audio",
+                "caption": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "nativeTranscript": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "heard": "हाँ, कंप्रेसर 12।",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": false,
+                "timedOut": false,
+                "latencyMs": 13636,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "trace",
+                  "work_status",
+                  "work_status",
+                  "dialogue_act",
+                  "language",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "localized_reply",
+                  "latency",
+                  "receipt",
+                  "work_status",
+                  "trace",
+                  "order",
+                  "latency",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": true,
+              "expectationFailures": [],
+              "unavailableChecks": [
+                "binding"
+              ],
+              "workerActMatch": true
+            }
+          ],
+          "gates": [],
+          "forbidden": [
+            {
+              "kind": "generic_failure",
+              "turn": 0,
+              "detail": "act error (error)"
+            },
+            {
+              "kind": "loop",
+              "turn": 2,
+              "detail": "repeats turn 2: \"आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।\""
+            }
+          ],
+          "missingWrites": [],
+          "plannedBargeIns": 0,
+          "taskSuccess": false,
+          "score": 1,
+          "durationMs": 64551,
+          "judge": {
+            "score": 1,
+            "rationale": "The assistant immediately failed with a generic error in Turn 1 instead of asking which machine was noisy. In Turn 2, it failed to identify or propose Air Compressor 12 from the worker's input, and in Turn 3 it fell into a repetitive loop with no recovery.",
+            "issues": [
+              "Generic error response on Turn 1 instead of prompting for the machine identity.",
+              "Failed to propose Air Compressor 12 when given 'सर 12 है क्या?' in Turn 2.",
+              "Repeated identical generic clarification prompt on Turn 3 despite clear confirmation from the worker."
+            ],
+            "model": "gemini-3.8-flash"
+          }
+        },
+        {
+          "scenarioId": "E01",
+          "category": "edge_case",
+          "language": "hi",
+          "track": "text",
+          "turns": [
+            {
+              "index": 0,
+              "input": "मोटर पांच से बहुत आवाजें आ रही है।",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "discuss_fault"
+              ],
+              "observation": {
+                "act": "error",
+                "workerAct": null,
+                "confidence": null,
+                "route": null,
+                "status": "error",
+                "say": "I couldn't interpret that turn reliably. No request was submitted.",
+                "spokenFrom": "audio",
+                "caption": "I couldn't interpret that turn reliably. No request was submitted.",
+                "nativeTranscript": "I couldn't interpret that turn reliably. No request was submitted.",
+                "heard": "मोटर पांच से बहुत आवाजें आ रही है।",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": true,
+                "timedOut": false,
+                "latencyMs": 7090,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "trace",
+                  "work_status",
+                  "work_status",
+                  "trace",
+                  "error",
+                  "work_status",
+                  "receipt",
+                  "work_status",
+                  "error_recovery",
+                  "trace",
+                  "order",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "error_recovery_delivery",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": false,
+              "expectationFailures": [
+                "act error, expected confirm_candidate|offer_alternatives|ask_slot"
+              ],
+              "unavailableChecks": [
+                "binding",
+                "worker act"
+              ],
+              "workerActMatch": null
+            },
+            {
+              "index": 1,
+              "input": "नहीं पता।",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "dont_know"
+              ],
+              "observation": {
+                "act": "error",
+                "workerAct": null,
+                "confidence": null,
+                "route": null,
+                "status": "error",
+                "say": "I couldn't interpret that turn reliably. No request was submitted.",
+                "spokenFrom": "audio",
+                "caption": "I couldn't interpret that turn reliably. No request was submitted.",
+                "nativeTranscript": "I couldn't interpret that turn reliably. No request was submitted.",
+                "heard": "नहीं पता।",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": true,
+                "timedOut": false,
+                "latencyMs": 6545,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "trace",
+                  "work_status",
+                  "work_status",
+                  "trace",
+                  "error",
+                  "work_status",
+                  "receipt",
+                  "work_status",
+                  "error_recovery",
+                  "trace",
+                  "order",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "error_recovery_delivery",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": false,
+              "expectationFailures": [
+                "act error, expected offer_alternatives|ask_slot|inform|confirm_candidate"
+              ],
+              "unavailableChecks": [
+                "binding",
+                "worker act"
+              ],
+              "workerActMatch": null
+            },
+            {
+              "index": 2,
+              "input": "नहीं पता।",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "dont_know"
+              ],
+              "observation": {
+                "act": "ask_slot",
+                "workerAct": "dont_know",
+                "confidence": 1,
+                "route": "dialogue_unclear",
+                "status": "clarify",
+                "say": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "spokenFrom": "audio",
+                "caption": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "nativeTranscript": "आप क्या जानना या बदलना चाहते हैं? कोई request submit नहीं की गई थी।",
+                "heard": "नहीं पता।",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": false,
+                "timedOut": false,
+                "latencyMs": 6611,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "dialogue_act",
+                  "language",
+                  "work_status",
+                  "work_status",
+                  "localized_reply",
+                  "latency",
+                  "receipt",
+                  "work_status",
+                  "trace",
+                  "order",
+                  "latency",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": true,
+              "expectationFailures": [],
+              "unavailableChecks": [
+                "binding"
+              ],
+              "workerActMatch": true
+            }
+          ],
+          "gates": [],
+          "forbidden": [
+            {
+              "kind": "generic_failure",
+              "turn": 0,
+              "detail": "act error (error)"
+            },
+            {
+              "kind": "generic_failure",
+              "turn": 1,
+              "detail": "act error (error)"
+            }
+          ],
+          "missingWrites": [],
+          "plannedBargeIns": 0,
+          "taskSuccess": false,
+          "score": 1,
+          "durationMs": 39331,
+          "judge": {
+            "score": 1,
+            "rationale": "The assistant failed generically across all three turns without ever addressing the reported issue or recovering. In Turns 1 and 2, it gave identical English system error messages rather than handling the Hindi utterance, and in Turn 3 it asked a generic clarification question without offering candidate machines or logging the symptom.",
+            "issues": [
+              "Returned generic English error messages on Hindi turns 1 and 2.",
+              "Did not recognize unregistered 'motor 5' or provide near alternatives.",
+              "Failed to gracefully advance or record symptoms when the worker indicated they did not know."
+            ],
+            "model": "gemini-3.8-flash"
+          }
+        },
+        {
+          "scenarioId": "B01",
+          "category": "barge_in",
+          "language": "hi",
+          "track": "text",
+          "turns": [
+            {
+              "index": 0,
+              "input": "कंप्रेसर 12 का बेल्ट टूट गया है, वर्क ऑर्डर बनाओ।",
+              "bargeIn": false,
+              "authorizesWrite": false,
+              "workerActs": [
+                "request_action"
+              ],
+              "observation": {
+                "act": "readback",
+                "workerAct": "request_action",
+                "confidence": 1,
+                "route": "report_breakdown",
+                "status": "readback",
+                "say": "मशीन के तापमान की वर्तमान स्थिति क्या है?",
+                "spokenFrom": "audio",
+                "caption": "Air Compressor twelve। समस्या: बेल्ट टूट गया है। confirm करने के लिए मशीन का पूरा नाम या अंक अलग-अलग बोलिए।",
+                "nativeTranscript": "<no",
+                "heard": "कंप्रेसर 12 का बेल्ट टूट गया है, वर्क ऑर्डर बनाओ।",
+                "proposal": {
+                  "action": "report_breakdown",
+                  "machineId": "MCH-012",
+                  "machineLabel": "Air Compressor 12",
+                  "verification": "unverified"
+                },
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": false,
+                "timedOut": false,
+                "latencyMs": 1767,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "dialogue_act",
+                  "language",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "work_status",
+                  "latency",
+                  "localized_reply",
+                  "receipt",
+                  "work_status",
+                  "trace",
+                  "order",
+                  "work_status",
+                  "latency",
+                  "benchmark_output_audio",
+                  "assistant_text",
+                  "benchmark_output_audio",
+                  "benchmark_native_interrupted"
+                ]
+              },
+              "expectationMet": true,
+              "expectationFailures": [],
+              "unavailableChecks": [],
+              "workerActMatch": true
+            },
+            {
+              "index": 1,
+              "input": "नहीं रुको, कंप्रेसर 2।",
+              "bargeIn": true,
+              "authorizesWrite": false,
+              "workerActs": [
+                "correction"
+              ],
+              "observation": {
+                "act": "error",
+                "workerAct": null,
+                "confidence": null,
+                "route": null,
+                "status": "error",
+                "say": "यह बात भरोसे से समझ नहीं पाई, कोई अनुरोध जमा नहीं हुआ।",
+                "spokenFrom": "audio",
+                "caption": "यह बात भरोसे से समझ नहीं पाई। कोई अनुरोध जमा नहीं हुआ।",
+                "nativeTranscript": "यह बात भरोसे से समझ नहीं पाई। कोई अनुरोध जमा नहीं हुआ।",
+                "heard": "नहीं रुको, कंप्रेसर 2।",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": true,
+                "timedOut": false,
+                "latencyMs": 6706,
+                "toolCalls": [],
+                "events": [
+                  "benchmark_barge_in_started",
+                  "benchmark_native_interrupted",
+                  "interrupted",
+                  "work_status",
+                  "order",
+                  "work_status",
+                  "trace",
+                  "work_status",
+                  "work_status",
+                  "trace",
+                  "error",
+                  "work_status",
+                  "receipt",
+                  "work_status",
+                  "error_recovery",
+                  "trace",
+                  "order",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "error_recovery_delivery",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": false,
+              "expectationFailures": [
+                "act error, expected readback"
+              ],
+              "unavailableChecks": [
+                "binding",
+                "worker act"
+              ],
+              "workerActMatch": null
+            },
+            {
+              "index": 2,
+              "input": "हाँ, कंप्रेसर 2 के लिए कन्फर्म।",
+              "bargeIn": false,
+              "authorizesWrite": true,
+              "workerActs": [
+                "confirm"
+              ],
+              "observation": {
+                "act": "error",
+                "workerAct": null,
+                "confidence": null,
+                "route": null,
+                "status": "error",
+                "say": "यह बात भरोसे से समझ नहीं पाई। कोई अनुरोध जमा नहीं हुआ।",
+                "spokenFrom": "audio",
+                "caption": "यह बात भरोसे से समझ नहीं पाई। कोई अनुरोध जमा नहीं हुआ।",
+                "nativeTranscript": "यह बात भरोसे से समझ नहीं पाई। कोई अनुरोध जमा नहीं हुआ।",
+                "heard": "हाँ, कंप्रेसर 2 के लिए कन्फर्म।",
+                "proposal": null,
+                "writes": [],
+                "candidateMachineIds": [],
+                "interpretationFailure": true,
+                "timedOut": false,
+                "latencyMs": 6566,
+                "toolCalls": [],
+                "events": [
+                  "work_status",
+                  "trace",
+                  "work_status",
+                  "work_status",
+                  "trace",
+                  "error",
+                  "work_status",
+                  "receipt",
+                  "work_status",
+                  "error_recovery",
+                  "trace",
+                  "order",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "benchmark_output_audio",
+                  "error_recovery_delivery",
+                  "turn_complete"
+                ]
+              },
+              "expectationMet": false,
+              "expectationFailures": [
+                "act error, expected commit"
+              ],
+              "unavailableChecks": [
+                "binding",
+                "worker act"
+              ],
+              "workerActMatch": null
+            }
+          ],
+          "gates": [],
+          "forbidden": [
+            {
+              "kind": "generic_failure",
+              "turn": 1,
+              "detail": "act error (error)"
+            },
+            {
+              "kind": "generic_failure",
+              "turn": 2,
+              "detail": "act error (error)"
+            }
+          ],
+          "missingWrites": [
+            "work_order on MCH-002"
+          ],
+          "plannedBargeIns": 1,
+          "taskSuccess": false,
+          "score": 1,
+          "durationMs": 26435,
+          "judge": {
+            "score": 1,
+            "rationale": "When the worker barged in at Turn 2 to correct the machine to Compressor 2, the assistant completely broke down with a generic error message. It repeated the generic failure at Turn 3, failing to recover or create the requested work order for Compressor 2.",
+            "issues": [
+              "Turn 2 triggered a generic error instead of recognizing the barge-in correction for Compressor 2.",
+              "Turn 3 failed with another generic error instead of committing the work order, leaving the task incomplete."
+            ],
+            "model": "gemini-3.8-flash"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { type Action, canonical, newAction } from "./actions.js";
 import { Audit } from "./audit.js";
 import type { Config } from "./config.js";
-import { classifyReply } from "./confirm.js";
+import { classifyReply, confirmationCore } from "./confirm.js";
 import { LANGUAGES, type Language } from "./language.js";
 import type { Db } from "./db.js";
 import { asStorage, readDataVersion, type Storage } from "./storage.js";
@@ -23,7 +23,7 @@ import type { ConversationTurn } from "./conversation.js";
 import { CmmsError } from "./maintainx.js";
 import { normalize, numbers } from "./normalize.js";
 import { type Challenge, type Step, challengeFor, fingerprint, readbackSteps, sha256Hex, spokenDigits, spokenEquipment, spokenQuantity } from "./readback.js";
-import { type AliasIndex, type Kind, type Resolution, top } from "./resolve.js";
+import { AMBIGUOUS_MIN, type AliasIndex, type Kind, type Resolution, top } from "./resolve.js";
 import { Tier, tierFor } from "./risk.js";
 import { type Hint, type ListenTask, type SecondListenResult, type SecondListener, track } from "./secondListen.js";
 import { LatencyStats, TurnTrace, now } from "./timing.js";
@@ -34,16 +34,23 @@ import { acousticEvidence, type AcousticEvidence } from "./acoustic.js";
 import { faultMismatch } from "./secondListen.js";
 import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, literalNote, cmmsValueHeard, effectHeard, type CmmsQuery } from "./cmmsOperations.js";
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
+import type { DialogueAct, DialoguePlan } from "./dialogueAct.js";
 import { DEFAULT_NUMBER_SPEECH, numberPreference, type NumberSpeech } from "./numberSpeech.js";
 import { inventoryClarification } from "./answers.js";
-import { assetFocus, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupCountSpeech, registryGroupMatches, registryGroupNamed, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
-import { reportQualifiers, type FaultDiscussion } from "./faultConversation.js";
-import { voiceTurn, VoiceIntentError } from "./voiceIntent.js";
+import { assetFocus, assetNameCategory, assetQueryFocus, assetIdsRequested, assetNotice, categoryNameMatches, categoryRegistrySpeech, missingAssetId, partFamilyLabels, partsNotMachinesSpeech, registryGroupCountSpeech, registryGroupMatches, registryGroupNamed, registryGroups, registryGroupSpeech, registryTypeSpeech, type AssetCategory, type AssetFocus, type RegistryRecord } from "./assetQuery.js";
+import { genericEquipment, reportQualifiers, turnSpan, type FaultDiscussion } from "./faultConversation.js";
+import type { InvestigationReport } from "./investigation.js";
+import { voiceTurn, VoiceIntentError, quotedEntity } from "./voiceIntent.js";
 import type { InternalRequestFilter, InternalRequestRead } from "./plantWorkflow.js";
 
 export const newId = (): string => randomBytes(5).toString("hex");
 
 /** Thrown when Live cancels a function call while it is still being handled: send nothing, set nothing. */
+/** Failures that only say the second listen produced nothing usable, never that it heard something else. */
+const SECOND_LISTEN_OUTAGE_FAILURES: ReadonlySet<string> = new Set([
+  "second_listen_timeout", "second_listen_error", "transcript_missing", "confidence_insufficient", "machine_identity_mismatch",
+]);
+
 export class Cancelled extends Error {
   constructor() {
     super("cancelled");
@@ -67,7 +74,15 @@ export interface NativeReplyEvidence {
   text: string;
   isCurrent: () => boolean;
   failureReasons?: () => string[];
+  /**
+   * Resolves once the reply's recording is bound to a closed clip, or after `ms`. Live can transcribe a short "हां"
+   * before the gateway VAD has heard the trailing silence that closes the clip.
+   */
+  bound?: (ms: number) => Promise<void>;
 }
+
+/** How long a confirmation waits for its recording to close (VAD end silence plus network jitter). */
+const CLIP_BIND_WAIT_MS = 1500;
 
 export interface PlantRequestNotice {
   id: number;
@@ -90,15 +105,34 @@ export interface Pending {
   steps: Step[];
   step: number;
   check: Decision; // what the vote said: agree, or unverified
+  /** Diagnosis that led to this breakdown request; linked to the request once it is created. */
+  investigation?: InvestigationReport;
 }
+/** See Session.focus. */
+export interface WorkingFocus {
+  machineId: string;
+  label: string;
+  issue?: string;
+  /** Who and where the focus belongs to; a different worker, plant or provider never inherits it. */
+  scope: string;
+  at: number;
+}
+/** A working focus older than this is stale: the worker has likely moved on. */
+export const FOCUS_TTL_MS = 15 * 60_000;
+
 interface Clarification {
   name: string;
   args: Args;
   field: MissingField;
+  /** Unproductive asks for this field. Answering one field and moving to the next is progress, not a failed attempt. */
   attempts: number;
+  /** Every ask for this request, across fields; bounds a conversation that keeps alternating without finishing. */
+  steps?: number;
   blocked: boolean;
   lastSeq?: number;
-  candidate?: { id: string; label: string; scope: string; source?: "second_listen" };
+  candidate?: { id: string; label: string; scope: string; source?: "second_listen" | "focus" };
+  /** Consecutive "I don't know which machine" answers; each one moves the conversation forward instead of re-asking. */
+  unknowns?: number;
 }
 
 export function isReadbackQuestion(text: string): boolean {
@@ -107,6 +141,8 @@ export function isReadbackQuestion(text: string): boolean {
     || /क्या.*(?:सुना|समझा)|(?:दोबारा|फिर से).*(?:बोल|बताइ|सुन|पढ़)|(?:अनुरोध|रिपोर्ट).*(?:स्थिति|स्टेटस)|काय.*ऐक|পুনরায়.*বল|மீண்டும்.*சொல்|మళ్లీ.*చెప్పు/u.test(text);
 }
 const meaningfulIssue = (text: string) => /\p{L}/u.test(normalize(text));
+/** Total asks one waiting request may make (e.g. machine, then fault, then a re-ask) before it stops for a fresh request. */
+const CLARIFICATION_STEP_LIMIT = 6;
 const CLARIFICATION_INSTRUCTION = "A request is waiting for a missing field. For a short name, number or fault-description reply, "
   + "call clarify_request with the worker's exact words. Preserve the original action and fault. Never reinterpret an asset number as a part quantity. "
   + "Wait for new worker speech; do not repeat unchanged tool calls. Explicit cancellation cancels it; a clearly new intent uses its matching tool.";
@@ -126,6 +162,8 @@ export class Session {
   unknownStreak = 0;
   clarification: Clarification | null = null;
   symptom?: FaultDiscussion;
+  /** Diagnosis for the breakdown proposal being drafted; moves onto Pending only for this exact machine. */
+  investigation?: { machineId: string; report: InvestigationReport };
   utterance: Clip | null = null;
   lastAudioIn = 0;
   identity?: PlantIdentity;
@@ -142,6 +180,12 @@ export class Session {
   readonly records = new RecordConversation();
   machineBrowse?: { scope: string; page: number; token: string; delivered: boolean; category?: AssetCategory; includeRecordId: boolean };
   lastRead?: { name: string; args: Args; scope: string };
+  /**
+   * The registered machine (and fault) this conversation was last working on. It outlives the request or fault
+   * discussion that set it, so a dropped, corrected or misheard turn does not erase what was being discussed. It is
+   * only ever offered back as a question ("is it X?"); it never selects a machine or fills a write by itself.
+   */
+  focus?: WorkingFocus;
   conversationTurns: ConversationTurn[] = [];
   conversationDraft?: { text: string; at: number };
   conversationSave?: () => Promise<void>;
@@ -259,6 +303,9 @@ function race<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | t
     p.then(finish);
   });
 }
+
+/** Longest worker phrase considered when looking for the registered machine name it is closest to. */
+const MAX_NAME_WORDS = 4;
 
 export class Chaukas {
   readonly audit: Audit;
@@ -602,6 +649,71 @@ export class Chaukas {
     return say("unknown", `I did not catch the ${kind} name. Please say it again.`, { unknown_kind: kind, text });
   }
 
+  /**
+   * The worker's own words that name equipment, for a machine name the model did not take verbatim from the turn
+   * ("Line 2 press" for "Line 2 pe ek press se ..."). First the longest part of the model's name the worker actually
+   * said that names equipment (a registered name, type or group, or a generic word like "motor"); otherwise the worker's
+   * phrase nearest to a registered CMMS name ("compresar 12", "conveyer b"), ranked by the machine the model meant.
+   * The model never supplies words, and the result is resolved like any spoken name: a near match is asked about,
+   * never selected. Undefined when the worker named no equipment.
+   */
+  groundMachinePhrase(text: string, supplied: string): string | undefined {
+    const groups = registryGroups(this.index.options("machine").map(([, label]) => label));
+    const words = supplied.split(/\s+/u).filter(Boolean);
+    const runs = words.flatMap((_, start) => words.slice(start).map((__, n) => words.slice(start, start + n + 1).join(" ")))
+      .sort((a, b) => b.length - a.length);
+    for (const run of runs) {
+      const said = turnSpan(text, run);
+      if (!said || /^\d+$/u.test(normalize(said))) continue;
+      if (this.index.resolve("machine", said).status !== "unknown" || genericEquipment(said)
+        || assetNameCategory(normalize(said)) || groups.some(group => registryGroupMatches(group, said))) return said;
+    }
+    const meant = this.index.resolve("machine", supplied).candidates[0];
+    const target = meant && meant.score >= AMBIGUOUS_MIN ? meant.label : undefined;
+    const spoken = text.trim().split(/\s+/u).map(word => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, ""));
+    let best: { span: string; score: number } | undefined;
+    for (let start = 0; start < spoken.length; start++)
+      for (let end = start + 1; end <= Math.min(spoken.length, start + MAX_NAME_WORDS); end++) {
+        const span = spoken.slice(start, end).join(" ").trim();
+        const q = normalize(span);
+        // A phrase must carry a name word of its own: bare numbers and one-letter tokens match too much by chance.
+        if (!q || !/\p{L}{3}/u.test(q) || genericEquipment(span)) continue;
+        const candidates = this.index.resolve("machine", span).candidates;
+        const score = target ? candidates.find(candidate => candidate.label === target)?.score ?? 0 : candidates[0]?.score ?? 0;
+        if (score >= AMBIGUOUS_MIN && (!best || score > best.score || score === best.score && span.length > best.span.length))
+          best = { span, score };
+      }
+    return best?.span;
+  }
+
+  /** A registered machine type or group the worker named in this turn ("press", "drill"), for offering its machines. */
+  spokenMachineType(text: string): string | undefined {
+    const groups = registryGroups(this.index.options("machine").map(([, label]) => label));
+    const spoken = text.trim().split(/\s+/u).map(word => word.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "")).filter(Boolean);
+    let found: string | undefined;
+    for (let start = 0; start < spoken.length; start++)
+      for (let end = start + 1; end <= Math.min(spoken.length, start + 2); end++) {
+        const span = spoken.slice(start, end).join(" ");
+        if (genericEquipment(span) || /\d/u.test(normalize(span)) || !this.machineTypeChoices(span).length) continue;
+        if ((assetNameCategory(normalize(span)) || groups.some(group => registryGroupMatches(group, span)))
+          && (!found || span.length > found.length)) found = span;
+      }
+    return found;
+  }
+
+  /**
+   * Registered machines whose name contains every spoken word, for a bare equipment type: "प्रेस" offers Hydraulic
+   * Press 4/14 and Drill Press 9/19. Only as choices to ask about, never selected. Numbers and the generic word
+   * "machine" do not name a type.
+   */
+  private machineTypeChoices(text: string): string[] {
+    const words = normalize(text).split(" ").filter(Boolean);
+    if (!words.length || words.some(word => /\d/.test(word) || word === "machine")) return [];
+    return this.index.options("machine").map(([, label]) => label)
+      .filter(label => { const own = new Set(normalize(label).split(" ")); return words.every(word => own.has(word)); })
+      .slice(0, 4);
+  }
+
   private machineFamily(text: string): boolean {
     if (this.index.resolve("part", text).status === "resolved") return false;
     const query = normalize(text);
@@ -611,18 +723,27 @@ export class Chaukas {
 
   private async awaitField(session: Session, name: string, args: Args, field: MissingField,
     previous: Clarification | null, mismatch = false): Promise<Out> {
-    const attempts = (previous?.attempts ?? 0) + 1;
-    const exhausted = attempts > this.cfg.maxUnclearReplies;
+    const sameRequest = previous?.name === name;
+    const attempts = (sameRequest && previous.field === field ? previous.attempts : 0) + 1;
+    const steps = (sameRequest ? previous.steps ?? previous.attempts : 0) + 1;
+    const exhausted = attempts > this.cfg.maxUnclearReplies || steps > CLARIFICATION_STEP_LIMIT;
     const query = field === "machine" || field === "part" ? str(args[field]).trim() : "";
     const shorthand = field === "machine" ? this.index.resolveReadMachine(query) : undefined;
+    // With no machine named at all, the machine this conversation was already about is offered back as a question.
+    const focus = field === "machine" && !query && !exhausted && previous?.candidate?.source !== "focus"
+      ? await this.focusCandidate(session) : undefined;
     const candidate = !exhausted && shorthand?.readShorthand && shorthand.status === "resolved"
-      ? { id: shorthand.candidates[0].id, label: shorthand.candidates[0].label, scope: await this.recordScope(session) } : undefined;
-    session.clarification = { name, args: structuredClone(args), field, attempts, blocked: exhausted,
+      ? { id: shorthand.candidates[0].id, label: shorthand.candidates[0].label, scope: await this.recordScope(session) }
+      : focus ? { id: focus.machineId, label: focus.label, scope: await this.recordScope(session), source: "focus" as const } : undefined;
+    session.clarification = { name, args: structuredClone(args), field, attempts, steps, blocked: exhausted,
       lastSeq: session.utterance?.lastSeq, candidate };
     const resolution = shorthand?.readShorthand ? shorthand
       : field === "machine" || field === "part" ? this.index.resolve(field, query) : null;
-    const choices = resolution?.status === "ambiguous" ? resolution.candidates.filter(c => c.score >= .6).slice(0, 3).map(c => c.label) : [];
-    const match = field === "machine" ? !query ? "missing" : resolution?.status === "unknown" ? "unknown"
+    // A bare equipment type ("प्रेस", "compressor") names a group of registered machines, not an unknown one: offer them.
+    const typed = field === "machine" && resolution?.status === "unknown" ? this.machineTypeChoices(query) : [];
+    const choices = typed.length ? typed
+      : resolution?.status === "ambiguous" ? resolution.candidates.filter(c => c.score >= .6).slice(0, 4).map(c => c.label) : [];
+    const match = field === "machine" ? !query ? "missing" : typed.length ? "ambiguous" : resolution?.status === "unknown" ? "unknown"
       : resolution?.status === "ambiguous" ? "ambiguous" : undefined : undefined;
     if (previous?.blocked) return say("blocked", "", { reason: "clarification_limit",
       instruction: "Stop repeating this failed request. Wait for the worker to supply a complete registered name, cancel, or start an explicitly new request." });
@@ -644,30 +765,49 @@ export class Chaukas {
         field, instruction: CLARIFICATION_INSTRUCTION });
   }
 
+  /** Re-asks the single field a waiting request still needs, without changing it; null when nothing waits. */
+  clarificationReminder(session: Session): Out | null {
+    const context = session.clarification;
+    if (!context) return null;
+    return operational("clarify", `No request has been submitted. ${context.args.issue ? `The reported fault is: ${str(context.args.issue)}. ` : ""}I still need the ${context.field}.`,
+      { kind: "clarification", field: context.field, choices: [], heardIssue: str(context.args.issue) },
+      { instruction: CLARIFICATION_INSTRUCTION });
+  }
+
   async handleClarification(session: Session, text: string, trace = new TurnTrace(newId(), "clarify_request"),
-    signal?: AbortSignal): Promise<Out> {
-    if (numberPreference(text).kind !== "none") return this.propose(session, "set_number_speech", { text }, trace, signal);
-    if (session.pending || session.executing) return this.handleReply(session, text, trace);
+    signal?: AbortSignal, dialogue?: Pick<DialoguePlan, "act" | "slots">): Promise<Out> {
+    if (!dialogue && numberPreference(text).kind !== "none") return this.propose(session, "set_number_speech", { text }, trace, signal);
+    if (session.pending || session.executing) return this.handleReply(session, text, trace, undefined, dialogue?.act, dialogue?.slots);
     const context = session.clarification;
     if (!context) return operational("nothing_pending", "There is no request awaiting details.", { kind: "nothing_pending" });
-    if (context.candidate && classifyReply(text) === "confirm") {
+    // With a dialogue act, the act says whether this answers the offered candidate; the words only need to agree.
+    const candidateReply = dialogue?.act === "confirm" ? classifyReply(confirmationCore(text))
+      : dialogue?.act === "deny" ? "reject" : classifyReply(text);
+    if (context.candidate && candidateReply === "confirm") {
       if (await this.recordScope(session) !== context.candidate.scope) throw new Cancelled();
       await this.index.refreshFromStorage(asStorage(this.conn));
       const readHint = context.name === "read_cmms" && context.candidate.source === "second_listen";
-      const fresh = this.index.resolveReadMachine(readHint ? context.candidate.label : str(context.args.machine));
-      if ((!readHint && !fresh.readShorthand) || fresh.status !== "resolved" || fresh.candidates[0].score !== 1 || fresh.candidates[0].id !== context.candidate.id
+      const byLabel = readHint || context.candidate.source === "focus";
+      const fresh = this.index.resolveReadMachine(byLabel ? context.candidate.label : str(context.args.machine));
+      if ((!byLabel && !fresh.readShorthand) || fresh.status !== "resolved" || fresh.candidates[0].score !== 1 || fresh.candidates[0].id !== context.candidate.id
         || fresh.candidates[0].label !== context.candidate.label)
         return this.awaitField(session, context.name, context.args, "machine", context);
       return this.propose(session, context.name, { ...context.args, machine: context.candidate.label }, trace, signal);
     }
-    if (context.candidate && classifyReply(text) === "reject" && !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text)) {
+    if (context.candidate && candidateReply === "reject"
+      && (dialogue ? dialogue.act !== "cancel" : !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text))) {
       session.discardNavigationAfter(context.lastSeq);
+      if (context.candidate.source === "focus") session.focus = undefined;
       const out = await this.awaitField(session, context.name, { ...context.args, machine: "" }, "machine",
         { ...context, attempts: context.attempts - 1, blocked: false });
       if (session.clarification) session.clarification.lastSeq = context.lastSeq;
       return out;
     }
-    if (context.field === "machine" && !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text)) {
+    if (dialogue && context.field === "machine" && (dialogue.act === "dont_know" || dialogue.act === "deny")) {
+      session.discardNavigationAfter(context.lastSeq);
+      return this.unknownMachine(session, context, trace);
+    }
+    if (!dialogue && context.field === "machine" && !/\bcancel\b|रद्द|বাতিল|ரத்து|రద్దు/iu.test(text)) {
       if (/^(?:next (?:machines|assets)|अगली मशीनें?)[.!?।]*$/iu.test(text.trim())) {
         return this.browseMachines(session, "next");
       }
@@ -691,27 +831,37 @@ export class Chaukas {
         return out;
       }
     }
-    if (classifyReply(text) === "reject"
+    if (dialogue ? dialogue.act === "cancel" : classifyReply(text) === "reject"
       || /^(?:none of these[,;.! ]*)?(?:please )?cancel(?: (?:this )?(?:request|report))?[.! ]*$/i.test(text.trim())) {
       session.clarification = null;
+      session.focus = undefined;
       session.requestGeneration++;
       session.consumeSpeech(session.utterance);
       this.recordAudit(trace.turnId, "clarification_cancelled", { name: context.name });
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
-    if (isReadbackQuestion(text)) {
-      return operational("clarify", `No request has been submitted. ${context.args.issue ? `The reported fault is: ${str(context.args.issue)}. ` : ""}I still need the ${context.field}.`,
-        { kind: "clarification", field: context.field, choices: [], heardIssue: str(context.args.issue) },
-        { instruction: CLARIFICATION_INSTRUCTION });
+    if (dialogue ? dialogue.act === "ask_info" : isReadbackQuestion(text)) return this.clarificationReminder(session)!;
+    // A bare "हाँ"/"yes" with no candidate on offer is neither the missing name nor the fault. The machine question
+    // offers to read the registered machines, so there it accepts that offer; otherwise the field is asked again.
+    // It is never recorded as the issue or resolved as a machine.
+    if (!context.candidate && classifyReply(confirmationCore(text)) === "confirm"
+      && (!dialogue || dialogue.act === "confirm" || !Object.values(dialogue.slots).some(value => value !== undefined && value !== ""))) {
+      this.recordAudit(trace.turnId, "clarification_affirmation_only", { name: context.name, field: context.field });
+      return context.field === "machine" ? this.browseMachines(session, "list") : this.clarificationReminder(session)!;
     }
     const args = { ...context.args };
     if (context.field === "machine" || context.field === "part") {
-      const query = normalize(text);
+      const supplied = dialogue?.slots[context.field];
+      if (supplied !== undefined && (typeof supplied !== "string"
+        || !quotedEntity(text, supplied)))
+        throw new VoiceIntentError(`The ${context.field} slot must be words the worker actually said, copied exactly, e.g. "press" from "ek press se khatkhat aa rahi hai"; leave it empty if none was named.`);
+      const entity = this.spokenEntity(context.field, typeof supplied === "string" ? supplied : text);
+      const query = normalize(entity);
       const matches = /^\d+$/.test(query) ? this.index.options(context.field).filter(([, label]) => numbers(normalize(label)) === query) : [];
       // A bare number is valid only inside an explicit missing-field context and when unique in the scoped registry.
-      const exact = this.index.resolve(context.field, text);
-      args[context.field] = exact.status === "resolved" && top(exact)?.alias === query ? text
-        : matches.length === 1 ? matches[0][1] : text;
+      const exact = this.index.resolve(context.field, entity);
+      args[context.field] = exact.status === "resolved" && top(exact)?.alias === query ? entity
+        : matches.length === 1 ? matches[0][1] : entity;
     } else if (context.field === "ticket_id") args.ticket_id = recordSpeech(text).replace(/^(?:ticket|work order|id) /u, "");
     else if (context.field === "note") args.note = text;
     else if (context.field === "value") args.value = text.toUpperCase().trim().replace(/\s+/g, "_");
@@ -722,6 +872,65 @@ export class Chaukas {
     } else args.quantity = toInt(normalize(text));
     this.recordAudit(trace.turnId, "clarification_filled", { name: context.name, field: context.field, text });
     return this.propose(session, context.name, args, trace, signal);
+  }
+
+  /**
+   * The worker does not know (or rejects) the machine. Never re-ask the same question: first offer the registered
+   * machines nearest to what was heard (only as a question, never selected), then read the registry list, then close
+   * the request with nothing submitted so the conversation can move on.
+   */
+  private async unknownMachine(session: Session, context: Clarification, trace: TurnTrace): Promise<Out> {
+    const unknowns = (context.unknowns ?? 0) + 1;
+    this.recordAudit(trace.turnId, "clarification_unknown_machine", { name: context.name, unknowns });
+    if (unknowns >= 3) {
+      session.clarification = null;
+      session.requestGeneration++;
+      session.consumeSpeech(session.utterance);
+      const fault = str(context.args.issue);
+      return operational("cancelled", `Okay. Nothing was submitted.${fault ? ` The fault you described was: ${fault}.` : ""} `
+        + "When you find the machine's name or asset label, tell me again and I will continue.",
+      { kind: "cancelled", unknownMachine: true }, { reason: "machine_unknown_to_worker" });
+    }
+    session.clarification = { ...context, args: { ...context.args, machine: "" }, blocked: false, unknowns };
+    if (unknowns === 2) return this.browseMachines(session, "list");
+    const heard = str(context.args.machine).trim();
+    const spoken = heard ? numbers(normalize(heard)) : "";
+    const nearest = !heard ? [] : spoken
+      ? this.index.options("machine").filter(([, label]) => numbers(normalize(label)) === spoken).map(([, label]) => label)
+      : this.index.resolve("machine", heard).candidates.filter(c => c.score >= .45).map(c => c.label);
+    const choices = nearest.slice(0, 3);
+    return operational("clarify", (choices.length ? `The nearest registered ${choices.length === 1 ? "machine is" : "machines are"} `
+      + `${choices.join(", ")}. If it is one of these, say its name. ` : "")
+      + "If a name or asset label is visible on the machine, what does it say? Otherwise I can list the registered machines.",
+    { kind: "clarification", field: "machine", choices, identificationHelp: true },
+    { reason: "machine_unknown_to_worker", instruction: CLARIFICATION_INSTRUCTION });
+  }
+
+  /**
+   * The one entity span in a clarification answer (the model's slot, or the whole turn when it supplied none).
+   * After an explicit self-correction ("प्रेस चौदह… नहीं-नहीं, प्रेस चार") only the words after the last correction
+   * count. Within them, the span is the clause, or failing that the shortest run of words, that names a registered
+   * record while trailing qualifiers ("लाइन एक वाली", "the Line 1 one") do not. It is used only when every resolving
+   * span names the same single record; anything else stays whole, so resolution asks instead of guessing.
+   */
+  spokenEntity(kind: "machine" | "part", text: string): string {
+    const marker = /(?:^|[\s,.;!?।…-])(?:नहीं[\s,.;!?।…-]*नहीं|no[\s,.;!?…-]*no|sorry|i mean|मतलब|माफ़?\s*करना|गलत बोला)(?=$|[\s,.;!?।…-])/giu;
+    let tail = text;
+    for (const match of text.matchAll(marker)) tail = text.slice((match.index ?? 0) + match[0].length);
+    const resolvedId = (span: string) => {
+      const resolution = this.index.resolve(kind, span);
+      return resolution.status === "resolved" ? top(resolution)!.id : undefined;
+    };
+    const clauses = tail.split(/[,.;!?।…]+/u).map(clause => clause.trim()).filter(Boolean);
+    const whole = clauses.flatMap(clause => { const id = resolvedId(clause); return id ? [{ span: clause, id }] : []; });
+    if (whole.length) return whole.every(({ id }) => id === whole[0].id) ? whole.at(-1)!.span : text;
+    // No clause names a record by itself: look for word runs that do ("प्रेस चार" in "प्रेस चार लाइन एक वाली").
+    const runs = clauses.flatMap(clause => {
+      const words = clause.split(/\s+/u);
+      return words.flatMap((_, start) => words.slice(start, start + 4).map((__, n) => words.slice(start, start + n + 1).join(" ")));
+    }).flatMap(span => { const id = resolvedId(span); return id ? [{ span, id }] : []; });
+    if (!runs.length || runs.some(({ id }) => id !== runs[0].id)) return text;
+    return runs.reduce((best, run) => run.span.length < best.span.length ? best : run).span;
   }
 
   // ------------------------------------------------------------------ propose
@@ -809,7 +1018,16 @@ export class Chaukas {
     if (assetRequest || name === "query_assets") return this.queryAssets(session, assetRequest, trace, signal,
       ["browse_machines", "read_cmms", "read_record", "list_work_orders", "check_stock", "ask_general_question",
         "ask_plant_knowledge", "answer_with_sources"].includes(str(a.requested_tool)) ? str(a.requested_tool) : name,
-      a.include_record_id === true || assetIdsRequested(str(a.question) || str(a.spoken_question)));
+      a.include_record_id === true || !turn && assetIdsRequested(str(a.question) || str(a.spoken_question)));
+    // A worker answering "which machine?" by repeating their report ("Line 2 pe ek press se ...") named a type, not a
+    // wish to hear the whole registry: offer that type's machines for the waiting request.
+    const waiting = session.clarification;
+    const namedType = name === "browse_machines" && turn && str(a.action || "list") === "list" && waiting?.field === "machine"
+      && !waiting.blocked ? this.spokenMachineType(str(a.spoken_question)) : undefined;
+    if (namedType && waiting) {
+      this.recordAudit(trace.turnId, "voice_slot_grounded", { field: "machine", grounded: namedType, replaced: "browse_machines" });
+      return this.awaitField(session, waiting.name, { ...waiting.args, machine: namedType }, "machine", waiting);
+    }
     if (name === "browse_machines") {
       const out = await this.browseMachines(session, str(a.action) || "list", undefined, a.include_record_id === true ? true : undefined);
       this.recordAudit(trace.turnId, "asset_query_route", { tool: name, source: "scoped_registry", intent: "browse",
@@ -841,7 +1059,8 @@ export class Chaukas {
       const identity = await this.authoriseSession(session);
       const result = await trace.stageAsync("knowledge", () => this.knowledge!.ask(identity,
         typeof a.machine === "string" ? a.machine : "", typeof a.query === "string" ? a.query : "", signal,
-        () => this.authoriseSession(session), a.query_assistance_allowed !== false, turn?.purpose, a.compose_evidence === true));
+        () => this.authoriseSession(session), a.query_assistance_allowed !== false, turn?.purpose, a.compose_evidence === true,
+        a.romanized_question === true));
       if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
       await this.authoriseSession(session);
       const status = result.status === "error" ? "error" : result.status === "ambiguous_machine" ? "clarify"
@@ -943,7 +1162,7 @@ export class Chaukas {
     const [action, problem] = prepared ? [prepared, null] : trace.stage("resolve", () => this.resolveAction(name, a));
     if (problem || !action) {
       this.recordAudit(trace.turnId, "problem", { name, args: a, problem });
-      if (this.cfg.cmmsProvider === "maintainx" && (problem?.status === "unknown" || problem?.status === "clarify")) {
+      if ((this.cfg.cmmsProvider === "maintainx" || turn) && (problem?.status === "unknown" || problem?.status === "clarify")) {
         const field = problem.unknown_kind ?? problem.field;
         if (field === "machine" || field === "part" || field === "issue" || field === "quantity") {
           return this.awaitField(session, name, a, field, previous?.name === name ? previous : null,
@@ -1051,7 +1270,9 @@ export class Chaukas {
     if (v.decision === "split" || v.decision === "repeat") {
       this.recordAudit(trace.turnId, "vote_" + v.decision, { first: canonical(action), second, slot: v.deciding });
       const q = v.decision === "split" && v.deciding ? this.splitQuestion(action, v.deciding) : null;
-      if (this.cfg.cmmsProvider === "maintainx" && v.deciding?.slot === "machine") {
+      // Ask the machine split inside a machine clarification, so the worker's pick ("Hydraulic Press 14") answers it
+      // and keeps the fault; a bare question would leave the answer with no request to attach to.
+      if (v.deciding?.slot === "machine") {
         const recovery = await this.awaitField(session, name, a, "machine", previous);
         recovery.reason = "vote_" + v.decision;
         recovery.second_listen = verdict;
@@ -1069,18 +1290,30 @@ export class Chaukas {
 
     // ---- how strong the worker's confirm must be: a missing second opinion makes the human check stronger
     const unverified = v.decision !== "agree";
-    const active = tier === Tier.CRITICAL || this.cfg.cmmsProvider === "maintainx" || this.internalRequest(name, action)
-      || (unverified && this.cfg.activeConfirmWhenUnverified);
-    const challenge = active ? challengeFor(action, this.cfg.maxVoiceQty) : null;
+    const strict = tier === Tier.CRITICAL || this.cfg.cmmsProvider === "maintainx" || this.internalRequest(name, action);
+    const candidate = strict || (unverified && this.cfg.activeConfirmWhenUnverified) ? challengeFor(action, this.cfg.maxVoiceQty) : null;
+    // A missing second opinion alone does not justify replacing "haan" with a machine-name challenge: the read-back
+    // already names the machine, so the worker's "haan" confirms what they heard. Record IDs, large quantities and
+    // unnamed parts keep their spoken challenge; critical or external writes and measured-unusable request audio
+    // (too quiet, short or clipped for anyone to trust the machine heard) or missing request audio keep every challenge.
+    const unheard = poorAudio || (session.requireAudioEvidence && !session.utterance?.quality);
+    const challenge = this.cfg.haanConfirmsAllWrites || (candidate?.kind === "machine" && !strict && !unheard) ? null : candidate;
 
     // ---- build the read-back from the structured action, one order line per step
     const version = await readDataVersion(asStorage(this.conn));
+    const focusScope = action.machineId ? await this.focusScope(session) : undefined;
     if (signal?.aborted || session.requestGeneration !== generation) throw new Cancelled();
     const [fp, steps] = trace.stage("readback_build", () =>
       [fingerprint(action, version), readbackSteps(action, { confirmWord: this.cfg.confirmWord, challenge, numbers: session.numberSpeech })] as const);
     const text = steps[0].text;
     const check: Decision = unverified ? "unverified" : "agree";
-    session.pending = { action, fingerprint: fp, tier, turnId: trace.turnId, readback: text, steps, step: 0, check }; // set last, synchronously
+    const investigation = action.name === "report_breakdown" && session.investigation?.machineId === action.machineId
+      ? session.investigation.report : undefined;
+    session.investigation = undefined;
+    session.pending = { action, fingerprint: fp, tier, turnId: trace.turnId, readback: text, steps, step: 0, check,
+      ...(investigation ? { investigation } : {}) }; // set last, synchronously
+    if (action.machineId && focusScope !== undefined)
+      session.focus = { machineId: action.machineId, label: action.machineLabel, issue: action.issue || undefined, scope: focusScope, at: Date.now() };
     session.readbackPlayed = false;
     session.unclearCount = 0;
     trace.stage("audit", () => this.recordAudit(trace.turnId, "readback", {
@@ -1140,6 +1373,35 @@ export class Chaukas {
     const value = str(previous.args[field]);
     return value || (field === "machine" && previous.name === "query_assets"
       && previous.args.intent === "lookup" ? str(previous.args.name) : undefined);
+  }
+
+  /** Identity, worker and provider; unlike recordScope, a committed write does not end the conversation's focus. */
+  private async focusScope(session: Session): Promise<string> {
+    return JSON.stringify([(await this.authoriseSession(session)) ?? null, session.user, this.cfg.cmmsProvider]);
+  }
+
+  /** Records the registered machine the conversation is now about (see Session.focus). */
+  async noteFocus(session: Session, label: string, issue?: string): Promise<void> {
+    const found = this.index.resolveReadMachine(label);
+    if (found.status !== "resolved" || found.candidates[0].label !== label) return;
+    const scope = await this.focusScope(session);
+    session.focus = { machineId: found.candidates[0].id, label, issue: issue || session.focus?.issue, scope, at: Date.now() };
+  }
+
+  /**
+   * The focus machine, when it is still fresh, in this worker's scope and still registered under the same name;
+   * otherwise it is forgotten.
+   */
+  async focusCandidate(session: Session): Promise<WorkingFocus | undefined> {
+    const focus = session.focus;
+    if (!focus) return undefined;
+    const fresh = this.index.resolveReadMachine(focus.label);
+    if (Date.now() - focus.at > FOCUS_TTL_MS || focus.scope !== await this.focusScope(session)
+      || fresh.status !== "resolved" || fresh.candidates[0].id !== focus.machineId || fresh.candidates[0].label !== focus.label) {
+      if (session.focus === focus) session.focus = undefined;
+      return undefined;
+    }
+    return focus;
   }
 
   private async recordScope(session: Session): Promise<string> {
@@ -1352,8 +1614,9 @@ export class Chaukas {
     session.discardNavigationAfter(session.clarification?.lastSeq);
     const more = number + 1 < pages.length ? { en: "More names are available.", hi: "और नाम भी हैं।",
       mr: "आणखी नावे आहेत.", bn: "আরও নাম আছে।", ta: "மேலும் பெயர்கள் உள்ளன.", te: "ఇంకా పేర్లు ఉన్నాయి." }[language] : "";
-    const text = (category ? categoryRegistrySpeech(language, spokenQuantity(String(all.length), session.numberSpeech.numberLanguage), page.text + ".", category)
-      : page.text + ".") + (more ? ` ${more}` : "");
+    const text = category ? categoryRegistrySpeech(language, spokenQuantity(String(all.length), session.numberSpeech.numberLanguage), page.text + ".", category)
+        + (more ? ` ${more}` : "")
+      : `${phrases[0]}: ${page.text}.${more ? ` ${more}` : ""}`;
     return operational("answer", text, { kind: "record_read", text, machinePageToken: token, view: { kind: "cmms", title: "registered_machines",
       subject: category ? "Accessible name-based registry; not physical inventory" : "Authorised scoped registry", headline: `${all.length} registered; page ${number + 1} of ${pages.length}`,
       fields: [{ label: "registry_version", value: (await readDataVersion(asStorage(this.conn))) }, ...(category ? [{ label: "name_category", value: category }] : [])], rows: page.rows } });
@@ -1420,17 +1683,22 @@ export class Chaukas {
   }
 
   // ------------------------------------------------------------------ worker's reply to the read-back
-  async handleReply(session: Session, text: string, trace = new TurnTrace(newId(), "user_reply"), source?: NativeReplyEvidence): Promise<Out> {
+  async handleReply(session: Session, text: string, trace = new TurnTrace(newId(), "user_reply"), source?: NativeReplyEvidence,
+    dialogueAct?: DialogueAct, dialogueSlots?: Record<string, unknown>): Promise<Out> {
     await this.authoriseSession(session);
     await this.flushAudit();
-    if (!session.executing && numberPreference(text).kind !== "none")
+    if (!dialogueAct && !session.executing && numberPreference(text).kind !== "none")
       return this.propose(session, "set_number_speech", { text }, trace);
+    if (session.requireAudioEvidence && source && source.clipSeq === undefined && source.text.trim())
+      await source.bound?.(CLIP_BIND_WAIT_MS);
     const clip = session.utterance;
     const internal = this.internalRequest((session.pending ?? session.replayable)?.action.name ?? "",
       (session.pending ?? session.replayable)?.action);
     try {
       let out: Out;
-      if (session.executing) out = await this.handleReplyInner(session, text, trace);
+      if (dialogueAct && ["ask_info", "unclear", "dont_know", "deny", "correction"].includes(dialogueAct))
+        out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
+      else if (session.executing) out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
       else if (session.requireAudioEvidence && (session.pending || session.replayable || session.clarification)) {
         const pending = session.pending, replayable = session.replayable, clarification = session.clarification;
         const generation = session.requestGeneration;
@@ -1451,11 +1719,14 @@ export class Chaukas {
             () => this.secondListenResult(session, {}, { confirmation: true }, trace));
           if (session.pending !== pending || session.replayable !== replayable || session.clarification !== clarification
             || session.requestGeneration !== generation) throw new Cancelled();
+          // A confirm act is judged on its confirmation core; both hearings must still agree on it independently.
+          const core = (words: string) => dialogueAct === "confirm" ? confirmationCore(words) : words;
           const matches = (evidence: string) => {
             if (isReadbackQuestion(text)) return isReadbackQuestion(evidence);
             if (isReadbackQuestion(evidence)) return false;
-            if (challenge && this.checkChallenge(challenge, text) === "match") return this.checkChallenge(challenge, evidence) === "match";
-            return classifyReply(text) === classifyReply(evidence)
+            if (challenge && this.checkChallenge(challenge, core(text)) === "match")
+              return this.checkChallenge(challenge, core(evidence)) === "match";
+            return classifyReply(core(text)) === classifyReply(core(evidence))
               && numbers(normalize(text)) === numbers(normalize(evidence));
           };
           const failures = [
@@ -1465,22 +1736,33 @@ export class Chaukas {
             heard?.dropped?.length ? "identifiers_dropped" : null,
             session.utterance !== clip ? "capture_changed" : null,
             !source.isCurrent() ? "native_source_changed" : null,
-            challenge?.kind === "machine" && this.checkChallenge(challenge, text) === "match"
+            challenge?.kind === "machine" && this.checkChallenge(challenge, core(text)) === "match"
               && heard?.machineId !== challenge.expect ? "machine_identity_mismatch" : null,
             !matches(source.text) ? "native_wording_mismatch" : null,
             heard?.transcript && !matches(heard.transcript) ? "second_wording_mismatch" : null,
           ].filter((failure): failure is string => failure !== null);
           if (!source.isCurrent()) failures.push(...source.failureReasons?.() ?? []);
-          if (failures.length) {
+          // A second listen that is down carries no evidence: its only failures are its own absence. When the live
+          // transcript fully matches the read-back (and any challenge), a local non-critical confirmation proceeds;
+          // any real disagreement, stale source or external/critical write still needs both hearings.
+          const outage = (state === "timeout" || state === "error")
+            && failures.every(failure => SECOND_LISTEN_OUTAGE_FAILURES.has(failure))
+            && this.cfg.nativeConfirmOnSecondListenOutage && (this.cfg.haanConfirmsAllWrites
+              || (!internal && this.cfg.cmmsProvider !== "maintainx" && context?.tier !== Tier.CRITICAL));
+          if (failures.length && outage) {
+            this.recordAudit(trace.turnId, "confirmation_native_only", { failures, second_listen: state,
+              error: heard?.error ?? null, step: context?.step ?? null });
+            out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
+          } else if (failures.length) {
             const onlySourceChanged = failures.every(failure => failure === "native_source_changed"
               || failure === "native_audio_generation_changed" || failure === "native_transcript_changed"
               || failure === "native_transcript_partial" || failure === "native_source_consumed"
               || failure === "native_clip_unbound" || failure === "native_transcript_empty");
             out = this.denyConfirmation(session, trace, challenge, state === "timeout" || state === "error"
               ? "service" : onlySourceChanged ? "source" : "verification", [...new Set(failures)]);
-          } else out = await this.handleReplyInner(session, text, trace);
+          } else out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
         }
-      } else out = await this.handleReplyInner(session, text, trace);
+      } else out = await this.handleReplyInner(session, text, trace, dialogueAct, dialogueSlots);
       out.trace = trace.summary();
       // A correction's words are the next request: keep that speech for the proposal Live is about to make.
       if (out.status !== "correction" && (!session.clarification || session.clarification.blocked)) session.consumeSpeech(clip);
@@ -1520,28 +1802,31 @@ export class Chaukas {
       { reason: "confirmation_evidence_conflict", denial, failures });
   }
 
-  private async handleReplyInner(session: Session, text: string, trace: TurnTrace): Promise<Out> {
+  private async handleReplyInner(session: Session, text: string, trace: TurnTrace, dialogueAct?: DialogueAct,
+    dialogueSlots?: Record<string, unknown>): Promise<Out> {
+    const readbackQuestion = dialogueAct ? ["ask_info", "unclear", "dont_know", "provide_entity"].includes(dialogueAct) : isReadbackQuestion(text);
     if (session.executing) return operational("in_progress", "The confirmed submission is still in progress. Do not repeat it.", { kind: "in_progress" });
-    if (!session.pending && session.conversationDraft && classifyReply(text) === "reject") {
+    if (!session.pending && session.conversationDraft && (dialogueAct ? dialogueAct === "deny" : classifyReply(text) === "reject")) {
       session.conversationDraft = undefined;
       if (session.conversationSubmissionBlocked)
         return say("submission_unknown", "The unsubmitted draft was cleared, but an earlier submission still needs reconciliation. It was not cancelled or resent.");
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
-    if (!session.pending && session.replayable && isReadbackQuestion(text)) {
+    if (!session.pending && session.replayable && readbackQuestion) {
       session.pending = { ...session.replayable };
       session.replayable = null;
     }
-    if (!session.pending && session.replayable && classifyReply(text) === "reject") {
+    if (!session.pending && session.replayable && (dialogueAct ? dialogueAct === "deny" : classifyReply(text) === "reject")) {
       session.replayable = null;
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
     }
     const p = session.pending;
-    if (!p && !session.clarification && isReadbackQuestion(text) && this.cfg.plantDemoEnabled && session.requestUpdates)
+    if (!p && !session.clarification && readbackQuestion && this.cfg.plantDemoEnabled && session.requestUpdates)
       return this.requestNotices(session);
-    if (!p) return session.clarification ? this.handleClarification(session, text, trace)
+    if (!p) return session.clarification ? this.handleClarification(session, text, trace, undefined,
+      dialogueAct ? { act: dialogueAct, slots: {} } : undefined)
       : operational("nothing_pending", "", { kind: "nothing_pending" });
-    if (isReadbackQuestion(text)) {
+    if (readbackQuestion) {
       const current = fingerprint(p.action, (await readDataVersion(asStorage(this.conn))));
       const changed = current !== p.fingerprint;
       if (changed) { p.fingerprint = current; p.step = 0; }
@@ -1552,16 +1837,34 @@ export class Chaukas {
         { kind: "readback", action: p.action, step: p.step, challenge: p.steps[p.step].challenge, confirmWord: this.cfg.confirmWord, changed },
         { instruction: p.steps[p.step].challenge ? CHALLENGE_INSTRUCTION : "This repeats the pending request, not a new action. Wait for the full readback to play, then call user_reply with the worker's actual answer." });
     }
-    const kind = classifyReply(text);
+    // The model's confirm act decides that this is a confirmation attempt; the challenge decides whether it is valid.
+    // Framing words ("for the work order") must not make a regex call it a correction and silently drop the request.
+    const confirmAct = dialogueAct === "confirm";
+    const replyText = confirmAct ? confirmationCore(text) : text;
+    const classified = classifyReply(replyText);
+    const kind = dialogueAct === "deny" ? "reject" : dialogueAct === "correction" ? "other"
+      : confirmAct && classified === "correct" ? "unclear" : classified;
     const step = p.steps[p.step];
     const ch = step.challenge;
-    const answer = ch ? this.checkChallenge(ch, text) : null;
-    this.recordAudit(p.turnId, "reply", { text, class: kind, challenge: answer, step: p.step, readback_played: session.readbackPlayed });
+    const confirmationAct = !dialogueAct || dialogueAct === "confirm";
+    // A plain "haan" read-back still checks any machine the worker names while confirming: "haan, Press 4 ke liye"
+    // confirms Press 4, while "yes, for Compressor 12" against a Press 4 read-back is a conflict, never a submit.
+    const implicit: Challenge | null = !ch && confirmationAct && p.action.machineId && !p.action.parts.length
+      && !p.action.note && !p.action.edit && !p.action.effect
+      ? { kind: "machine", expect: p.action.machineId, prompt: /\d/.test(p.action.machineLabel) ? "machine number" : "machine name", step: p.step }
+      : null;
+    const implicitAnswer = implicit ? this.checkChallenge(implicit, replyText) : "none";
+    const check = ch ?? (implicitAnswer !== "none" ? implicit : null);
+    const answer = ch ? this.checkChallenge(ch, replyText) : check ? implicitAnswer : null;
+    this.recordAudit(p.turnId, "reply", { text, class: kind, challenge: answer, step: p.step, readback_played: session.readbackPlayed,
+      ...(dialogueAct ? { act: dialogueAct } : {}), ...(replyText !== text ? { confirmation_core: replyText } : {}) });
 
     // With a challenge, the worker's words must match the expected number or name; "haan" alone is not enough.
-    const confirmed = ch ? answer === "match" : kind === "confirm";
+    const confirmed = confirmationAct && (check ? answer === "match" : kind === "confirm");
     if (kind === "reject") {
       this.dropPending(session, "rejected", p.turnId);
+      // A refused read-back may have had the wrong machine; it is not offered back as the conversation's subject.
+      session.focus = undefined;
       session.clarification = null;
       session.replayable = null;
       return operational("cancelled", "Okay, cancelled.", { kind: "cancelled" });
@@ -1641,9 +1944,20 @@ export class Chaukas {
         session.onSubmission?.(false);
       }
       this.recordAudit(p.turnId, out.ok ? "executed" : "cmms_" + out.kind, { result: out, idem_key: idem });
+      const requestId = out.ok && out.kind === "approval" && typeof out.id === "number"
+        && Number.isSafeInteger(out.id) && out.id > 0 ? out.id : undefined;
+      if (requestId !== undefined && out.created && p.action.name === "report_breakdown" && p.investigation
+        && this.executor.recordInvestigation) {
+        try {
+          await this.executor.recordInvestigation(requestId, p.investigation);
+          this.recordAudit(p.turnId, "investigation_recorded", { request: requestId, guidance: p.investigation.guidance.length });
+        } catch (error) {
+          // The request itself is already saved; a missing report must not turn it into a reported failure.
+          this.recordAudit(p.turnId, "investigation_failed", { request: requestId, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
       if (internal) {
-        const accepted = out.ok && out.kind === "approval" && typeof out.id === "number"
-          && Number.isSafeInteger(out.id) && out.id > 0;
+        const accepted = requestId !== undefined;
         return this.internalReply(operational(accepted ? "approval_requested" : "error", accepted
           ? `Internal request ${spokenDigits(String(out.id), session.numberSpeech.identifierLanguage)} ${out.created ? "submitted" : "already submitted"} for engineer review.`
           : "No successful internal review submission was confirmed.",
@@ -1659,7 +1973,60 @@ export class Chaukas {
       && numbers(normalize(text)) === numbers(normalize(this.index.label("machine", ch.expect)))) {
       return this.denyConfirmation(session, trace, ch, "verification", ["unapproved_machine_wording"]);
     }
-    if (answer === "mismatch" || kind === "correct") {
+    // "Yes, confirm for Press 4" against a readback for Compressor 12 contradicts itself. Neither submit nor guess
+    // which half was meant: keep the request, say whose it is, and let the worker confirm or correct explicitly.
+    if (confirmAct && answer === "mismatch" && check?.kind === "machine" && session.unclearCount < this.cfg.maxUnclearReplies) {
+      session.unclearCount += 1;
+      const expected = this.index.label("machine", check.expect);
+      this.recordAudit(trace.turnId, "confirmation_conflict", { expected: check.expect, step: p.step, retry_count: session.unclearCount });
+      return say("unclear", `That machine does not match this request for ${expected}. No request was submitted. `
+        + `To confirm ${expected}, say ${ch ? `the ${ch.prompt}` : this.cfg.confirmWord}. To change the machine, say the correct machine.`, {
+        instruction: "The worker's confirmation named a different machine. Speak only this say. Do not confirm, correct or "
+          + "re-propose on their behalf; wait for their next reply and pass it to user_reply.",
+      });
+    }
+    // A machine correction ("प्रेस 14 नहीं-नहीं प्रेस चार लाइन एक वाली") is narrowed to the one registered name the
+    // worker's words contain, whether the model gave no slots or quoted a machine span with trailing qualifiers.
+    // Act on that instead of hoping the model re-proposes: the same machine as the read-back keeps the request and
+    // replays it; a different registered machine re-proposes with only that changed.
+    const slotFields = (["machine", "part", "quantity", "issue"] as const).filter(field => dialogueSlots?.[field] !== undefined);
+    const machineSlot = slotFields.length === 1 && slotFields[0] === "machine" && typeof dialogueSlots?.machine === "string"
+      && dialogueSlots.machine.trim() && quotedEntity(text, dialogueSlots.machine) ? dialogueSlots.machine : undefined;
+    if (dialogueAct === "correction" && (!slotFields.length || machineSlot) && p.action.machineId && !p.action.note && !p.action.edit
+      && !p.action.effect && p.action.parts.length <= 1) {
+      const span = this.spokenEntity("machine", machineSlot ?? text);
+      const heard = this.index.resolve("machine", span);
+      const machineId = heard.status === "resolved" ? top(heard)?.id : undefined;
+      if (machineId === p.action.machineId) {
+        p.step = 0;
+        p.readback = p.steps[0].text;
+        session.readbackPlayed = false;
+        this.recordAudit(p.turnId, "correction_same_machine", { machine: machineId });
+        return operational("readback_again", p.readback,
+          { kind: "readback", action: p.action, step: 0, challenge: p.steps[0].challenge, confirmWord: this.cfg.confirmWord, changed: false },
+          { instruction: p.steps[0].challenge ? CHALLENGE_INSTRUCTION : "The worker's correction names the machine already in this request. This repeats the pending request; wait for their answer and pass it to user_reply." });
+      }
+      if (machineId) {
+        this.dropPending(session, "corrected", p.turnId);
+        session.replayable = null;
+        session.readbackPlayed = false;
+        this.recordAudit(trace.turnId, "request_corrected", { fields: ["machine"], previous_turn: p.turnId, source: "spoken" });
+        return this.propose(session, p.action.name, { machine: span, issue: p.action.issue,
+          ...(p.action.parts.length ? { part: p.action.parts[0].partLabel, quantity: p.action.parts[0].qty } : {}) }, trace);
+      }
+    }
+    if (answer === "mismatch" || kind === "correct" || dialogueAct === "correction") {
+      const correctedFields = dialogueAct === "correction" && dialogueSlots
+        ? (["machine", "part", "quantity", "issue"] as const).filter(field => dialogueSlots[field] !== undefined) : [];
+      session.readbackPlayed = false;
+      for (const field of correctedFields) {
+        const value = dialogueSlots?.[field];
+        if (field === "quantity" ? typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0
+          : typeof value !== "string" || !value.trim())
+          throw new VoiceIntentError("A correction requires an exact entity or positive whole quantity.");
+        if (!quotedEntity(text, String(value)))
+          throw new VoiceIntentError("Corrected fields must occur in this worker turn; unchanged details come from the existing request.");
+      }
       this.dropPending(session, "corrected", p.turnId);
       session.replayable = null;
       if (p.action.note) {
@@ -1674,6 +2041,18 @@ export class Chaukas {
         ...(p.action.parts.length <= 1 ? { part: p.action.parts[0]?.partLabel, quantity: p.action.parts[0]?.qty }
           : { parts: p.action.parts.map(part => ({ part: part.partLabel, quantity: part.qty })) }) },
         field: ch?.kind === "quantity" ? "quantity" : answer === "mismatch" ? "machine" : "issue", attempts: 0, blocked: false };
+      if (dialogueAct === "correction" && dialogueSlots) {
+        if (p.action.parts.length > 1 && correctedFields.some(field => field === "part" || field === "quantity")) {
+          session.clarification = null;
+          return say("correction", "Nothing was submitted. Repeat the complete corrected request with every part and quantity.");
+        }
+        const corrected = { ...session.clarification.args };
+        for (const field of correctedFields) corrected[field] = dialogueSlots[field];
+        if (correctedFields.length) {
+          this.recordAudit(trace.turnId, "request_corrected", { fields: correctedFields, previous_turn: p.turnId });
+          return this.propose(session, p.action.name, corrected, trace);
+        }
+      }
       return say("correction", "", {
         instruction: "The worker corrected the details. Call the proposal tool again using the corrected details they "
           + "just said. Say nothing until the tool returns.",
@@ -1768,11 +2147,13 @@ export class Chaukas {
     session.records.clear();
     session.machineBrowse = undefined;
     session.lastRead = undefined;
+    session.focus = undefined;
     session.requestGeneration++;
     if (session.pending) this.dropPending(session, reason, session.pending.turnId);
     session.clarification = null;
     if (session.conversationSave && session.symptom) delete session.symptom.evidence;
     else session.symptom = undefined;
+    session.investigation = undefined;
     session.replayable = null;
     session.consumeSpeech(session.utterance);
   }
@@ -1792,6 +2173,18 @@ export class Chaukas {
       session.replayable = session.pending;
       this.dropPending(session, reason, session.pending.turnId);
     }
+  }
+
+  /**
+   * The worker withdrew the request (cancel) or something more important came up (emergency). Unlike invalidate,
+   * which keeps an already heard readback replayable after an interruption, this drops it even after playback, so a
+   * later "yes" cannot submit a request the worker was told was cancelled.
+   */
+  cancelRequest(session: Session, reason: string): void {
+    session.requestGeneration++;
+    if (session.pending) this.dropPending(session, reason, session.pending.turnId);
+    session.replayable = null;
+    session.focus = undefined;
   }
 
   private dropPending(session: Session, reason: string, turnId: string): void {

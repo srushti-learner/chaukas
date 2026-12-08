@@ -9,6 +9,12 @@ Who is building what, and by when: **[PLAN.md](PLAN.md)**. Two streams, one cont
 
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
+Normal Live conversations now use one typed dialogue act per input, rather than
+word-list business-intent routing. Discussion does not start a ticket; only an
+explicit requested action can propose one, with the existing write gates unchanged.
+See [the intent contract, regex audit and real-model benchmark interface](docs/VOICE_INTENT.md).
+Acoustic trust scores are reported separately; code/test coverage is not a 4.5/5 qualification.
+
 Document-grounded plant knowledge: **[Plant knowledge and local setup](docs/RAG.md)**.
 Repository-only container/Cloud Build preparation (not hosted deployment):
 **[Google Cloud build foundations](docs/GOOGLE_CLOUD_CI.md)**.
@@ -154,6 +160,11 @@ existing Gemini credentials. `DEMO_PORT` defaults to 8111; preserved ports 8097â
 are rejected. It uses disposable synthetic data, local-only CMMS writes, and redacted
 hint traces. `--without-second-listen` supports comparison; `--index-documents`
 indexes only the explicitly marked synthetic references. Gemini usage is billed.
+The demo database is in memory and `/audit/:turn` stays closed to signed-in sessions, so the demo
+mirrors every audit row (dialogue act, plan validation and repair, reply, recovery, writes) to a
+gitignored `.cache/voice-audit/*.jsonl` file. `npm run audit-view` prints the newest trail turn by
+turn, flagging failed validations and recoveries with `!`; add `-- --follow` while testing, `--last N`,
+`--turn <id>`, `--all` or `--full`. It reads only that local file.
 Opening the demo URL works like production prototype sign-in: **Sign in â†’ Sign in as Worker**
 (or Engineer/Admin) signs in `worker@plant.example` with the production plant role and permissions
 and opens the real voice workspace; there is no recorded sample playback. Accounts and sessions

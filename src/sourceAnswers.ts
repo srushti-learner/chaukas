@@ -19,6 +19,10 @@ export interface SourceRequest {
   include_record_id?: boolean;
   // Gateway-only provenance, never copied from model/tool arguments.
   original_document_question?: true;
+  /** Gateway-only: the question is the worker's verbatim words, so Latin script may be romanized Hindi/Marathi. */
+  romanized_question?: true;
+  /** Gateway-only: the excerpt is read back verbatim (fault check), so repeat/continue must not re-summarise it. */
+  verbatim_excerpt?: true;
   turn?: VoiceTurn;
 }
 export interface PublicCitation { title: string; url: string }

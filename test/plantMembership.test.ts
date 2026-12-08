@@ -9,6 +9,7 @@ import { migrations } from "../src/storage/migrations.js";
 import { asStorage, type Storage } from "../src/storage.js";
 import { bootstrapPlant, checkPlantDeployment, PlantMemberships, statement, type ManagedIdentity } from "../src/plantMembership.js";
 import { PlantWorkflow } from "../src/plantWorkflow.js";
+import { buildInvestigationReport } from "../src/investigation.js";
 import { newAction } from "../src/actions.js";
 import { CloudIdentityService } from "../src/cloudIdentity.js";
 import { defaultConfig } from "../src/config.js";
@@ -616,4 +617,36 @@ test("real cloud HTTP and WebSocket entry points use server membership, app sess
     { version: worker.membershipVersion, role: "worker", engineer: false, enabled: false }, adminCookie)).status).toBe(200);
   expect(await socketClosed).toBe(4401);
   expect([401, 403]).toContain((await call("/api/v1/plant/context", worker, "worker@example.com", "GET", undefined, workerCookie)).status);
+});
+test("a breakdown request carries the requester's investigation and opens one local work order when approved", async () => {
+  const f = await fixture(), worker = await f.add("worker@example.com", "worker"), engineer = await f.add("engineer@example.com", "engineer");
+  const other = await f.add("other@example.com", "worker");
+  const workflow = new PlantWorkflow(f.db, f.members, undefined, { localWorkOrders: true });
+  const report = buildInvestigationReport({ machine: "Motor A", symptom: "knocking noise and oil dripping", onset: "since this morning",
+    guidance: [{ title: "Press troubleshooting", revision: "1", page: 2, quote: "Check the ram guide bolts for looseness." }],
+    requestWords: "checks did not help, raise a request" })!;
+  const id = Number((await workflow.create(worker, newAction("report_breakdown", { machineId: "A", machineLabel: "Motor A",
+    issue: "knocking noise and oil dripping; since this morning" }), "a".repeat(20))).id);
+  const executor = workflow.executor({} as OperationalExecutor, async () => worker);
+  await expect(workflow.attachInvestigation(other, id, report)).rejects.toMatchObject({ code: "invalid_request" });
+  await expect(workflow.attachInvestigation(worker, id, { ...report, extra: 1 } as never)).rejects.toMatchObject({ code: "invalid_request" });
+  await executor.recordInvestigation!(id, report);
+  await workflow.attachInvestigation(worker, id, { ...report, symptom: "a later, different report" });
+  const pending = (await workflow.list(engineer)).requests[0];
+  expect(pending).toMatchObject({ investigation: report, workOrderOnApproval: true, work_order_id: null,
+    decisionEligibility: { message: expect.stringContaining("opens a work order") } });
+  expect(await workflow.reviewRequest(engineer, id)).toMatchObject({ payload: { issue: "knocking noise and oil dripping; since this morning" } });
+  const decided = await workflow.decide(engineer, id, { decision: "approved", reason: "Inspect the press", version: 1 });
+  expect(decided).toMatchObject({ status: "approved", workOrderId: expect.any(Number), message: expect.stringContaining("Work order") });
+  expect(await f.db.all(statement("SELECT id,machine_id,issue,status,created_by FROM work_orders", ""))).toEqual([{ id: decided.workOrderId,
+    machine_id: "A", issue: "knocking noise and oil dripping; since this morning", status: "open", created_by: engineer.subject }]);
+  expect((await workflow.list(worker)).requests[0]).toMatchObject({ status: "approved", work_order_id: decided.workOrderId, investigation: report });
+  await expect(workflow.attachInvestigation(worker, id, report)).rejects.toMatchObject({ code: "invalid_request" });
+
+  const rejected = Number((await workflow.create(worker, newAction("report_breakdown", { machineId: "B", issue: "vibration" }), "b".repeat(20))).id);
+  await workflow.decide(engineer, rejected, { decision: "rejected", reason: "Duplicate", version: 1 });
+  const internalOnly = new PlantWorkflow(f.db, f.members);
+  const plain = Number((await internalOnly.create(worker, newAction("report_breakdown", { machineId: "B", issue: "hum" }), "c".repeat(20))).id);
+  expect(await internalOnly.decide(engineer, plain, { decision: "approved", reason: "Fine", version: 1 })).toMatchObject({ internalOnly: true });
+  expect(await f.db.get(statement("SELECT COUNT(*) AS n FROM work_orders", ""))).toEqual({ n: 1 });
 });

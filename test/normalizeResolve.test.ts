@@ -120,7 +120,7 @@ test("a shared alias is ambiguous", () => {
 
 test("a learned alias is used after approval", () => {
   const ix = index();
-  expect(ix.resolve("machine", "bada press").status).toBe("unknown");
+  expect(ix.resolve("machine", "bada press").status).not.toBe("resolved");
   ix.addAlias("machine", "MCH-014", "bada press");
   const r = ix.resolve("machine", "bada press");
   expect(r.status).toBe("resolved");
@@ -130,3 +130,14 @@ test("a learned alias is used after approval", () => {
 test("empty text is unknown", () => {
   expect(index().resolve("machine", "").status).toBe("unknown");
 });
+test("Hindi transcriptions of cooling equipment retain the registered name and number", () => {
+  const ix = new AliasIndex();
+  ix.addAlias("machine", "TOWER-1", "Cooling Tower 1");
+  ix.addAlias("machine", "TOWER-11", "Cooling Tower 11");
+  ix.addAlias("machine", "PUMP-6", "Cooling Water Pump 6");
+  expect(ix.resolve("machine", "कूलिंग टॉवर 1")).toMatchObject({ status: "resolved", candidates: [{ id: "TOWER-1" }] });
+  expect(ix.resolve("machine", "कूलिंग टावर ११")).toMatchObject({ status: "resolved", candidates: [{ id: "TOWER-11" }] });
+  expect(ix.resolve("machine", "कूलिंग वाटर पंप छह")).toMatchObject({ status: "resolved", candidates: [{ id: "PUMP-6" }] });
+  expect(ix.resolve("machine", "कूलिंग टावर 2").status).not.toBe("resolved");
+});
+

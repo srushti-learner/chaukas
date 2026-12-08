@@ -83,6 +83,8 @@ test.each(["created", "existing", "translation-unavailable"])(
       } }] }, turnComplete: true } } as unknown as LiveServerMessage);
       bridge.onPlaybackDone();
       expect(f.session.readbackPlayed).toBe(true);
+      // A name-only answer keeps the conversation's language, so the Hindi case is a Hindi conversation.
+      if (mode === "translation-unavailable") f.session.language = "hi";
       bridge.sendText("press fourteen");
       await call("confirm", "user_reply", { text: "press fourteen", reply_language: mode === "translation-unavailable" ? "hi" : "en" });
       expect(f.execute).toHaveBeenCalledTimes(1); expect(f.session.pending).toBeNull();

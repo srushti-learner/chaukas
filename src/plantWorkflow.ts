@@ -8,12 +8,18 @@ import { PlantMemberships, hasPlantPermission, lockPlant, statement } from "./pl
 import { PLANT_CMMS_WRITES, permitsSyntheticSelfReview } from "./cmmsWritePolicy.js";
 import type { CloudCmmsWriter } from "./cloudMaintainx.js";
 import type { Config } from "./config.js";
+import { parseInvestigationReport, type InvestigationReport } from "./investigation.js";
 
 interface RequestRow {
   id: number; tenant: string; site: string; asset: string; requester: string; kind: string; payload: string; idem_key: string;
   status: "pending" | "approved" | "rejected"; reason: string | null; decided_by: string | null;
   created_at: number; decided_at: number | null; version: number; notice_sent_at: number | null; vendor_ticket_id: number | null;
   review_mode: "independent" | "single-account-synthetic-demo" | "prototype-self-approval" | null;
+  work_order_id: number | null;
+}
+export interface PlantWorkflowOptions {
+  /** Approving a breakdown request opens a work order in the local demo CMMS; never set for a vendor CMMS. */
+  localWorkOrders?: boolean;
 }
 export interface PlantRequestNotice { id: number; asset: string; status: "approved" | "rejected"; reason: string; decidedBy: string;
   reviewMode?: NonNullable<RequestRow["review_mode"]> }
@@ -44,14 +50,38 @@ function rowView(row: RequestRow) {
     status: row.status, reason: row.reason, decided_by: row.decided_by, created_at: row.created_at,
     decided_at: row.decided_at, payload: JSON.parse(row.payload) as unknown, version: row.version,
     notice_status: row.status === "pending" ? null : row.notice_sent_at ? "sent_to_voice" : "unannounced",
-    vendor_ticket_id: row.vendor_ticket_id };
+    vendor_ticket_id: row.vendor_ticket_id, work_order_id: row.work_order_id === null || row.work_order_id === undefined ? null : Number(row.work_order_id) };
 }
 function visibleParts(row: RequestRow, identity: PlantIdentity): boolean {
   const payload = JSON.parse(row.payload) as { parts: [string, number][] };
   return payload.parts.every(([id]) => identity.parts?.includes(id));
 }
 export class PlantWorkflow {
-  constructor(readonly db: Storage, readonly members: PlantMemberships, readonly cfg?: Config) {}
+  constructor(readonly db: Storage, readonly members: PlantMemberships, readonly cfg?: Config,
+    readonly options: PlantWorkflowOptions = {}) {}
+  private async investigation(id: number): Promise<InvestigationReport | null> {
+    const stored = await this.db.get<{ report: string }>(statement(
+      "SELECT report FROM plant_investigations WHERE request_id=?", "SELECT report FROM plant_investigations WHERE request_id=$1"), [id]);
+    if (!stored) return null;
+    try { return parseInvestigationReport(JSON.parse(stored.report)); } catch { return null; }
+  }
+  /** Links the requester's own fault discussion to their new breakdown request; a request keeps its first report. */
+  async attachInvestigation(identity: PlantIdentity, id: number, report: InvestigationReport): Promise<void> {
+    if (!Number.isSafeInteger(id) || id < 1 || parseInvestigationReport(report) !== report) throw invalid();
+    await this.db.transaction(async tx => {
+      await lockPlant(tx, identity.tenant, identity.site);
+      const actor = await this.members.require(identity, "requests:create", tx);
+      const row = await tx.get<RequestRow>(statement("SELECT * FROM plant_requests WHERE id=?", "SELECT * FROM plant_requests WHERE id=$1"), [id]);
+      if (!row || row.tenant !== actor.tenant || row.site !== actor.site || row.requester !== actor.subject
+        || !actor.assets.includes(row.asset) || row.kind !== "report_breakdown" || row.status !== "pending") throw invalid();
+      const inserted = await tx.run(statement(
+        "INSERT INTO plant_investigations(request_id,report,created_at) VALUES(?,?,?) ON CONFLICT(request_id) DO NOTHING",
+        "INSERT INTO plant_investigations(request_id,report,created_at) VALUES($1,$2,$3) ON CONFLICT(request_id) DO NOTHING"),
+      [id, JSON.stringify(report), Date.now() / 1000]);
+      if (inserted.changes) await new Audit(tx).log(randomUUID(), "plant_investigation_recorded", {
+        request: id, requester: actor.subject, guidance: report.guidance.length });
+    });
+  }
   private prototypeSelfApprovalEnabled(): boolean {
     return this.cfg?.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled
       && this.cfg.plantPrototypeSelfApprovalEnabled === true;
@@ -106,7 +136,10 @@ export class PlantWorkflow {
       const demoSelfReview = row.status === "pending" && await permitsSyntheticSelfReview(this.cfg, this.db, actor, row);
       const reviewer = row.status === "pending" && hasPlantPermission(actor, "requests:review"), own = row.requester === actor.subject;
       const prototypeSelfApproval = reviewer && own && prototypeSelfApprovalEnabled;
+      const workOrderOnApproval = !!this.options.localWorkOrders && row.kind === "report_breakdown";
       requests.push({ ...rowView(row),
+        investigation: row.kind === "report_breakdown" ? await this.investigation(Number(row.id)) : null,
+        workOrderOnApproval,
         demoSelfReviewEligible: demoSelfReview,
         prototypeSelfApprovalEligible: prototypeSelfApproval,
         decisionEligibility: { approve: reviewer && (!own || demoSelfReview || prototypeSelfApproval), reject: reviewer && !own,
@@ -114,6 +147,7 @@ export class PlantWorkflow {
             : own ? prototypeSelfApproval ? "Prototype self-approval only; not independent review. A different engineer must reject this request. CMMS and Enterprise permissions are unchanged."
               : demoSelfReview ? "Operator-pinned self-approval only; not independent review. A different engineer must reject this request."
               : "A different authorised engineer must decide your own request. This request is not eligible for the pinned self-review exception."
+              : workOrderOnApproval ? "A decision reason is required. Approval opens a work order in the local demo CMMS."
               : "A decision reason is required. Internal approval does not submit a CMMS work order." },
         reviewMode: reviewMode(row),
         cmms: dispatch ? { state: dispatch.state, receipt: dispatch.result ? JSON.parse(dispatch.result) as unknown : null } : null });
@@ -198,10 +232,33 @@ export class PlantWorkflow {
         request: id, actor: actor.subject, tenant: actor.tenant, site: actor.site, decision: body.decision, reason,
         reviewMode: mode });
       checkPolicy();
+      const workOrderId = this.options.localWorkOrders && body.decision === "approved" && row.kind === "report_breakdown"
+        ? await this.openLocalWorkOrder(tx, row, actor.subject) : undefined;
+      if (workOrderId !== undefined) return { id, status: body.decision, internalOnly: false, reviewMode: mode, workOrderId,
+        message: `Work order ${workOrderId} created in the local demo CMMS. ${mode === "independent" ? "Independent review."
+          : "Self-approval; not independent review."} No physical clearance or completion.` };
       return { id, status: body.decision, internalOnly: true, reviewMode: mode,
         message: `${prototypeSelfApproval ? "Prototype self-approval; not independent review. CMMS and Enterprise permissions are unchanged."
           : demoSelfReview ? "Operator-pinned self-approval; not independent review." : "Internal review only."} No CMMS change, physical clearance or completion.` };
     });
+  }
+  /** Opens (or returns the already opened) local work order for an approved breakdown request, inside its decision. */
+  private async openLocalWorkOrder(tx: Storage, row: RequestRow, approver: string): Promise<number> {
+    const payload = JSON.parse(row.payload) as { issue?: unknown };
+    const issue = typeof payload.issue === "string" ? payload.issue : "";
+    const key = `plant-request-${Number(row.id)}`;
+    await tx.run(statement(
+      "INSERT INTO work_orders(machine_id,issue,idem_key,created_at,created_by) VALUES(?,?,?,?,?) ON CONFLICT(idem_key) DO NOTHING",
+      "INSERT INTO work_orders(machine_id,issue,idem_key,created_at,created_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(idem_key) DO NOTHING"),
+    [row.asset, issue, key, Date.now() / 1000, approver]);
+    const order = await tx.get<{ id: number; machine_id: string }>(statement(
+      "SELECT id,machine_id FROM work_orders WHERE idem_key=?", "SELECT id,machine_id FROM work_orders WHERE idem_key=$1"), [key]);
+    if (!order || order.machine_id !== row.asset) throw new KnowledgeError("conflict", "The work order for this request does not match it.", 409);
+    const workOrderId = Number(order.id);
+    await tx.run(statement("UPDATE plant_requests SET work_order_id=? WHERE id=?", "UPDATE plant_requests SET work_order_id=$1 WHERE id=$2"),
+      [workOrderId, row.id]);
+    await new Audit(tx).log(randomUUID(), "plant_work_order_created", { request: Number(row.id), workOrder: workOrderId, actor: approver });
+    return workOrderId;
   }
   async pendingNotices(identity: PlantIdentity, includeSent = false): Promise<PlantRequestNotice[]> {
     const actor = await this.members.require(identity);
@@ -247,6 +304,7 @@ export class PlantWorkflow {
       unsupported: action => (requestKinds.includes(action.name) && !action.note && !action.edit && !action.effect) || writer && change(action)
         ? null : writer ? "Only internal requests or scoped, confirmed engineer CMMS edits are available. Nothing was changed."
           : "Only internal review requests are available. MaintainX remains read-only.",
+      recordInvestigation: async (id, report) => this.attachInvestigation(await current(), id, report),
       execute: async (action, opts) => {
         if (writer && change(action)) {
           await this.members.require(await current(), "cmms:write");

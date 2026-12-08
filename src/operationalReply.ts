@@ -36,11 +36,17 @@ export type OperationalReply =
   | { kind: "request_preview"; machine: string; issue: string; priority?: string }
   | { kind: "assistant_help"; topic: "identity" }
   | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
+      /** Smoke/fire/sparks: skip the routine interview; urgentAlert marks the turn that first gives safety guidance. */
+      urgent?: boolean; urgentAlert?: boolean;
       facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
       heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string;
       rejectedCandidate?: string;
       missingMachineCategory?: FaultDiscussion["missingMachineCategory"]; machineHelp?: FaultDiscussion["machineHelp"];
       machineGroup?: string;
+      /** Approved troubleshooting guidance was just read out: ask the worker to try it before any request. */
+      guided?: boolean;
+      /** The document check could not be completed (timeout or service failure); the discussion still moves on. */
+      lookupUnavailable?: boolean;
       /** Defaults to true. False suppresses any suggestion to raise a request, e.g. after the bridge already offered once. */
       offerRequest?: boolean }
   | { kind: "assistant_help"; topic: "capabilities"; documents: boolean; requests: boolean; internalRequests: boolean; cmmsWrites: boolean }
@@ -49,7 +55,7 @@ export type OperationalReply =
   | { kind: "orders"; machine: string; orders: { id: number; issue: string | null; status?: string }[]; includeRecordId?: boolean }
   | { kind: "readback"; action: Action; step: number; challenge: Challenge | null; confirmWord: string; changed?: boolean }
   | { kind: "confirmation"; challenge: Challenge | null; confirmWord: string; denial?: "audio" | "source" | "verification" | "service"; expectedMachine?: string }
-  | { kind: "cancelled"; confirmationLimit?: boolean }
+  | { kind: "cancelled"; confirmationLimit?: boolean; unknownMachine?: boolean }
   | { kind: "in_progress" | "nothing_pending" }
   | { kind: "unsupported"; reason: "parts" | "approval" | "writes_disabled" | "action" }
   | { kind: "cmms_error"; code: string; httpStatus?: number }
@@ -244,6 +250,18 @@ const HISTORY: Record<"read" | "share", Variants<Phrase>> = {
       mr: "ही माहिती उपयोगी आहे. ती अभियंत्याला नक्की सांगा." },
   ],
 };
+/** After cited troubleshooting guidance: try the checks first; a request is the fallback, not the default. */
+const GUIDED: Record<"offer" | "plain" | "history", Phrase> = {
+  offer: { en: "Try these checks first. If they don't fix it, tell me and I'll raise a maintenance request.",
+    hi: "पहले ये जाँच करके देखिए। इनसे ठीक न हो तो बताइए, मैं मेंटेनेंस रिक्वेस्ट बना दूँगी।",
+    mr: "आधी या तपासण्या करून पाहा. यानेही ठीक झाले नाही तर सांगा, मी देखभाल विनंती तयार करेन." },
+  plain: { en: "Try these checks first, and tell me how it goes.",
+    hi: "पहले ये जाँच करके देखिए, फिर बताइए क्या हुआ।",
+    mr: "आधी या तपासण्या करून पाहा, मग काय झाले ते सांगा." },
+  history: { en: "I can also read this machine's recorded history.",
+    hi: "चाहें तो मशीन की पिछली history भी सुना सकती हूँ।",
+    mr: "हवे असल्यास मशीनचा नोंदवलेला इतिहासही वाचू शकते." },
+};
 /** The single soft request offer of a read-only discussion; never repeated within a session or when the caller opts out. */
 const REQUEST_OFFER: Phrase = {
   en: "If you'd like it logged as a request, just say so.",
@@ -261,6 +279,26 @@ const NO_GUIDANCE: Phrase = {
   en: "I didn't find approved guidance for this in the plant docs.",
   hi: "approve हुए docs में इन बातों के लिए जाँच के निर्देश नहीं मिले।",
   mr: "या निरीक्षणांसाठी मंजूर दस्तऐवजांत तपासणीचे निर्देश सापडले नाहीत.",
+};
+const LOOKUP_UNAVAILABLE: Phrase = {
+  en: "I couldn't check the plant docs just now.",
+  hi: "अभी plant docs चेक नहीं हो पाए।",
+  mr: "आत्ता plant docs तपासता आले नाहीत.",
+};
+const URGENT_SAFETY: Phrase = {
+  en: "Stay at a safe distance and alert your supervisor or site emergency team immediately. Don't approach the machine to inspect it.",
+  hi: "सुरक्षित दूरी पर रहिए और तुरंत सुपरवाइज़र या प्लांट की आपातकालीन टीम को बताइए। जाँच के लिए मशीन के पास मत जाइए।",
+  mr: "सुरक्षित अंतरावर राहा आणि लगेच पर्यवेक्षक किंवा प्लांटच्या आपत्कालीन पथकाला कळवा. तपासणीसाठी मशीनजवळ जाऊ नका.",
+};
+const URGENT_HISTORY: Phrase = {
+  en: "These observations need urgent attention from your supervisor or site emergency team. A recorded history or maintenance request does not replace that help.",
+  hi: "आपने जो बताया है, उसके लिए तुरंत सुपरवाइज़र या प्लांट की आपातकालीन टीम की मदद ज़रूरी है। पुराना रिकॉर्ड या रिक्वेस्ट उस मदद की जगह नहीं ले सकता।",
+  mr: "या निरीक्षणांसाठी लगेच पर्यवेक्षक किंवा प्लांटच्या आपत्कालीन पथकाची मदत आवश्यक आहे. जुना इतिहास किंवा विनंती त्या मदतीची जागा घेऊ शकत नाही.",
+};
+const URGENT_REMINDER: Phrase = {
+  en: "Please alert your supervisor or site emergency team immediately.",
+  hi: "कृपया तुरंत सुपरवाइज़र या प्लांट की आपातकालीन टीम को बताइए।",
+  mr: "कृपया लगेच पर्यवेक्षक किंवा प्लांटच्या आपत्कालीन पथकाला कळवा.",
 };
 const SUMMARY_LABELS: Readonly<Record<PhrasedLanguage, readonly [string, string, string, string]>> = {
   en: ["Machine", "You described", "First noticed", "Pattern"],
@@ -394,6 +432,7 @@ function renderMarathiReply(reply: OperationalReply, numbers: Readonly<NumberSpe
     }
     case "cancelled": return reply.confirmationLimit
       ? "पुष्टी वारंवार सत्यापित झाली नाही. कोणतीही विनंती पाठवलेली नाही. विनंती रद्द केली. काही वेळाने स्पष्ट आवाजात पुन्हा सुरू करा किंवा कीबोर्डवरून नवी विनंती करा."
+      : reply.unknownMachine ? "ठीक आहे. कोणतीही विनंती पाठवलेली नाही. मशीनचे नाव किंवा अॅसेट लेबल मिळाल्यावर पुन्हा सांगा, मग पुढे जाऊ."
       : "ठीक आहे, विनंती रद्द केली.";
     case "in_progress": return "विनंती पाठवली जात आहे. निकाल येईपर्यंत ती पुन्हा पाठवू नका.";
     case "nothing_pending": return "सध्या पुष्टीसाठी कोणतीही विनंती बाकी नाही.";
@@ -431,7 +470,7 @@ function confirm(challenge: Challenge | null, word: string): string | null {
   if (!challenge) return ["haan", "हाँ", "हां"].includes(word) ? "सही है तो हाँ कहिए, नहीं तो नहीं।" : null;
   return challenge.kind === "record" ? "confirm करने के लिए टिकट आईडी के सभी अंक अलग-अलग बोलिए।"
     : challenge.kind === "quantity" ? "confirm करने के लिए quantity बोलिए।"
-    : challenge.kind === "machine" ? "confirm करने के लिए मशीन का पूरा नाम या अंक अलग-अलग बोलिए।"
+    : challenge.kind === "machine" ? "पक्का करने के लिए हाँ की जगह मशीन का नाम या नंबर दोबारा बोलिए।"
     : "confirm करने के लिए पार्ट का नंबर या पूरा नाम बोलिए।";
 }
 
@@ -510,7 +549,14 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
   const equipment = (label: string) => spokenEquipment(label, numbers.numberLanguage, false, numbers);
   let prompt: string;
   if (reply.phase === "machine") prompt = machinePrompt(reply, language, numbers);
-  else if (reply.phase === "history") {
+  else if (reply.phase === "history" && reply.urgent) {
+    prompt = !reply.urgentAlert && offerOnce(memory, reply, "urgent_history") ? URGENT_HISTORY[language] : "";
+    if (!reply.urgentAlert && reply.offerRequest !== false && offerOnce(memory, reply, "request_offer"))
+      prompt = [prompt, REQUEST_OFFER[language]].filter(Boolean).join(" ");
+  } else if (reply.phase === "history" && reply.guided) {
+    prompt = GUIDED[reply.offerRequest !== false && offerOnce(memory, reply, "request_offer") ? "offer" : "plain"][language];
+    if (reply.canReadHistory !== false) prompt += ` ${GUIDED.history[language]}`;
+  } else if (reply.phase === "history") {
     prompt = pick("fault_history", HISTORY[reply.canReadHistory === false ? "share" : "read"]);
     if (reply.offerRequest !== false && offerOnce(memory, reply, "request_offer")) prompt += ` ${REQUEST_OFFER[language]}`;
   } else if (reply.noise === false && (reply.phase === "sound" || reply.phase === "onset"))
@@ -518,6 +564,7 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
   else prompt = pick(`fault_${reply.phase}`, FAULT_QUESTIONS[reply.phase]);
 
   const leads: string[] = [];
+  if (reply.urgent && reply.urgentAlert) leads.push(URGENT_SAFETY[language]);
   if (reply.knownMachine) leads.push(fill(KNOWN_MACHINE[language], { machine: equipment(reply.knownMachine) }));
   if (reply.rejectedCandidate) {
     const name = equipment(reply.rejectedCandidate);
@@ -532,9 +579,10 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
   const values = facts ? [facts.machine, facts.description, facts.onset, facts.pattern] : [];
   const summary = values.flatMap((value, index) => !value || values.indexOf(value) !== index ? []
     : [`${labels[index]}: "${index === 0 ? equipment(value) : spokenNumericText(value, numbers)}"`]).join(language === "hi" ? "। " : ". ");
-  const guidance = reply.noGuidance ? NO_GUIDANCE[language] : "";
+  const guidance = reply.noGuidance ? NO_GUIDANCE[language] : reply.lookupUnavailable ? LOOKUP_UNAVAILABLE[language] : "";
   if (!leads.length && !summary && !guidance && (reply.phase === "sound" || reply.phase === "onset" || reply.phase === "pattern"))
     leads.push(pick("fault_ack", FAULT_ACK));
+  if (reply.urgent && !prompt && !leads.length && !summary && !guidance) prompt = URGENT_REMINDER[language];
   return [summary && `${summary}${language === "hi" ? "।" : "."}`, guidance, ...leads, prompt].filter(Boolean).join(" ");
 }
 
@@ -611,7 +659,16 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
   if (reply.kind === "clarification" && reply.faultConflict && language === "en")
     return "The fault details didn't match. Please say the full fault again.";
   if (reply.kind === "clarification" && reply.field === "machine" && reply.identificationHelp) {
-    return {
+    const nearest = reply.choices.map(name => spokenEquipment(name, language, reply.safety, numbers)).join(" / ");
+    const offer = !nearest ? "" : {
+      en: `The nearest registered machines: ${nearest}. If it is one of these, say its name. `,
+      hi: `सबसे मिलती-जुलती दर्ज मशीनें: ${nearest}। इनमें से कोई है तो उसका नाम बोलिए। `,
+      mr: `सर्वात जवळची नोंदणीकृत मशीन: ${nearest}. यापैकी असेल तर त्याचे नाव सांगा. `,
+      bn: `সবচেয়ে কাছের নথিভুক্ত মেশিন: ${nearest}। এর মধ্যে হলে নামটি বলুন। `,
+      ta: `அருகிலுள்ள பதிவு இயந்திரங்கள்: ${nearest}. இவற்றில் ஒன்று என்றால் அதன் பெயரைச் சொல்லுங்கள். `,
+      te: `దగ్గరగా ఉన్న నమోదిత యంత్రాలు: ${nearest}. వీటిలో ఒకటైతే దాని పేరు చెప్పండి. `,
+    }[language];
+    return offer + {
       en: "If a name or asset label is already safely visible, what does it say? Otherwise I can read the accessible registered machines.",
       hi: "अगर सुरक्षित जगह से नाम या एसेट लेबल पहले से दिख रहा है, उस पर क्या लिखा है? नहीं तो दर्ज मशीनों की लिस्ट सुना सकती हूँ।",
       mr: "सुरक्षित जागेवरून नाव किंवा अॅसेट लेबल आधीच दिसत असेल, त्यावर काय लिहिले आहे? नसेल तर उपलब्ध नोंदणीकृत मशीनची यादी वाचू शकते.",
@@ -713,7 +770,7 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
       } यह सिर्फ CMMS रिकॉर्ड का बदलाव है। इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।`;
       else if (a.note) text = `टिकट ${digits(String(a.note.ticketId))}, ${equipment}। आपके शब्दों में नोट: "${spokenNumericText(a.note.note, numbers)}"। यह ऑपरेटर की रिपोर्ट है। इससे असल काम होने या इंजीनियर की मंजूरी का सबूत नहीं मिलता।`;
       else if (a.name === "report_breakdown") {
-        text = reply.step === 0 ? `${equipment}। समस्या: ${spokenNumericText(a.issue.trim(), numbers)}।${line ? ` ${line}।` : ""}` : `${line}।`;
+        text = reply.step === 0 ? `${equipment}। समस्या: ${spokenNumericText(a.issue.trim(), numbers)}।${line ? ` ${line}।` : ""} इससे मेंटेनेंस रिक्वेस्ट बनेगी।` : `${line}।`;
       } else if (a.name === "request_part") {
         text = `${line}${reply.step === 0 && a.machineId ? `, ${equipment} के लिए` : ""}।`;
       } else if (a.name === "request_lockout") {
@@ -733,6 +790,7 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
     }
     case "cancelled": return reply.confirmationLimit
       ? "कई बार जाँच के बाद भी जवाब पक्का नहीं हुआ। कोई रिक्वेस्ट नहीं भेजी गई है। रिक्वेस्ट रद्द कर दी। शोर कम होने पर फिर शुरू करें, या कीबोर्ड से नई रिक्वेस्ट दें।"
+      : reply.unknownMachine ? "ठीक है। कोई रिक्वेस्ट नहीं भेजी गई। मशीन का नाम या एसेट लेबल मिलने पर फिर बताइए, तब आगे बढ़ेंगे।"
       : "ठीक है, रिक्वेस्ट रद्द कर दी।";
     case "in_progress": return "रिक्वेस्ट भेजी जा रही है। नतीजा आने तक इसे दोबारा न भेजें।";
     case "nothing_pending": return "अभी confirm करने के लिए कोई रिक्वेस्ट बाकी नहीं है।";
