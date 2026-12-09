@@ -6,8 +6,11 @@ reference. The gateway validates the selected operation schema, grounds entities
 checks current identity/scope and applies the existing execution policy.
 
 Acts are `ask_info`, `discuss_fault`, `request_action`, `provide_entity`, `correction`,
-`confirm`, `deny`, `dont_know`, `cancel`, `smalltalk` and `unclear`. Confidence below
-0.6 requests clarification; it is a routing threshold, not calibrated trust or authority.
+`confirm`, `deny`, `dont_know`, `cancel`, `smalltalk`, `emergency` and `unclear`.
+`emergency` routes before the confidence threshold: present danger to people
+(for example injury, fire or electric shock), not an ordinary breakdown.
+Otherwise confidence below 0.6 requests clarification; it is a routing threshold,
+not calibrated trust or authority.
 Only `request_action` can select a write-shaped operation. Read-only imperatives can
 also be requested actions without becoming writes. Unavailable operations are reported
 as capability limits, not fabricated results or unintelligible speech.
@@ -47,6 +50,31 @@ candidate and transcript hint; neither is authoritative or automatically selecte
 A discussion confirmation does not replace the later write turn's independent vote,
 complete readback or explicit confirmation. Opt-in hint traces contain status and
 whether a candidate was offered, not audio or transcript.
+
+### Confirmation policy and demo exception
+
+`HAAN_CONFIRMS_ALL_WRITES` defaults to `false` in `src/config.ts`. Normally,
+critical, external MaintainX and internal-request writes retain the applicable
+active challenge; unverified writes can also require record/quantity/part repeat-back.
+**The live prototype snapshot on 9 Dec 2026 has this flag set to `true`.**
+`src/pipeline.ts` then removes the challenge for every write, including these
+strict/unverified cases. A valid affirmative can confirm each fully played step
+without repeating its machine, record ID, part or quantity.
+
+For audio confirmations, `NATIVE_CONFIRM_ON_SECOND_LISTEN_OUTAGE` (default `true`)
+permits a timeout/error fallback only when failures are confined to the allowed
+outage-related set and current native wording matches. The demo flag extends
+that fallback to external, critical and internal writes; without it those cases
+are excluded. This is not a fallback for actual contradictory hearing, stale
+native sources, unusable confirmation audio or arbitrary missing evidence.
+Available second-listener evidence still must agree.
+
+The override weakens active identity/quantity repetition and redundant hearing
+during outages; do not describe all safety checks as unchanged. It does not
+skip full readback/playback, fresh per-step confirmation, clip/current-source
+binding, acoustic vetoes, data fingerprints, authorization, proposal-specific
+independent verification or provider/engineer-approval restrictions. It neither
+enables unsupported operations nor grants physical-work clearance.
 
 The integrated client uses one Live voice and discards queued Live audio on actual
 interruption. Read-only phrasing can vary from approved facts; write readbacks remain

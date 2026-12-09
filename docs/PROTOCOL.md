@@ -505,8 +505,14 @@ number-language preferences preserve that distinction. Full raw receipts remain 
 Exact expected quantity-cardinal spellings are accepted without weakening record-ID challenges,
 independent source verification or active confirmation.
 
-MaintainX now always uses active machine repeat-back, even with slot agreement. All expected numbers must
-match exactly; unrelated background prose, another equipment family and extra numbers do not satisfy it.
+MaintainX uses active repeat-back by default, even with slot agreement. When a challenge
+is present, all expected numbers must match exactly; unrelated background prose, another
+equipment family and extra numbers do not satisfy it. The live demo's
+`HAAN_CONFIRMS_ALL_WRITES=true` removes these challenges, including external/critical
+cases, and extends the separately enabled native-only timeout/error confirmation fallback.
+Full playback, usable audio, current native evidence, fingerprints and authorization
+remain required; available conflicting hearing evidence still blocks.
+See [the exact policy and demo tradeoff](VOICE_INTENT.md#confirmation-policy-and-demo-exception).
 Measured PCM shorter than 300ms, RMS below150, or clipped fraction at least10% cannot corroborate a request
 or confirm a write. At least300ms of nonquiet 20ms energy frames are also required, so VAD preroll/trailing
 silence cannot make a200ms fragment usable. Nonquiet background padding/noise-only audio CAN pass
@@ -518,6 +524,8 @@ sequence, not a global last transcript. It is a semantic-loss/negation veto, nev
 positive authorization. A separate second-listener call transcribes the whole corresponding saved
 clip, including discussion/negation. Missing, partial, stale, late-changing or contradictory
 evidence yields clarification and consumes that attempted clip; late text cannot rescue it.
+The documented second-listen timeout/error fallback is the bounded exception to
+requiring both hearings, not permission to ignore native-source or audio failures.
 Tool text still passes the existing exact challenge, full playback and fingerprint gates.
 Status/correction/cancellation must also agree with corresponding evidence; native wording
 alone cannot authorize or cancel a different turn. Setup acknowledgement is not proof of
