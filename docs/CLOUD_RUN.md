@@ -1,9 +1,78 @@
-# Restricted Cloud Run pilot
+# Cloud Run prototype and restricted hosting
 
-This is a repository preparation path, not production qualification or permission to
-deploy. Default `npm start` and Docker `runtime` remain localhost-only SQLite.
-`DEPLOYMENT_MODE=cloud-run` is an explicit, fail-closed alternate bootstrap:
-signed IAP identity, PostgreSQL 17, private PDF objects and pinned local BGE-M3.
+## Current deployment: 9 Dec 2026
+
+The full application is deployed as a **public sample-alias prototype**, not the
+original restricted-IAP pilot and not a proven real factory deployment.
+Use **[the live application](https://chaukas-pilot-930096865746.us-central1.run.app)**,
+choose **Sign in**, then a sample Worker, Engineer or Admin alias.
+Anyone can select an enabled alias; role separation is not verified human identity.
+Only approved synthetic/demo records and documents belong in this public scope.
+The [submission/demo video](https://www.youtube.com/watch?v=LMvCkQ3zsW8) is
+navigation for reviewers, not an acoustic qualification result.
+
+Read-only service/SQL metadata rechecked on 9 Dec 2026:
+
+| Item | Current snapshot |
+|---|---|
+| Project | `neural-guard-516812-h8` (number `930096865746`) |
+| Service / region | `chaukas-pilot` / `us-central1` |
+| Latest ready revision / traffic | `chaukas-pilot-re15571e-haan` / 100% |
+| Application entry URL | `https://chaukas-pilot-930096865746.us-central1.run.app` (cookie-free GET returned HTTP 200) |
+| Cloud Run-reported `status.url` | `https://chaukas-pilot-dopm6tc2fa-uc.a.run.app` (GET returned HTTP 403, `Canonical same-origin access required.`) |
+| Cloud SQL | `neural-guard-516812-h8:us-central1:chaukas-pilot-sql`, PostgreSQL 17 |
+| Source reference | deployed source `e15571e05824395a15429ef0d0a3b6ee16635555`; GitHub `main` rechecked at `ad2638368530a3fd031b7bfe6de0b5280bb04d7e` |
+
+**Use the application entry URL, not `status.url`, for judges and landing links.**
+Both identify the service, but its application-level canonical-origin check
+currently accepts only the project-number hostname in the checks above. A ready
+revision or `roles/run.invoker` public grant does not bypass that check. These
+HTTP checks establish entry-page reachability, not microphone/provider/workflow
+acceptance. This documentation update changes no service/origin configuration.
+
+The operator's same-day non-secret flag snapshot is:
+`DEPLOYMENT_MODE=cloud-run`, `CLOUD_AUTH_MODE=prototype`, `USE_VERTEX=true`,
+`GOOGLE_CLOUD_PROJECT=neural-guard-516812-h8`, `GOOGLE_CLOUD_LOCATION=us-central1`,
+`RAG_ENABLED=true`, `CMMS_PROVIDER=maintainx`, `MAINTAINX_WRITES_ENABLED=true`,
+`ENTERPRISE_REVIEW_ENABLED=true`, `HAAN_CONFIRMS_ALL_WRITES=true`.
+Enabled integrations still require their own scope/source/qualification pins,
+consent and per-operation authorization; these flags do not prove every workflow
+works or authorize a vendor mutation.
+
+**Confirmation tradeoff:** this demo flag removes active machine/record/quantity
+challenges, even for external/critical/unverified writes. When the separate
+`NATIVE_CONFIRM_ON_SECOND_LISTEN_OUTAGE` setting is enabled (source default `true`),
+it also broadens matching-native timeout/error fallback to external/critical/internal
+confirmations. Full readback/playback, usable current confirmation audio, current
+native source, fingerprints and downstream authorization remain; available hearing
+conflicts still block. See [exact semantics and limits](VOICE_INTENT.md#confirmation-policy-and-demo-exception).
+This is deliberately weaker confirmation, not production/noisy-floor qualification.
+
+For a fresh **read-only** routing/SQL snapshot (no environments or secrets):
+
+```bash
+gcloud run services describe chaukas-pilot \
+  --project=neural-guard-516812-h8 --region=us-central1 \
+  --format='yaml(status.url,status.latestReadyRevisionName,status.traffic)'
+gcloud sql instances describe chaukas-pilot-sql \
+  --project=neural-guard-516812-h8 \
+  --format='yaml(name,connectionName,databaseVersion,region)'
+```
+
+Default `npm start` and Docker `runtime` still use localhost-only SQLite.
+Cloud Run is a separate bootstrap with PostgreSQL, private originals and pinned
+local BGE-M3; authentication can be prototype aliases, Google web sign-in or IAP.
+See [full-platform aliases](#full-platform-prototype-with-public-aliases),
+[Google web sign-in](#same-url-public-entry) and
+[restricted IAP](#protected-workspace) for the distinct contracts.
+
+**Operator boundary:** this document is not permission to build, deploy, migrate,
+change access or start paid probes. The original project
+`project-9b338242-e38a-43db-820` / `453264103690` appears below only as explicitly
+historical restricted-IAP configuration/evidence, never as the live project.
+Old service accounts, buckets, secrets, assistant IDs and migration/revision
+pins must not be renamed by substituting the new project ID. Obtain separately
+reviewed actual resources and settings before any operational change.
 No existing database, plant record, PDF, recording, credential or cached model
 belongs in the image/source upload. Separately approved credential transfer uses
 only the pinned Secret Manager path described below.
@@ -12,6 +81,7 @@ only the pinned Secret Manager path described below.
 
 ### Public starting page
 
+**Alternative static entry point, not the current full-platform deployment.**
 To show the home page before Google sign-in while retaining the existing
 IAP-protected real workspace, use a **separate public entry point**,
 not an IAP exemption on that workspace. `npm run start:landing` and the
@@ -43,6 +113,7 @@ into the demo. Default static landing mode is unchanged when the flag is off.
 
 ### Same-URL sample-only prototype
 
+**Alternative sample-only mode, not the current live backend.**
 An operator can explicitly approve replacing the existing URL's real workspace
 with the standalone sample server. This is a different mode from the real
 Google sign-in integration below: **real plant access is unavailable at this URL**,
@@ -89,9 +160,10 @@ deployment mode, not permission to expose the protected plant database.
 
 Reusing a qualified image for this configuration-only switch does not require
 another Cloud Build. Build, hosting and retained database/storage usage still
-have separate pricing; this mode is not a promise of free hosting. The existing
-`chaukas-pr-ci` trigger runs `cloudbuild.ci.yaml` on PRs to main (20-minute timeout),
-so publishing a PR can itself start a billed build.
+have separate pricing; this mode is not a promise of free hosting. The original
+pilot documented a `chaukas-pr-ci` trigger for PRs to main
+(`cloudbuild.ci.yaml`, 20-minute timeout). Current trigger configuration is not
+reverified here; publishing a PR can itself start billed CI.
 
 ### Full-platform prototype with public aliases
 
@@ -171,6 +243,7 @@ do not deploy it or authorize another paid build.
 
 ### Same-URL public entry
 
+**Alternative Google-authenticated mode, not the current public-alias sign-in.**
 The application also supports the explicitly opt-in `CLOUD_AUTH_MODE=google`
 with `GOOGLE_WEB_CLIENT_ID=<registered-web-client-id>`. This serves the same
 public intro and one-click sample aliases at the application's own origin.
@@ -225,12 +298,18 @@ Publishing a new public service is a separate approved deployment, not performed
 by adding this source. Give that service no application secrets, model mounts or
 Cloud SQL bindings, and use an unprivileged identity without the pilot runtime's
 permissions. Keep Google/IAP, canonical origin, roles and all data/write controls
-on the existing pilot unchanged. Visitors use the new public URL as their entry
-point; the existing `chaukas-pilot` URL still requires Google sign-in first.
+on that restricted pilot unchanged. In this alternative design, visitors use the
+separate public URL as their entry point and the IAP workspace requires Google
+sign-in first. This does not describe the current prototype URL.
 
 ### Protected workspace
 
-The pilot service is `chaukas-pilot`, project `project-9b338242-e38a-43db-820`
+**Historical restricted-IAP deployment and alternative contract.** The identities
+and resource names in this section are the original pilot's, not the current
+prototype's. Do not use this resource table or the old environment template as
+live-project settings. The current snapshot is [above](#current-deployment-9-dec-2026).
+
+The original pilot service was `chaukas-pilot`, project `project-9b338242-e38a-43db-820`
 (number `453264103690`), region `us-central1`. Runtime binds `0.0.0.0:$PORT`
 only after cloud configuration validation. All HTTP routes, assets and `/ws`
 require signed IAP; there is no anonymous HTTP health endpoint. Use a TCP startup
@@ -245,7 +324,7 @@ signed IAP and live policy checks still apply. Cross-site APIs, assets, mutation
 WebSockets, iframe navigation and other request targets remain rejected;
 legacy requests without fetch metadata retain their existing handling.
 
-The default pilot is read-only: onboarding, browser CSV import, document upload/decisions,
+The original restricted pilot defaults are read-only: onboarding, browser CSV import, document upload/decisions,
 mock CMMS mutations and all operational submissions are disabled,
 including for mapped engineers. An empty database produces honest empty/missing
 results, not seeded plant data or successful-looking mocks. Existing local voice,
@@ -261,7 +340,7 @@ No personal identity, API key, SQL password, key JSON, `.env`, `secrets.env` or
 personal ADC file belongs in the image. Cloud mode never loads local dotenv files.
 The attached runtime service account supplies ADC.
 
-| Input | Pilot contract |
+| Input | Historical restricted-pilot contract (not current resources) |
 |---|---|
 | Cloud SQL | `project-9b338242-e38a-43db-820:us-central1:chaukas-pilot-sql`, PostgreSQL 17 |
 | Database/schema | `chaukas` / `chaukas`; no application tables in `public` |
@@ -286,6 +365,10 @@ schema USAGE and explicit DML/sequence privileges. `cloud_policy` and
 it never runs migrations.
 
 ## Shared identity and revocation
+
+**IAP alternative only.** The original project-number identity below is historical;
+resolve the actual IAP service agent/audience for a separately approved restricted
+deployment. Public prototype aliases do not use IAP admission or verified Google subjects.
 
 IAP access and application authority are separate. Enable IAP directly on Cloud
 Run and grant `roles/run.invoker` only to
@@ -348,6 +431,11 @@ create a Chaukas session without explicit Sign in. No new configuration, secret,
 anonymous route or local-mode session requirement is introduced.
 
 ### Optional synthetic MaintainX read-only connection
+
+**Historical read-only configuration example, not the enabled live writer.**
+The secret reference/project number and vendor IDs below record the original
+pilot. Do not copy them into the current project or infer its secret name/version.
+Current writer enablement does not replace reviewed operation/resource pins.
 
 This mode requires separate operator approval for the existing synthetic account,
 selected identity mappings and credential transfer. It is not approval for vendor
@@ -781,6 +869,12 @@ FUSE is used only for model files, never database files.
 
 ## Validation and operator execution
 
+**Restricted-hosting operator reference, not a live-prototype deployment recipe.**
+The migration/revision cutovers below are historical. The guarded commands require
+separately reviewed resource identities; they intentionally do not infer new
+service accounts/buckets from the old names. Do not run these commands to apply
+this documentation-only update or to change the public prototype's authentication.
+
 Local repository checks: `npm run typecheck` and `npm test`. No model weights,
 vendor data, database daemon or cloud credentials are required. Separate
 `npm run test:postgres` **fails rather than skips** without
@@ -800,12 +894,13 @@ Use the separately permissioned pilot build identity, not the protected main
 release identity. Build execution/cost approval belongs to the operator.
 The existing trusted-main/manual-approval release guard remains unchanged.
 
-After review, the operator can run the approved validation with:
+After separate build/cost approval, an operator can adapt this validation example:
 
 ```bash
 gcloud builds submit --config=cloudbuild.pilot.yaml \
-  --project=project-9b338242-e38a-43db-820 --region=us-central1 --timeout=1200s \
-  --service-account=projects/project-9b338242-e38a-43db-820/serviceAccounts/chaukas-pilot-build@project-9b338242-e38a-43db-820.iam.gserviceaccount.com .
+  --project="${REVIEWED_PROJECT_ID:?Set the approved target project}" \
+  --region=us-central1 --timeout=1200s \
+  --service-account="${REVIEWED_BUILD_SA_RESOURCE:?Set the actual approved build SA resource}" .
 ```
 
 Build/publish the `cloud-run` target only through a separately approved pilot
@@ -853,19 +948,22 @@ Retrieve the actual service URL and verify IAP/IAM before preparing the canonica
 origin environment and a qualified follow-up revision. Do not expose a health
 route or permit anonymous access to bypass bootstrap.
 
-Subsequent revision deployment inputs for the **existing service**, after
-migration/model/IAP qualification, are:
+Subsequent revision deployment inputs for a **separately approved restricted-IAP
+service**, after migration/model/IAP qualification, are shown below.
+This changes access/runtime settings and is **not** an update command for the
+current public prototype. Every resource/environment input requires fresh review:
 
 ```bash
-gcloud run deploy chaukas-pilot --project=project-9b338242-e38a-43db-820 \
-  --region=us-central1 --image="$APPROVED_IMAGE_DIGEST" \
-  --service-account=chaukas-pilot-runtime@project-9b338242-e38a-43db-820.iam.gserviceaccount.com \
+gcloud run deploy "${REVIEWED_RESTRICTED_SERVICE:?Set the approved restricted service}" \
+  --project="${REVIEWED_PROJECT_ID:?Set the approved target project}" \
+  --region=us-central1 --image="${APPROVED_IMAGE_DIGEST:?Set the qualified image digest}" \
+  --service-account="${REVIEWED_RUNTIME_SA_EMAIL:?Set the actual approved runtime SA}" \
   --no-allow-unauthenticated --iap --no-use-http2 \
   --execution-environment=gen2 --cpu=4 --memory=8Gi \
   --concurrency=2 --min-instances=0 --max-instances=1 --timeout=3600 \
   --startup-probe=tcpSocket.port=8080,periodSeconds=10,timeoutSeconds=1,failureThreshold=24 \
-  --add-volume=mount-path=/models,type=cloud-storage,bucket=chaukas-pilot-models-453264103690,readonly=true,mount-options=only-dir=bundles/431fdd3f0129b3dfc2bead6b2bdc975b73d996a23cd583a4e36959727e8b36a4 \
-  --env-vars-file="$REVIEWED_ENV_FILE" --no-traffic
+  --add-volume="mount-path=/models,type=cloud-storage,bucket=${REVIEWED_MODEL_BUCKET:?Set the actual approved model bucket},readonly=true,mount-options=only-dir=${REVIEWED_MODEL_PREFIX:?Set the verified immutable bundle prefix}" \
+  --env-vars-file="${REVIEWED_ENV_FILE:?Set the reviewed restricted-mode environment file}" --no-traffic
 ```
 
 These are inputs for operator review, not commands executed by this change.
@@ -1031,6 +1129,11 @@ removed access-administration granularity.
 
 ## Migration, bootstrap and cutover
 
+**Historical v3 Google/IAP cutover.** These ledger versions, identities and
+bootstrap steps document the original rollout, not the current schema version
+or instructions to rerun bootstrap on the live prototype. Use the actual image's
+checksummed migration ledger and separately reviewed current identities.
+
 The v3 migration adds `plant_access`, `plant_guard`, `plant_members`,
 `plant_admissions` and `plant_requests`. Existing sessions, policy hash, selected
 registry, documents and vendor data are not rewritten.
@@ -1119,6 +1222,11 @@ existing** principals; recovery/ceiling changes require separate operator review
 not a runtime policy reinstall or hidden ledger/checksum change.
 
 ## Narrow Google/IAP admission job
+
+**Restricted-IAP alternative; old-project identity/resource examples below are
+historical, not the current public-alias configuration.** Prototype alias startup
+does not invoke this provisioner. Do not run it against the live project by
+substituting project numbers or inventing an admission service account.
 
 The runtime image ships `npm run provision:plant-access`
 (`scripts/provision-plant-access.ts`). Create the exact Cloud Run job
@@ -1626,7 +1734,12 @@ No Enterprise handover synthesis or auto-published shift notes are included.
 
 ### Context-only synthetic review activation (version 1)
 
-The operator-qualified app is the exact resource below, using
+**Historical original-project activation/evidence.** This resource and the
+runtime identity in the JSON below are not current-project configuration or a
+claim that the live prototype uses this assistant. Obtain its exact reviewed
+assistant and runtime pins independently; enabled review alone does not verify them.
+
+The original operator-qualified app was the exact resource below, using
 `assistants/default_assistant`:
 
 ```text
@@ -1769,7 +1882,11 @@ license purchase or broader data-transfer approval is implied.
 ### Normal-use integration configuration
 
 This source supports **normal authenticated plant records**, not just labelled
-synthetic fixtures. Nothing in this change updates the live service, enables a
+synthetic fixtures; that capability is not a claim of a real factory deployment.
+The [current prototype snapshot](#current-deployment-9-dec-2026) has integration
+flags enabled for approved demo use. The table below describes activation
+contracts, not independently reverified live resource/manifest pins.
+Nothing in this documentation change updates the live service, enables a
 deployed flag, grants access, installs policy, qualifies a provider, or changes
 stored plant/vendor records. All existing off/version-1 defaults remain compatible.
 Activation is an operator task after separate rollout/qualification approval.
@@ -1778,6 +1895,7 @@ or consent with a browser checkbox.
 
 | Capability | Operator input and effective behavior |
 |---|---|
+| Demo confirmation override | `HAAN_CONFIRMS_ALL_WRITES=true` removes active repeat-back challenges and broadens the separately enabled native-only second-listen timeout/error fallback to strict writes. Defaults to `false` in source, enabled in the current demo. Full playback/current audio/source and downstream gates remain; see [confirmation tradeoffs](VOICE_INTENT.md#confirmation-policy-and-demo-exception). |
 | Normal MaintainX writes | Keep `MAINTAINX_READ_ONLY=true` for the default reader; set `MAINTAINX_WRITES_ENABLED=true` **and** supply `PLANT_CMMS_WRITE_POLICY` version 2, `syntheticOnly:false`. All other required fields and bounded exact resource/operation pins are the same as version 1. `demoSelfReviewSubject` is forbidden in version 2. Optional `allowSelfApproval:true` additionally permits explicitly recorded prototype engineer self-approvals only while `PLANT_PROTOTYPE_SELF_APPROVAL_ENABLED=true`; it is unavailable in version 1 and defaults off. |
 | Normal Gemini Enterprise evidence transfer | Set `ENTERPRISE_REVIEW_ENABLED=true`, `RAG_TRANSFER_APPROVED=true`, and supply the version-2 transfer manifest described below. `ENTERPRISE_REVIEW_ASSISTANT` must exactly match its `assistant`. The assistant, runtime identity, instruction hash, request payload and immutable approved sources remain operator-pinned. |
 | Google-assisted retrieval questions | `RAG_QUERY_ASSISTANCE=google` with `RAG_ENABLED=true` and the existing explicit Google credentials/project/model. This sends the bounded question for retrieval assistance, not document excerpts; see [question-only assistance](RAG.md#optional-question-only-retrieval-assistance). It does not bypass local evidence/citation checks or approve Enterprise transfers. |

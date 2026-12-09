@@ -1,5 +1,37 @@
 # Plan: 27 Nov to 19 Dec 2026
 
+## Current status: 9 Dec 2026
+
+**Read this entry first.** The original schedule, ownership, follow-up checkpoints
+and unchecked acceptance list below are historical planning/evidence, not a live
+task board. Later checkpoints supersede earlier deployment, sign-in, progress-speech
+and confirmation descriptions; original checkmarks are deliberately preserved.
+
+- **Deployed prototype:** Cloud Run `chaukas-pilot` in `neural-guard-516812-h8`,
+  `us-central1`, serves revision `chaukas-pilot-re15571e-haan` at 100% in the
+  9 Dec operator snapshot. This is not the originally planned Mumbai deployment.
+  Public sample aliases open the full backend with synthetic/demo data, not verified
+  worker identities. See [current hosting/access](docs/CLOUD_RUN.md#current-deployment-9-dec-2026)
+  and [the live app/video](README.md#try-the-prototype).
+- **Implemented paths:** typed `dialogue_turn` routing, local BGE-M3 plant retrieval,
+  scoped MaintainX integration and a separate Gemini Enterprise advisory review
+  with evidence/consent and human decisions. The proposed ADK approval agent is
+  still not implemented; SDK/Vertex use alone is not Enterprise integration.
+- **Confirmation caveat:** the deployed `HAAN_CONFIRMS_ALL_WRITES=true` removes
+  active repeat-back challenges and broadens the separately enabled second-listen
+  outage fallback. Full playback, current confirmation/audio/source and downstream
+  authorization gates remain; this is a weaker demo policy, not all checks unchanged.
+  See [the precise exception](docs/VOICE_INTENT.md#confirmation-policy-and-demo-exception).
+- **Evidence still limited:** real Live/API checks exist, but the saved 5 Dec
+  [baseline](eval/voice-benchmark/results/baseline-origin-main/report.md) failed its
+  pass bar; the [candidate smoke run](eval/voice-benchmark/results/candidate-pr2-smoke/report.md)
+  was partial and also failed its observed cases. Neither qualifies the current
+  deployed build or establishes a latency/quality improvement. Human-microphone,
+  industrial-noise, complete end-to-end acceptance and comparable final-build
+  latency/cost evidence remain unproven. See [latency evidence and gaps](docs/LATENCY.md).
+
+## Historical schedule and checkpoints
+
 Two people, three existing workstreams and one proposed RAG workstream.
 
 | Stream | What | Owner |
@@ -521,6 +553,10 @@ WebSocket client.
 
 # The prototype is done when
 
+**Original acceptance criteria, not a current completion report.** These remain
+unchecked; deployment in `us-central1` does not satisfy the Mumbai criterion,
+and bounded synthetic/API checks do not prove the full human/noise acceptance set.
+
 - [ ] A real Gemini Live session completes a breakdown report end to end:
       read-back, confirmation, work order
 - [ ] The latency table for modes A to E exists, with median and 95th percentile
@@ -533,7 +569,10 @@ WebSocket client.
       all ten labelled acceptance cases, shows citations and preserves live-data
       freshness and every existing write gate; otherwise label RAG as planned
 
-# Right now
+# Historical next steps: original checkpoint
+
+Superseded by [Current status: 9 Dec 2026](#current-status-9-dec-2026).
+The following captures the early plan, not instructions for today's deployment.
 
 - **A:** the Gemini key into `secrets.env`, then the first real run. Everything else
   on A's 28 Nov list is done and pushed, so this is the only thing left before the

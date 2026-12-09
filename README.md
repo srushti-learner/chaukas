@@ -5,7 +5,23 @@ A voice trust layer between Gemini Live and enterprise systems. Gemini Live unde
 Gemini listen, applies a risk tier, reads the exact action back, and executes only after the worker's confirm.
 Initial use case: plant maintenance (technicians report breakdowns, request parts, check stock by voice).
 
-Who is building what, and by when: **[PLAN.md](PLAN.md)**. Two streams, one contract.
+## Try the prototype
+
+**[Live application](https://chaukas-pilot-930096865746.us-central1.run.app)** |
+**[Submission/demo video](https://www.youtube.com/watch?v=LMvCkQ3zsW8)**
+
+As of **9 Dec 2026**, the full application is deployed on Cloud Run in `us-central1`.
+Choose **Sign in**, then a sample Worker, Engineer or Admin alias. These are public
+demo identities, not verified people; use only the approved synthetic/demo plant data.
+This is live backend/voice functionality, not the separate scripted landing-page preview.
+Browser microphone/audio permission is required for voice, and provider usage can be billed.
+The prototype is **not production-qualified or proven reliable on a noisy factory floor**.
+The video is submission material, not evidence of industrial-noise qualification.
+
+Current deployment and access modes: **[Cloud Run](docs/CLOUD_RUN.md#current-deployment-9-dec-2026)**.
+Use the application link above: Cloud Run's other reported hostname currently
+returns a canonical-origin rejection rather than the application.
+Historical schedule and current-status navigation: **[PLAN.md](PLAN.md)**.
 
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
 
@@ -19,13 +35,15 @@ Document-grounded plant knowledge: **[Plant knowledge and local setup](docs/RAG.
 Repository-only container/Cloud Build preparation (not hosted deployment):
 **[Google Cloud build foundations](docs/GOOGLE_CLOUD_CI.md)**.
 Restricted authenticated Cloud Run preparation, managed persistence and operator
-qualification inputs: **[Cloud Run pilot](docs/CLOUD_RUN.md)** (not deployed or production-qualified).
+qualification inputs are preserved as alternatives in **[Cloud Run hosting](docs/CLOUD_RUN.md)**;
+the live public-alias prototype is deployed, but not production-qualified.
 Optional MaintainX integration: **[Setup, scope and acceptance](docs/MAINTAINX.md)**.
 For authenticated normal plant CMMS writes, explicit Gemini Enterprise evidence
 transfer and supported convenience opt-ins, see
 **[normal-use integration configuration](docs/CLOUD_RUN.md#normal-use-integration-configuration)**.
 Activation requires operator-owned scope/source/assistant pins and qualification;
-source support does not change the live service. The plant UI keeps audit/policy
+enabled flags alone do not prove a successful integration or qualify every workflow.
+The plant UI keeps audit/policy
 details collapsed while preserving exact previews, citations and human decisions.
 The adapter supports scoped asset onboarding, live inventory/open-order reads and confirmed basic breakdown
 submissions. Local SQLite remains the default; remote writes are opt-in. A synthesized Hindi confirmation
@@ -36,8 +54,10 @@ indexing, search and quote selection run in Chaukas with no Google RAG calls.
 The optional Google/cloud retrieval adapter has been removed.
 The normal launch path is the local MVP: no user accounts or sign-in,
 persistent plant storage, and no automatic sample-data seeding. Only this computer
-can access that default mode. Explicit Cloud Run mode uses signed IAP and shared
-PostgreSQL authority; it never exposes the account-free local mode.
+can access that default mode. Explicit Cloud Run mode uses shared PostgreSQL
+authority and a selected authentication mode: public sample aliases in the live
+prototype, or signed IAP/verified Google identity in the restricted alternatives.
+It does not expose the account-free local bootstrap.
 Source excerpts stay out of Gemini Live unless document transfer is explicitly approved.
 The voice interface is hands-free: enable the microphone once, then
 continuous audio and Gemini activity detection handle successive spoken questions
@@ -55,7 +75,7 @@ to the same conversation. Two minutes without conversational activity auto-pause
 the microphone automatically. **End conversation** explicitly deletes the retained context;
 it does not undo submitted requests.
 
-Cloud context is bound to the current signed-in worker, plant, permissions and master-data
+Cloud context is bound to the current application identity, plant, permissions and master-data
 scope. It expires with that application session, at most eight hours after creation.
 Only the opaque conversation ID is kept in browser session storage. PostgreSQL retains
 up to 24 bounded text turns, symptom observations with their original timestamps,
@@ -74,9 +94,19 @@ visible stage and elapsed time are the only cue. Speak over Chaukas at any time 
 buffer, stale completions are ignored, and an interrupted readback can never confirm a write.
 `AUTOMATIC_PROGRESS_INTERRUPTION_ENABLED` is accepted for compatibility but no longer affects speech,
 because no spoken progress is generated; it still gates the paired neural-VAD capture path below.
-MaintainX writes always require explicit machine repeat-back after complete readback playback, even
-when both hearings agree. Short/quiet/clipped confirmation audio and conflicting or missing evidence
-cannot supply approval. This is not speaker authentication or proven noisy-floor reliability.
+By default, MaintainX writes require active machine/record/quantity repeat-back even
+when both hearings agree. **The live demo sets `HAAN_CONFIRMS_ALL_WRITES=true`**:
+it removes spoken challenges, including external/critical/unverified cases, so a valid
+affirmative such as "haan" can confirm after complete readback playback.
+With `NATIVE_CONFIRM_ON_SECOND_LISTEN_OUTAGE=true` (the source default), this also
+allows external/critical/internal confirmations to proceed on matching current native
+wording during a second-listen timeout/error when only outage-related failures remain.
+This deliberately weakens redundant confirmation; it is not an unchanged safety policy.
+Usable confirmation audio, current clip-bound native evidence, full playback, fresh
+fingerprints, authorization/source scope and provider/approval gates still apply.
+Available contradictory hearing evidence still blocks. Short/quiet/clipped audio or
+stale/mismatched native evidence cannot approve. This is not speaker authentication
+or proven noisy-floor reliability. See [confirmation semantics](docs/VOICE_INTENT.md#confirmation-policy-and-demo-exception).
 Optional `LIVE_CUSTOM_VOCABULARY=true` adds bounded approved equipment/part vocabulary with
 verbatim transcription. `RNNOISE_CANDIDATE_ENABLED=true` applies noise reduction automatically when
 voice starts in local and authenticated cloud mode. Server-enabled progress interruption also starts
@@ -220,11 +250,11 @@ The public starting page can run separately without accounts, databases, models
 or application credentials:
 
 ```bash
-LANDING_WORKSPACE_ORIGIN=https://chaukas-pilot-453264103690.us-central1.run.app PORT=8088 npm run start:landing
+LANDING_WORKSPACE_ORIGIN=https://chaukas-pilot-930096865746.us-central1.run.app PORT=8088 npm run start:landing
 ```
 
 Open `http://127.0.0.1:8088`. This uses the same home design; **Sign in** and
-**Start talking** navigate to the protected workspace without starting a microphone
+**Start talking** navigate to the configured workspace without starting a microphone
 or simulated conversation. It does not expose workspace APIs. The Docker
 `public-landing` target packages the static server, pages, demo scripts and fonts,
 without the application backend or its dependencies;
@@ -295,7 +325,8 @@ verified, currently admitted Google identity. Default IAP hosting is unchanged.
 Configure `secrets.env` (git-ignored) using `.env.example`: set `PLANT_TENANT` and
 `PLANT_SITE` for your authorised plant. Configure Gemini through Vertex AI or an API key,
 and explicitly approve excerpt transfer before enabling grounded Gemini replies.
-Only backend Gemini service credentials are needed; employee OAuth setup is removed.
+For local mode, only backend Gemini service credentials are needed; employee OAuth
+setup is not required. Cloud authentication is configured separately as described above.
 
 `CHAUKAS_ENV=preproduction` is the default. It uses `chaukas-mvp.db`, distinct from
 the old sample databases. Use **Upload documents** in the header or the visible
@@ -360,6 +391,9 @@ Do not reuse those databases, identities or document approvals for a plant pilot
 | `test/`, `scripts/bench.ts` | tests (vitest) and the local benchmark |
 
 ## Status
+As of **9 Dec 2026**; implementation and bounded historical checks are not complete
+end-to-end or acoustic qualification. See [latency evidence and gaps](docs/LATENCY.md).
+
 | Part | State |
 |------|-------|
 | Matching, risk, read-back, confirm binding, executor, audit, VAD, timing | built and tested |
@@ -373,7 +407,9 @@ Do not reuse those databases, identities or document approvals for a plant pilot
 | Live bridge (`src/liveBridge.ts`) | real Gemini Live tool calls, synthetic plant-document answers, transcripts and generated PCM audio verified |
 | Browser client | basic normal-browser microphone question and spoken Gemini reply confirmed by the user; noisy-plant performance unverified |
 | MaintainX clarification and native-voice comparison | bounded session-local missing-field/vote-split recovery; three native voices generated actual Hindi samples; synthetic recovery/cancellation verified without new tickets |
-| Back-office approvals agent (ADK, Gemini Enterprise) | not started |
+| Cloud Run full-platform prototype | deployed in `us-central1` with public sample-alias sign-in; synthetic/demo data, not production qualification |
+| Gemini Enterprise advisory review | implemented separately from voice/RAG, with evidence/transfer consent, pinned sources/assistant and human review; enabled on the live service, not autonomous approval or proof every review succeeds |
+| Proposed ADK approvals agent on Agent Engine | not implemented; distinct from the existing Gemini Enterprise advisory review |
 | Plant-document RAG, page citations, approval/equipment/revision/access checks | local BGE-M3 CPU/SQLite implementation; selected synthetic excerpts grounded actual Gemini Live answers; account-free localhost access; Google RAG removed |
 | Dialect memory (learn aliases from confirmed corrections, engineer approval) | index supports adding aliases; the learn-and-approve flow is not built |
 | Voice undo, plant-system-down queue | not started (stretch goals) |
@@ -386,8 +422,10 @@ The second listener defaults to `gemini-3.5-flash`, with a separate
 Listener service errors appear in the per-turn trace and audit as errors, never agreement.
 The bounded remaining-wait timeout is now 5 seconds: a real synthesized Hindi
 voice run exceeded the previous 2.5-second limit. This trades a longer worst-case
-wait for a usable verification window; timeouts still require stronger human
-confirmation, never fake agreement. Actual plant latency/accuracy remain unmeasured.
+wait for a usable verification window; a timeout is never agreement.
+Default challenge/outage policy and the live demo exception are described
+in [the confirmation contract](docs/VOICE_INTENT.md#confirmation-policy-and-demo-exception).
+Actual plant latency/accuracy remain unmeasured.
 An empty machine registry explicitly requests asset onboarding rather than asking
 the worker to repeat a name that cannot resolve.
 
@@ -406,4 +444,5 @@ synthetic assets and is discarded on Ctrl+C; real Gemini usage is billed normall
 Do not use `rag-live-demo` for this check: that fixture disables the second listener.
 
 Environment variables (or lines in `secrets.env`), defaults in `src/config.ts` (see `.env.example`). Model names change
-often across Google's docs: confirm `LIVE_MODEL` and `SECOND_LISTEN_MODEL` on Day 1.
+often across Google's docs: verify `LIVE_MODEL` and `SECOND_LISTEN_MODEL` before an
+operator-approved model/configuration change; this documentation refresh runs no paid probes.
