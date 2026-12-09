@@ -7,7 +7,7 @@ Initial use case: plant maintenance (technicians report breakdowns, request part
 
 ## Try the prototype
 
-**[Live application](https://chaukas-pilot-dopm6tc2fa-uc.a.run.app)** |
+**[Live application](https://chaukas-pilot-930096865746.us-central1.run.app)** |
 **[Submission/demo video](https://www.youtube.com/watch?v=LMvCkQ3zsW8)**
 
 As of **9 Dec 2026**, the full application is deployed on Cloud Run in `us-central1`.
@@ -19,6 +19,8 @@ The prototype is **not production-qualified or proven reliable on a noisy factor
 The video is submission material, not evidence of industrial-noise qualification.
 
 Current deployment and access modes: **[Cloud Run](docs/CLOUD_RUN.md#current-deployment-9-dec-2026)**.
+Use the application link above: Cloud Run's other reported hostname currently
+returns a canonical-origin rejection rather than the application.
 Historical schedule and current-status navigation: **[PLAN.md](PLAN.md)**.
 
 Design rule for this repo: **low latency**. Every stage is timed from day one. See `docs/LATENCY.md`.
@@ -248,7 +250,7 @@ The public starting page can run separately without accounts, databases, models
 or application credentials:
 
 ```bash
-LANDING_WORKSPACE_ORIGIN=https://chaukas-pilot-dopm6tc2fa-uc.a.run.app PORT=8088 npm run start:landing
+LANDING_WORKSPACE_ORIGIN=https://chaukas-pilot-930096865746.us-central1.run.app PORT=8088 npm run start:landing
 ```
 
 Open `http://127.0.0.1:8088`. This uses the same home design; **Sign in** and

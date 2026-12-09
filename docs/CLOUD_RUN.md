@@ -4,7 +4,7 @@
 
 The full application is deployed as a **public sample-alias prototype**, not the
 original restricted-IAP pilot and not a proven real factory deployment.
-Use **[the live application](https://chaukas-pilot-dopm6tc2fa-uc.a.run.app)**,
+Use **[the live application](https://chaukas-pilot-930096865746.us-central1.run.app)**,
 choose **Sign in**, then a sample Worker, Engineer or Admin alias.
 Anyone can select an enabled alias; role separation is not verified human identity.
 Only approved synthetic/demo records and documents belong in this public scope.
@@ -18,10 +18,17 @@ Read-only service/SQL metadata rechecked on 9 Dec 2026:
 | Project | `neural-guard-516812-h8` (number `930096865746`) |
 | Service / region | `chaukas-pilot` / `us-central1` |
 | Latest ready revision / traffic | `chaukas-pilot-re15571e-haan` / 100% |
-| Canonical URL | `https://chaukas-pilot-dopm6tc2fa-uc.a.run.app` |
-| Project-number URL alias | `https://chaukas-pilot-930096865746.us-central1.run.app` |
+| Application entry URL | `https://chaukas-pilot-930096865746.us-central1.run.app` (cookie-free GET returned HTTP 200) |
+| Cloud Run-reported `status.url` | `https://chaukas-pilot-dopm6tc2fa-uc.a.run.app` (GET returned HTTP 403, `Canonical same-origin access required.`) |
 | Cloud SQL | `neural-guard-516812-h8:us-central1:chaukas-pilot-sql`, PostgreSQL 17 |
 | Source reference | deployed source `e15571e05824395a15429ef0d0a3b6ee16635555`; GitHub `main` rechecked at `ad2638368530a3fd031b7bfe6de0b5280bb04d7e` |
+
+**Use the application entry URL, not `status.url`, for judges and landing links.**
+Both identify the service, but its application-level canonical-origin check
+currently accepts only the project-number hostname in the checks above. A ready
+revision or `roles/run.invoker` public grant does not bypass that check. These
+HTTP checks establish entry-page reachability, not microphone/provider/workflow
+acceptance. This documentation update changes no service/origin configuration.
 
 The operator's same-day non-secret flag snapshot is:
 `DEPLOYMENT_MODE=cloud-run`, `CLOUD_AUTH_MODE=prototype`, `USE_VERTEX=true`,
