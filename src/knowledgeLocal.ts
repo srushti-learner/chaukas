@@ -11,7 +11,8 @@ export interface LocalKnowledgeOptions {
 }
 export function splitExcerpts(text: string): string[] {
   const pieces: string[] = [];
-  for (const sentence of text.match(/[^.!?।]+[.!?।]?/gu) ?? []) {
+  // A full stop between digits (7.0 bar) is a decimal, not a sentence end.
+  for (const sentence of text.match(/(?:[^.!?।]|(?<=\d)\.(?=\d))+[.!?।]?/gu) ?? []) {
     let rest = sentence.trim();
     while (rest.length > 500) {
       const space = rest.lastIndexOf(" ", 500);
@@ -23,6 +24,38 @@ export function splitExcerpts(text: string): string[] {
   }
   if (!pieces.length) throw new KnowledgeError("invalid_request", "Chunk has no indexable text.");
   return pieces;
+}
+
+const HEADING_WORDS = 8;
+function isHeading(line: string, next: string | undefined, previous: string | undefined): boolean {
+  const words = line.split(/\s+/).filter(Boolean);
+  return !!next && words.length > 0 && words.length <= HEADING_WORDS && !/[.!?।:;,]$/u.test(line)
+    && !/^[a-z]/.test(next) && (previous === undefined || /[.!?।:]$/u.test(previous));
+}
+
+/**
+ * Text to embed for each excerpt: the excerpt prefixed with the section heading it falls under,
+ * so short lines such as "Weekly: clean intake filter" still match "maintenance" questions.
+ * Only the embedding gets this context; stored quotes stay exact source text.
+ */
+export function excerptSearchTexts(text: string, quotes: string[]): string[] {
+  const lines = text.split(/\r?\n/).map(line => line.trim());
+  const headings: { at: number; title: string }[] = [];
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const at = text.indexOf(lines[i], offset);
+    if (at >= 0) offset = at + lines[i].length;
+    const previous = lines.slice(0, i).reverse().find(Boolean);
+    const next = lines.slice(i + 1).find(Boolean);
+    if (lines[i] && at >= 0 && isHeading(lines[i], next, previous)) headings.push({ at, title: lines[i] });
+  }
+  let cursor = 0;
+  return quotes.map(quote => {
+    const at = text.indexOf(quote, cursor);
+    if (at >= 0) cursor = at + quote.length;
+    const heading = at < 0 ? undefined : headings.filter(h => h.at <= at + quote.length).at(-1);
+    return heading && !quote.includes(heading.title) ? `${heading.title}: ${quote}` : quote;
+  });
 }
 
 export class LocalKnowledgeProvider implements KnowledgeProvider {
@@ -73,7 +106,7 @@ export class LocalKnowledgeProvider implements KnowledgeProvider {
       }
     }
     const quotes = splitExcerpts(chunk.text);
-    const vectors = await (await this.embedder()).embed(quotes, "passage", signal);
+    const vectors = await (await this.embedder()).embed(excerptSearchTexts(chunk.text, quotes), "passage", signal);
     signal.throwIfAborted();
     if (vectors.length !== quotes.length) throw new KnowledgeError("invalid_embedding", "Model omitted excerpt vectors.", 503);
     await this.store.transaction(async tx => {
@@ -141,6 +174,10 @@ export class LocalKnowledgeProvider implements KnowledgeProvider {
       }).slice(0, 3) };
     }
     const distinct = ranked.find((e) => e.quote.replace(/\s+/g, " ").trim() !== ranked[0].quote.replace(/\s+/g, " ").trim());
+    // Near-tied sentences of one passage are related facts (e.g. two weekly tasks), not disagreeing sources.
+    if (distinct && ranked[0].score! - distinct.score! < 0.02 && distinct.chunkId === ranked[0].chunkId) {
+      return { status: "success" as const, evidence: [ranked[0], distinct] };
+    }
     if (distinct && ranked[0].score! - distinct.score! < 0.02) {
       return { status: "conflicting_source" as const, evidence: [ranked[0], distinct] };
     }

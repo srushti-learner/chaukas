@@ -267,7 +267,11 @@ document/excerpt transfer or voice sharing. Offline demos reject this option.
 
 The original question first runs through the unchanged local BGE-M3 retrieval.
 Only an empty evidence set with applicable approved English sources can invoke
-assistance. Native matches, ambiguous machines, safety/access refusals and index
+assistance. PDFs uploaded from the page carry no declared language; Chaukas tags
+clearly English extracted text as English (`en`) at upload, so earlier uploads need a re-upload to qualify.
+Local excerpts are embedded with their section heading and the resolved machine name is dropped from
+search wording; near-tied sentences of one passage are returned together instead of as a source conflict.
+Native matches, ambiguous machines, safety/access refusals and index
 failures do not trigger it. Known concurrent approved revisions decline assistance
 without transfers (`source_conflict`) and retain escalation; newly detected
 concurrent revisions also fence further assistance. Existing source-conflict and
