@@ -27,19 +27,19 @@ import { replyTranslator, type TranslateReply } from "./replyTranslation.js";
 import { spokenDigits, spokenEquipment, spokenNumericText, spokenQuantity } from "./readback.js";
 import { normalize, numbers } from "./normalize.js";
 import { answerer, generalProvider, inventoryQuestion, sourceFailureSpeech, needsBrowserWeatherLocation, validateWeatherLocation, WEATHER_LOCATION_MAX_AGE_MS, type Answerer, type WeatherLocation } from "./answers.js";
-import { operationalSpeechLabels, renderOperationalReply } from "./operationalReply.js";
+import { operationalSpeechLabels, renderOperationalReply, type OperationalReply } from "./operationalReply.js";
 import { WorkStatus, receipt, internalRequestId, progressText, SLOW_PROGRESS_MS, PROGRESS_COOLDOWN_MS, type WorkItem, type WorkStage } from "./workStatus.js";
 import { approvedVocabulary } from "./vocabulary.js";
 import { bindModelRequest, connectLive, modelFailure, withModelUsageContext } from "./modelUsage.js";
 import { CMMS_READS, CMMS_WRITES, cmmsValueHeard } from "./cmmsOperations.js";
 import { cmmsReadSpeechMatches, readSpeechMatches } from "./cmmsSpeech.js";
-import { equipmentSpan, faultMachineName, genericEquipment, MAX_MACHINE_CHOICES, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, reportBody, symptomObservation, urgentFault, workerFaultWords, type FaultDiscussion, type FaultPhase } from "./faultConversation.js";
+import { asksWhatToDo, equipmentSpan, faultMachineName, genericEquipment, MAX_MACHINE_CHOICES, joinTranscript, observeFault, turnSpan, qualifiedReportIssue, withoutAdviceRequest, reportBody, symptomObservation, urgentFault, workerFaultWords, type FaultDiscussion, type FaultPhase } from "./faultConversation.js";
 import { faultMismatch } from "./secondListen.js";
 import { modelConversationContext, remember, snapshot } from "./conversation.js";
 import { numberPreference } from "./numberSpeech.js";
-import { emergencyReply, recoveryReply } from "./intentRecovery.js";
+import { emergencyReply, emergencyTicketNotice, recoveryReply } from "./intentRecovery.js";
 import { SEMANTIC_TOOLS, VOICE_TURN_SCHEMA, quotedInTurn, voiceTurn, voicePlanDiagnostics, VoiceIntentError, voiceIntentFailure, quotedEntity, type VoiceTurn } from "./voiceIntent.js";
-import { AFFIRMATION_MISREADS, DIALOGUE_TOOLS, dialogueInstruction, dialogueSchema, parseDialoguePlan, routeDialogue, settlePendingReply,
+import { AFFIRMATION_MISREADS, DIALOGUE_TOOLS, WRITE_DIALOGUE_TOOLS, dialogueInstruction, dialogueSchema, parseDialoguePlan, routeDialogue, settlePendingReply,
   type DialogueAct, type DialoguePlan } from "./dialogueAct.js";
 import { classifyReply, confirmationCore } from "./confirm.js";
 import { groundedAnswerer, groundedNotice, type GroundedAnswerer } from "./groundedAnswer.js";
@@ -147,8 +147,8 @@ export const TOOLS: [string, string, Record<string, unknown>][] = [
     obj({ question: S, component: { type: "string", enum: ["date", "time"] } }, ["question", "component"])],
   ["get_weather", "Current OUTDOOR temperature only. Pass only a city explicitly requested by the worker. Omit location for here/my location: the gateway automatically requests browser-permissioned coordinates when needed, then completes this question. Never invent GPS coordinates. Not indoor readings or forecasts.",
     obj({ question: S, location: S, measurement: { type: "string", enum: ["current_temperature", "unsupported"] } }, ["question", "measurement"])],
-  ["converse", "Greeting, identity, permitted capabilities, language preference, a recap of what this conversation was about (topic recap, e.g. 'हम किस बारे में बात कर रहे थे?'), or an explicit unsupported-operation explanation. Return the worker's greeting (morning/afternoon/evening), not an unsolicited introduction. Deleting a work order is unsupported: use topic unsupported_operation and operation delete_work_order, not plant-document lookup or manage_cmms. This tool never performs work or changes the current record.",
-    obj({ topic: { type: "string", enum: ["greeting", "gratitude", "acknowledgment", "farewell", "identity", "capabilities", "language", "recap", "unsupported_operation"] }, text: S,
+  ["converse", "Greeting, identity, permitted capabilities, language preference, identification help (topic machine_identity for where to find a machine name or asset ID), a recap of what this conversation was about (topic recap, e.g. 'हम किस बारे में बात कर रहे थे?'), or an explicit unsupported-operation explanation. Return the worker's greeting (morning/afternoon/evening), not an unsolicited introduction. Deleting a work order is unsupported: use topic unsupported_operation and operation delete_work_order, not plant-document lookup or manage_cmms. This tool never performs work or changes the current record.",
+    obj({ topic: { type: "string", enum: ["greeting", "gratitude", "acknowledgment", "farewell", "identity", "capabilities", "machine_identity", "language", "recap", "unsupported_operation"] }, text: S,
       salutation: { type: "string", enum: ["hello", "morning", "afternoon", "evening"], description: "For greetings, mirror the worker's greeting, not the current clock." },
       operation: { type: "string", enum: ["delete_work_order"] } }, ["topic", "text"])],
   ["report_breakdown", "Start or report a breakdown, including an intent to register one with no machine or fault supplied yet. Pass empty strings for missing machine/issue; the gateway asks missing fields in the worker's language. Do not use converse or speak your own clarification. Optionally includes spare parts needed.",
@@ -157,7 +157,7 @@ export const TOOLS: [string, string, Record<string, unknown>][] = [
   ["discuss_fault", "Read-only symptom discussion, NOT a maintenance request. Use for bare symptoms, possible-cause questions and answers to its one-at-a-time questions. Pass exact worker text and only a machine the worker actually named. No diagnosis or action authority.",
     obj({ text: S, machine: { type: "string", description: "Only the actual equipment-name span from this worker turn, in the worker's own words and script; omit if absent. Never include yes/no or negation words, fillers, punctuation, trailing questions or work-order references: for 'नहीं, मोटर पांच' quote 'मोटर पांच'." },
       machine_relation: { type: "string", enum: ["mention", "not_present", "confirm", "reject", "unknown"], description: "unknown means the worker cannot identify the machine; advance identification help. Quote a new name or bare equipment number in machine when answering the pending machine question. not_present says the explicitly named machine is not the one. confirm can positively identify an exact current-turn machine span, or acknowledge the single offered candidate without a name. reject says no to the single offered candidate; with a machine span ('no, motor 5') it also proposes that new name. This is read-only identification, never write confirmation." },
-      action: { type: "string", enum: ["observe", "history", "summary"] },
+      action: { type: "string", enum: ["observe", "history", "summary", "advice"] },
       task_relation: { type: "string", enum: ["continue", "new_fault"],
         description: "new_fault starts a distinct fault episode and discards prior symptom/timing/pattern, not a mere equipment identity correction." },
       symptom_type: { type: "string", enum: ["sound", "other"] } }, ["text", "action", "symptom_type"])],
@@ -197,6 +197,24 @@ export interface Bridge {
 const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e));
 const MAX_QUEUED_CHUNKS = 400; // audio that arrives before Live is connected; beyond this we drop, never build delay
 const BYTES_PER_MS = 32; // 16 kHz, 16-bit mono
+const OUTPUT_BYTES_PER_MS = 48; // Live replies: 24 kHz, 16-bit mono
+// Recorded on live voice with laptop speakers: Live heard its own reply through the microphone, treated it as
+// barge-in and cut every reply (and its retry) off, so the worker heard nothing. While a reply is playing, the
+// microphone reaches Live only once the worker clearly talks over it: louder than the reply's echo, sustained.
+// Without a drain receipt the gate stays up a little past the estimated end; after one, only a short room tail.
+const ECHO_TAIL_MS = 1500;
+const ECHO_DRAINED_TAIL_MS = 250;
+const BARGE_IN_MIN_RMS = 0.06;
+const BARGE_IN_ECHO_RATIO = 0.9;
+const BARGE_IN_SUSTAIN_MS = 300;
+
+function pcmRms(pcm: Buffer): number {
+  const samples = Math.floor(pcm.length / 2);
+  if (!samples) return 0;
+  let sum = 0;
+  for (let i = 0; i < samples; i++) { const v = pcm.readInt16LE(i * 2) / 32768; sum += v * v; }
+  return Math.sqrt(sum / samples);
+}
 /** Tool results whose `say` is a read-back: its audio must finish playing before a confirm counts. */
 const READBACK_STATUSES = new Set(["readback", "readback_again"]);
 const PROGRESS_STAGES = new Set<WorkStage>(["processing", "resolving", "verifying_speech", "fetching_live_data",
@@ -252,12 +270,13 @@ export class LiveBridge implements Bridge {
    */
   private displacedInput?: { input: NativeInput; successor: NativeInput };
   private readSpeech?: { turnId: string; operationStatus: Out["status"]; started: number; rawAudio: number; forwardedAudio: number;
-    rawText: number; forwardedText: number; expected: string; heard: string; truncated: boolean;
+    rawText: number; forwardedText: number; expected: string; heard: string; truncated: boolean; retried?: boolean; retryReadOnly?: boolean;
     matches?: (heard: string) => boolean; complete?: () => void; recovery?: { audio: Buffer[]; bytes: number }; timer?: ReturnType<typeof setTimeout> };
   private pricingLocation?: string;
   private awaitingReadbackAudio = false;
   private readbackAudioStarted = false;
   private replySourceReady = false;
+  private generalClarificationPending = false;
   private replyTranscriptReady = false;
   private replyAudioStarted = false;
   private unverifiedOutput = false;
@@ -284,6 +303,12 @@ export class LiveBridge implements Bridge {
   private progressSequence = 0;
   private recentProgress?: { requestId: string; playbackId: string; generation: number; ended: number };
   private progressReplyInterrupted = false;
+  private playbackEndsAt = 0;
+  private echoUntil = 0;
+  private replyLevel = 0;
+  private bargeInMs = 0;
+  private bargeInOpen = false;
+  private bargeInHeld: { chunk: Buffer; raw: Buffer }[] = [];
   private pendingReadDelivery?: () => void;
   private progressDrainTimer?: ReturnType<typeof setTimeout>;
   private lastProgressAt = -Infinity;
@@ -298,6 +323,7 @@ export class LiveBridge implements Bridge {
   private typedTurn = 0;
   private faultInput?: object | number;
   private urgentGuidance?: FaultDiscussion;
+  private emergencySafetyDelivered?: FaultDiscussion;
   private discussionClip?: { input: object | number; owner: string; clip: NonNullable<Session["utterance"]> };
   private publicInput?: object | number;
   private publicSearchCount = 0;
@@ -482,7 +508,7 @@ For discuss_fault put exact CURRENT worker quotes into turn.observations descrip
 Code-switched or indirect descriptions are observations even without a technical synonym: retain the original sound description exactly, not an English translation. Separate timing and pattern from issue and equipment. A correction belongs to the active discussion or preview; user_reply is only for an actually pending request.
 Use preview_request for an unsubmitted draft, including a correction that rejects deletion or submission. Set turn.kind preview_request/correction and turn.operation preview_request. For a positively requested unsupported deletion use converse with turn.operation delete_work_order, never for a negated deletion. Preview identity acknowledgment cannot authorize a real request.
 Use discuss_fault action observe for observations, or history for consent to the offered history read. Set symptom_type sound only for an audible symptom, otherwise other.
-Extract only the actual equipment span into machine, never a trailing question or 'work order'. Set machine_relation=not_present when the worker rejects that named equipment or says it is not present; when they say no to an offered candidate and name another ('नहीं, X'), use reject with machine X only; this acknowledges their correction, not a physical-inventory fact. Scoped unique numbered shorthand may resolve for reads/discussion only. Use action summary only when asked to recap observations.
+Extract only the actual equipment span into machine, never a trailing question or 'work order'. Set machine_relation=not_present when the worker rejects that named equipment or says it is not present; when they say no to an offered candidate and name another ('नहीं, X'), use reject with machine X only; this acknowledges their correction, not a physical-inventory fact. Scoped unique numbered shorthand may resolve for reads/discussion only. Use action summary only when asked to recap observations; use action advice when the worker asks what to do.
 For an equipment overview prefer query_assets intent groups; count answers the requested quantity, list is for requested names. For 'this work order' use read_record with turn.reference=work_order, preserving its current context. Work-order deletion uses converse topic unsupported_operation, operation delete_work_order; never request plant documents for a capability limit.
 For read follow-ups use turn.reference and omit a missing machine/part to reference the currently scoped read/discussion. This never supplies a write target. Use turn.fields for the information actually requested, regardless of phrasing.
 Use report_breakdown with turn.kind=create_request only when the worker actually requests creation, not for a hypothetical, a symptom or a question about history. All hearing, readback and confirmation rules remain.
@@ -571,8 +597,43 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     this.queued = [];
   }
 
+  /** Estimates when the browser finishes playing the reply audio sent so far. */
+  private notePlayback(audio: Buffer): void {
+    const t = now();
+    if (this.echoUntil <= t) this.resetEchoGate();
+    this.playbackEndsAt = Math.max(t, this.playbackEndsAt) + audio.length / OUTPUT_BYTES_PER_MS;
+    this.echoUntil = this.playbackEndsAt + ECHO_TAIL_MS;
+    const level = pcmRms(audio);
+    this.replyLevel = this.replyLevel ? this.replyLevel * 0.8 + level * 0.2 : level;
+  }
+
+  private resetEchoGate(): void {
+    this.playbackEndsAt = this.echoUntil = this.replyLevel = this.bargeInMs = 0;
+    this.bargeInOpen = false;
+    this.bargeInHeld = [];
+  }
+
+  /** True when this microphone chunk is reply echo to withhold; releases held speech once the worker barges in. */
+  private echoGuarded(chunk: Buffer, raw: Buffer): boolean {
+    if (this.bargeInOpen || now() >= this.echoUntil) return false;
+    if (pcmRms(chunk) >= Math.max(BARGE_IN_MIN_RMS, this.replyLevel * BARGE_IN_ECHO_RATIO)) {
+      this.bargeInHeld.push({ chunk, raw });
+      this.bargeInMs += chunk.length / BYTES_PER_MS;
+      if (this.bargeInMs < BARGE_IN_SUSTAIN_MS) return true;
+      this.bargeInOpen = true;
+      const held = this.bargeInHeld;
+      this.bargeInHeld = [];
+      for (const piece of held.slice(0, -1)) this.sendAudio(piece.chunk, piece.raw);
+      return false;
+    }
+    this.bargeInMs = 0;
+    this.bargeInHeld = [];
+    return true;
+  }
+
   sendAudio(chunk: Buffer, raw = chunk): void {
     if (this.closed || this.progressPlayback) return;
+    if (this.echoGuarded(chunk, raw)) chunk = raw = Buffer.alloc(chunk.length);
     this.session.requireAudioEvidence = true;
     const t = now();
     this.tLastAudioIn = t;
@@ -697,7 +758,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (!read) return;
     clearTimeout(read.timer);
     if (read.recovery && outcome === "complete") {
-      for (const audio of read.recovery.audio) this.toClient("audio", audio);
+      for (const audio of read.recovery.audio) { this.notePlayback(audio); this.toClient("audio", audio); }
       read.forwardedAudio = read.recovery.bytes;
     }
     this.chaukas.recordAudit(read.turnId, "voice_read_speech", { outcome, elapsed_ms: Date.now() - read.started,
@@ -762,12 +823,34 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const read = this.readSpeech;
     if (!read) return;
     this.finishReadSpeech("incomplete");
+    if ((read.operationStatus === "safety" || read.retryReadOnly) && !read.retried && this.live?.sendClientContent) {
+      const safety = read.operationStatus === "safety";
+      this.clearReplyDelivery();
+      this.pendingReadDelivery = undefined;
+      this.replySourceReady = this.replyTranscriptReady = true;
+      this.replyAudioStarted = this.unverifiedOutput = false;
+      this.readSpeech = { ...read, retried: true, started: Date.now(), rawAudio: 0, forwardedAudio: 0,
+        rawText: 0, forwardedText: 0, heard: "", truncated: false, timer: undefined };
+      this.chaukas.recordAudit(read.turnId, safety ? "safety_voice_retry" : "read_voice_retry", { say_length: read.expected.length });
+      this.toClient("event", { type: "reply_voice_retry", turn_id: read.turnId, text: read.expected,
+        message: safety ? "The safety reply did not finish. Repeating the approved guidance; no action was submitted."
+          : "The read-only reply did not finish. Repeating the approved answer; no new action was started." });
+      this.live.sendClientContent({ turns: [{ role: "user", parts: [{ text:
+        `Gateway delivery notice, not worker speech or a new request. The previous ${safety ? "safety" : "read-only"} reply was not spoken completely. `
+        + "Speak the following approved say now, verbatim, using the same voice. Do not call any tool, output silence or "
+        + "'<no speech>', add facts, or submit anything. Wait for new worker input only after speaking:\n" + read.expected,
+      }] }], turnComplete: true });
+      this.armReadSpeech();
+      return;
+    }
     this.replySourceReady = this.replyTranscriptReady = this.replyAudioStarted = this.unverifiedOutput = false;
     this.sourceRetryAttempted = true;
     this.toClient("event", { type: "error", operation_status: read.operationStatus, reply_status: "incomplete",
       message: read.recovery ? "Recovery voice was incomplete. The recovery remains visible; check request status before retrying."
         : "The voice reply was interrupted or incomplete. Ask to repeat it before continuing. No action was submitted." });
     if (read.recovery) this.toClient("event", { type: "turn_complete", final: true, output: "recovery_error" });
+    else if (read.operationStatus === "safety" || read.retryReadOnly)
+      this.toClient("event", { type: "turn_complete", final: true, output: "voice_missing" });
   }
 
   private armReadSpeech(): void {
@@ -826,6 +909,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       if (sc.interrupted) {
         // Barge-in: the client flushes all queued audio first; the safety invalidation below still runs in this tick.
         this.toClient("event", { type: "interrupted" });
+        this.resetEchoGate();
         this.clearReplyDelivery();
         this.failReadSpeech();
         if (this.semanticRepair) this.userText = "";
@@ -959,6 +1043,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       this.chaukas.stats.record("tool_response_to_first_audio", ms);
       this.toClient("event", { type: "latency", name: "tool_response_to_first_audio", ms: Math.round(ms * 10) / 10 });
     }
+    this.notePlayback(data);
     this.toClient("audio", data);
     if (this.readSpeech) this.readSpeech.forwardedAudio += data.length;
   }
@@ -1074,11 +1159,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       }
     }
     let dialoguePlan: DialoguePlan | undefined, dialogueError: unknown;
+    let emergencyReport = false;
     let repairDrift: { from: DialoguePlan["act"]; to: DialoguePlan["act"]; route: string } | undefined;
     try {
       if (wireName === "dialogue_turn") {
         const context = { requestPending: !!(this.session.pending || this.session.executing || this.session.replayable),
           clarificationPending: !!this.session.clarification, faultPhase: this.session.symptom?.phase,
+          generalClarificationPending: this.generalClarificationPending,
+          emergencyActive: !!this.session.symptom?.urgent,
           machineListOffered: this.session.symptom?.phase === "machine" && !this.session.symptom.machineCandidate
             && !this.session.symptom.machineChoices?.length,
           previewPending: !!this.preview };
@@ -1261,15 +1349,51 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           out = { status: "cancelled", say: "Okay, cancelled.", operation: { kind: "cancelled" } };
         }
       } else if (name === "dialogue_emergency") {
-        // Safety first: never start, confirm or continue a plant request while someone may be in danger.
+        // Cancel unrelated work. An explicit incident report still meets all normal request gates.
         const inProgress = !!this.session.executing;
+        const scope = await this.sourceScope();
+        await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn));
+        const prior = this.session.symptom?.urgent && this.session.symptom.scope === scope ? this.session.symptom : undefined;
+        emergencyReport = !inProgress && (dialoguePlan?.confidence ?? 0) >= 0.6 && reportBody(workerText) !== undefined
+          && (!dialoguePlan?.tool || !WRITE_DIALOGUE_TOOLS.includes(dialoguePlan.tool) || dialoguePlan.tool === "report_breakdown");
         if (!inProgress) {
           this.chaukas.cancelRequest(this.session, "dialogue_emergency");
-          this.session.clarification = null; this.session.symptom = undefined; this.preview = undefined;
-          this.session.consumeSpeech(this.session.utterance);
+          this.session.clarification = null; this.preview = undefined;
+          if (!emergencyReport) this.session.consumeSpeech(this.session.utterance);
         }
-        this.chaukas.recordAudit(trace.turnId, "safety_emergency", { confidence: dialoguePlan?.confidence, request_in_progress: inProgress });
-        out = emergencyReply(language, inProgress);
+        const state: FaultDiscussion = prior ?? { symptom: urgentFault(workerText) ? workerText : "", noise: false, details: [], phase: "machine", scope, urgent: true,
+          observedAt: Date.now() };
+        const machine = typeof args.machine === "string" && quotedEntity(workerText, args.machine) ? args.machine : undefined;
+        if (machine && machine !== state.machine && machine !== state.unresolvedMachine) {
+          state.machine = undefined;
+          state.unresolvedMachine = machine;
+          const resolved = this.chaukas.index.resolveReadMachine(machine);
+          if (resolved.status === "resolved" && !resolved.readShorthand && resolved.candidates[0].score === 1
+            && resolved.candidates[0].alias === normalize(machine)) {
+            state.machine = resolved.candidates[0].label;
+            state.unresolvedMachine = undefined;
+          }
+        }
+        const requestWanted = reportBody(workerText) !== undefined || dialoguePlan?.act === "request_action"
+          && !!dialoguePlan.tool && WRITE_DIALOGUE_TOOLS.includes(dialoguePlan.tool);
+        if (turn?.observations && Object.keys(turn.observations).length)
+          observeFault(state, workerText, !prior, turn.observations);
+        else if (urgentFault(workerText)) state.description = workerText;
+        state.lastInput = workerText;
+        this.session.symptom = state;
+        const followUp = this.emergencySafetyDelivered === state;
+        this.chaukas.recordAudit(trace.turnId, "safety_emergency", { confidence: dialoguePlan?.confidence,
+          request_in_progress: inProgress, follow_up: followUp, request_wanted: requestWanted });
+        if (emergencyReport) {
+          const draft = await this.reportDraft({ ...args, machine: machine ?? state.machine ?? state.unresolvedMachine ?? "",
+            issue: state.description ?? state.symptom, turn: { kind: "create_request", purpose: "information",
+              reference: "fault", observations: turn?.observations } },
+          workerText, true, parentSignal, trace);
+          out = await this.chaukas.propose(this.session, "report_breakdown", draft, trace, parentSignal);
+        } else out = { ...emergencyReply(language, inProgress, { followUp, requestWanted }),
+          instruction: "Speak this approved safety say immediately and verbatim using the selected voice. "
+            + "Do not output silence or '<no speech>'. Do not submit a request or claim anyone was alerted. "
+            + "Wait for new worker input only after speaking." };
       } else if (name === "dialogue_unsupported") {
         out = { status: "blocked", say: dialoguePlan?.act === "request_action"
           ? "That action is not available here. I have not started it."
@@ -1302,12 +1426,18 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         if (topic === "gratitude" || topic === "acknowledgment" || topic === "farewell")
           out = { status: "conversation", say: topic === "gratitude" ? "You're welcome."
             : topic === "acknowledgment" ? "Okay, I'm listening." : "Take care." };
-        else if (this.session.pending || this.session.executing) out = { status: "conversation", say: "" };
+        else if (topic === "machine_identity") {
+          await this.chaukas.authoriseSession(this.session);
+          const operation: OperationalReply = { kind: "assistant_help", topic: "machine_identity" };
+          out = { status: "answer", say: renderOperationalReply(operation, language, this.session.numberSpeech)!,
+            operation, localized: true };
+        } else if (this.session.pending || this.session.executing) out = { status: "conversation", say: "" };
         else if (topic === "identity" || topic === "capabilities") {
           await this.chaukas.authoriseSession(this.session);
           const internalRequests = this.cfg.deploymentMode === "cloud-run" && this.cfg.plantDemoEnabled;
           const capabilities = topic === "capabilities"
-            ? await this.session.helpCapabilities?.() ?? { requests: this.cfg.deploymentMode !== "cloud-run", cmmsWrites: false }
+            ? await this.session.helpCapabilities?.() ?? { requests: this.cfg.deploymentMode !== "cloud-run"
+              && (this.cfg.cmmsProvider === "local" || this.cfg.maintainxWritesEnabled), cmmsWrites: false }
             : { requests: false, cmmsWrites: false };
           out = this.session.pending || this.session.executing ? { status: "conversation", say: "" }
             : { status: "conversation", say: "Chaukas", operation: topic === "identity" ? { kind: "assistant_help", topic }
@@ -1326,8 +1456,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           out = { status: "conversation", say: "Hello. Tell me what you need.", operation: { kind: "greeting", salutation } };
         } else throw new Error("Invalid assistant conversation topic.");
       } else if (turn && name === "discuss_fault") {
-        if (args.action !== "observe" && args.action !== "history" && args.action !== "summary")
-          throw new VoiceIntentError("Use discuss_fault action observe, history or summary.");
+        if (args.action !== "observe" && args.action !== "history" && args.action !== "summary" && args.action !== "advice")
+          throw new VoiceIntentError("Use discuss_fault action observe, history, summary or advice.");
         out = await this.handleFaultDiscussion(workerText, args, language, trace, parentSignal, false, turn);
       } else if (turn && name === "report_breakdown") {
         if (turn.kind !== "create_request") throw new VoiceIntentError("Use discuss_fault for observations, or report_breakdown only for an explicit create_request.");
@@ -1431,6 +1561,13 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         return;
       }
       if (this.semanticRepair?.input === inputIdentity) this.semanticRepair = undefined;
+      // "बताइए" / "what should I do?" in an open fault discussion is never an interpretation failure: give first steps.
+      const openFault = this.session.symptom;
+      if (e instanceof VoiceIntentError && openFault && !this.session.pending && !this.session.executing && !this.session.clarification
+        && asksWhatToDo(workerText) && !withoutAdviceRequest(workerText)) {
+        this.chaukas.recordAudit(trace.turnId, "fault_advice_recovered", { tool: name });
+        out = this.faultPrompt(openFault.phase, { advice: true });
+      } else {
       const failure = modelFailure(e);
       this.chaukas.recordAudit(trace.turnId, "tool_source_failed", { tool: assetRequest ? "query_assets" : name === "ask_general_question" || name === "get_weather"
         || name === "get_current_datetime" || name === "answer_with_sources" || name === "query_assets" ? name : "plant_tool", status: "error", failure });
@@ -1468,6 +1605,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       }
       this.toClient("event", { type: "error", message: e instanceof VoiceIntentError ? out.say : "The information source could not be reached. Please ask again.",
         turn_id: trace.turnId, failure });
+      }
     }
     if (!laddered) this.intentRecoveries = 0;
     if (signal.aborted || !this.live) {
@@ -1478,6 +1616,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       }
       return;
     }
+    const answerSource = out.answerSource;
+    this.generalClarificationPending = out.status === "clarify" && !!answerSource && typeof answerSource === "object"
+      && "workflow" in answerSource && answerSource.workflow === "general";
     this.work.update(item, "generating_answer");
     if (out.operation?.kind === "sourced_answer") this.lastReadSource = true;
     else if (!numberLanguageRequest && out.operation && ["stock", "orders", "cmms", "record_read"].includes(out.operation.kind)) this.lastReadSource = false;
@@ -1486,6 +1627,11 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       ? out.operation.sources.find(piece => piece.source === "documents")?.record : undefined);
     if (knowledge && typeof knowledge === "object") this.toClient("event", { type: "knowledge", ...knowledge as Record<string, unknown> });
     if (out.answerSource) this.toClient("event", { type: "answer_source", ...out.answerSource as Record<string, unknown> });
+    if ((name === "report_breakdown" || emergencyReport) && this.session.symptom?.urgent && out.say) {
+      out.say = `${emergencyTicketNotice("en")} ${out.say}`;
+      out.localized = false;
+      if (out.operation) out.operation = { ...out.operation, incidentReport: true };
+    }
     const response: Record<string, unknown> = {};
     for (const k of ["status", "say", "instruction"]) if (k in out) response[k] = out[k];
     if (this.dialogueContractAdvertised && response.instruction) response.instruction +=
@@ -1606,6 +1752,27 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         this.armReadSpeech();
       }
     }
+    if ((name === "dialogue_emergency" && out.status === "safety" || out.operation?.incidentReport)
+      && !translationFailed && this.replySourceReady) {
+      const state = this.session.symptom;
+      this.readSpeech = { turnId: trace.turnId, operationStatus: "safety", started: Date.now(),
+        rawAudio: 0, forwardedAudio: 0, rawText: 0, forwardedText: 0,
+        expected: String(response.say), heard: "", truncated: false,
+        complete: () => {
+          if (state && this.session.symptom === state) {
+            this.emergencySafetyDelivered = state;
+            this.urgentGuidance = state;
+          }
+        } };
+      this.armReadSpeech();
+    }
+    if ((out.operation?.kind === "fault_help" || out.operation?.kind === "assistant_help")
+      && !translationFailed && this.replySourceReady) {
+      this.readSpeech = { turnId: trace.turnId, operationStatus: out.status, started: Date.now(),
+        rawAudio: 0, forwardedAudio: 0, rawText: 0, forwardedText: 0, expected: String(response.say),
+        heard: "", truncated: false, retryReadOnly: true };
+      this.armReadSpeech();
+    }
     if (out.requestNoticeIds) {
       if (typeof out.requestNoticeScope !== "string"
         || !await this.chaukas.requestNoticesCurrent(this.session, out.requestNoticeScope)
@@ -1708,14 +1875,14 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     return { status: "clarify", say: reply.say, localized: reply.localized, recovery: reply.step };
   }
 
-  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean; guided?: boolean; lookupUnavailable?: boolean; urgent?: boolean; urgentAlert?: boolean } = {}): Out {
+  private faultPrompt(phase: FaultPhase, options: { rejectedCandidate?: string; fragment?: boolean; acknowledged?: string; knownMachine?: string; acknowledgedObservation?: string; includeFacts?: boolean; identityUnknown?: boolean; guided?: boolean; lookupUnavailable?: boolean; urgent?: boolean; urgentAlert?: boolean; advice?: boolean } = {}): Out {
     const state = this.session.symptom;
     const nextHelp = (): NonNullable<NonNullable<Session["symptom"]>["machineHelp"]> => state?.machineHelp === "list" ? "supervisor"
       : state?.machineHelp === "supervisor" ? "paused" : state?.machineHelp === "paused" ? "supervisor" : "list";
     if (state && options.identityUnknown) state.machineHelp = nextHelp();
     const operation = { kind: "fault_help" as const, phase, noise: state?.noise ?? false, ...options,
       urgent: options.urgent ?? !!state?.urgent,
-      offerRequest: (phase === "history" || phase === "report") && !!state && !state.requestOffered,
+      offerRequest: false,
       canReadHistory: !!this.chaukas.executor.cmmsRead && !state?.historyDeclined,
       heardMachine: state?.unresolvedMachine, machineChoices: state?.machineChoices, machineCandidate: state?.machineCandidate,
       missingMachineCategory: state?.missingMachineCategory, machineHelp: state?.machineHelp, machineGroup: state?.machineGroup,
@@ -1723,7 +1890,6 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         facts: { machine: state.machine, description: state.description, onset: state.onset, pattern: state.pattern },
         noGuidance: state.evidence === "missing",
       } : {}) };
-    if (operation.offerRequest && state) state.requestOffered = true;
     let say = renderOperationalReply(operation, "en", this.session.numberSpeech)!;
     const fingerprint = (text: string) => createHash("sha256").update(text).digest("hex");
     if (state && phase === "machine") {
@@ -1734,7 +1900,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       state.machinePromptFingerprint = fingerprint(say);
     } else if (state) state.machinePromptFingerprint = undefined;
     return { status: "clarify", say, operation,
-      instruction: "Read-only symptom discussion. Wait for one worker answer. Do not create, confirm or escalate a request." };
+      instruction: "Speak the approved say now, verbatim, before waiting for one worker answer. Never output silence or '<no speech>'. "
+        + "Read-only symptom discussion; do not create, confirm or escalate a request." };
   }
 
   private async reportDraft(args: Record<string, unknown>, workerText: string, semantic = false,
@@ -1782,6 +1949,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           // "Request bana do" about the discussed fault names that machine without repeating it; the read-back still
           // says it aloud and the normal confirmation gates still apply.
           if (oldMachine.status === "resolved") discussedMachine = oldMachine.candidates[0].label;
+          else if (state.unresolvedMachine) discussedMachine = state.unresolvedMachine;
         } else if (!currentIssue) {
           draft.issue = "";
         }
@@ -1807,7 +1975,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
         if (own && !faultMismatch(own, modelIssue)) draft.issue = own;
         if (trace) this.chaukas.recordAudit(trace.turnId, "voice_slot_grounded", { field: "issue", grounded: own && draft.issue === own ? own : null });
       }
-      this.session.symptom = undefined;
+      if (!state?.urgent) this.session.symptom = undefined;
       return draft;
     }
     const body = reportBody(workerText);
@@ -1967,10 +2135,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (turn && args.task_relation !== undefined && args.task_relation !== "continue" && args.task_relation !== "new_fault")
       throw new VoiceIntentError("Use continue or new_fault for the fault episode.");
     if (turn && args.task_relation === "new_fault" && !initial) {
-      state.symptom = text; state.noise = args.symptom_type === "sound"; state.details = [];
-      state.description = state.onset = state.pattern = state.evidence = undefined;
-      state.onsetAsks = state.onsetSkipped = undefined;
-      state.urgent = undefined; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
+      state = this.session.symptom = { symptom: text, noise: args.symptom_type === "sound", details: [],
+        phase: "sound", scope, observedAt: Date.now() };
       initial = true;
     }
     // Smoke, fire or sparks reported as a fault (not classified as an emergency) skip the routine interview: the
@@ -2032,8 +2198,12 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       state.machineCandidate = undefined; state.machineChoices = undefined;
       state.machineHelp = undefined; state.machinePromptFingerprint = undefined;
     }
+    // "What should I do?" gets safe first steps ahead of the next question; the request words are not an observation.
+    const advice = args.action === "advice" || asksWhatToDo(text);
+    const adviceOnly = advice && !withoutAdviceRequest(text);
+    if (advice) this.chaukas.recordAudit(trace.turnId, "fault_advice", { advice_only: adviceOnly, action: String(args.action ?? "") });
     const prompt = (phase: FaultPhase, options: Parameters<LiveBridge["faultPrompt"]>[1] = {}) =>
-      this.faultPrompt(phase, { ...options, rejectedCandidate });
+      this.faultPrompt(phase, { ...options, rejectedCandidate, ...(advice ? { advice: true } : {}) });
     if (!proposedName && state.phase === "machine") {
       const names = this.chaukas.index.exactMentions("machine", text);
       if (names.length === 1) proposedName = names[0];
@@ -2155,7 +2325,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return this.chaukas.propose(this.session, "read_cmms", { operation: "asset_history", machine: state.machine }, trace, signal);
     }
     const identityOnly = !!spokenName && normalize(text) === normalize(spokenName);
-    const observation = identityOnly ? undefined : observeFault(state, text, initial, turn ? turn.observations ?? {} : undefined);
+    const observation = identityOnly || adviceOnly ? undefined : observeFault(state, text, initial, turn ? turn.observations ?? {} : undefined);
     if (urgentAlert || state.urgent && urgentFault(state.symptom)) {
       if (urgentAlert) {
         state.urgent = true;
@@ -2169,10 +2339,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     }
     if (!state.machine && state.unresolvedMachine) {
       state.phase = "machine";
-      return prompt("machine", {
-        acknowledged: observation?.timingOnly ? state.onset : undefined,
-        acknowledgedObservation: !initial && state.description === text ? text : undefined,
-      });
+      return prompt("machine");
     }
     // A machine named in this turn is acknowledged, so the worker hears that the name landed.
     const knownMachine = state.machine && state.machine !== machineBefore ? state.machine : undefined;
@@ -2180,8 +2347,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (state.machine && !state.evidence) await this.prepareFaultLookup(state.machine, faultLookupQuestion(state));
     if (!state.description) {
       state.phase = "sound";
-      return prompt("sound", { fragment: !initial && !observation?.accepted, knownMachine,
-        acknowledged: observation?.timingOnly ? state.onset : undefined });
+      return prompt("sound", { fragment: !initial && !adviceOnly && !observation?.accepted, knownMachine });
     }
     if (!state.onset && !state.onsetSkipped) {
       // Two unanswered onset questions are enough: move on rather than asking the same thing a third time.
@@ -2224,10 +2390,11 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (state.evidence === "unavailable" && !record) {
       // The check failed before any provider answer (no refusal or provider message to relay): say so plainly and move on.
       this.chaukas.recordAudit(trace.turnId, "fault_lookup_unavailable", { status: out.status });
-      return this.faultPrompt("history", { lookupUnavailable: true });
+      return this.faultPrompt("history", { lookupUnavailable: true, ...(advice ? { advice: true } : {}) });
     }
     state.phase = noEvidence && !state.pattern ? "pattern" : "history";
-    const nextPrompt = this.faultPrompt(state.phase, { guided: state.phase === "history" && state.evidence === "answered" });
+    const nextPrompt = this.faultPrompt(state.phase, { guided: state.phase === "history" && state.evidence === "answered",
+      ...(advice ? { advice: true } : {}) });
     let followup = renderOperationalReply(nextPrompt.operation, language, this.session.numberSpeech);
     if (followup === null) {
       if (!this.translateReply) throw new Error("Symptom reply translation is not configured.");
@@ -2502,6 +2669,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
   // ------------------------------------------------------------------ from the browser
   /** Browser says its audio queue drained after a model turn. Counts only if read-back audio actually played. */
   onPlaybackDone(): void {
+    this.echoUntil = Math.min(this.echoUntil, now() + ECHO_DRAINED_TAIL_MS);
     const delivered = this.pendingReadDelivery;
     this.pendingReadDelivery = undefined;
     delivered?.();

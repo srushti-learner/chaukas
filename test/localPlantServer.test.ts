@@ -50,6 +50,10 @@ test("normal launch uses an unseeded persistent MVP database without account set
   expect(configFromEnv).toThrow("CHAUKAS_ENV");
   const { base, conn } = await serve({ cfg });
   const page = await (await fetch(base)).text();
+  expect(page).not.toContain('<script src="/preview.js"></script>');
+  expect(page).toContain('id="start"');
+  expect(await (await fetch(base + "/?console")).text()).not.toContain('<script src="/preview.js"></script>');
+  expect(await (await fetch(base + "/?preview=worker")).text()).toContain('<script src="/preview.js"></script>');
   expect(page).toContain('href="#knowledge-admin"');
   expect(page).toContain('id="knowledge-admin"');
   const interfaceScript = await fetch(base + "/interface.js");

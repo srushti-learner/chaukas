@@ -11,6 +11,7 @@ import type { SourcedRead } from "./sourceAnswers.js";
 import type { FaultPhase, FaultDiscussion } from "./faultConversation.js";
 import { registryCategoryName } from "./assetQuery.js";
 import { offerOnce, phrased, sessionReplyMemory, vary, type Phrase, type PhrasedLanguage, type ReplyMemory, type Variants } from "./replyPhrasing.js";
+import { emergencyTicketNotice } from "./intentRecovery.js";
 
 function assignmentReadback(edit: TicketEdit, digits: (text: string) => string): string {
   const members = (value: string) => {
@@ -26,7 +27,7 @@ function assignmentReadback(edit: TicketEdit, digits: (text: string) => string):
 }
 
 export type MissingField = "machine" | "part" | "issue" | "quantity" | "ticket_id" | "note" | "value" | "technician_id";
-export type OperationalReply =
+export type OperationalReply = (
   | SourcedRead
   | CmmsView
   | RecordReply
@@ -35,9 +36,12 @@ export type OperationalReply =
   | { kind: "unsupported_operation"; operation: "delete_work_order" }
   | { kind: "request_preview"; machine: string; issue: string; priority?: string }
   | { kind: "assistant_help"; topic: "identity" }
+  | { kind: "assistant_help"; topic: "machine_identity" }
   | { kind: "fault_help"; phase: FaultPhase; noise?: boolean; fragment?: boolean; acknowledged?: string;
       /** Smoke/fire/sparks: skip the routine interview; urgentAlert marks the turn that first gives safety guidance. */
       urgent?: boolean; urgentAlert?: boolean;
+      /** The worker asked what to do: lead with safe first steps before the next question. */
+      advice?: boolean;
       facts?: Pick<FaultDiscussion, "machine" | "description" | "onset" | "pattern">; noGuidance?: boolean; canReadHistory?: boolean;
       heardMachine?: string; machineChoices?: string[]; machineCandidate?: string; knownMachine?: string; acknowledgedObservation?: string;
       rejectedCandidate?: string;
@@ -59,7 +63,8 @@ export type OperationalReply =
   | { kind: "in_progress" | "nothing_pending" }
   | { kind: "unsupported"; reason: "parts" | "approval" | "writes_disabled" | "action" }
   | { kind: "cmms_error"; code: string; httpStatus?: number }
-  | { kind: "outcome"; result: ExecResult; machine: string; partCount: number; effect?: CmmsEffect };
+  | { kind: "outcome"; result: ExecResult; machine: string; partCount: number; effect?: CmmsEffect }
+) & { incidentReport?: boolean };
 
 const GREETING: Record<Language, string> = {
   en: "Hi! How can I help?",
@@ -84,6 +89,14 @@ const IDENTITY: Record<Language, string> = {
 };
 function assistantHelp(reply: Extract<OperationalReply, { kind: "assistant_help" }>, language: Language): string {
   if (reply.topic === "identity") return IDENTITY[language];
+  if (reply.topic === "machine_identity") return {
+    en: "Use the equipment list here, a maintenance record, or ask your supervisor for the registered name or asset ID. Read a label only if it is already visible from a safe position; do not approach unsafe equipment.",
+    hi: "यहाँ मशीनों की लिस्ट या मेंटेनेंस रिकॉर्ड में नाम और एसेट आईडी मिल सकती है। सुपरवाइज़र से भी पूछ सकते हैं। लेबल तभी पढ़िए जब सुरक्षित जगह से पहले से दिख रहा हो; खतरे वाली मशीन के पास मत जाइए।",
+    mr: "इथल्या उपकरणांच्या यादीत किंवा देखभाल नोंदीत नाव आणि आयडी पाहा, किंवा सुपरवायझरला विचारा. सुरक्षित ठिकाणाहून आधीच दिसत असेल तरच लेबल वाचा; धोकादायक उपकरणाजवळ जाऊ नका.",
+    bn: "এখানকার যন্ত্রের তালিকা বা রক্ষণাবেক্ষণের নথিতে নাম ও আইডি দেখুন, অথবা সুপারভাইজারকে জিজ্ঞেস করুন। নিরাপদ অবস্থান থেকে আগে থেকেই দেখা গেলেই লেবেল পড়ুন; বিপজ্জনক যন্ত্রের কাছে যাবেন না।",
+    ta: "இங்குள்ள சாதனப் பட்டியல் அல்லது பராமரிப்புப் பதிவில் பெயர் மற்றும் அடையாளத்தைப் பார்க்கவும், அல்லது மேற்பார்வையாளரிடம் கேளுங்கள். பாதுகாப்பான இடத்திலிருந்து ஏற்கனவே தெரிந்தால் மட்டுமே லேபிளைப் படியுங்கள்; ஆபத்தான சாதனத்தை அணுகாதீர்கள்.",
+    te: "ఇక్కడి పరికరాల జాబితా లేదా నిర్వహణ రికార్డులో పేరు, ఐడీ చూడండి లేదా సూపర్‌వైజర్‌ను అడగండి. సురక్షిత ప్రదేశం నుంచి ఇప్పటికే కనిపిస్తేనే లేబుల్ చదవండి; ప్రమాదకర పరికరానికి దగ్గరగా వెళ్లవద్దు.",
+  }[language];
   const reads: Record<Language, string> = {
     en: "I can help with equipment and stock",
     hi: "मशीन और स्टॉक की जानकारी",
@@ -294,6 +307,11 @@ const URGENT_HISTORY: Phrase = {
   en: "These observations need urgent attention from your supervisor or site emergency team. A recorded history or maintenance request does not replace that help.",
   hi: "आपने जो बताया है, उसके लिए तुरंत सुपरवाइज़र या प्लांट की आपातकालीन टीम की मदद ज़रूरी है। पुराना रिकॉर्ड या रिक्वेस्ट उस मदद की जगह नहीं ले सकता।",
   mr: "या निरीक्षणांसाठी लगेच पर्यवेक्षक किंवा प्लांटच्या आपत्कालीन पथकाची मदत आवश्यक आहे. जुना इतिहास किंवा विनंती त्या मदतीची जागा घेऊ शकत नाही.",
+};
+const FAULT_ADVICE: Phrase = {
+  en: "First, keep clear of moving parts. If it is safe and you are allowed to, stop the machine the normal way and tell your supervisor.",
+  hi: "पहले चलते हिस्सों से दूर रहिए। सुरक्षित हो और आपको अनुमति हो तो मशीन को सामान्य तरीके से बंद कीजिए और सुपरवाइज़र को बताइए।",
+  mr: "आधी फिरणाऱ्या भागांपासून दूर राहा. सुरक्षित असेल आणि परवानगी असेल तर मशीन नेहमीच्या पद्धतीने बंद करा आणि पर्यवेक्षकांना कळवा.",
 };
 const URGENT_REMINDER: Phrase = {
   en: "Please alert your supervisor or site emergency team immediately.",
@@ -565,6 +583,7 @@ function faultHelp(reply: FaultHelp, language: PhrasedLanguage, numbers: Readonl
 
   const leads: string[] = [];
   if (reply.urgent && reply.urgentAlert) leads.push(URGENT_SAFETY[language]);
+  else if (reply.advice && !reply.urgent) leads.push(FAULT_ADVICE[language]);
   if (reply.knownMachine) leads.push(fill(KNOWN_MACHINE[language], { machine: equipment(reply.knownMachine) }));
   if (reply.rejectedCandidate) {
     const name = equipment(reply.rejectedCandidate);
@@ -601,7 +620,7 @@ function machinePrompt(reply: FaultHelp, language: PhrasedLanguage, numbers: Rea
       : hi ? `${options} — ${reply.noise ? "किसमें आवाज आ रही है?" : "कौन सी मशीन है?"} पूरा नाम बताइए।`
       : `${options} — ${reply.noise ? "which one is making the noise?" : "which one is it?"} Say the full name.`;
   }
-  const category = reply.missingMachineCategory && registryCategoryName(reply.missingMachineCategory, language);
+  const category = reply.missingMachineCategory === "motor" && registryCategoryName(reply.missingMachineCategory, language);
   // A motor is usually part of a machine: ask for the machine it belongs to.
   const component = reply.missingMachineCategory === "motor";
   const list = mr ? `${category ? `${category} चे नोंदवलेले नाव सापडले नाही. ` : ""}${component
@@ -635,6 +654,10 @@ function stockReply(reply: Extract<OperationalReply, { kind: "stock" }>, languag
 export function renderOperationalReply(reply: OperationalReply | undefined, language: Language,
   numbers: Readonly<NumberSpeech> = DEFAULT_NUMBER_SPEECH, memory: ReplyMemory | undefined = sessionReplyMemory(numbers)): string | null {
   if (!reply) return null;
+  if (reply.incidentReport) {
+    const text = renderOperationalReply({ ...reply, incidentReport: false }, language, numbers, memory);
+    return text === null ? null : `${emergencyTicketNotice(language)} ${text}`;
+  }
   if (reply.kind === "request_preview") {
     const prefix = { en: "Unsubmitted preview only; not confirmable.", hi: "सिर्फ मसौदा है; भेजा नहीं गया और पुष्टि से नहीं भेजा जा सकता।",
       mr: "फक्त मसुदा; पाठवलेला नाही आणि पुष्टी करून पाठवता येत नाही.", bn: "শুধু খসড়া; পাঠানো হয়নি, নিশ্চিত করে পাঠানো যাবে না।",
@@ -797,9 +820,10 @@ export function renderOperationalReply(reply: OperationalReply | undefined, lang
     case "unsupported":
       return reply.reason === "parts" ? "MaintainX में पार्ट रिक्वेस्ट अभी जुड़ी नहीं है। कोई रिक्वेस्ट नहीं भेजी गई। पार्ट के लिए मंज़ूर CMMS तरीका इस्तेमाल करें।"
         : reply.reason === "approval" ? "इंजीनियर की मंजूरी वाला तरीका अभी जुड़ा नहीं है। यह रिक्वेस्ट नहीं भेजी गई।"
-        : reply.reason === "writes_disabled" ? "MaintainX में रिक्वेस्ट भेजना अभी बंद है। कोई रिक्वेस्ट नहीं भेजी गई।"
+        : reply.reason === "writes_disabled" ? "इस कनेक्शन से MaintainX पर टिकट भेजना बंद है। नया टिकट नहीं बना है।"
         : "यह काम अभी यहाँ नहीं हो सकता। कोई रिक्वेस्ट नहीं भेजी गई।";
     case "cmms_error":
+      if (reply.code === "read_only") return "यह कनेक्शन केवल जानकारी देखने के लिए है। कोई बदलाव नहीं किया गया।";
       return `MaintainX से नतीजा नहीं मिला। error: ${reply.code}${reply.httpStatus ? `, HTTP ${digits(String(reply.httpStatus))}` : ""}। रिक्वेस्ट पूरी हुई या नहीं, यह पक्का नहीं हुआ है।`;
     case "outcome": {
       const r = reply.result;

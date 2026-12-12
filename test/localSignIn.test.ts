@@ -86,7 +86,8 @@ test("local live demo signs in sample aliases like production and never serves t
 
 test("sample sign-in stays off the offline local demo and can never reach cloud mode", async () => {
   const { base } = await serve({}, false);
-  const page = await (await fetch(base + "/")).text();
+  expect(await (await fetch(base + "/")).text()).not.toContain('<script src="/preview.js"></script>');
+  const page = await (await fetch(base + "/?preview")).text();
   expect(page).toContain('<script src="/preview.js"></script>');
   expect(await (await fetch(base + "/preview/workspace")).text()).not.toContain("data-prototype-platform");
   expect(await (await fetch(base + "/config")).json()).not.toHaveProperty("accountWorkspace");

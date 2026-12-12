@@ -1,11 +1,44 @@
 import { expect, test } from "vitest";
-import { parseDialoguePlan, routeDialogue } from "../src/dialogueAct.js";
+import { dialogueVoiceTurn, parseDialoguePlan, routeDialogue } from "../src/dialogueAct.js";
 import { TOOLS } from "../src/liveBridge.js";
 import { quotedEntity } from "../src/voiceIntent.js";
 
 const context = { requestPending: false, clarificationPending: false, previewPending: false };
 const plan = (act: string, extra: Record<string, unknown> = {}) => ({ act, confidence: .9,
   purpose: "information", reply_language: "hi", observations: {}, slots: {}, ...extra });
+
+test("a question with an omitted operation still reaches the guarded answer router", () => {
+  const actual = "बेयरिंग क्या है?";
+  const question = parseDialoguePlan(plan("ask_info", { slots: { question: actual } }), actual, TOOLS);
+  expect(routeDialogue(question, { ...context, emergencyActive: true }, actual)).toMatchObject({
+    name: "ask_general_question", args: { question: actual, turn: { kind: "question", purpose: "information" } },
+  });
+});
+
+test("a missing equipment operation retains its semantic read intent and current question", () => {
+  const actual = "कौन-कौन सी मशीन दर्ज है?";
+  const request = parseDialoguePlan(plan("ask_info", { slots: { question: actual, intent: "list" } }), actual, TOOLS);
+  expect(routeDialogue(request, { ...context, faultPhase: "machine" }, actual)).toMatchObject({
+    name: "query_assets", args: { question: actual, intent: "list" },
+  });
+});
+
+test("incident reporting is distinct from equipment work during an emergency", () => {
+  const text = "अनुरोध जमा करिए।";
+  const request = parseDialoguePlan(plan("ask_info", { slots: { question: text } }), text, TOOLS);
+  expect(routeDialogue(request, { ...context, emergencyActive: true }, text)).toMatchObject({
+    name: "report_breakdown", args: { turn: { kind: "create_request", reference: "fault" } },
+  });
+  const work = "Request a lockout for Hydraulic Press 4.";
+  const lockout = parseDialoguePlan(plan("request_action", { tool: "request_lockout", request_quote: work,
+    slots: { machine: "Hydraulic Press 4" } }), work, TOOLS);
+  expect(routeDialogue(lockout, { ...context, emergencyActive: true }, work).name).toBe("dialogue_emergency");
+  const confirm = parseDialoguePlan(plan("confirm"), "Yes, submit it.", TOOLS);
+  expect(routeDialogue(confirm, { ...context, emergencyActive: true, requestPending: true }, "Yes, submit it.").name)
+    .toBe("user_reply");
+  expect(routeDialogue({ ...confirm, confidence: .2 }, { ...context, emergencyActive: true, requestPending: true },
+    "Yes, submit it.").name).toBe("dialogue_unclear");
+});
 
 test("meaning and context route Hindi entities and unknown answers without lexical classification", () => {
   const entity = parseDialoguePlan(plan("provide_entity", { reference: "machine", slots: { machine: "12" } }), "सर 12 है क्या?", TOOLS);
@@ -94,8 +127,25 @@ test("a fault description is still discussed when the model's description quote 
   const spoken = `Press se ${issue}.`;
   expect(report(spoken, issue)).toMatchObject({ act: "discuss_fault", tool: undefined, rereadFrom: "request_action" });
   expect(report(`Press se ${issue}, ticket bana do.`, issue)).toMatchObject({ act: "request_action", tool: "report_breakdown" });
-  // A paraphrased issue does not account for the worker's words, so the request is kept for the read-back to check.
-  expect(report(spoken, "press knocking with oil leak")).toMatchObject({ act: "request_action", tool: "report_breakdown" });
+  // A paraphrased issue is not evidence that the worker requested a ticket.
+  expect(report(spoken, "press knocking with oil leak")).toMatchObject({ act: "discuss_fault", tool: undefined });
+});
+
+test.each(["Pump 3 makes a loud noise.", "Pump 3 makes noise; don't make a ticket.",
+  "If Pump 3 makes noise, should I create a ticket?"])(
+  "a model's action label cannot turn an observation or question into a ticket: %s", actual => {
+    const parsed = parseDialoguePlan(plan("request_action", { tool: "report_breakdown", request_quote: actual,
+      slots: { machine: "Pump 3", issue: "noisy pump" } }), actual, TOOLS);
+    expect(parsed).toMatchObject({ act: "discuss_fault", tool: undefined, requestQuote: undefined });
+  });
+
+test("an information question referring to the last answer reaches Q&A as a follow-up", () => {
+  const parsed = parseDialoguePlan(plan("ask_info", { reference: "answer", tool: "ask_general_question",
+    slots: { question: "Explain that more simply." } }), "Explain that more simply.", TOOLS);
+  expect(dialogueVoiceTurn(parsed)).toMatchObject({ kind: "follow_up", reference: "answer" });
+  expect(routeDialogue(parsed, context, "Explain that more simply.")).toMatchObject({
+    name: "ask_general_question", args: { turn: { kind: "follow_up" } },
+  });
 });
 
 test("uncertain requests clarify instead of proposing an action; source quotes cannot drop negation", () => {
@@ -124,7 +174,7 @@ test("a re-worded request quote fails only a write; numerals spoken as words sti
 });
 
 test("after the one repair, a fault report with a mis-echoed quote is discussed read-only; other writes still fail", () => {
-  const heard = "Hydraulic press 4 mein khatkhat ki awaaz aa rahi hai aur oil tapak raha is.";
+  const heard = "Hydraulic press 4 mein khatkhat ki awaaz aa rahi hai aur oil tapak raha is. Request bana do.";
   const report = plan("request_action", { tool: "report_breakdown", request_quote: heard.replace(" is.", " hai."),
     slots: { machine: "Hydraulic press 4", issue: "khatkhat aur oil leak" } });
   expect(() => parseDialoguePlan(report, heard, TOOLS)).toThrow("entire");
@@ -222,4 +272,31 @@ test("thanks is acknowledged without a ticket or a new greeting; unsupported act
     });
     const unsupported = parseDialoguePlan(plan("request_action"), "Schedule something unsupported.", TOOLS);
     expect(routeDialogue(unsupported, context, "Schedule something unsupported.").name).toBe("dialogue_unsupported");
+});
+
+test.each(["बताइए।", "बताईए", "बतायें", "बताइए मैं क्या करूँ?", "what should I do now"])(
+  "asking %s during an open fault asks for first steps instead of being unclear or recorded as an answer", actual => {
+    for (const act of ["unclear", "provide_entity", "dont_know"]) {
+      const parsed = parseDialoguePlan(plan(act, { slots: { text: actual } }), actual, TOOLS);
+      expect(routeDialogue(parsed, { ...context, faultPhase: "sound" }, actual)).toMatchObject({
+        name: "discuss_fault", args: { action: "advice", turn: { observations: {} } },
+      });
+    }
+  });
+
+test("asking what to do while restating the open fault stays on that fault instead of a document question", () => {
+    const actual = "बताइए मैं क्या करूं? Compressor two में से घरघराहट की आवाज आ रही है।";
+    const parsed = parseDialoguePlan(plan("ask_info", { slots: { question: actual } }), actual, TOOLS);
+    expect(routeDialogue(parsed, { ...context, faultPhase: "onset" }, actual)).toMatchObject({
+      name: "discuss_fault", args: { action: "advice" },
+    });
+    expect(routeDialogue(parsed, context, actual).name).not.toBe("discuss_fault");
+});
+
+test.each(["आप अभी बनाइए।", "बना दीजिए", "create it now"])("%s during an open fault creates that fault's ticket", actual => {
+    const parsed = parseDialoguePlan(plan("request_action", { tool: "converse", slots: { topic: "capabilities", text: actual } }), actual, TOOLS);
+    expect(routeDialogue(parsed, { ...context, faultPhase: "history" }, actual)).toMatchObject({
+      name: "report_breakdown", args: { turn: { kind: "create_request", reference: "fault" } },
+    });
+    expect(routeDialogue(parsed, context, actual).name).not.toBe("report_breakdown");
 });

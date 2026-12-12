@@ -628,6 +628,27 @@ test("ordinary primary playback keeps capture forwarding and native interruption
   vm.runInContext("stop();", client.context);
 });
 
+test("a safety voice retry replaces partial text and flushes audio without acknowledging delivery", async () => {
+  const client = geminiClient();
+  await client.element("knowledge-ask").onclick?.();
+  const socket = client.sockets[0], send = (event: object) => socket.onmessage?.({ data: JSON.stringify(event) });
+  send({ type: "user_text", text: "There is a fire." });
+  send({ type: "assistant_text", text: "<no speech>{pause}" });
+  vm.runInContext("onServer({ data: new ArrayBuffer(4800) });", client.context);
+  const stop = vi.spyOn(client.playback[0], "stop");
+  const text = "Stay away and call emergency services. No new request was submitted.";
+  send({ type: "reply_voice_retry", text, message: "Repeating the approved safety reply." });
+  expect(stop).toHaveBeenCalledOnce();
+  expect(client.element("voice-caption").textContent).toBe(text);
+  expect(client.element("chat").textContent).not.toContain("<no speech>");
+  send({ type: "assistant_text", text });
+  expect(client.element("chat").textContent.split(text)).toHaveLength(2);
+  client.playback[0].onended?.();
+  expect(socket.sent.filter(value => typeof value === "string").map(value => JSON.parse(value)))
+    .not.toContainEqual({ type: "playback_done" });
+  vm.runInContext("stop();", client.context);
+});
+
 test.each(["reply", "recovery", "progress"] as const)("barge-in flushes all queued %s audio synchronously; nothing stale resumes or acknowledges, and the next reply plays normally", async kind => {
   const client = geminiClient();
   await client.element("knowledge-ask").onclick?.();

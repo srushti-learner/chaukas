@@ -198,7 +198,8 @@ export function createApp(opts: AppOptions = {}): App {
   if (!protectedEnvironment && cfg.cmmsProvider === "local") seed(localConn!);
   const executor = cloud ? opts.cloudRuntime?.maintainx?.executor(async () => { throw new Error("An authenticated connection is required."); })
     : cfg.cmmsProvider === "maintainx" ? new MaintainXExecutor(localConn!,
-    new MaintainXClient({ apiKey: process.env.MAINTAINX_API_KEY ?? "", organizationId: cfg.maintainxOrganizationId }),
+    new MaintainXClient({ apiKey: process.env.MAINTAINX_API_KEY ?? "", organizationId: cfg.maintainxOrganizationId,
+      readOnly: cfg.maintainxReadOnly }),
     cfg.maintainxOrganizationId, cfg.maintainxLocationId, cfg.maintainxWritesEnabled) : undefined;
   const index = opts.cloudRuntime?.index ?? AliasIndex.fromDb(localConn!);
   const sl = opts.secondListener === undefined || opts.secondListener === "auto" ? defaultSecondListener(cfg) : opts.secondListener;
@@ -518,8 +519,9 @@ export function createApp(opts: AppOptions = {}): App {
     if (url.pathname === "/") {
       let html: Buffer | string = await readFile(path.join(CLIENT_DIR, "index.html"));
       if (cloud) await identities!.authorise(principal!);
-      // The sample workspace preview exists only on the loopback-only local server, never in cloud deployments.
-      else if (!localAccounts) html = html.toString().replace('<script src="/interface.js"></script>', '<script src="/preview.js"></script>\n<script src="/interface.js"></script>');
+      // Preview scripts intercept microphone and network controls, so load them only for an explicit preview.
+      else if (!localAccounts && (url.searchParams.has("preview") || url.searchParams.has("home")))
+        html = html.toString().replace('<script src="/interface.js"></script>', '<script src="/preview.js"></script>\n<script src="/interface.js"></script>');
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
       return;
     }

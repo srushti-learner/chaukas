@@ -662,6 +662,14 @@ These stages overlap and must not be added to estimate total latency.
 general knowledge, never a fallback for missing plant evidence. Provenance stays
 in metadata instead of a repeated spoken classification. Explicit follow-ups
 can use the connection's previous validated general answer until that channel ends.
+Information acts with an explicit answer reference are routed as follow-ups, not
+fresh questions. A missing detail gets the model's specific, speech-validated
+clarifying question instead of a generic clarification template; that exchange
+remains available to an explicit follow-up.
+Fault discussions retain observations without routinely echoing them or offering
+to create tickets. Recaps are spoken only when requested. A model-labelled ticket
+request that is actually a symptom statement, denied action or hypothetical stays
+read-only; explicit requests still use the full hearing and confirmation gates.
 The general provider prepares a short plain paragraph with typed numeric slots:
 `__NUMBER_0__` refers to `numbers[0] = {role:"quantity",value:"24"}`.
 The gateway renders exact string values with the shared quantity/identifier

@@ -53,22 +53,48 @@ export function recoveryReply(language: Language, failures: number, noSubmission
 
 const EMERGENCY = {
   idle: {
-    en: "This sounds like danger to people. Move away from the machine, stop it only if that is safe, and call your supervisor or emergency help now. I have not submitted any request and have cancelled what we were discussing.",
-    hi: "यह लोगों के लिए खतरा लगता है। मशीन से दूर हटिए, सुरक्षित हो तभी उसे बंद कीजिए, और अभी अपने सुपरवाइज़र या आपातकालीन मदद को बुलाइए। मैंने कोई अनुरोध जमा नहीं किया है और जो बात चल रही थी उसे रद्द कर दिया है।",
+    en: "This sounds like danger to people. Stay away from the machine and call your supervisor or emergency services now. I have not submitted a request or alerted anyone.",
+    hi: "मशीन से दूर रहिए और अभी अपने सुपरवाइज़र या प्लांट की आपातकालीन टीम को बुलाइए। मैंने कोई टिकट नहीं बनाया या किसी को अलर्ट नहीं भेजा है।",
   },
   inProgress: {
-    en: "This sounds like danger to people. Move away from the machine, stop it only if that is safe, and call your supervisor or emergency help now. A submission was already in progress; check its status later.",
-    hi: "यह लोगों के लिए खतरा लगता है। मशीन से दूर हटिए, सुरक्षित हो तभी उसे बंद कीजिए, और अभी अपने सुपरवाइज़र या आपातकालीन मदद को बुलाइए। एक अनुरोध पहले से भेजा जा रहा था; बाद में उसकी स्थिति देखिए।",
+    en: "This sounds like danger to people. Stay away from the machine and call your supervisor or emergency services now. A submission was already in progress; check its status later.",
+    hi: "यह लोगों के लिए खतरा लगता है। मशीन से दूर रहिए और अभी अपने सुपरवाइज़र या आपातकालीन सेवा को बुलाइए। एक अनुरोध पहले से भेजा जा रहा था; बाद में उसकी स्थिति देखिए।",
   },
 };
 
 /**
- * The fixed reply when a worker reports danger to people. It tells them to get safe and get human help; it never
- * gives repair steps, never claims anyone was alerted, and never starts a plant request.
+ * Safety wording adapts to delivered guidance and a subsequent request. It tells them to get human help; it never
+ * gives repair steps or claims anyone was alerted. Administrative tickets use the normal request gates separately.
  */
-export function emergencyReply(language: Language, inProgress: boolean): { status: "safety"; say: string; localized: boolean } {
+export function emergencyReply(language: Language, inProgress: boolean,
+  options: { followUp?: boolean; requestWanted?: boolean } = {}): { status: "safety"; say: string; localized: boolean } {
+  if (!inProgress && options.followUp) {
+    const reply = options.requestWanted ? {
+      en: "I cannot authorise equipment work during reported danger. Stay away and call your site's emergency team directly. I have not alerted anyone.",
+      hi: "इस खतरे में मशीन पर काम की अनुमति नहीं दे सकती। दूर रहिए और प्लांट की आपातकालीन टीम को सीधे बुलाइए। मैंने किसी को अलर्ट नहीं भेजा है।",
+    } : {
+      en: "Keep a safe distance. Contact your supervisor or site emergency team directly; this conversation does not alert them.",
+      hi: "सुरक्षित दूरी बनाए रखिए। सुपरवाइज़र या प्लांट की आपातकालीन टीम से सीधे बात कीजिए; इस बातचीत से उन्हें अलर्ट नहीं जाता।",
+    };
+    return { status: "safety", say: language === "hi" ? reply.hi : reply.en,
+      localized: language === "en" || language === "hi" };
+  }
   const text = EMERGENCY[inProgress ? "inProgress" : "idle"];
-  return language === "en" || language === "hi"
-    ? { status: "safety", say: text[language], localized: true }
-    : { status: "safety", say: text.en, localized: false };
+  const request = options.requestWanted && !inProgress ? {
+    en: "I cannot authorise equipment work during reported danger. ",
+    hi: "इस खतरे में मशीन पर काम की अनुमति नहीं दे सकती। ",
+  } : undefined;
+  const native = language === "en" || language === "hi" ? language : "en";
+  return { status: "safety", say: (request?.[native] ?? "") + text[native], localized: native === language };
+}
+
+export function emergencyTicketNotice(language: Language): string {
+  return {
+    en: "Stay away and call your site's emergency team now. A ticket is only a report; it does not alert responders.",
+    hi: "दूर रहिए और अभी प्लांट की आपातकालीन टीम को बुलाइए। टिकट सिर्फ रिपोर्ट है, इससे उन्हें अलर्ट नहीं जाता।",
+    mr: "दूर राहा आणि प्लांटच्या आपत्कालीन पथकाला लगेच बोलवा. तिकीट फक्त अहवाल आहे; त्यातून पथकाला सूचना जात नाही.",
+    bn: "দূরে থাকুন এবং এখনই প্ল্যান্টের জরুরি দলকে ডাকুন। টিকিট শুধু রিপোর্ট; এতে তাদের সতর্কবার্তা যায় না।",
+    ta: "விலகி இருங்கள்; ஆலையின் அவசரக் குழுவை உடனே அழையுங்கள். டிக்கெட் அறிக்கை மட்டுமே; அது அவர்களை எச்சரிக்காது.",
+    te: "దూరంగా ఉండి ప్లాంట్ అత్యవసర బృందాన్ని వెంటనే పిలవండి. టికెట్ నివేదిక మాత్రమే; వారికి హెచ్చరిక పంపదు.",
+  }[language];
 }
