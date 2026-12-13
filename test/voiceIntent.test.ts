@@ -42,3 +42,10 @@ test("legacy callers stay compatible; a quoted unknown observation advances with
   expect(state.onset).toBe("मला आठवत नाही");
   expect(state.description).toBeUndefined();
 });
+
+test("a timing answer to the onset question fills the onset even when the model calls it a description", () => {
+  const state: FaultDiscussion = { symptom: "घरघराहट", description: "घरघराहट की आवाज़", noise: true,
+    phase: "onset", scope: "scope", details: [] };
+  expect(observeFault(state, "आज सुबह।", false, { description: "आज सुबह" })).toEqual({ accepted: true, timingOnly: true });
+  expect(state).toMatchObject({ description: "घरघराहट की आवाज़", onset: "आज सुबह।" });
+});
