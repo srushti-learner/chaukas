@@ -1027,16 +1027,20 @@ export function createApp(opts: AppOptions = {}): App {
       let failureCause: CloseCause = "input_authorisation_failed";
       try {
         while (active && !draining && inputQueue.length) {
-          const frame = inputQueue[0];
           failureCause = "input_authorisation_failed";
+          // One re-authorisation covers every frame queued before it, so database latency cannot back up live audio.
+          let batch = inputQueue.length;
           await identities!.authorise(principal!, "voice");
           if (lease && scope) await conversations.current(lease, scope);
           if (!active || draining) return;
           failureCause = "input_dispatch_failed";
-          onMessage(frame.data, frame.binary);
-          if (!active) return;
-          inputQueue.shift();
-          inputBytes -= frame.bytes;
+          while (batch-- > 0 && inputQueue.length) {
+            const frame = inputQueue[0];
+            onMessage(frame.data, frame.binary);
+            if (!active) return;
+            inputQueue.shift();
+            inputBytes -= frame.bytes;
+          }
         }
       } catch { endSession("Session is no longer authorised.", failureCause); }
       finally { inputPumping = false; }

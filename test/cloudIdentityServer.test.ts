@@ -788,3 +788,23 @@ test("a producer cannot bypass authorization or grow an unbounded pending PCM ou
   expect(audio).toEqual([]);
   expect(diagnostic.mock.calls).toEqual([["[chaukas] voice session closed", { cause: "output_queue_limit" }]]);
 });
+test("slow re-authorisation covers each queued input batch instead of every frame", async () => {
+  const f = await voiceChangeFixture();
+  const authorise = f.identities.authorise.bind(f.identities);
+  let calls = 0;
+  vi.spyOn(f.identities, "authorise").mockImplementation(async (...args) => {
+    calls++;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return authorise(...args);
+  });
+  try {
+    for (let i = 0; i < 200; i++) {
+      f.socket.send(JSON.stringify({ type: "client_latency", ms: 1 }));
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+    expect(f.events).not.toContain("close");
+    expect(f.serverSocket.readyState).toBe(WebSocket.OPEN);
+    expect(calls).toBeLessThan(40);
+  } finally { f.socket.terminate(); }
+});
