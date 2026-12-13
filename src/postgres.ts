@@ -54,7 +54,10 @@ export async function connectPostgres(options: PostgresOptions): Promise<Storage
       max: options.max ?? 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000,
       // Connector owns TLS/IAM; never consult PGPASSWORD, PGSSLMODE or a .pgpass file.
       password: () => "", ssl: false,
-      options: "-c search_path=chaukas -c statement_timeout=15000 -c idle_in_transaction_session_timeout=15000 -c lock_timeout=10000" });
+      options: "-c search_path=chaukas -c statement_timeout=15000 -c idle_in_transaction_session_timeout=15000 -c lock_timeout=10000",
+      keepAlive: true });
+    // An idle client dropped by the network must not crash the process; pg discards it and reconnects on demand.
+    pool.on("error", error => console.error(`[chaukas] idle database connection dropped: ${(error as NodeJS.ErrnoException).code ?? error.message}`));
     const storage = new PostgresStorage(pool, undefined, () => connector.close());
     try { if (!options.migrate) await checkPostgresSchema(storage); } catch (error) { await storage.close(); throw error; }
     return storage;
