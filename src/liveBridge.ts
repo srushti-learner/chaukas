@@ -241,6 +241,11 @@ export function faultLookupQuestion(state: Pick<FaultDiscussion, "symptom" | "de
   return /\p{Script=Devanagari}/u.test(said) ? `${said}, इसका कारण और जाँच क्या है?` : `${said}, iska kaaran aur jaanch kya hai?`;
 }
 
+/** Uploaded file names such as "compressor-two-troubleshooting" read better spoken as words. */
+function spokenDocumentTitle(title: string): string {
+  return title.replace(/[-_]+/gu, " ").replace(/\s+/gu, " ").trim();
+}
+
 export class LiveBridge implements Bridge {
   live: LiveLike | null = null;
   private semanticContractAdvertised = false;
@@ -2570,9 +2575,15 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
             ta: ["அங்கீகரித்த ஆவணப் பதிவு", "மூலம்", "பதிப்பு", "பக்கம்"],
             te: ["ఆమోదించిన పత్రంలో ఉంది", "మూలం", "రివిజన్", "పేజీ"],
           }[language];
-          text = knowledge.evidence.map(citation => `${words[0]}: ${spokenNumericText(citation.quote, this.session.numberSpeech)} `
-            + `${words[1]}: ${spokenNumericText(citation.title, this.session.numberSpeech)}, ${words[2]} ${spokenDigits(citation.revision, this.session.numberSpeech.identifierLanguage)}, `
-            + `${words[3]} ${spokenQuantity(String(citation.page_start), this.session.numberSpeech.numberLanguage)}.`).join("\n");
+          // Say the lead-in once and name each distinct source once, rather than repeating both after every excerpt.
+          const quotes = [...new Set(knowledge.evidence.map(citation => {
+            const quote = spokenNumericText(citation.quote, this.session.numberSpeech).trim();
+            return /[.!?।]$/u.test(quote) ? quote : `${quote}.`;
+          }))];
+          const sources = [...new Set(knowledge.evidence.map(citation => `${spokenNumericText(spokenDocumentTitle(citation.title), this.session.numberSpeech)}, `
+            + `${words[2]} ${spokenDigits(citation.revision, this.session.numberSpeech.identifierLanguage)}, `
+            + `${words[3]} ${spokenQuantity(String(citation.page_start), this.session.numberSpeech.numberLanguage)}`))];
+          text = `${words[0]}: ${quotes.join(" ")} ${words[1]}: ${sources.join("; ")}.`;
           // The fault check reads a troubleshooting excerpt back verbatim: the summariser refuses procedures and can take
           // its full deadline, which would leave the worker waiting in silence for an answer it never gives.
           if (request.turn && this.composeDocument && !verbatimDocumentQuestion && !request.verbatim_excerpt) {
@@ -2586,10 +2597,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
               if (!reply.evidence.length || reply.evidence.some(index => !knowledge.evidence[index]))
                 throw new Error("A summary references unknown citations.");
               const selected = reply.evidence.map(index => citations[index]);
-              const spokenSources = reply.evidence.map(index => {
+              const spokenSources = [...new Set(reply.evidence.map(index => {
                 const citation = knowledge.evidence[index];
-                return `${spokenNumericText(citation.title, this.session.numberSpeech)}, ${words[3]} ${spokenQuantity(String(citation.page_start), this.session.numberSpeech.numberLanguage)}`;
-              }).join("; ");
+                return `${spokenNumericText(spokenDocumentTitle(citation.title), this.session.numberSpeech)}, ${words[3]} ${spokenQuantity(String(citation.page_start), this.session.numberSpeech.numberLanguage)}`;
+              }))].join("; ");
               return { source: "documents", status: "answer", text: `${reply.text} ${words[1]}: ${spokenSources}.`,
                 citations: selected, record: knowledge, retrieved_at: knowledge.retrieved_at };
             } catch (error) {
@@ -2619,8 +2630,8 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           if (!asset) text += out.operation.rows.map(row => ` ${spokenNumericText(row.label, this.session.numberSpeech)}: ${spokenNumericText(row.value, this.session.numberSpeech)}.`).join("");
         }
         const hindiNotice = language === "hi" && knowledge?.status === "no_evidence" ? {
-          missing: "इस मशीन पर लागू approve हुआ doc नहीं मिला।",
-          insufficient: "approve हुए docs से एक जैसा, पक्का जवाब नहीं मिला। doc के मालिक या इंजीनियर से पूछिए।",
+          missing: "इस मशीन के लिए अभी कोई approve हुआ doc नहीं है। इंजीनियर से doc upload और approve करवाइए।",
+          insufficient: "approve हुए docs में इसका साफ़ जवाब नहीं मिला। सवाल थोड़ा अलग तरीके से पूछिए, या इंजीनियर से पूछिए।",
           unsupported_safety: "मैं मशीन चलाने, repair या safety के निर्देश नहीं दे सकती। अपने अधिकृत इंजीनियर से पूछिए।",
           unknown_machine: "आपकी लिस्ट में कौनसी मशीन है, यह साफ़ नहीं हुआ। मशीन का पूरा नाम बताइए।",
         }[knowledge.reason] : undefined;

@@ -264,6 +264,9 @@ reference documents. `off` retains the existing local/offline retrieval behavior
 with no new model requests or result metadata. This is separate from
 `RAG_TRANSFER_APPROVED`: enabling assistance permits question transfer, **not**
 document/excerpt transfer or voice sharing. Offline demos reject this option.
+In practice, Hindi voice questions about English manuals (for example
+"Compressor 2 का डेली मेंटेनेंस क्या है?") often return no evidence with `off`;
+enable `google` where that question transfer is approved.
 
 The original question first runs through the unchanged local BGE-M3 retrieval.
 Only an empty evidence set with applicable approved English sources can invoke

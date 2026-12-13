@@ -4023,6 +4023,34 @@ test("source number preferences rerender cached public identifiers without anoth
   } finally { b.close(); conn.close(); }
 });
 
+test("several document excerpts are introduced once and each source is named once", async () => {
+  const env = setup();
+  const knowledge = new Knowledge(env.conn, env.index, new DemoKnowledgeProvider());
+  await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  const doc = await knowledge.ingest(demoEngineer, { ...demoManifest(), title: "press-four_label-guide" },
+    syntheticPdf(["The inventory label is on the blue folder.", "The inventory label copy is in the blue folder sleeve."]));
+  await knowledge.decide(demoEngineer, doc.id, doc.checksum, "approved", "Synthetic review");
+  const { c, s } = env.make();
+  c.cfg.ragTransferApproved = true;
+  const withKnowledge = new Chaukas(c.cfg, env.conn, env.index, c.sl, c.stats, knowledge);
+  s.identity = demoReader;
+  s.language = "hi";
+  const b = new LiveBridge(c.cfg, withKnowledge, s, () => {}, null);
+  const live = new FakeLive(); b.live = live;
+  try {
+    b.sendText("Where is the inventory label on press 4?");
+    await b.onMessage(dialogueCall("knowledge", "ask_info", "ask_plant_knowledge",
+      { machine: "press 4", query: "Where is the inventory label?" }, "hi"));
+    await settle(b);
+    const say = String(live.toolResponses[0].response.say);
+    expect(say).toContain("blue folder.");
+    expect(say).toContain("blue folder sleeve.");
+    expect(say.split("approve हुए doc में लिखा है").length - 1).toBe(1);
+    expect(say).toContain("press four label guide");
+    expect(say).not.toContain("press-four");
+  } finally { b.close(); env.conn.close(); }
+});
+
 test.each([
   [false, "en"], [true, "en"], [false, "hi"], [true, "hi"], [false, "mr"], [true, "mr"],
   [false, "bn"], [true, "bn"], [false, "ta"], [true, "ta"], [false, "te"], [true, "te"],
@@ -4090,7 +4118,7 @@ test.each([
     { machine: "press 4", query: "Missing information?" }, language));
   await settle(b);
   expect(live.toolResponses[2].response.status).toBe("blocked");
-  expect(String(live.toolResponses[2].response.say)).toContain(language === "hi" ? "पक्का जवाब नहीं मिला" : "sufficient");
+  expect(String(live.toolResponses[2].response.say)).toContain(language === "hi" ? "साफ़ जवाब नहीं मिला" : "sufficient");
   expect(String(live.toolResponses[2].response.say)).not.toContain("excerpts are available");
   b.onPlaybackDone();
   expect(s.readbackPlayed).toBe(false);
