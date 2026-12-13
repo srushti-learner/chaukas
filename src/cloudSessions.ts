@@ -79,15 +79,22 @@ export class CloudSessions {
     const token = randomBytes(32).toString("base64url"), now = this.now();
     const expiry = Math.min(now + LIFETIME, maximumExpiry ?? now + LIFETIME);
     if (!Number.isFinite(expiry) || expiry < now + 1000) throw required();
-    await this.storage.transaction(async tx => {
-      await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE expires_at<=?", postgres: "DELETE FROM cloud_sessions WHERE expires_at<=$1" }, [now]);
-      const previous = req && this.token(req);
-      if (previous) await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE id=? AND subject=?",
-        postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [this.digest(previous), subject]);
-      await tx.run({ sqlite: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES(?,?,?)",
-        postgres: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES($1,$2,$3)" }, [this.digest(token), subject, expiry]);
-    });
-    return { token, expiry, now };
+    // Concurrent sign-ins race on the expired-session sweep; the work is database-only, so a serialization failure is retried.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.storage.transaction(async tx => {
+          await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE expires_at<=?", postgres: "DELETE FROM cloud_sessions WHERE expires_at<=$1" }, [now]);
+          const previous = req && this.token(req);
+          if (previous) await tx.run({ sqlite: "DELETE FROM cloud_sessions WHERE id=? AND subject=?",
+            postgres: "DELETE FROM cloud_sessions WHERE id=$1 AND subject=$2" }, [this.digest(previous), subject]);
+          await tx.run({ sqlite: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES(?,?,?)",
+            postgres: "INSERT INTO cloud_sessions(id,subject,expires_at) VALUES($1,$2,$3)" }, [this.digest(token), subject, expiry]);
+        });
+        return { token, expiry, now };
+      } catch (error) {
+        if ((error as { code?: string }).code !== "40001" || attempt >= 3) throw error;
+      }
+    }
   }
   async revoke(req: http.IncomingMessage, subject: string): Promise<string | undefined> {
     const token = this.token(req);
