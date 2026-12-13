@@ -128,7 +128,8 @@ export function calendarNumberDate(value: string, language: Language = "en"): st
 const ENGLISH_NUMBER_WORDS = [...DIGIT_NAMES.en, ...TEEN_NAMES.en, ...TENS.en.filter(Boolean),
   ...SCALES.en.map(([, word]) => word), "point", "minus", "plus"];
 const englishRun = new RegExp(`\\b(?:${ENGLISH_NUMBER_WORDS.join("|")})(?:[ -]+(?:${ENGLISH_NUMBER_WORDS.join("|")}))*\\b`, "g");
-const clean = (text: string) => asciiDigits(text.normalize("NFKC")).toLowerCase()
+// Speech transcripts often drop the Devanagari nukta (सुपरवाइजर for सुपरवाइज़र); it is not a different spoken word.
+const clean = (text: string) => asciiDigits(text.normalize("NFKC")).toLowerCase().replace(/\u093C/gu, "")
   .replace(/(^|[^\p{L}\p{N}-])([+-]?\d+(?:\.\d+)?)/gu, (_match, prefix: string, value: string) =>
     prefix + value.replace(/^-/, "minus ").replace(/^\+/, "plus ").replace(".", " point "))
   .replace(/[^\p{L}\p{M}\d\s]/gu, " ").replace(/\s+/g, " ").trim();

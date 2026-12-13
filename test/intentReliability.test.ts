@@ -320,7 +320,7 @@ describe("machine clarification", () => {
     const chat = conversation();
     const said = "Line 2 pe ek press se zor se khatkhat ki aawaz aa rahi hai aur niche oil tapak raha hai.";
     try {
-      expect((await chat.turn(said, ...workOrder("", "khatkhat ki aawaz"), "hi")).status).toBe("clarify");
+      expect((await chat.turn(`Report: ${said}`, ...workOrder("", "khatkhat ki aawaz"), "hi")).status).toBe("clarify");
       expect((await chat.turn(said, "provide_entity", { slots: { machine: "Line 2 press" } }, "hi")).status).toBe("repair_required");
       const out = await chat.repair("ask_info", { tool: "browse_machines", slots: { action: "list" } }, "hi");
       expect(out.say).not.toMatch(/Boiler one|Forklift two/);
@@ -336,7 +336,7 @@ describe("machine clarification", () => {
     const chat = conversation();
     const said = "Line 2 pe ek press se zor se khatkhat ki aawaz aa rahi hai aur niche oil tapak raha hai.";
     try {
-      await chat.turn(said, ...workOrder("", "khatkhat ki aawaz"), "hi");
+      await chat.turn(`Report: ${said}`, ...workOrder("", "khatkhat ki aawaz"), "hi");
       expect((await chat.turn(said, "provide_entity", { slots: { machine: "Line 2 press" } }, "hi")).status).toBe("repair_required");
       const out = await chat.repair("provide_entity", { slots: { machine: "press" } }, "hi");
       expect(out.status).toBe("clarify");
@@ -388,7 +388,7 @@ describe("machine identity during a fault discussion", () => {
   it("a reported breakdown keeps the equipment the worker named, and repeating it does not read the whole registry", async () => {
     const chat = conversation();
     try {
-      const first = await chat.turn(said, "request_action",
+      const first = await chat.turn(`Report: ${said}`, "request_action",
         { tool: "report_breakdown", slots: { machine: "Line 2 ki press", issue: "press se tez khatkhat aur oil leak" } }, "hi");
       expect(first.status).toBe("clarify");
       expect(first.say).toMatch(/Hydraulic Press four/);
@@ -412,7 +412,7 @@ describe("machine identity during a fault discussion", () => {
   it("the fault the worker already described is kept in their own words while the machine is asked", async () => {
     const chat = conversation();
     try {
-      const first = await chat.turn("लाइन टू की प्रेस में खटखट आवाज आ रही है। और ऑयल भी लीक हो रहा है।", "request_action",
+      const first = await chat.turn("रिपोर्ट दर्ज करो। लाइन टू की प्रेस में खटखट आवाज आ रही है। और ऑयल भी लीक हो रहा है।", "request_action",
         { tool: "report_breakdown", slots: { machine: "Line 2 press", issue: "knocking noise and oil leak" } }, "hi");
       expect(first.status).toBe("clarify");
       expect(chat.session.clarification).toMatchObject({ field: "machine",
@@ -484,7 +484,7 @@ describe("machine identity during a fault discussion", () => {
   it("asking for the machine list while a machine question waits still reads the list", async () => {
     const chat = conversation();
     try {
-      await chat.turn(said, "request_action",
+      await chat.turn(`Report: ${said}`, "request_action",
         { tool: "report_breakdown", slots: { machine: "Line 2 ki press", issue: "oil leak" } }, "hi");
       const out = await chat.turn("मशीनों की लिस्ट सुनाओ", "ask_info", { tool: "browse_machines", slots: { action: "list" } }, "hi");
       expect(out.say).toMatch(/Boiler one/);
@@ -807,7 +807,7 @@ describe("emergency act", () => {
       .toBe("dialogue_emergency");
   });
 
-  it("gives a fixed safety reply, cancels the pending request and writes nothing", async () => {
+  it("gives initial safety guidance, cancels the pending request and writes nothing", async () => {
     const chat = conversation();
     try {
       await chat.turn("Create a work order for Compressor 12, air leak", ...workOrder("Compressor 12"));

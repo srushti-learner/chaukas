@@ -338,8 +338,9 @@ is reported rather than inferred from the PDF. The local operator can manage
 documents without an account. New machine records require their real display names and line.
 Existing machine records are not renamed by
 this flow. No sample accounts, stock, specifications or manuals are inserted.
-Use `http://localhost:8080/?console` for actual local
-uploads; the role-switching sample workspace is a simulation, not persisted ingestion.
+Use `http://localhost:8080/` for the real local microphone-enabled workspace and
+uploads; `/?console` remains an alias. The explicitly selected role-switching sample
+workspace is a simulation, not real voice or persisted ingestion.
 Use a fresh database for each environment; do not point the MVP at a fixture store.
 The database binds to one plant/site and rejects conflicting metadata. All requests
 must use a loopback address; browser writes and WebSockets must originate from the

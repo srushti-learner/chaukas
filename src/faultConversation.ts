@@ -105,6 +105,8 @@ export interface FaultDiscussion {
   onsetAsks?: number;
   onsetSkipped?: boolean;
   pattern?: string;
+  /** Pattern questions asked without an answer; capped like the onset question. */
+  patternAsks?: number;
   lastInput?: string;
   evidence?: "missing" | "answered" | "unavailable";
   urgent?: boolean;
@@ -113,6 +115,15 @@ export interface FaultDiscussion {
   observedAt?: number;
   onsetObservedAt?: number;
 }
+
+const ADVICE_REQUEST = /\bwhat\s+(?:should|do|can)\s+i\s+do\b|\bwhat\s+now\b|\btell\s+me\b|\bkya\s+kar(?:u|un|oon|en)\b|\bbata(?:o|iye|ie|ye)\b|क्या\s+कर(?:ूँ|ूं|ू|ें|े)|बत(?:ा|ला)(?:इ|ई|य|ए|ओ)(?:ए|ये|े|ें|ँ|ं)?(?![\p{L}\p{M}])|काय\s+कर(?:ू|ावे)|सांगा/iu;
+const ADVICE_FILLER = /\b(?:what|should|do|can|i|now|tell|me|please|kya|karu|karun|karoon|karen|main|mai|mujhe|batao|bataiye|bataie|bataye)\b|क्या|करूँ|करूं|करू|करें|करे|कर|बत(?:ा|ला)(?:इ|ई|य|ए|ओ)(?:ए|ये|े|ें|ँ|ं)?(?![\p{L}\p{M}])|मैं|मुझे|अब|कृपया|ज़रा|जरा|आप|काय|करू|करावे|सांगा|मी|[\s.!?।,;:]+/giu;
+
+/** "What should I do?" / "बताइए मैं क्या करूँ?" asks for first steps, not another interview question. */
+export function asksWhatToDo(text: string): boolean { return ADVICE_REQUEST.test(text); }
+
+/** The worker's words with only the advice request removed: empty when nothing new was observed. */
+export function withoutAdviceRequest(text: string): string { return text.replace(ADVICE_FILLER, " ").trim(); }
 
 /** Smoke/fire reports need human escalation, not a routine onset/frequency interview. */
 export function urgentFault(text: string): boolean {
@@ -140,23 +151,41 @@ export function faultMachineName(text: string): string | undefined {
 
 const DESCRIPTIVE_SOUND = /\b(?:rattl|grind|squeal|hiss|bang|knock|buzz|hum|click|scrap|metallic|loud|soft|groan|growl|clank|thump|whin|leak|vibrat|overheat|smoke|fire|flame|spark)\w*|धुआं|धुआँ|धुए|आग(?![\p{L}\p{M}])|चिंगारी|धूर|घरघर|खड़खड़|खडखड|कर्कश|घासल्यासारख|धडधड|गळती|थरथर|चीख|सीटी|घिस|धक|खट|भनभन|तेज़|तेज|धीमी|कंपन|रिसाव|लीक|गरम|गर्म/iu;
 
+const ONSET = /\b(?:ago|since|yesterday|today|morning|afternoon|evening|started|first noticed|just now|earlier|recently|last night)\b|\b(?:\d+|one|two|five|ten)\s+(?:seconds?|minutes?|hours?|days?)\b|पहले|सुबह|शाम|दोपहर|कल|आज|अभी|थोड़ी देर|से शुरू|[0-9०-९]+\s*(?:मिनट|घंटे?|दिन)|(?:आधे|आधा|डेढ़|ढाई|एक|दो|तीन|चार|पाँच|पांच|दस|पंद्रह|बीस|कुछ|कई)\s*(?:सेकंड|मिनट|घंटे|घंटा|घंटों|दिन|दिनों|हफ़्ते|हफ्ते)|(?:मिनट|घंटे|घंटा|घंटों|दिन|दिनों|हफ़्ते|हफ्ते)\s+से(?![\p{L}\p{M}])|(?:[0-9०-९]+|एक|एका|दोन|तीन|चार|पाच|सहा|सात|आठ|नऊ|दहा|पंधरा|वीस|काही|अर्ध्या)\s*(?:सेकंद|मिनिट|तास|दिवस)(?:ां|ा|े)?\s*(?:आधी|पूर्वी|पासून)|आत्ताच|सकाळपासून|काल\s*(?:सकाळी|संध्याकाळी|रात्री)/iu;
+
+const PATTERN = /\b(?:continuous|continuously|intermittent|intermittently|constant|constantly|always|sometimes|occasionally|on and off|comes and goes|every few)\b|लगातार|रुक[- ]?रुक|बीच[- ]?बीच|कभी[- ]?कभी|बार[- ]?बार|थोड़ी[- ]थोड़ी देर|सतत|मधून[- ]?मधून|अधून[- ]?मधून/iu;
+const UNKNOWN = /\b(?:not sure|don['’]?t know|cannot describe|can['’]?t describe|no idea|don['’]?t remember)\b|पता नहीं|नहीं पता|मालूम नहीं|नहीं मालूम|याद नहीं|बता नहीं|माहित नाही|आठवत नाही|सांगता येत नाही/iu;
+
 export function observeFault(state: FaultDiscussion, text: string, initial = false,
   observations?: { description?: string; onset?: string; pattern?: string }): { accepted: boolean; timingOnly: boolean } {
   if (observations !== undefined) {
     // The model's grounded quotes win. When it leaves the description empty but the worker plainly
     // described the symptom ("तेज खटखट"), keep the worker's words so we never ask for them again.
-    const description = observations.description ?? (DESCRIPTIVE_SOUND.test(text) ? text.trim() : undefined);
+    // "आज सुबह" answering "when did it start?" is the onset even when the model files it as a description;
+    // treating it as a description would leave the onset empty and ask the same question again.
+    const timingAnswer = !observations.onset && ONSET.test(text) && !DESCRIPTIVE_SOUND.test(text)
+      && state.phase === "onset";
+    const description = timingAnswer ? undefined
+      : observations.description ?? (DESCRIPTIVE_SOUND.test(text) ? text.trim() : undefined);
     if (description) state.description = description;
-    if (observations.onset) { state.onset = observations.onset; state.onsetObservedAt = Date.now(); }
-    if (observations.pattern) state.pattern = observations.pattern;
+    const onset = observations.onset ?? (timingAnswer ? text.trim() : undefined);
+    if (onset) { state.onset = onset; state.onsetObservedAt = Date.now(); }
+    // "रुक-रुककर" answering "continuous or on and off?" is the pattern even when the model leaves it unfiled;
+    // otherwise the same question is asked again. "पता नहीं" to the asked question also closes it.
+    const ownPattern = !observations.pattern && (PATTERN.test(text) || state.phase === "pattern" && UNKNOWN.test(text))
+      ? text.trim() : undefined;
+    const pattern = observations.pattern ?? ownPattern;
+    if (pattern) state.pattern = pattern;
+    const unknownOnset = !onset && !state.onset && state.phase === "onset" && UNKNOWN.test(text) ? text.trim() : undefined;
+    if (unknownOnset) state.onset = unknownOnset;
     state.details = [...new Set([state.description, state.onset, state.pattern].filter((value): value is string => !!value))];
-    return { accepted: !!description || Object.keys(observations).length > 0,
-      timingOnly: !!observations.onset && !description && !observations.pattern };
+    return { accepted: !!description || !!onset || !!pattern || !!unknownOnset || Object.keys(observations).length > 0,
+      timingOnly: !!onset && !description && !pattern };
   }
-  const onset = /\b(?:ago|since|yesterday|today|morning|afternoon|evening|started|first noticed|just now|earlier|recently|last night)\b|\b(?:\d+|one|two|five|ten)\s+(?:seconds?|minutes?|hours?|days?)\b|पहले|सुबह|शाम|दोपहर|कल|आज|अभी|थोड़ी देर|से शुरू|[0-9०-९]+\s*(?:मिनट|घंटे?|दिन)|(?:[0-9०-९]+|एक|एका|दोन|तीन|चार|पाच|सहा|सात|आठ|नऊ|दहा|पंधरा|वीस|काही|अर्ध्या)\s*(?:सेकंद|मिनिट|तास|दिवस)(?:ां|ा|े)?\s*(?:आधी|पूर्वी|पासून)|आत्ताच|सकाळपासून|काल\s*(?:सकाळी|संध्याकाळी|रात्री)/iu.test(text);
-  const pattern = /\b(?:continuous|continuously|intermittent|intermittently|constant|constantly|always|sometimes|occasionally|on and off|comes and goes|every few)\b|लगातार|रुक[- ]रुक|बीच[- ]बीच|कभी[- ]कभी|बार[- ]बार|सतत|मधून[- ]?मधून|अधून[- ]?मधून/iu.test(text);
+  const onset = ONSET.test(text);
+  const pattern = PATTERN.test(text);
   const descriptive = DESCRIPTIVE_SOUND.test(text);
-  const unknown = /\b(?:not sure|don['’]?t know|cannot describe|can['’]?t describe|no idea|don['’]?t remember)\b|पता नहीं|नहीं पता|मालूम नहीं|नहीं मालूम|याद नहीं|बता नहीं|माहित नाही|आठवत नाही|सांगता येत नाही/iu.test(text);
+  const unknown = UNKNOWN.test(text);
   if (onset) { state.onset = text; state.onsetObservedAt = Date.now(); }
   if (pattern) state.pattern = text;
   const meaningful = (text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0) >= 2
@@ -172,18 +201,21 @@ export function observeFault(state: FaultDiscussion, text: string, initial = fal
 }
 
 export function reportBody(text: string): string | undefined {
-  if (/\b(?:do not|don't|never)\s+(?:report|create|raise|log|record)\b|(?:मत|नको|नका)\s+(?:(?:रिपोर्ट|रिकॉर्ड|रिक्वेस्ट|अनुरोध|टिकट)\s+)?(?:दर्ज|बना|कर|नोंद)|(?:रिपोर्ट|रिकॉर्ड|रिक्वेस्ट|अनुरोध|टिकट)[^।.!?\n]{0,20}(?:दर्ज|बना|नोंद)[^।.!?\n]{0,10}(?:मत|नहीं|नको|नका)/iu.test(text)) return;
-  const match = text.trim().match(/^(?:(?:(?:I (?:want|need|would like) to|(?:could|can|would) you(?: please)?|please)\s+)?report\b|(?:please\s+)?(?:create|raise|log|record)\s+(?:a\s+)?(?:maintenance\s+)?(?:request|report|ticket|breakdown)\b|(?:इसकी\s+)?(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन)\s+(?:दर्ज\s+कर(?:ो|ें| दो)|बनाओ|बनाइए|बनाएं|बनाएँ|बना दो|करो|कर दो)|(?:report karo|request banao))[\s:,-]*(.*)$/iu);
+  if (/^\s*(?:(?:please|can you tell me)\s+)?(?:how|when|why|should|if|suppose)\b|^\s*(?:कैसे|कब|क्यों|अगर|यदि|मान\s*लो)|\bshould I\s+(?:create|raise|make|submit|report)\b/iu.test(text)) return;
+  if (/\b(?:do not|don't|never)\s+(?:report|create|raise|log|record|make|submit)\b|(?:मत|नको|नका)\s+(?:(?:रिपोर्ट|रिकॉर्ड|रिक्वेस्ट|अनुरोध|टिकट)\s+)?(?:दर्ज|बना|कर|नोंद|जमा|क्रिएट)|(?:रिपोर्ट|रिकॉर्ड|रिक्वेस्ट|अनुरोध|टिकट)[^।.!?\n]{0,20}(?:दर्ज|बना|नोंद|जमा|क्रिएट)[^।.!?\n]{0,10}(?:मत|नहीं|नको|नका)/iu.test(text)) return;
+  const match = text.trim().match(/^(?:(?:(?:I (?:want|need|would like) to|(?:could|can|would) you(?: please)?|please)\s+)?report\b|(?:please\s+)?(?:create|raise|log|record|submit)\s+(?:a\s+)?(?:maintenance\s+)?(?:request|report|ticket|breakdown)\b|(?:इसकी\s+)?(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन)\s+(?:दर्ज\s+कर(?:ो|ें| दो)|(?:जमा|क्रिएट)\s+(?:कर(?:िए|िए|ो|ें| दीजिए| दो)|कीजिए)|बनाओ|बनाइए|बनाएं|बनाएँ|बना दो|करो|कर दो)|(?:report karo|request banao))[\s:,-]*(.*)$/iu);
   if (match) return match[1].trim();
+  if (/\b(?:please\s+)?(?:log|record|report|create|raise|submit)\s+(?:this|it|that|(?:a|the)\s+(?:maintenance\s+)?(?:request|report|ticket|breakdown|work order))\b|\b(?:complaint|ticket|request)\s+(?:likh do|bana do|banao)\b|\breport karo\b/iu.test(text))
+    return text.trim();
   if (!/^\s*(?:अगर|यदि|जब|मान\s*लो)(?:\s|[,।:])|कैसे|कब|क्यों|क्या.*(?:चाहिए|सकते|सकती)|\b(?:how|when|why|should|if|suppose)\b/iu.test(text)
-    && /(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन|रिकॉर्ड)\s+(?:दर्ज\s+कर(?:ो|ें| दो| दीजिए)|बनाओ|बनाइए|बनाएं|बनाएँ|बना\s+(?:दो|दीजिए|दें)|करो|कर दो)/u.test(text)) return text.trim();
+    && /(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|टिकट|ब्रेकडाउन|रिकॉर्ड|वर्क\s*ऑर्डर)\s+(?:दर्ज\s+कर(?:ो|ें| दो| दीजिए)|(?:जमा|क्रिएट)\s+(?:कर(?:िए|िए|ो|ें| दीजिए| दो)|कीजिए)|बनाओ|बनाइए|बनाएं|बनाएँ|बना\s+(?:दो|दीजिए|दें)|करो|कर दो)/u.test(text)) return text.trim();
   if (/(?:रिपोर्ट|रिक्वेस्ट|अनुरोध|ब्रेकडाउन).{0,30}(?:दर्ज करना है|दर्ज करनी है|बनानी है|नोंदवा|नोंदवायच[ाी] आहे)|(?:রিপোর্ট|অভিযোগ).{0,20}(?:করুন|করতে চাই)|(?:புகார்|கோரிக்கை).{0,30}(?:பதிவு செய்|பதிவு செய்ய)|(?:ఫిర్యాదు|అభ్యర్థన).{0,30}(?:నమోదు చేయి|నమోదు చేయండి)/u.test(text)) return text.trim();
   return undefined;
 }
 
 export function symptomObservation(text: string): boolean {
-  return /\b(?:machine|pump|motor|compressor|equipment)\b|मशीन|पंप|मोटर|कंप्रेसर/iu.test(text)
-    && /\b(?:noise|sound|rattl|leak|vibrat|overheat|smoke|fire|flame|spark|not working)\w*|धुआं|धुआँ|धुए|आग(?![\p{L}\p{M}])|चिंगारी|धूर|आवाज़|आवाज|शोर|कंपन|रिसाव|लीक|गरम|गर्म|खराब/iu.test(text);
+  return /\b(?:machine|pump|motor|compressor|equipment|press|conveyor|lathe)\b|मशीन|पंप|मोटर|कंप्रेसर|प्रेस|कन्वेयर/iu.test(text)
+    && /\b(?:noise|sound|rattl|leak|vibrat|overheat|smoke|fire|flame|spark|not working|awaaz|aawaz|khat|tapak)\w*|धुआं|धुआँ|धुए|आग(?![\p{L}\p{M}])|चिंगारी|धूर|आवाज़|आवाज|शोर|कंपन|रिसाव|लीक|गरम|गर्म|खराब/iu.test(text);
 }
 
 const qualifierPatterns = [

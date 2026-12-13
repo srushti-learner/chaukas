@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { connect, type Db } from "../src/db.js";
 import { freshDb } from "./helpers.js";
-import { Knowledge } from "../src/knowledge.js";
+import { Knowledge, detectDocumentLanguage, withoutMachineName } from "../src/knowledge.js";
 import { AliasIndex } from "../src/resolve.js";
-import { LocalKnowledgeProvider, splitExcerpts } from "../src/knowledgeLocal.js";
+import { LocalKnowledgeProvider, excerptSearchTexts, splitExcerpts } from "../src/knowledgeLocal.js";
 import { LocalEmbedder, type Embedder } from "../src/localEmbedding.js";
 import { demoEngineer, demoReader, demoManifest, syntheticPdf } from "../scripts/ragFixtures.js";
 import { configFromEnv } from "../src/config.js";
@@ -129,6 +129,10 @@ test("local extraction selects exact bounded excerpts and escalates ambiguous di
     { chunkId: "b", quote: "The label is in the red folder.", score: .90 },
   ], signal());
   expect(selected.status).toBe("conflicting_source");
+  expect(await provider.select("weekly", [
+    { chunkId: "a", quote: "Weekly: clean the intake filter.", score: .71 },
+    { chunkId: "a", quote: "Weekly: inspect the belt.", score: .70 },
+  ], signal())).toMatchObject({ status: "success", evidence: [{ quote: "Weekly: clean the intake filter." }, { quote: "Weekly: inspect the belt." }] });
   const multiple = await provider.select("label", [
     { chunkId: "a", quote: "The label is in the blue folder.", score: .91 },
     { chunkId: "duplicate", quote: "The label is in the blue folder.", score: .90 },
@@ -153,4 +157,30 @@ test("missing model cache and cancelled inference fail explicitly without downlo
   await expect(provider.upload({ id: "a", page: 1, text: "label" }, abort.signal)).rejects.toThrow();
   expect(conn.prepare("SELECT count(*) AS n FROM knowledge_local_vectors").get()?.n).toBe(0);
   expect(network).not.toHaveBeenCalled();
+});
+
+test("excerpts keep decimals whole and embed short lines with their section heading", () => {
+  const text = "Section 1.\nNormal operating values\nMotor current: 38 A.\nDischarge pressure: 7.0 to 7.5 bar.\nSection 5.\nRoutine maintenance\nDaily: check oil level.\nWeekly: clean intake filter\nand cooler.";
+  const quotes = splitExcerpts(text);
+  expect(quotes).toContain("Discharge pressure: 7.0 to 7.5 bar.");
+  const search = excerptSearchTexts(text, quotes);
+  expect(search[quotes.indexOf("Weekly: clean intake filter\nand cooler.")]).toBe("Routine maintenance: Weekly: clean intake filter\nand cooler.");
+  expect(search[quotes.indexOf("Routine maintenance\nDaily: check oil level.")]).toBe("Routine maintenance\nDaily: check oil level.");
+  expect(search[quotes.indexOf("Discharge pressure: 7.0 to 7.5 bar.")]).toBe("Normal operating values: Discharge pressure: 7.0 to 7.5 bar.");
+});
+
+test("document search wording drops the already-resolved machine name", () => {
+  expect(withoutMachineName("Compressor 2 का डेली मेंटेनेंस क्या है?", ["Compressor 2", "Compressor two"])).toBe("का डेली मेंटेनेंस क्या है?");
+  expect(withoutMachineName("compressor  2", ["Compressor 2"])).toBe("compressor  2");
+});
+
+test("uploaded English manuals are tagged English so Hindi questions can use question assistance", async () => {
+  expect(detectDocumentLanguage("कंप्रेसर का तेल रोज़ जांचें और पानी निकालें। हर हफ्ते फ़िल्टर साफ़ करें। ".repeat(5))).toBe("und");
+  const conn = freshDb(); databases.push(conn);
+  const knowledge = new Knowledge(conn, AliasIndex.fromDb(conn), new LocalKnowledgeProvider(conn, options, embedder()));
+  await knowledge.registerAsset(demoEngineer, "MCH-004", "DEMO-A");
+  const doc = await knowledge.ingestFile(demoEngineer, "Compressor guide.pdf", "MCH-004", syntheticPdf([
+    "Daily: check the oil level and drain the condensate.", "Weekly: clean the intake filter and the cooler.",
+    "Every 2000 hours: replace the oil filter.", "If the noise is not normal, stop and report it to the maintenance team."]));
+  expect(doc.manifest.language).toBe("en");
 });

@@ -91,3 +91,18 @@ test("alias sessions have no prototype-only capacity ceiling and cannot enter pr
     expect(await second.create(req(), "prototype:next")).toContain("__Host-chaukas-prototype-session=");
   } finally { await storage.close(); }
 });
+
+test("sign-in retries a Postgres serialization failure from a concurrent session sweep", async () => {
+  const raw = connect(), storage = asStorage(raw);
+  raw.exec(migrations.find(migration => migration.version === 2)!.sql);
+  let conflicts = 1;
+  const racing = Object.assign(Object.create(storage) as typeof storage, { transaction: async <T>(work: (tx: typeof storage) => Promise<T>) => {
+    if (conflicts-- > 0) throw Object.assign(new Error("could not serialize access due to concurrent delete"), { code: "40001" });
+    return storage.transaction(work);
+  } });
+  try {
+    const sessions = new CloudSessions(racing, () => 1000);
+    const cookie = await sessions.create({ headers: {} } as http.IncomingMessage, "synthetic-subject");
+    expect(await sessions.require(sessions.hash({ headers: { cookie: cookie.split(";")[0] } } as http.IncomingMessage), "synthetic-subject")).toBeGreaterThan(1000);
+  } finally { await storage.close(); }
+});

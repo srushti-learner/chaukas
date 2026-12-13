@@ -98,3 +98,8 @@ test("readback and protected translation retain native ID digits but English car
   expect(restored).toContain("एक तीन एक चार छह सात छह शून्य छह");
   expect(restored).toContain("twelve");
 });
+
+test("a transcript that drops the Devanagari nukta still matches the approved words", () => {
+  expect(approvedNumberSpeechMatches("सुपरवाइज़र को बताइए। ये आवाज़ कब से आ रही है?", "सुपरवाइजर को बताइए। ये आवाज कब से आ रही है?")).toBe(true);
+  expect(approvedNumberSpeechMatches("सुपरवाइज़र को बताइए।", "मैनेजर को बताइए।")).toBe(false);
+});

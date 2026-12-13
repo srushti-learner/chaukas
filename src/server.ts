@@ -104,7 +104,7 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
     const { GcsOriginalStore } = await import("./originalStore.js");
     const knowledge = new Knowledge(storage, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(storage, {
       model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
-    }), 15_000, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
+    }), cfg.ragTimeoutMs, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
     const publicEntry = cfg.cloudAuthMode === "prototype"
       ? await createPublicLandingHandler(cfg.canonicalOrigin, { prototypeAliases: true })
       : cfg.cloudAuthMode === "google"
@@ -130,6 +130,8 @@ function queryAssistant(cfg: Config, opts: AppOptions): QueryAssistant | undefin
     cfg.replyTranslationModel, cfg.useVertex ? cfg.replyTranslationLocation : undefined);
 }
 
+const INPUT_REVERIFY_MS = 1000;
+const INPUT_VERIFIED_MAX_AGE_MS = 5000;
 const LOCAL_SIGNED_OUT = new Set(["/preview/workspace", "/preview.js", "/fonts/inter-latin.woff2", "/fonts/dm-sans-latin.woff2"]);
 function guardCloudResponse(res: http.ServerResponse, identities: CloudIdentityService, principal: CloudPrincipal, draining: () => boolean): void {
   const writeHead = res.writeHead.bind(res), end = res.end.bind(res);
@@ -198,14 +200,15 @@ export function createApp(opts: AppOptions = {}): App {
   if (!protectedEnvironment && cfg.cmmsProvider === "local") seed(localConn!);
   const executor = cloud ? opts.cloudRuntime?.maintainx?.executor(async () => { throw new Error("An authenticated connection is required."); })
     : cfg.cmmsProvider === "maintainx" ? new MaintainXExecutor(localConn!,
-    new MaintainXClient({ apiKey: process.env.MAINTAINX_API_KEY ?? "", organizationId: cfg.maintainxOrganizationId }),
+    new MaintainXClient({ apiKey: process.env.MAINTAINX_API_KEY ?? "", organizationId: cfg.maintainxOrganizationId,
+      readOnly: cfg.maintainxReadOnly }),
     cfg.maintainxOrganizationId, cfg.maintainxLocationId, cfg.maintainxWritesEnabled) : undefined;
   const index = opts.cloudRuntime?.index ?? AliasIndex.fromDb(localConn!);
   const sl = opts.secondListener === undefined || opts.secondListener === "auto" ? defaultSecondListener(cfg) : opts.secondListener;
   const stats = new LatencyStats();
   const knowledge = opts.cloudRuntime?.knowledge ?? (cfg.ragEnabled ? new Knowledge(localConn!, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(localConn!, {
     model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
-  }), 15_000, undefined, assistance) : undefined);
+  }), cfg.ragTimeoutMs, undefined, assistance) : undefined);
   const plant = cloud ? undefined : new LocalPlant(localConn!, cfg.plantTenant, cfg.plantSite);
   const chaukas = new Chaukas(cfg, conn, index, sl, stats, knowledge, executor);
   const bridgeFactory = opts.bridgeFactory ?? defaultBridgeFactory;
@@ -518,8 +521,9 @@ export function createApp(opts: AppOptions = {}): App {
     if (url.pathname === "/") {
       let html: Buffer | string = await readFile(path.join(CLIENT_DIR, "index.html"));
       if (cloud) await identities!.authorise(principal!);
-      // The sample workspace preview exists only on the loopback-only local server, never in cloud deployments.
-      else if (!localAccounts) html = html.toString().replace('<script src="/interface.js"></script>', '<script src="/preview.js"></script>\n<script src="/interface.js"></script>');
+      // Preview scripts intercept microphone and network controls, so load them only for an explicit preview.
+      else if (!localAccounts && (url.searchParams.has("preview") || url.searchParams.has("home")))
+        html = html.toString().replace('<script src="/interface.js"></script>', '<script src="/preview.js"></script>\n<script src="/interface.js"></script>');
       res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }).end(html);
       return;
     }
@@ -648,6 +652,8 @@ export function createApp(opts: AppOptions = {}): App {
     let bridge: Bridge;
     let bridgeClosed = false;
     let lease: ConversationLease | undefined, scope: ConversationScope | undefined;
+    // The upgrade handler authorised this principal immediately before the connection opened.
+    let inputVerifiedAt = Date.now();
     let saveChain = Promise.resolve();
     const checkpoint = (paused = false): Promise<void> => {
       if (!lease || !scope) return Promise.resolve();
@@ -827,6 +833,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (params.has("conversation") && !voiceCfg.voiceAudition) {
         scope = await conversationScope(principal);
         lease = await conversations.attach(params.get("conversation")!, scope);
+        inputVerifiedAt = Date.now();
         if (!active) return;
         await conversations.reconcile(lease, scope, async key => {
           const db = asStorage(conn);
@@ -1019,24 +1026,40 @@ export function createApp(opts: AppOptions = {}): App {
         }
       }
     };
+    // Live audio arrives every ~20ms; waiting on a database round-trip per batch backs it up when the
+    // database is slow. Recent authorisation lets frames flow while a refresh runs; a stale one blocks.
+    let inputVerifying: Promise<boolean> | undefined;
+    const verifyInput = () => inputVerifying ??= (async () => {
+      try {
+        await identities!.authorise(principal!, "voice");
+        if (lease && scope) await conversations.current(lease, scope);
+        inputVerifiedAt = Date.now();
+        return true;
+      } catch {
+        endSession("Session is no longer authorised.", "input_authorisation_failed");
+        return false;
+      } finally { inputVerifying = undefined; }
+    })();
     const pumpInput = async () => {
       if (inputPumping) return;
       inputPumping = true;
-      let failureCause: CloseCause = "input_authorisation_failed";
       try {
         while (active && !draining && inputQueue.length) {
-          const frame = inputQueue[0];
-          failureCause = "input_authorisation_failed";
-          await identities!.authorise(principal!, "voice");
-          if (lease && scope) await conversations.current(lease, scope);
+          const age = Date.now() - inputVerifiedAt;
+          if (age >= INPUT_REVERIFY_MS) {
+            const verified = verifyInput();
+            if (age >= INPUT_VERIFIED_MAX_AGE_MS && !await verified) return;
+          }
           if (!active || draining) return;
-          failureCause = "input_dispatch_failed";
-          onMessage(frame.data, frame.binary);
-          if (!active) return;
-          inputQueue.shift();
-          inputBytes -= frame.bytes;
+          while (inputQueue.length) {
+            const frame = inputQueue[0];
+            onMessage(frame.data, frame.binary);
+            if (!active) return;
+            inputQueue.shift();
+            inputBytes -= frame.bytes;
+          }
         }
-      } catch { endSession("Session is no longer authorised.", failureCause); }
+      } catch { endSession("Session is no longer authorised.", "input_dispatch_failed"); }
       finally { inputPumping = false; }
     };
     ws.on("message", (data, binary) => {

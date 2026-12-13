@@ -2,6 +2,7 @@ import { classifyReply, confirmationCore } from "./confirm.js";
 import { normalize } from "./normalize.js";
 import { asciiDigits, DIGIT_NAMES, LANGUAGES, NATIVE_DIGITS, NATIVE_NUMBERS, TEEN_NAMES, type Language } from "./language.js";
 import { groundedObservation, quoteForm, voiceTurn, VoiceIntentError, VOICE_FIELDS, type VoiceTurn } from "./voiceIntent.js";
+import { asksWhatToDo, reportBody, symptomObservation, withoutAdviceRequest } from "./faultConversation.js";
 
 export const DIALOGUE_ACTS = ["ask_info", "discuss_fault", "request_action", "provide_entity", "correction",
   "confirm", "deny", "dont_know", "cancel", "smalltalk", "emergency", "unclear"] as const;
@@ -25,7 +26,10 @@ The gateway owns grounding, authorization, policy and execution. Your act/confid
 
 Conversation:
 - Present danger to people is emergency: someone injured or trapped, fire, smoke, sparks, electric shock, a gas or chemical leak. Never use emergency for an ordinary fault, noise or breakdown.
+- Keep new exact incident observations and the machine actually named in emergency slots. A later ticket request about the same incident does not report a new fire; use its actual request intent and reference=fault. Never infer that the danger has ended or that anyone was alerted.
+- An explicitly requested incident ticket is administrative reporting, not permission to work on equipment. Use report_breakdown; the gateway still requires a registered machine, hearing, confirmation and the configured write policy.
 - Symptoms, possible-cause questions and fault observations are discuss_fault, never request_action. Questions are ask_info.
+- A separately described fault uses discuss_fault task_relation=new_fault, including a new rattling/noise problem after a smoke report. Retain neither the old symptom nor its equipment selection. Never label ordinary noise as a new emergency just because an earlier turn reported one.
 - Only a positively requested action is request_action. Hypotheticals, denied actions and questions about actions never propose a real request.
 - A non-submitting draft uses preview_request. It cannot be confirmed into a real request. An actual later request needs fresh independent hearing and complete readback.
 - A reply to a missing field is provide_entity; corrections preserve unchanged actual fault facts. For a self-correction ("Press 14… no no, Press 4") slots hold only the FINAL intended entity span. dont_know advances help instead of repeating the same question.
@@ -41,7 +45,9 @@ Conversation:
 
 Operation detail:
 - Select tool and its required slots from the operation catalog only when needed. For counts explicitly select all_assets or group; group requires the preserved group. A registry is not physical inventory.
+- Questions about where to find a machine's name or asset ID use converse topic=machine_identity. This is identification help, not a machine list or physical inspection.
 - Current recorded state comes from scoped CMMS reads, approved applicable plant evidence from documents, stable public background from general, public current evidence from web.
+- For a stable conceptual question or an explanation of the previous general answer, select ask_general_question with the exact question and reference=answer for a follow-up. Omitting tool does not mean the information is unavailable.
 - Mixed questions use one answer_with_sources request, with separate sources. Never substitute public knowledge for failed plant retrieval or make up citations.
 - Web questions must be verbatim public-only current worker phrases. Never transfer private records, quantities, names or document text into public search.
 - Physical work, settings and safety bypasses cannot be answered from general knowledge. Approved evidence is still advisory, not clearance.
@@ -53,6 +59,7 @@ Voice:
 Use reply_language for the actual current worker language (${LANGUAGES.join(", ")}), und for ambiguous short names/numbers so the previous language remains.
 Use one warm, calm Chaukas voice and a steady pitch register. Listen through interruptions. Never add emotions, unsupported reassurance, filler or an unsolicited ticket offer.
 Speak the gateway's approved say and follow its instruction. Never invent plant answers or announce an unsent request as submitted.
+Every nonempty gateway say is an owed spoken reply to the worker's previous turn, including safety replies. Speak it immediately; do not wait for new input or output silence, "<no speech>" or a pause instead. Wait for new input only after speaking, or when say is empty.
 Exact write readbacks, identifier digits, quantities, leading zeros, signs, qualifiers, negations and warnings must remain intact.
 A repair_required response is an internal plan error: correct it once from the SAME worker turn, not by asking the worker to repeat. No new worker turn means no new action.`;
 }
@@ -148,7 +155,7 @@ function requestQuoteForm(text: string): string {
 }
 // Slots a contextual (tool-less) act may carry; routeDialogue reads only these.
 const CONTEXT_SLOTS = ["machine", "part", "text", "quantity", "issue", "value", "priority", "topic", "symptom_type",
-  "action", "machine_relation"];
+  "action", "machine_relation", "task_relation", "intent", "count_scope", "group", "exclude_groups", "name"];
 const plain = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /**
@@ -306,10 +313,11 @@ export function parseDialoguePlan(value: unknown, actual: string, tools: readonl
     rereadFrom = act; finalAct = "discuss_fault"; normalized.push("act", "tool"); tool = undefined;
     slots = Object.fromEntries(Object.entries(row(slots)).filter(([key]) => key === "machine" || key === "symptom_type"));
   }
-  if (finalAct === "request_action" && tool === "report_breakdown" && descriptionOnly(actual, semantic.observations?.description, slots)) {
-    // The model's own quotes account for the whole turn: the fault description plus the machine it named. No words
-    // remain that could ask for a record ("Line press 2 mein khatkhat … tapak raha hai"), so this is a fault being
-    // described, not a request. Discuss it (history, diagnosis, an offer to raise a request) instead of a read-back.
+  if (finalAct === "request_action" && tool === "report_breakdown"
+    && (descriptionOnly(actual, semantic.observations?.description, slots)
+      || symptomObservation(actual) && reportBody(actual) === undefined)) {
+    // A quoted fault or a recognised symptom without a positive report request remains read-only, even when the
+    // model paraphrases it into a ticket issue. A readback is not a substitute for the worker requesting a ticket.
     rereadFrom = act; finalAct = "discuss_fault"; normalized.push("act", "tool"); tool = undefined;
     slots = Object.fromEntries(Object.entries(row(slots)).filter(([key]) => key === "machine" || key === "symptom_type"));
   }
@@ -343,6 +351,8 @@ export interface DialogueContext {
   /** The last question asked for a machine and offered to read the registered names, with no single candidate on offer. */
   machineListOffered?: boolean;
   clarificationPending: boolean;
+  generalClarificationPending?: boolean;
+  emergencyActive?: boolean;
   faultPhase?: string;
   previewPending: boolean;
 }
@@ -371,12 +381,39 @@ export function settlePendingReply(plan: DialoguePlan, context: Pick<DialogueCon
   return { ...plan, act: "confirm", tool: undefined, slots: {}, requestQuote: undefined, settledFrom: plan.act };
 }
 
+const BARE_CREATE = /^(?:(?:आप|please|कृपया|aap)\s+)?(?:(?:अभी|now|abhi|जल्दी)\s+)?(?:बना(?:इए|इये|ओ|एं|ें)|बना\s+(?:दीजिए|दो|दें|दीजिये)|(?:create|make|submit|raise|file)(?:\s+it)?|bana(?:o|iye|ye)|bana\s+do|(?:जमा|दर्ज|सबमिट|क्रिएट)\s+कर(?:िए|िये|ो|ें|\s+दीजिए|\s+दो))(?:\s+(?:अभी|now|abhi|please|कृपया|ना|na))*[.!?।]*$/iu;
+
 export function routeDialogue(plan: DialoguePlan, context: DialogueContext, actual: string): DialogueRoute {
   const turn = dialogueVoiceTurn(plan);
   const args = { ...plan.slots, turn, reply_language: plan.replyLanguage, spoken_question: actual };
   const route = (name: DialogueRoute["name"], values: Record<string, unknown> = args): DialogueRoute => ({ name, args: values });
   // Possible danger to people outranks confidence: a false alarm costs one safety sentence, a missed one costs more.
   if (plan.act === "emergency") return route("dialogue_emergency");
+  if (context.requestPending && plan.confidence >= 0.6 && ["confirm", "deny"].includes(plan.act))
+    return route("user_reply", { ...args, text: actual });
+  if (context.emergencyActive) {
+    if (plan.act === "request_action" && !!plan.tool && WRITE_DIALOGUE_TOOLS.includes(plan.tool)
+      && plan.tool !== "report_breakdown") return route("dialogue_emergency");
+    if (plan.confidence >= 0.6 && reportBody(actual) !== undefined)
+      return route("report_breakdown", { ...args,
+        turn: { ...turn, kind: "create_request", purpose: "information", reference: "fault" } });
+  }
+  // "आप अभी बनाइए" names no ticket, but with a fault open it can only mean the ticket for that fault.
+  if ((context.faultPhase || context.emergencyActive) && !context.requestPending && !context.clarificationPending
+    && plan.act === "request_action" && !(plan.tool && WRITE_DIALOGUE_TOOLS.includes(plan.tool)) && BARE_CREATE.test(actual.trim()))
+    return route("report_breakdown", { ...args,
+      turn: { ...turn, kind: "create_request", purpose: "information", reference: "fault" } });
+  // "बताइए, मैं क्या करूँ?" during an open fault asks for first steps on that fault; it is neither unclear nor an answer.
+  // With the fault restated alongside ("बताइए क्या करूँ? Compressor 2 से आवाज़ आ रही है") it is still that same
+  // fault's advice request, not a general how-to question for documents.
+  if (context.faultPhase && !context.requestPending && !context.clarificationPending && asksWhatToDo(actual)
+    && plan.act !== "cancel" && plan.act !== "request_action") {
+    if (!withoutAdviceRequest(actual))
+      return route("discuss_fault", { ...args, text: actual, action: "advice", symptom_type: "other" });
+    if (["ask_info", "discuss_fault", "dont_know"].includes(plan.act))
+      return route("discuss_fault", { ...args, text: actual, action: "advice",
+        symptom_type: typeof plan.slots.symptom_type === "string" ? plan.slots.symptom_type : "other" });
+  }
   if (plan.confidence < 0.6 || plan.act === "unclear") return route("dialogue_unclear");
   if (plan.act === "cancel") return route("dialogue_cancel");
   // "What were we talking about?" continues the open thread instead of restarting: the read-back or missing field
@@ -393,11 +430,17 @@ export function routeDialogue(plan: DialoguePlan, context: DialogueContext, actu
     return route("query_assets", { ...args, question: actual, intent: "list" });
   if (plan.act === "smalltalk")
     return route(plan.tool ?? "converse", { ...args, text: actual, topic: plan.slots.topic ?? "greeting" });
+  if (plan.act === "ask_info" && !plan.tool && plan.slots.intent !== undefined)
+    return route("query_assets", { ...args, question: actual });
   if (plan.act === "ask_info")
     return plan.tool ? route(plan.tool) : plan.slots.topic
-      ? route("converse", { ...args, text: actual }) : route("dialogue_unsupported");
+      ? route("converse", { ...args, text: actual }) : route("ask_general_question", { ...args, question: actual });
   if (plan.act === "request_action")
     return plan.tool ? route(plan.tool) : route("dialogue_unsupported");
+  // A request waiting for its fault ("restate the fault") is answered by the worker restating it; routing that to
+  // symptom discussion would leave the request waiting and every later turn silent.
+  if (plan.act === "discuss_fault" && context.clarificationPending && !context.requestPending)
+    return route("clarify_request", { ...args, text: actual });
   if (plan.act === "discuss_fault")
     return route("discuss_fault", { ...args, text: actual, action: plan.slots.action ?? "observe",
       symptom_type: plan.slots.symptom_type ?? "other" });
@@ -421,6 +464,9 @@ export function routeDialogue(plan: DialoguePlan, context: DialogueContext, actu
       action: plan.act === "confirm" && context.faultPhase === "history" ? "history" : plan.slots.action ?? "observe",
       symptom_type: plan.slots.symptom_type ?? "other", ...(relation ? { machine_relation: relation } : {}) });
   }
+  if (context.generalClarificationPending && ["provide_entity", "correction", "dont_know"].includes(plan.act))
+    return route("ask_general_question", { ...args, question: actual,
+      turn: { ...turn, kind: "follow_up", reference: "answer" } });
   return route("dialogue_unclear");
 }
 
@@ -430,7 +476,9 @@ export function dialogueVoiceTurn(plan: DialoguePlan): VoiceTurn {
     : preview ? "preview_request" : plan.act === "request_action" && plan.tool && WRITE_DIALOGUE_TOOLS.includes(plan.tool) ? "create_request"
     : plan.act === "request_action" && plan.tool === "set_number_speech" ? "preference"
     : plan.act === "request_action" ? "question"
-    : plan.act === "discuss_fault" ? "observation" : plan.act === "ask_info" || plan.act === "smalltalk" ? "question" : "follow_up",
+    : plan.act === "discuss_fault" ? "observation"
+    : plan.act === "ask_info" && plan.reference === "answer" ? "follow_up"
+    : plan.act === "ask_info" || plan.act === "smalltalk" ? "question" : "follow_up",
     purpose: plan.purpose, reference: plan.reference, fields: plan.fields, observations: plan.observations,
     ...(preview ? { operation: "preview_request" } : plan.tool === "converse" && plan.slots.operation === "delete_work_order"
       ? { operation: "delete_work_order" } : {}) };

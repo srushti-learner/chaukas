@@ -117,10 +117,17 @@ Workers do not choose a workflow. Gemini routes the actual question:
 | Request | Source and boundaries |
 |---|---|
 | Plant-specific facts | `ask_plant_knowledge` retrieves approved local documents and retains citations. Missing evidence abstains; it never invokes general knowledge as a fallback. |
-| Stable, benign general knowledge | `ask_general_question` uses Gemini, without document retrieval. Answers are natural and answer-first; the panel identifies general knowledge, not verified plant facts. Explicit follow-ups retain only the previous validated general turn within the active voice channel. |
+| Stable, benign general knowledge | `ask_general_question` uses Gemini, without document retrieval. Answers adapt to the actual question and requested detail rather than using fixed response templates; the panel identifies general knowledge, not verified plant facts. Explicit follow-ups retain only the previous validated general turn within the active voice channel. |
 | Current outdoor temperature | `get_weather` uses live Open-Meteo data. An explicitly requested city uses GeoNames geocoding; otherwise it uses an optional browser-consented fix or asks for city/country. Ambiguous city matches clarify; location is never inferred from the worker's IP or plant identity. |
 | Current public information | `answer_with_sources` uses a separate Google Search-grounded backend request. Only supported returned claims, citations and Google Search Suggestions are accepted; private CMMS/document outputs never enter that search request. |
 | Mixed questions | The same read-only source tool keeps fresh scoped CMMS records, approved documents, stable explanations and public background separate. Missing/failed plant evidence stays explicit, never filled from the web. |
+
+An otherwise valid general answer that leaves numeric phrases in prose without typed slots gets one
+format-only repair. The gateway verifies unchanged classification, words and exact
+numeric values before speaking; an invalid or changed repair still fails explicitly.
+The plant-identity guard distinguishes typed identifiers from quantities and indefinite
+articles, so a conceptual definition such as "बेयरिंग एक पुर्जा है" is not mistaken
+for a claim about a numbered plant asset. Actual registered-name checks still apply.
 
 Stock, work orders and physical actions continue through their existing
 structured tools, readbacks and engineer approvals. General/current questions
@@ -257,10 +264,17 @@ reference documents. `off` retains the existing local/offline retrieval behavior
 with no new model requests or result metadata. This is separate from
 `RAG_TRANSFER_APPROVED`: enabling assistance permits question transfer, **not**
 document/excerpt transfer or voice sharing. Offline demos reject this option.
+In practice, Hindi voice questions about English manuals (for example
+"Compressor 2 का डेली मेंटेनेंस क्या है?") often return no evidence with `off`;
+enable `google` where that question transfer is approved.
 
 The original question first runs through the unchanged local BGE-M3 retrieval.
 Only an empty evidence set with applicable approved English sources can invoke
-assistance. Native matches, ambiguous machines, safety/access refusals and index
+assistance. PDFs uploaded from the page carry no declared language; Chaukas tags
+clearly English extracted text as English (`en`) at upload, so earlier uploads need a re-upload to qualify.
+Local excerpts are embedded with their section heading and the resolved machine name is dropped from
+search wording; near-tied sentences of one passage are returned together instead of as a source conflict.
+Native matches, ambiguous machines, safety/access refusals and index
 failures do not trigger it. Known concurrent approved revisions decline assistance
 without transfers (`source_conflict`) and retain escalation; newly detected
 concurrent revisions also fence further assistance. Existing source-conflict and
@@ -606,6 +620,7 @@ cannot be reactivated through re-indexing.
 |---------|--------------------|
 | `RAG_LOCAL_MODEL` | Local encoder, `bge-m3` by default. Document and question vectors must use the same model. |
 | `RAG_LOCAL_MODEL_DIR` | Directory containing pinned, verified public model files; runtime never downloads missing files. |
+| `RAG_TIMEOUT_MS` | Indexing and embedding time limit in milliseconds (default `15000`; queries get twice this). Raise it only for laptop runs against remote Cloud SQL. |
 | `RAG_TRANSFER_APPROVED` | Permission to forward selected source excerpts for Gemini voice and bounded semantic composition. Keep false until approved. Local embedding/search/selection still work. Existing voice audio/questions still go to Gemini; this is not an offline voice assistant. |
 | `PLANT_TENANT`, `PLANT_SITE` | Local plant namespace matching document manifests/assets CSV. The database is permanently bound on first startup; use a separate database for another plant. Existing foreign metadata fails startup. |
 | `HOST` | Loopback only: `127.0.0.1`, `localhost` or `::1`. Remote hosting is refused. |

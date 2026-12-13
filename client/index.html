@@ -3322,6 +3322,15 @@ function onServer(e) {
     $("conversation-language-status").textContent = "Reply language: " + ({ en: "English", hi: "Hindi", mr: "Marathi", bn: "Bengali", ta: "Tamil", te: "Telugu" }[m.language] || m.language) + " (automatic)";
   }
   else if (m.type === "knowledge") showKnowledge(m);
+  else if (m.type === "reply_voice_retry") {
+    if (typeof m.text !== "string" || !m.text || m.text.length > 16000) return;
+    stopPlayback(false); suppressedPrimary = suppressedPrimaryEnded = false;
+    say("chaukas", m.text);
+    lastMessage.textContent = m.text;
+    approvedReply = m.text; replyCaption = m.text; $("voice-caption").textContent = m.text;
+    $("voice-help").textContent = m.message;
+    setVoiceState("thinking");
+  }
   else if (m.type === "reply_voice_missing") {
     log("voice reply missing: " + m.message);
     if (approvedReply === undefined && typeof m.text === "string" && m.text.length <= 16000) {

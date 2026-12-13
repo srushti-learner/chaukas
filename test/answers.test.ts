@@ -23,6 +23,38 @@ test("semantic general follow-ups retain context without a recognised follow-up 
   } finally { conn.close(); }
 });
 
+test("a specific model clarification is spoken and retained for the worker's follow-up", async () => {
+  const conn = freshDb();
+  const generateContent = vi.fn(async (_request: { contents: string }) => ({ text: JSON.stringify({
+    kind: "clarify", answer: "Do you mean electrical resistance or air resistance?", numbers: [],
+  }) }));
+  const provider = generalProvider({ models: { generateContent } } as never, "test-model");
+  const route = answerer(AliasIndex.fromDb(conn), provider);
+  try {
+    expect(await route("ask_general_question", { question: "Explain resistance.",
+      turn: { kind: "question", purpose: "information" } }, "en", signal()))
+      .toMatchObject({ status: "clarify", localized: true,
+        say: "Do you mean electrical resistance or air resistance?" });
+    generateContent.mockResolvedValueOnce({ text: JSON.stringify({
+      kind: "answer", answer: "Electrical resistance opposes the flow of electric current.", numbers: [],
+    }) });
+    const out = await route("ask_general_question", { question: "Electrical.",
+      turn: { kind: "follow_up", purpose: "information", reference: "answer" } }, "en", signal());
+    expect(out.say).toBe("Electrical resistance opposes the flow of electric current.");
+    const request = generateContent.mock.calls[1]?.[0];
+    expect(JSON.parse(request!.contents)).toMatchObject({ question: "Electrical.",
+      previous: { question: "Explain resistance.", answer: "Do you mean electrical resistance or air resistance?" } });
+  } finally { conn.close(); }
+});
+
+test("general clarification cannot bypass speech and language validation", async () => {
+  const provider = (answer: string) => generalProvider({ models: {
+    generateContent: async () => ({ text: JSON.stringify({ kind: "clarify", answer, numbers: [] }) }),
+  } } as never, "test-model");
+  await expect(provider("Which of the 2 meanings?")("Explain resistance", "en", signal())).rejects.toThrow("speech-ready");
+  await expect(provider("Which meaning?")("प्रतिरोध समझाइए", "hi", signal())).rejects.toThrow("language");
+});
+
 test("semantic clock and weather choices use their typed component, not the sentence pattern", async () => {
   const conn = freshDb();
   const provider = vi.fn<GeneralProvider>(async () => { throw new Error("No general call for clock/weather"); });
@@ -237,7 +269,70 @@ test("general speech accepts spoken English cardinals within Hindi prose without
       answer: "बराबर रोशनी के लिए पहले __NUMBER_0__ यूनिट और अब __NUMBER_1__ यूनिट लगती हैं। यही कम ऊर्जा में समान काम करना है।",
       numbers: [{ role: "quantity", value: "24" }, { role: "quantity", value: "8" }] }) }),
   } } as never, "test-model");
-  expect(await provider("इसी बात को एक आसान उदाहरण से समझाइए।", "hi", signal())).toEqual({ kind: "answer", answer });
+  expect(await provider("इसी बात को एक आसान उदाहरण से समझाइए।", "hi", signal())).toMatchObject({ kind: "answer", answer });
+});
+
+test("a benign Hindi definition repairs unformatted numeric prose without rewriting its answer", async () => {
+  const original = { kind: "answer", answer: "बेयरिंग दो घूमने वाले भागों के बीच घर्षण कम करता है।", numbers: [] };
+  const generateContent = vi.fn(async (_request: { contents: string }) => ({ text: "" }))
+    .mockResolvedValueOnce({ text: JSON.stringify(original) })
+    .mockResolvedValueOnce({ text: JSON.stringify({ kind: "answer",
+      answer: "बेयरिंग __NUMBER_0__ घूमने वाले भागों के बीच घर्षण कम करता है।",
+      numbers: [{ role: "quantity", value: "2" }] }) });
+  const provider = generalProvider({ models: { generateContent } } as never, "test-model");
+  expect(await provider("बेयरिंग क्या है?", "hi", signal())).toMatchObject({
+    kind: "answer", answer: "बेयरिंग two घूमने वाले भागों के बीच घर्षण कम करता है।",
+  });
+  expect(generateContent).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(generateContent.mock.calls[1][0].contents).original).toEqual(original);
+});
+
+test.each([
+  ["बेयरिंग एक यांत्रिक पुर्जा है।", [], "answer"],
+  ["बेयरिंग __NUMBER_0__ घूमने वाले भागों को सहारा देता है।", [{ role: "quantity", value: "2" }], "answer"],
+  ["बेयरिंग __NUMBER_0__ घूमने वाले भागों को सहारा देता है।", [{ role: "identifier", value: "2" }], "blocked"],
+  ["बेयरिंग__NUMBER_0__ घूमने वाले भागों को सहारा देता है।", [{ role: "identifier", value: "2" }], "blocked"],
+] as const)("conceptual articles and quantities are not equipment identifiers: %s", async (answer, numbers, status) => {
+  const conn = freshDb();
+  const provider = generalProvider({ models: {
+    generateContent: async () => ({ text: JSON.stringify({ kind: "answer", answer, numbers }) }),
+  } } as never, "test-model");
+  try {
+    const route = answerer(AliasIndex.fromDb(conn), provider);
+    expect((await route("ask_general_question", { question: "बेयरिंग क्या है?",
+      turn: { kind: "question", purpose: "information" } }, "hi", signal())).status).toBe(status);
+  } finally { conn.close(); }
+});
+
+test.each([
+  { answer: "A bearing supports __NUMBER_0__ rotating parts.", value: "3" },
+  { answer: "A bearing safely repairs __NUMBER_0__ rotating parts.", value: "2" },
+])("numeric repair cannot change values or add claims: %j", async repaired => {
+  const generateContent = vi.fn().mockResolvedValueOnce({ text: JSON.stringify({
+    kind: "answer", answer: "A bearing supports two rotating parts.", numbers: [],
+  }) }).mockResolvedValueOnce({ text: JSON.stringify({ kind: "answer", answer: repaired.answer,
+    numbers: [{ role: "quantity", value: repaired.value }] }) });
+  const provider = generalProvider({ models: { generateContent } } as never, "test-model");
+  await expect(provider("What is a bearing?", "en", signal())).rejects.toThrow("changed its words or values");
+  expect(generateContent).toHaveBeenCalledTimes(2);
+});
+
+test("an invalid numeric repair stops after one attempt without authorising raw numeric speech", async () => {
+  const generateContent = vi.fn().mockResolvedValue({ text: JSON.stringify({
+    kind: "answer", answer: "A bearing supports two rotating parts.", numbers: [],
+  }) });
+  const provider = generalProvider({ models: { generateContent } } as never, "test-model");
+  await expect(provider("What is a bearing?", "en", signal())).rejects.toThrow("speech-ready");
+  expect(generateContent).toHaveBeenCalledTimes(2);
+});
+
+test("numeric repair does not reinterpret existing typed numeric roles", async () => {
+  const generateContent = vi.fn().mockResolvedValue({ text: JSON.stringify({
+    kind: "answer", answer: "Code __NUMBER_0__ uses two parts.", numbers: [{ role: "identifier", value: "24" }],
+  }) });
+  const provider = generalProvider({ models: { generateContent } } as never, "test-model");
+  await expect(provider("Explain this example code.", "en", signal())).rejects.toThrow("speech-ready");
+  expect(generateContent).toHaveBeenCalledTimes(1);
 });
 
 test("general numeric slots preserve signs, decimals and identifiers under independent language preferences", async () => {

@@ -788,3 +788,29 @@ test("a producer cannot bypass authorization or grow an unbounded pending PCM ou
   expect(audio).toEqual([]);
   expect(diagnostic.mock.calls).toEqual([["[chaukas] voice session closed", { cause: "output_queue_limit" }]]);
 });
+test("slow re-authorisation does not stall live input while the last check is recent", async () => {
+  const f = await voiceChangeFixture();
+  const authorise = f.identities.authorise.bind(f.identities);
+  vi.spyOn(f.identities, "authorise").mockImplementation(async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    return authorise(...args);
+  });
+  try {
+    for (let i = 0; i < 300; i++) {
+      f.socket.send(JSON.stringify({ type: "client_latency", ms: 1 }));
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    expect(f.events).not.toContain("close");
+    expect(f.serverSocket.readyState).toBe(WebSocket.OPEN);
+  } finally { f.socket.terminate(); }
+});
+test("revocation still ends a streaming voice session", async () => {
+  const f = await voiceChangeFixture();
+  const send = (count: number) => { for (let i = 0; i < count; i++) f.socket.send(JSON.stringify({ type: "client_latency", ms: 1 })); };
+  try {
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    f.storage.policy = policyRow(JSON.stringify({ version: 1, bindings: {} }));
+    send(5);
+    expect(await f.closed).toBe(4401);
+  } finally { f.socket.terminate(); }
+});

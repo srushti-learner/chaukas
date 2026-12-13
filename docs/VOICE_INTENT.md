@@ -9,11 +9,38 @@ Acts are `ask_info`, `discuss_fault`, `request_action`, `provide_entity`, `corre
 `confirm`, `deny`, `dont_know`, `cancel`, `smalltalk`, `emergency` and `unclear`.
 `emergency` routes before the confidence threshold: present danger to people
 (for example injury, fire or electric shock), not an ordinary breakdown.
+Emergency turns cancel executable pending requests, not the incident observations.
+The scoped conversation retains the reported machine and fault. After verified safety
+audio delivery, updates receive a shorter reminder. Explicit incident-ticket requests
+use the normal registered-machine, independent-hearing, readback, confirmation and
+write-policy gates instead of a blanket emergency refusal. A ticket is administrative
+reporting, not permission to work or an alert to responders; equipment-work requests
+remain blocked during reported danger. An interruption or reconnect does not prove the
+warning was heard. No reply claims that a supervisor, engineer or emergency service has
+been notified. A separately described fault gets new discussion state, not the earlier
+hazard or machine selection.
+Emergency reporting never enables a read-only CMMS or bypasses backend authorization.
+The emergency notice also survives localized ticket errors and missing-field replies.
+An incomplete or silent safety reply gets one automatic verbatim delivery retry,
+without reinterpreting input or executing an action. If that fails, report the voice
+failure explicitly; neither silence nor a tool-completion marker proves delivery.
 Otherwise confidence below 0.6 requests clarification; it is a routing threshold,
 not calibrated trust or authority.
 Only `request_action` can select a write-shaped operation. Read-only imperatives can
 also be requested actions without becoming writes. Unavailable operations are reported
 as capability limits, not fabricated results or unintelligible speech.
+An information act without a specific operation still passes its exact question to
+the guarded general-answer classifier, rather than claiming the answer is unavailable.
+An omitted equipment-read operation with a typed discovery intent instead retains
+that intent and uses `query_assets` with the actual question and current scope; it
+never invents an all-assets scope for a group count.
+Plant/current questions and physical-work requests retain their existing source boundaries.
+Machine-name/asset-ID location questions use reviewed `converse` identification help;
+labels should only be read if already visible from a safe position. An empty equipment
+registry explicitly requires actual record onboarding, not an end-of-list announcement.
+Reviewed fault-discussion and assistant-help replies also require actual matching
+speech, not merely audio bytes or a `<no speech>` placeholder. They get one bounded
+delivery-only retry; a second incomplete attempt is an explicit voice failure.
 
 Discussion retains quoted observations and offers alternatives without creating a
 request. Unknown answers advance identification/help. The optional request offer is

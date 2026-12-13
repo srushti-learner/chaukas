@@ -31,7 +31,7 @@ import { type Decision, type SlotOutcome, vote } from "./vote.js";
 import type { Knowledge, PlantIdentity } from "./knowledge.js";
 import type { MissingField, OperationalReply } from "./operationalReply.js";
 import { acousticEvidence, type AcousticEvidence } from "./acoustic.js";
-import { faultMismatch } from "./secondListen.js";
+import { describesFault, faultMismatch } from "./secondListen.js";
 import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, literalNote, cmmsValueHeard, effectHeard, type CmmsQuery } from "./cmmsOperations.js";
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
 import type { DialogueAct, DialoguePlan } from "./dialogueAct.js";
@@ -1250,7 +1250,7 @@ export class Chaukas {
       }
     }
     if (action.name === "report_breakdown" && state === "ok" && !poorAudio
-      && second?.intent === "report_breakdown" && (second.issue !== undefined && faultMismatch(action.issue, second.issue)
+      && second?.intent === "report_breakdown" && (second.issue !== undefined && describesFault(second.issue) && faultMismatch(action.issue, second.issue)
         || reportQualifiers(str(a.report_source)).length > 0
           && (reportQualifiers(str(a.report_source)).join(",") !== reportQualifiers(action.issue).join(",")
             || reportQualifiers(action.issue).join(",") !== reportQualifiers(second.issue ?? "").join(",")
@@ -1604,6 +1604,20 @@ export class Chaukas {
       return operational("answer", text, { kind: "record_read", text, view: { kind: "cmms", title: "registered_asset_category",
         subject: "Accessible name-based registry", headline: "0 matching registered names; not a physical inventory",
         fields: [{ label: "registry_version", value: (await readDataVersion(asStorage(this.conn))) }, { label: "name_category", value: category }], rows: [] } });
+    }
+    if (!all.length && !category) {
+      session.machineBrowse = undefined;
+      const text = {
+        en: "No machines are registered in this workspace yet. An engineer needs to import or register the actual equipment before I can list it or create a machine ticket.",
+        hi: "इस वर्कस्पेस में अभी कोई मशीन दर्ज नहीं है। इंजीनियर को असली मशीनों के रिकॉर्ड जोड़ने होंगे; तभी उनकी लिस्ट बता सकती हूँ या मशीन का टिकट बना सकती हूँ।",
+        mr: "या वर्कस्पेसमध्ये अजून कोणतीही मशीन नोंदलेली नाही. यादी किंवा मशीनचे तिकीट तयार करण्यापूर्वी अभियंत्याने वास्तविक उपकरणांच्या नोंदी जोडाव्यात.",
+        bn: "এই ওয়ার্কস্পেসে এখনও কোনো যন্ত্র নথিভুক্ত নেই। তালিকা বা যন্ত্রের টিকিট তৈরির আগে ইঞ্জিনিয়ারকে আসল যন্ত্রের রেকর্ড যোগ করতে হবে।",
+        ta: "இந்தப் பணியிடத்தில் இன்னும் இயந்திரங்கள் பதிவாகவில்லை. பட்டியல் அல்லது இயந்திர டிக்கெட்டுக்கு முன் பொறியாளர் உண்மையான சாதனப் பதிவுகளைச் சேர்க்க வேண்டும்.",
+        te: "ఈ వర్క్‌స్పేస్‌లో ఇంకా యంత్రాలు నమోదు కాలేదు. జాబితా లేదా యంత్రం టికెట్ కోసం ఇంజనీర్ అసలు పరికరాల రికార్డులను ముందుగా జోడించాలి.",
+      }[language];
+      return operational("answer", text, { kind: "record_read", text, view: { kind: "cmms", title: "registered_machines",
+        subject: "Authorised scoped registry", headline: "0 registered machines",
+        fields: [{ label: "registry_version", value: await readDataVersion(asStorage(this.conn)) }], rows: [] } });
     }
     if (!page) return operational("answer", phrases[4], { kind: "record_read", text: phrases[4] });
     const token = sha256Hex(JSON.stringify([scope, category, number, page.text, session.numberSpeech]));

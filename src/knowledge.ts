@@ -200,6 +200,26 @@ function identityScope(value: PlantIdentity): string {
     [...value.groups].sort(), [...value.assets].sort(), [...(value.parts ?? [])].sort()]);
 }
 
+const ENGLISH_FUNCTION_WORDS = new Set(["the", "and", "of", "to", "is", "are", "with", "for", "or", "if", "not", "do", "at", "in", "on", "be", "from", "when", "only"]);
+/** Uploaded PDFs carry no language; tag clearly English text so native-script questions can use question assistance. */
+export function detectDocumentLanguage(text: string): "en" | "und" {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  const latin = letters.filter(letter => /[A-Za-z]/.test(letter)).length;
+  const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
+  const functionWords = words.filter(word => ENGLISH_FUNCTION_WORDS.has(word)).length;
+  return words.length >= 20 && latin / letters.length >= .95 && functionWords / words.length >= .05 ? "en" : "und";
+}
+
+/** The machine is already resolved, so its name only dilutes the semantic search wording. */
+export function withoutMachineName(query: string, names: string[]): string {
+  let stripped = query;
+  for (const name of names.map(n => n.trim()).filter(Boolean).sort((a, b) => b.length - a.length)) {
+    stripped = stripped.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"), "giu"), " ");
+  }
+  stripped = stripped.replace(/\s+/g, " ").trim();
+  return /[\p{L}\p{N}][\p{L}\p{M}\p{N}]+/u.test(stripped) ? stripped : query;
+}
+
 export class Knowledge {
   private audit: Audit;
   private store: Storage;
@@ -334,6 +354,7 @@ export class Knowledge {
       throw new KnowledgeError("conflict", "This immutable document revision already exists.", 409);
     }
     const pages = await extractPdf(bytes);
+    if (manifest.language === "und") manifest.language = detectDocumentLanguage(pages.map(page => page.text).join("\n"));
     const chunks: Chunk[] = [];
     for (const page of pages) {
       // Bound each upload without crossing physical source pages.
@@ -634,7 +655,7 @@ export class Knowledge {
           const concurrentVersions = hasConcurrentVersions(docs);
           const files = Object.assign({}, ...docs.map((d) => d.files)) as Record<string, string>;
           const abort = signal ? AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) : AbortSignal.timeout(this.timeoutMs);
-          let evidence = await bounded(this.provider.retrieve(query, files, abort), abort);
+          let evidence = await bounded(this.provider.retrieve(withoutMachineName(query, [machine, candidates[0].label]), files, abort), abort);
           let checkAssistanceContext: (() => Promise<void>) | undefined;
           if (this.queryAssistant) {
             retrieval = { mode: "native", status: "not_used", original_question: query,
@@ -665,7 +686,7 @@ export class Knowledge {
               await bounded(checkAssistanceContext(), abort);
               if (assisted.status === "ready") {
                 retrieval = { mode: "assisted", status: "used", original_question: query, search_question: assisted.query };
-                evidence = await bounded(this.provider.retrieve(assisted.query, currentFiles, abort), abort);
+                evidence = await bounded(this.provider.retrieve(withoutMachineName(assisted.query, [machine, candidates[0].label]), currentFiles, abort), abort);
               } else retrieval.reason = assisted.reason;
             }
           }
