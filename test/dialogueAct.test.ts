@@ -300,3 +300,10 @@ test.each(["आप अभी बनाइए।", "बना दीजिए", "
     });
     expect(routeDialogue(parsed, context, actual).name).not.toBe("report_breakdown");
 });
+
+test("a restated fault answers a request waiting for its fault instead of going silent", () => {
+  const actual = "Compressor 2 से घरघराहट की आवाज आ रही है।";
+  const restated = parseDialoguePlan(plan("discuss_fault", { slots: { machine: "Compressor 2" } }), actual, TOOLS);
+  expect(routeDialogue(restated, { ...context, clarificationPending: true, faultPhase: "onset" }, actual))
+    .toMatchObject({ name: "clarify_request", args: { text: actual } });
+});

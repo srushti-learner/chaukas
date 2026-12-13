@@ -183,22 +183,31 @@ export function parseAnswer(raw: string, machines: Options, parts: Options): Omi
 export function faultMismatch(first: string, second: string | null): boolean {
   if (!second) return true;
   const negative = (value: string) => /(?:^|[\s,.;!?।])(?:no|not|never|nahi|nahin|नहीं|नही|नाही|ना)(?=[\s,.;!?।]|$)/iu.test(value);
-  // Meaning families, not exact words: workers and the second listen paraphrase the same fault
-  // ("ऑयल टपक रहा" / "oil leak ho raha"), so each family covers Hindi, Hinglish and English forms.
-  const tags = (value: string) => [
-    /\bleak|\bdrip|\btapak|\btapk|\brisa|\bchu (?:raha|rahi)|लीक|रिसाव|रिस रह|गळ|टपक|चू रह|बह रह/iu,
-    /\bnoise|\bsound|\bknock|\brattl|\ba?awaa?z|\bshor\b|\bkhat ?khat|\bkhad ?khad|\bghar ?ghar|आवाज|आवाज़|शोर|खटखट|खट-खट|खड़खड़|घरघर/iu,
-    /overheat|\bhot\b|\bheat|\bgara?m\b|गरम|गर्म/iu,
-    /vibrat|\bkamp|\bhil (?:raha|rahi)|कंपन|कांप|हिल रह/iu,
-    /stopp|\bstop\b|not working|not running|\bband (?:ho|hai|pad)|\bkaam nahi|\bchal nahi|बंद|काम नहीं|चल नहीं/iu,
-  ].flatMap((pattern, index) => pattern.test(value) ? [index] : []);
-  const components = (value: string) => [
-    /\bvalve\b|वाल्व|वल्व|वॉल्व/iu, /\bbearing\b|बेयरिंग|बियरिंग/iu, /\bmotor\b|मोटर/iu,
-    /\bpump\b|पंप/iu, /\boil\b|\btel\b|तेल|ऑयल|आयल|ऑइल|आइल/iu, /\bwater\b|\b(?:pani|paani)\b|पानी|पाणी/iu,
-  ].flatMap((pattern, index) => pattern.test(value) ? [index] : []);
   return reportQualifiers(first).join(",") !== reportQualifiers(second).join(",")
-    || negative(first) !== negative(second) || tags(first).join(",") !== tags(second).join(",")
-    || components(first).join(",") !== components(second).join(",");
+    || negative(first) !== negative(second) || faultTags(first).join(",") !== faultTags(second).join(",")
+    || faultComponents(first).join(",") !== faultComponents(second).join(",");
+}
+
+// Meaning families, not exact words: workers and the second listen paraphrase the same fault
+// ("ऑयल टपक रहा" / "oil leak ho raha"), so each family covers Hindi, Hinglish and English forms.
+const FAULT_FAMILIES = [
+  /\bleak|\bdrip|\btapak|\btapk|\brisa|\bchu (?:raha|rahi)|लीक|रिसाव|रिस रह|गळ|टपक|चू रह|बह रह/iu,
+  /\bnoise|\bsound|\bknock|\brattl|\ba?awaa?z|\bshor\b|\bkhat ?khat|\bkhad ?khad|\bghar ?ghar|आवाज|आवाज़|शोर|खटखट|खट-खट|खड़खड़|घरघर/iu,
+  /overheat|\bhot\b|\bheat|\bgara?m\b|गरम|गर्म/iu,
+  /vibrat|\bkamp|\bhil (?:raha|rahi)|कंपन|कांप|हिल रह/iu,
+  /stopp|\bstop\b|not working|not running|\bband (?:ho|hai|pad)|\bkaam nahi|\bchal nahi|बंद|काम नहीं|चल नहीं/iu,
+];
+const FAULT_COMPONENTS = [
+  /\bvalve\b|वाल्व|वल्व|वॉल्व/iu, /\bbearing\b|बेयरिंग|बियरिंग/iu, /\bmotor\b|मोटर/iu,
+  /\bpump\b|पंप/iu, /\boil\b|\btel\b|तेल|ऑयल|आयल|ऑइल|आइल/iu, /\bwater\b|\b(?:pani|paani)\b|पानी|पाणी/iu,
+];
+const faultTags = (value: string) => FAULT_FAMILIES.flatMap((pattern, index) => pattern.test(value) ? [index] : []);
+const faultComponents = (value: string) => FAULT_COMPONENTS.flatMap((pattern, index) => pattern.test(value) ? [index] : []);
+const OTHER_FAULT = /smok|\bdh(?:u|oo)a|धुआ|धुँआ|धूर|\bfire\b|\baag\b|आग|spark|चिंगारी|burn|जल रह|smell|\bbadbu|बदबू|गंध|crack|टूट|broke/iu;
+
+/** Whether a second hearing restates any fault at all; "raise a ticket for the engineer" refers to the fault already discussed. */
+export function describesFault(value: string | null | undefined): boolean {
+  return !!value && (faultTags(value).length > 0 || faultComponents(value).length > 0 || OTHER_FAULT.test(value));
 }
 
 /**

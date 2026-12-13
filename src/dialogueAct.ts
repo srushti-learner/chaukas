@@ -437,6 +437,10 @@ export function routeDialogue(plan: DialoguePlan, context: DialogueContext, actu
       ? route("converse", { ...args, text: actual }) : route("ask_general_question", { ...args, question: actual });
   if (plan.act === "request_action")
     return plan.tool ? route(plan.tool) : route("dialogue_unsupported");
+  // A request waiting for its fault ("restate the fault") is answered by the worker restating it; routing that to
+  // symptom discussion would leave the request waiting and every later turn silent.
+  if (plan.act === "discuss_fault" && context.clarificationPending && !context.requestPending)
+    return route("clarify_request", { ...args, text: actual });
   if (plan.act === "discuss_fault")
     return route("discuss_fault", { ...args, text: actual, action: plan.slots.action ?? "observe",
       symptom_type: plan.slots.symptom_type ?? "other" });

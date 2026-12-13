@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { GenerateContentResponse, GoogleGenAI, LiveServerMessage, MediaModality } from "@google/genai";
 import { approvedVocabulary } from "../src/vocabulary.js";
 import { ModelUsage, listPriceObservation, modelFailure } from "../src/modelUsage.js";
-import { faultMismatch, GeminiSecondListener, MockSecondListener, result } from "../src/secondListen.js";
+import { describesFault, faultMismatch, GeminiSecondListener, MockSecondListener, result } from "../src/secondListen.js";
 import { setup, pcm, sleep } from "./helpers.js";
 import { LiveBridge } from "../src/liveBridge.js";
 import { denoiseFixture } from "../scripts/rnnoiseFixture.js";
@@ -769,4 +769,11 @@ test("usage retention is bounded without losing call counts or pretending missin
   expect(report.recent_calls).toHaveLength(128);
   expect(report.recent_calls[0]).toMatchObject({ status: "failed", token_status: "unavailable" });
   expect(report.cost_usd).toBeNull();
+});
+
+test("a ticket instruction without fault words refers to the fault already discussed", () => {
+  expect(describesFault("बताइए इंजीनियर को एक टिकट ट्रेस कीजिए")).toBe(false);
+  expect(describesFault("raise a ticket for the engineer")).toBe(false);
+  expect(describesFault("Compressor 2 से घरघराहट की आवाज आ रही है")).toBe(true);
+  expect(describesFault("मशीन से धुआं निकल रहा है")).toBe(true);
 });

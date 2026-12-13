@@ -31,7 +31,7 @@ import { type Decision, type SlotOutcome, vote } from "./vote.js";
 import type { Knowledge, PlantIdentity } from "./knowledge.js";
 import type { MissingField, OperationalReply } from "./operationalReply.js";
 import { acousticEvidence, type AcousticEvidence } from "./acoustic.js";
-import { faultMismatch } from "./secondListen.js";
+import { describesFault, faultMismatch } from "./secondListen.js";
 import { CMMS_READS, CMMS_WRITES, cmmsMutationBlock, exactCmmsId, recordSpeech, literalNote, cmmsValueHeard, effectHeard, type CmmsQuery } from "./cmmsOperations.js";
 import { RecordConversation, RECORD_ACTIONS, recordChunks, type RecordRequest } from "./recordConversation.js";
 import type { DialogueAct, DialoguePlan } from "./dialogueAct.js";
@@ -1250,7 +1250,7 @@ export class Chaukas {
       }
     }
     if (action.name === "report_breakdown" && state === "ok" && !poorAudio
-      && second?.intent === "report_breakdown" && (second.issue !== undefined && faultMismatch(action.issue, second.issue)
+      && second?.intent === "report_breakdown" && (second.issue !== undefined && describesFault(second.issue) && faultMismatch(action.issue, second.issue)
         || reportQualifiers(str(a.report_source)).length > 0
           && (reportQualifiers(str(a.report_source)).join(",") !== reportQualifiers(action.issue).join(",")
             || reportQualifiers(action.issue).join(",") !== reportQualifiers(second.issue ?? "").join(",")

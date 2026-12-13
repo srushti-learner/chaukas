@@ -2105,7 +2105,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn));
     const scope = await this.sourceScope();
     if (signal.aborted || this.closed || generation !== this.session.requestGeneration) throw new Cancelled();
-    if (this.session.pending || this.session.executing || this.session.clarification)
+    // Never answer a worker with silence: a waiting request re-asks the one detail it still needs.
+    if (this.session.clarification && !this.session.pending && !this.session.executing)
+      return this.chaukas.clarificationReminder(this.session)!;
+    if (this.session.pending || this.session.executing)
       return { status: "in_progress", say: "", instruction: "Retain the active request. Symptom discussion cannot replace or confirm it." };
     this.chaukas.beginRequest(this.session, trace);
     let state = this.session.symptom;
