@@ -2269,7 +2269,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     if (match.status === "resolved" && match.candidates[0].score === 1 && (!match.readShorthand || candidateConfirmed)
       && !numberReply && match.candidates[0].alias === normalize(spokenName ?? mentions[0] ?? "")) {
       if (state.machine && state.machine !== match.candidates[0].label && turn?.kind !== "correction") {
-        state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = undefined;
+        state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = state.patternAsks = undefined;
         state.details = []; state.symptom = text; state.urgent = undefined; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
       }
       if (state.machine !== match.candidates[0].label) state.evidence = undefined;
@@ -2278,7 +2278,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       state.machineHelp = undefined; state.missingMachineCategory = undefined; state.machinePromptFingerprint = undefined;
     } else if (spokenName) {
       if (state.machine && state.machine !== match.candidates[0]?.label && turn?.kind !== "correction") {
-        state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = undefined;
+        state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = state.patternAsks = undefined;
         state.details = []; state.symptom = text; state.urgent = undefined; state.observedAt = Date.now(); state.onsetObservedAt = undefined;
       }
       state.machine = undefined;
@@ -2374,7 +2374,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       return prompt("machine");
     }
     if (state.evidence) {
-      state.phase = state.evidence === "missing" && !state.pattern ? "pattern" : "history";
+      state.phase = state.evidence === "missing" && this.askPattern(state, trace) ? "pattern" : "history";
       return prompt(state.phase, { knownMachine });
     }
     state.phase = "history";
@@ -2400,7 +2400,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       this.chaukas.recordAudit(trace.turnId, "fault_lookup_unavailable", { status: out.status });
       return this.faultPrompt("history", { lookupUnavailable: true, ...(advice ? { advice: true } : {}) });
     }
-    state.phase = noEvidence && !state.pattern ? "pattern" : "history";
+    state.phase = noEvidence && this.askPattern(state, trace) ? "pattern" : "history";
     const nextPrompt = this.faultPrompt(state.phase, { guided: state.phase === "history" && state.evidence === "answered",
       ...(advice ? { advice: true } : {}) });
     let followup = renderOperationalReply(nextPrompt.operation, language, this.session.numberSpeech);
@@ -2413,6 +2413,15 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       out.operation.text = out.say;
     }
     return out;
+  }
+
+  /** Two unanswered pattern questions are enough: move on rather than asking the same thing a third time. */
+  private askPattern(state: FaultDiscussion, trace: TurnTrace): boolean {
+    if (state.pattern) return false;
+    state.patternAsks = (state.patternAsks ?? 0) + 1;
+    if (state.patternAsks <= 2) return true;
+    this.chaukas.recordAudit(trace.turnId, "fault_question_skipped", { field: "pattern", asks: state.patternAsks - 1 });
+    return false;
   }
 
   /** Best effort: starts the document check's slow search translation while the worker is still answering questions. */

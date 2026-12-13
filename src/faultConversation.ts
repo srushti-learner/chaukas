@@ -105,6 +105,8 @@ export interface FaultDiscussion {
   onsetAsks?: number;
   onsetSkipped?: boolean;
   pattern?: string;
+  /** Pattern questions asked without an answer; capped like the onset question. */
+  patternAsks?: number;
   lastInput?: string;
   evidence?: "missing" | "answered" | "unavailable";
   urgent?: boolean;
@@ -149,7 +151,10 @@ export function faultMachineName(text: string): string | undefined {
 
 const DESCRIPTIVE_SOUND = /\b(?:rattl|grind|squeal|hiss|bang|knock|buzz|hum|click|scrap|metallic|loud|soft|groan|growl|clank|thump|whin|leak|vibrat|overheat|smoke|fire|flame|spark)\w*|धुआं|धुआँ|धुए|आग(?![\p{L}\p{M}])|चिंगारी|धूर|घरघर|खड़खड़|खडखड|कर्कश|घासल्यासारख|धडधड|गळती|थरथर|चीख|सीटी|घिस|धक|खट|भनभन|तेज़|तेज|धीमी|कंपन|रिसाव|लीक|गरम|गर्म/iu;
 
-const ONSET = /\b(?:ago|since|yesterday|today|morning|afternoon|evening|started|first noticed|just now|earlier|recently|last night)\b|\b(?:\d+|one|two|five|ten)\s+(?:seconds?|minutes?|hours?|days?)\b|पहले|सुबह|शाम|दोपहर|कल|आज|अभी|थोड़ी देर|से शुरू|[0-9०-९]+\s*(?:मिनट|घंटे?|दिन)|(?:[0-9०-९]+|एक|एका|दोन|तीन|चार|पाच|सहा|सात|आठ|नऊ|दहा|पंधरा|वीस|काही|अर्ध्या)\s*(?:सेकंद|मिनिट|तास|दिवस)(?:ां|ा|े)?\s*(?:आधी|पूर्वी|पासून)|आत्ताच|सकाळपासून|काल\s*(?:सकाळी|संध्याकाळी|रात्री)/iu;
+const ONSET = /\b(?:ago|since|yesterday|today|morning|afternoon|evening|started|first noticed|just now|earlier|recently|last night)\b|\b(?:\d+|one|two|five|ten)\s+(?:seconds?|minutes?|hours?|days?)\b|पहले|सुबह|शाम|दोपहर|कल|आज|अभी|थोड़ी देर|से शुरू|[0-9०-९]+\s*(?:मिनट|घंटे?|दिन)|(?:आधे|आधा|डेढ़|ढाई|एक|दो|तीन|चार|पाँच|पांच|दस|पंद्रह|बीस|कुछ|कई)\s*(?:सेकंड|मिनट|घंटे|घंटा|घंटों|दिन|दिनों|हफ़्ते|हफ्ते)|(?:मिनट|घंटे|घंटा|घंटों|दिन|दिनों|हफ़्ते|हफ्ते)\s+से(?![\p{L}\p{M}])|(?:[0-9०-९]+|एक|एका|दोन|तीन|चार|पाच|सहा|सात|आठ|नऊ|दहा|पंधरा|वीस|काही|अर्ध्या)\s*(?:सेकंद|मिनिट|तास|दिवस)(?:ां|ा|े)?\s*(?:आधी|पूर्वी|पासून)|आत्ताच|सकाळपासून|काल\s*(?:सकाळी|संध्याकाळी|रात्री)/iu;
+
+const PATTERN = /\b(?:continuous|continuously|intermittent|intermittently|constant|constantly|always|sometimes|occasionally|on and off|comes and goes|every few)\b|लगातार|रुक[- ]?रुक|बीच[- ]?बीच|कभी[- ]?कभी|बार[- ]?बार|थोड़ी[- ]थोड़ी देर|सतत|मधून[- ]?मधून|अधून[- ]?मधून/iu;
+const UNKNOWN = /\b(?:not sure|don['’]?t know|cannot describe|can['’]?t describe|no idea|don['’]?t remember)\b|पता नहीं|नहीं पता|मालूम नहीं|नहीं मालूम|याद नहीं|बता नहीं|माहित नाही|आठवत नाही|सांगता येत नाही/iu;
 
 export function observeFault(state: FaultDiscussion, text: string, initial = false,
   observations?: { description?: string; onset?: string; pattern?: string }): { accepted: boolean; timingOnly: boolean } {
@@ -165,15 +170,22 @@ export function observeFault(state: FaultDiscussion, text: string, initial = fal
     if (description) state.description = description;
     const onset = observations.onset ?? (timingAnswer ? text.trim() : undefined);
     if (onset) { state.onset = onset; state.onsetObservedAt = Date.now(); }
-    if (observations.pattern) state.pattern = observations.pattern;
+    // "रुक-रुककर" answering "continuous or on and off?" is the pattern even when the model leaves it unfiled;
+    // otherwise the same question is asked again. "पता नहीं" to the asked question also closes it.
+    const ownPattern = !observations.pattern && (PATTERN.test(text) || state.phase === "pattern" && UNKNOWN.test(text))
+      ? text.trim() : undefined;
+    const pattern = observations.pattern ?? ownPattern;
+    if (pattern) state.pattern = pattern;
+    const unknownOnset = !onset && !state.onset && state.phase === "onset" && UNKNOWN.test(text) ? text.trim() : undefined;
+    if (unknownOnset) state.onset = unknownOnset;
     state.details = [...new Set([state.description, state.onset, state.pattern].filter((value): value is string => !!value))];
-    return { accepted: !!description || !!onset || Object.keys(observations).length > 0,
-      timingOnly: !!onset && !description && !observations.pattern };
+    return { accepted: !!description || !!onset || !!pattern || !!unknownOnset || Object.keys(observations).length > 0,
+      timingOnly: !!onset && !description && !pattern };
   }
   const onset = ONSET.test(text);
-  const pattern = /\b(?:continuous|continuously|intermittent|intermittently|constant|constantly|always|sometimes|occasionally|on and off|comes and goes|every few)\b|लगातार|रुक[- ]रुक|बीच[- ]बीच|कभी[- ]कभी|बार[- ]बार|सतत|मधून[- ]?मधून|अधून[- ]?मधून/iu.test(text);
+  const pattern = PATTERN.test(text);
   const descriptive = DESCRIPTIVE_SOUND.test(text);
-  const unknown = /\b(?:not sure|don['’]?t know|cannot describe|can['’]?t describe|no idea|don['’]?t remember)\b|पता नहीं|नहीं पता|मालूम नहीं|नहीं मालूम|याद नहीं|बता नहीं|माहित नाही|आठवत नाही|सांगता येत नाही/iu.test(text);
+  const unknown = UNKNOWN.test(text);
   if (onset) { state.onset = text; state.onsetObservedAt = Date.now(); }
   if (pattern) state.pattern = text;
   const meaningful = (text.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’-]*/gu)?.length ?? 0) >= 2

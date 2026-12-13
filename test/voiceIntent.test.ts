@@ -49,3 +49,16 @@ test("a timing answer to the onset question fills the onset even when the model 
   expect(observeFault(state, "आज सुबह।", false, { description: "आज सुबह" })).toEqual({ accepted: true, timingOnly: true });
   expect(state).toMatchObject({ description: "घरघराहट की आवाज़", onset: "आज सुबह।" });
 });
+
+test("relative Hindi durations and worker-spoken patterns fill their slots even when the model files nothing", () => {
+  const state: FaultDiscussion = { symptom: "गड़गड़", description: "गड़गड़ की आवाज", noise: true,
+    phase: "onset", scope: "scope", details: [] };
+  observeFault(state, "आवाज़ आधे घंटे से आ रही है।", false, {});
+  expect(state.onset).toBe("आवाज़ आधे घंटे से आ रही है।");
+  state.phase = "pattern";
+  expect(observeFault(state, "रुक-रुककर।", false, {}).accepted).toBe(true);
+  expect(state.pattern).toBe("रुक-रुककर।");
+  const other: FaultDiscussion = { ...state, pattern: undefined };
+  observeFault(other, "बीच-बीच में।", false, {});
+  expect(other.pattern).toBe("बीच-बीच में।");
+});
