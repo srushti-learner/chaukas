@@ -1575,7 +1575,9 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
       } else {
       const failure = modelFailure(e);
       this.chaukas.recordAudit(trace.turnId, "tool_source_failed", { tool: assetRequest ? "query_assets" : name === "ask_general_question" || name === "get_weather"
-        || name === "get_current_datetime" || name === "answer_with_sources" || name === "query_assets" ? name : "plant_tool", status: "error", failure });
+        || name === "get_current_datetime" || name === "answer_with_sources" || name === "query_assets" ? name : "plant_tool", status: "error", failure,
+        // Fixed developer wording (never worker text): says which interpretation rule rejected the turn.
+        ...(e instanceof VoiceIntentError ? { rule: e.message.slice(0, 200) } : {}) });
       const sourceTool = !!assetRequest || ["query_assets", "ask_general_question", "get_weather", "get_current_datetime", "answer_with_sources"].includes(name);
       const noSubmissionVerified = !this.session.executing
         && !["user_reply", "manage_cmms", "request_part", "request_lockout"].includes(name);
@@ -1592,7 +1594,34 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           : name === "answer_with_sources" ? "mixed" : name === "ask_general_question" ? "general" : "unresolved",
           status: "error", text: "The source request failed. No fallback answer was guessed." } }
         : { status: "error", say: "Sorry, something went wrong. Please say that again." };
-      if (interpretationRecovery && this.session.symptom && !this.session.pending && !this.session.executing && !this.session.clarification) {
+      // The model's plan for a fault turn was rejected twice. Rather than apologise and re-ask (the worker already
+      // answered), read the same turn from the worker's own words: a registered machine name they said is selected,
+      // and anything else advances the interview exactly as an unplanned fault turn would.
+      let faultWordsRecovered = false;
+      const priorFault = this.session.symptom;
+      if (interpretationRecovery && name === "discuss_fault" && workerText
+        && (priorFault || symptomObservation(workerText) && asksWhatToDo(workerText))
+        && !this.session.pending && !this.session.executing && !this.session.clarification) {
+        const before = priorFault ? structuredClone(priorFault) : undefined, inputBefore = this.faultInput;
+        try {
+          const recovered = await this.handleFaultDiscussion(workerText, { action: "observe" }, language, trace, signal);
+          const now = this.session.symptom;
+          // Only a turn the worker's words actually move forward is used; otherwise the usual recovery runs.
+          const progressed = !!now && (!before || !before.machine && !!now.machine || before.phase !== now.phase);
+          if (recovered.say && progressed) {
+            this.chaukas.recordAudit(trace.turnId, "fault_words_recovered", { phase: now.phase });
+            out = recovered; faultWordsRecovered = true;
+          } else { this.session.symptom = before; this.faultInput = inputBefore; }
+        } catch (recoveryError) {
+          if (recoveryError instanceof Cancelled) {
+            if (this.work.active === item) { this.cancelProgress(); this.work.cancel(); }
+            return;
+          }
+          if (!(recoveryError instanceof VoiceIntentError)) throw recoveryError;
+          this.session.symptom = before; this.faultInput = inputBefore;
+        }
+      }
+      if (!faultWordsRecovered && interpretationRecovery && this.session.symptom && !this.session.pending && !this.session.executing && !this.session.clarification) {
         try {
           await this.chaukas.authoriseSession(this.session);
           await this.chaukas.index.refreshFromStorage(asStorage(this.chaukas.conn));
@@ -1608,7 +1637,7 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
           return;
         }
       }
-      this.toClient("event", { type: "error", message: e instanceof VoiceIntentError ? out.say : "The information source could not be reached. Please ask again.",
+      if (!faultWordsRecovered) this.toClient("event", { type: "error", message: e instanceof VoiceIntentError ? out.say : "The information source could not be reached. Please ask again.",
         turn_id: trace.turnId, failure });
       }
     }
@@ -2266,7 +2295,10 @@ Delivery: ${this.cfg.voiceStyle === "steady" ? "calm, even and deliberate" : "wa
     const numberReply = !!spokenName && /^\d+$/.test(normalize(spokenName));
     const referenceCategory = assetNameCategory(normalize(spokenName ?? "")) ?? assetNameCategory(normalize(state.unresolvedMachine ?? ""));
     const match = this.chaukas.index.resolveReadMachine(spokenName ?? (mentions.length === 1 ? mentions[0] : ""));
-    if (match.status === "resolved" && match.candidates[0].score === 1 && (!match.readShorthand || candidateConfirmed)
+    // Saying the offered candidate's name again ("Compressor two की बात कर रहा हूँ") answers the yes/no question.
+    const repeatsOffered = !numberReply && !!offered && !rejectedCandidate && !negated && match.status === "resolved"
+      && match.candidates[0].label === offered;
+    if (repeatsOffered || match.status === "resolved" && match.candidates[0].score === 1 && (!match.readShorthand || candidateConfirmed)
       && !numberReply && match.candidates[0].alias === normalize(spokenName ?? mentions[0] ?? "")) {
       if (state.machine && state.machine !== match.candidates[0].label && turn?.kind !== "correction") {
         state.description = state.onset = state.pattern = undefined; state.onsetAsks = state.onsetSkipped = state.patternAsks = undefined;

@@ -4648,3 +4648,38 @@ test("asking what to do again after the onset question is dropped still gives fi
     expect(last).toContain("चलते हिस्सों से दूर रहिए");
   } finally { b.close(); conn.close(); }
 });
+
+test("a machine name the worker said is used when the model's fault plan is rejected twice, instead of re-asking", async () => {
+  const { b, live, conn } = makeBridge();
+  try {
+    b.sendText("मशीन से घिसने जैसी आवाज़ आ रही है।");
+    await b.onMessage(call("open", "discuss_fault", { action: "observe", reply_language: "hi", symptom_type: "sound",
+      turn: { kind: "observation", purpose: "information", observations: { description: "घिसने जैसी आवाज़" } } }));
+    await settle(b); await b.onMessage(content({ turnComplete: true }));
+    b.sendText("Compressor two की बात कर रहा हूँ।");
+    for (const id of ["bad-1", "bad-2"]) {
+      await b.onMessage(call(id, "discuss_fault", { action: "observe", reply_language: "hi", machine_relation: "confirm",
+        turn: { kind: "follow_up", purpose: "information", reference: "fault", observations: {} } }));
+      await settle(b);
+    }
+    const say = String(live.toolResponses.at(-1)!.response.say);
+    expect(say).not.toMatch(/माफ़ कीजिए|साफ़ नहीं|कौन सी मशीन/u);
+    expect(say).toContain("Compressor two");
+    expect(conn.prepare("SELECT count(*) n FROM audit WHERE kind='fault_words_recovered'").get()).toEqual({ n: 1 });
+  } finally { b.close(); conn.close(); }
+});
+
+test("a first fault turn whose plan is rejected twice still starts the fault discussion with first steps", async () => {
+  const { b, live } = makeBridge();
+  try {
+    b.sendText("देख, एक मोटर से घड़-घड़-घड़ की आवाज़ आ रही है, मैं क्या करूँ?");
+    for (const id of ["bad-1", "bad-2"]) {
+      await b.onMessage(call(id, "discuss_fault", { action: "bogus", reply_language: "hi",
+        turn: { kind: "observation", purpose: "information", observations: { description: "घड़-घड़-घड़ की आवाज़" } } }));
+      await settle(b);
+    }
+    const say = String(live.toolResponses.at(-1)!.response.say);
+    expect(say).toContain("चलते हिस्सों से दूर रहिए");
+    expect(say).not.toMatch(/माफ़ कीजिए|समझ नहीं पाई/u);
+  } finally { b.close(); }
+});
