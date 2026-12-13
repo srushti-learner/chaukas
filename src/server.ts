@@ -130,6 +130,8 @@ function queryAssistant(cfg: Config, opts: AppOptions): QueryAssistant | undefin
     cfg.replyTranslationModel, cfg.useVertex ? cfg.replyTranslationLocation : undefined);
 }
 
+const INPUT_REVERIFY_MS = 1000;
+const INPUT_VERIFIED_MAX_AGE_MS = 5000;
 const LOCAL_SIGNED_OUT = new Set(["/preview/workspace", "/preview.js", "/fonts/inter-latin.woff2", "/fonts/dm-sans-latin.woff2"]);
 function guardCloudResponse(res: http.ServerResponse, identities: CloudIdentityService, principal: CloudPrincipal, draining: () => boolean): void {
   const writeHead = res.writeHead.bind(res), end = res.end.bind(res);
@@ -650,6 +652,8 @@ export function createApp(opts: AppOptions = {}): App {
     let bridge: Bridge;
     let bridgeClosed = false;
     let lease: ConversationLease | undefined, scope: ConversationScope | undefined;
+    // The upgrade handler authorised this principal immediately before the connection opened.
+    let inputVerifiedAt = Date.now();
     let saveChain = Promise.resolve();
     const checkpoint = (paused = false): Promise<void> => {
       if (!lease || !scope) return Promise.resolve();
@@ -829,6 +833,7 @@ export function createApp(opts: AppOptions = {}): App {
       if (params.has("conversation") && !voiceCfg.voiceAudition) {
         scope = await conversationScope(principal);
         lease = await conversations.attach(params.get("conversation")!, scope);
+        inputVerifiedAt = Date.now();
         if (!active) return;
         await conversations.reconcile(lease, scope, async key => {
           const db = asStorage(conn);
@@ -1021,20 +1026,32 @@ export function createApp(opts: AppOptions = {}): App {
         }
       }
     };
+    // Live audio arrives every ~20ms; waiting on a database round-trip per batch backs it up when the
+    // database is slow. Recent authorisation lets frames flow while a refresh runs; a stale one blocks.
+    let inputVerifying: Promise<boolean> | undefined;
+    const verifyInput = () => inputVerifying ??= (async () => {
+      try {
+        await identities!.authorise(principal!, "voice");
+        if (lease && scope) await conversations.current(lease, scope);
+        inputVerifiedAt = Date.now();
+        return true;
+      } catch {
+        endSession("Session is no longer authorised.", "input_authorisation_failed");
+        return false;
+      } finally { inputVerifying = undefined; }
+    })();
     const pumpInput = async () => {
       if (inputPumping) return;
       inputPumping = true;
-      let failureCause: CloseCause = "input_authorisation_failed";
       try {
         while (active && !draining && inputQueue.length) {
-          failureCause = "input_authorisation_failed";
-          // One re-authorisation covers every frame queued before it, so database latency cannot back up live audio.
-          let batch = inputQueue.length;
-          await identities!.authorise(principal!, "voice");
-          if (lease && scope) await conversations.current(lease, scope);
+          const age = Date.now() - inputVerifiedAt;
+          if (age >= INPUT_REVERIFY_MS) {
+            const verified = verifyInput();
+            if (age >= INPUT_VERIFIED_MAX_AGE_MS && !await verified) return;
+          }
           if (!active || draining) return;
-          failureCause = "input_dispatch_failed";
-          while (batch-- > 0 && inputQueue.length) {
+          while (inputQueue.length) {
             const frame = inputQueue[0];
             onMessage(frame.data, frame.binary);
             if (!active) return;
@@ -1042,7 +1059,7 @@ export function createApp(opts: AppOptions = {}): App {
             inputBytes -= frame.bytes;
           }
         }
-      } catch { endSession("Session is no longer authorised.", failureCause); }
+      } catch { endSession("Session is no longer authorised.", "input_dispatch_failed"); }
       finally { inputPumping = false; }
     };
     ws.on("message", (data, binary) => {
