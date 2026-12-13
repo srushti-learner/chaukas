@@ -617,6 +617,7 @@ cannot be reactivated through re-indexing.
 |---------|--------------------|
 | `RAG_LOCAL_MODEL` | Local encoder, `bge-m3` by default. Document and question vectors must use the same model. |
 | `RAG_LOCAL_MODEL_DIR` | Directory containing pinned, verified public model files; runtime never downloads missing files. |
+| `RAG_TIMEOUT_MS` | Indexing and embedding time limit in milliseconds (default `15000`; queries get twice this). Raise it only for laptop runs against remote Cloud SQL. |
 | `RAG_TRANSFER_APPROVED` | Permission to forward selected source excerpts for Gemini voice and bounded semantic composition. Keep false until approved. Local embedding/search/selection still work. Existing voice audio/questions still go to Gemini; this is not an offline voice assistant. |
 | `PLANT_TENANT`, `PLANT_SITE` | Local plant namespace matching document manifests/assets CSV. The database is permanently bound on first startup; use a separate database for another plant. Existing foreign metadata fails startup. |
 | `HOST` | Loopback only: `127.0.0.1`, `localhost` or `::1`. Remote hosting is refused. |

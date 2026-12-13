@@ -104,7 +104,7 @@ export async function createCloudApp(opts: AppOptions & { storage?: Storage; ori
     const { GcsOriginalStore } = await import("./originalStore.js");
     const knowledge = new Knowledge(storage, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(storage, {
       model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
-    }), 15_000, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
+    }), cfg.ragTimeoutMs, opts.originalStore ?? new GcsOriginalStore(cfg.originalBucket, cfg.originalPrefix), queryAssistant(cfg, opts));
     const publicEntry = cfg.cloudAuthMode === "prototype"
       ? await createPublicLandingHandler(cfg.canonicalOrigin, { prototypeAliases: true })
       : cfg.cloudAuthMode === "google"
@@ -208,7 +208,7 @@ export function createApp(opts: AppOptions = {}): App {
   const stats = new LatencyStats();
   const knowledge = opts.cloudRuntime?.knowledge ?? (cfg.ragEnabled ? new Knowledge(localConn!, index, opts.knowledgeProvider ?? new LocalKnowledgeProvider(localConn!, {
     model: embeddingModel(cfg.ragLocalModel), directory: cfg.ragLocalModelDirectory,
-  }), 15_000, undefined, assistance) : undefined);
+  }), cfg.ragTimeoutMs, undefined, assistance) : undefined);
   const plant = cloud ? undefined : new LocalPlant(localConn!, cfg.plantTenant, cfg.plantSite);
   const chaukas = new Chaukas(cfg, conn, index, sl, stats, knowledge, executor);
   const bridgeFactory = opts.bridgeFactory ?? defaultBridgeFactory;

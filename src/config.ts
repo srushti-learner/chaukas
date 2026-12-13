@@ -136,6 +136,7 @@ export interface Config {
   ragEnabled: boolean;
   ragLocalModel: string;
   ragLocalModelDirectory: string;
+  ragTimeoutMs: number;
   ragTransferApproved: boolean;
   ragQueryAssistance: boolean;
 }
@@ -216,6 +217,7 @@ export function defaultConfig(overrides: Partial<Config> = {}): Config {
     ragEnabled: false,
     ragLocalModel: "bge-m3",
     ragLocalModelDirectory: ".cache/embeddings",
+    ragTimeoutMs: 15_000,
     ragTransferApproved: false,
     ragQueryAssistance: false,
     ...overrides,
@@ -327,6 +329,10 @@ export function configFromEnv(): Config {
   d.ragLocalModel = s("RAG_LOCAL_MODEL", d.ragLocalModel);
   d.ragLocalModelDirectory = s("RAG_LOCAL_MODEL_DIR", d.ragLocalModelDirectory);
   d.ragTransferApproved = b("RAG_TRANSFER_APPROVED", d.ragTransferApproved);
+  d.ragTimeoutMs = n("RAG_TIMEOUT_MS", d.ragTimeoutMs);
+  if (!Number.isSafeInteger(d.ragTimeoutMs) || d.ragTimeoutMs < 1_000 || d.ragTimeoutMs > 600_000) {
+    throw new Error("RAG_TIMEOUT_MS must be an integer from 1000 to 600000.");
+  }
   const assistance = s("RAG_QUERY_ASSISTANCE", "off");
   if (assistance !== "off" && assistance !== "google") throw new Error("RAG_QUERY_ASSISTANCE must be off or google.");
   d.ragQueryAssistance = assistance === "google";
